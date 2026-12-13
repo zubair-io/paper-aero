@@ -1,0 +1,450 @@
+<ng-template #icon let-name
+  ><svg
+    width="21"
+    height="21"
+    viewBox="0 0 20 20"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.5"
+    stroke-linejoin="round"
+    stroke-linecap="round"
+    aria-hidden="true"
+  >
+    <path [attr.d]="icons[name]" />
+    @if (name === "plane") {
+      <path d="M9.6 11.1 L8.2 15.6 L10.9 13.7" stroke="var(--mk)" />
+    }</svg
+></ng-template>
+<ng-template #brand
+  ><span class="brand"
+    ><ng-container
+      *ngTemplateOutlet="icon; context: { $implicit: 'plane' }"
+    />Paper Aero</span
+  ></ng-template
+>
+<ng-template #policyPicker
+  ><select
+    aria-label="Safety"
+    [ngModel]="project.safety_mode"
+    (ngModelChange)="policy($event, project.validator_endpoint_id)"
+  >
+    @for (mode of ["strict", "balanced", "trusted"]; track mode) {
+      <option [value]="mode">{{ mode | titlecase }}</option>
+    }
+  </select></ng-template
+>
+<div
+  class="layout"
+  [class.full]="wide || page === 'new'"
+  [class.nav]="page === 'nav'"
+>
+  <aside>
+    <button (click)="go('project')">
+      <ng-container *ngTemplateOutlet="brand" />
+    </button>
+    <h3>Projects</h3>
+    @for (p of data.projects; track p.id) {
+      <button [class.selected]="pid === p.id && !cwd" (click)="select(p.id)">
+        <ng-container
+          *ngTemplateOutlet="icon; context: { $implicit: 'folder' }"
+        />{{ p.name }}
+      </button>
+      @if (pid === p.id) {
+        @if (cwd) {
+          <button
+            class="indent selected"
+            (click)="select(pid, cwd.split('/').slice(0, -1).join('/'))"
+          >
+            ↑ {{ cwd }}
+          </button>
+        }
+        @for (f of folder.folders; track f) {
+          <button class="indent" (click)="select(pid, cwd ? cwd + '/' + f : f)">
+            {{ f }}
+          </button>
+        }
+      }
+    }
+    <button *ngIf="!phone" (click)="go('add')">
+      <ng-container
+        *ngTemplateOutlet="icon; context: { $implicit: 'plus' }"
+      />Add project
+    </button>
+    <div class="spacer"></div>
+    @for (
+      item of phone
+        ? [["settings", "settings", "Settings"]]
+        : [
+            ["needs", "ask", "Needs you"],
+            ["endpoints", "plug", "Endpoints"],
+            ["settings", "settings", "Settings"],
+          ];
+      track item[0]
+    ) {
+      <button [class.selected]="page === item[0]" (click)="go(item[0])">
+        <ng-container
+          *ngTemplateOutlet="icon; context: { $implicit: item[1] }"
+        />{{ item[2] }}
+        @if (item[0] === "needs" && pending.length) {
+          <b class="active">● {{ pending.length }}</b>
+        }
+      </button>
+    }
+  </aside>
+  <main [class.paper]="page === 'new'">
+    @if (error) {
+      <p role="alert">⚠ {{ error }}</p>
+    }
+    @if (phone && !project) {
+      <p>Loading shared project…</p>
+    } @else if ((page === "project" && !project) || page === "add") {
+      <section class="intro">
+        <ng-container *ngTemplateOutlet="brand" />
+        <h1>Open a project</h1>
+        <p>
+          Choose a folder on this Mac. Sessions can read and edit everything
+          inside it, including hidden files. Tool output goes to the selected
+          model provider.
+        </p>
+        <form (ngSubmit)="saveProject()">
+          <label
+            >Project folder<input
+              required
+              name="path"
+              placeholder="/Users/you/Projects/example"
+              [(ngModel)]="path"
+          /></label>
+          <div class="row">
+            <button class="primary" [disabled]="!path.trim()">
+              Add project</button
+            ><button type="button" (click)="go('endpoints')">
+              Set up endpoints →
+            </button>
+          </div>
+        </form>
+      </section>
+    }
+    @if (page === "endpoints") {
+      <section>
+        <h1>Endpoints</h1>
+        @for (e of data.endpoints; track e.id) {
+          <div class="entry">
+            <b>{{ e.name }}</b> · {{ e.default_model
+            }}<small
+              >{{ e.base_url }} ·
+              {{ e.keychain_service ? "Keychain" : "No key" }}</small
+            >
+          </div>
+        }
+        <h2>Add an OpenAI-compatible model</h2>
+        <form (ngSubmit)="saveEndpoint()">
+          <label
+            >Name<input
+              required
+              name="name"
+              placeholder="Local"
+              [(ngModel)]="form.name"
+          /></label>
+          <label
+            >Base URL<input
+              type="url"
+              required
+              name="url"
+              placeholder="http://localhost:11434/v1"
+              [(ngModel)]="form.url"
+          /></label>
+          <label
+            >Model ID<input
+              required
+              name="model"
+              placeholder="Model served by this endpoint"
+              [(ngModel)]="form.model"
+          /></label>
+          <label
+            >API key · optional, saved in Keychain<input
+              name="secret"
+              type="password"
+              autocomplete="off"
+              [(ngModel)]="form.secret"
+          /></label>
+          <p>USD per million tokens · zero leaves costs unpriced</p>
+          <div class="row">
+            @for (
+              rate of ["Input", "Cached", "Output"];
+              track rate;
+              let i = $index
+            ) {
+              <label
+                >{{ rate
+                }}<input
+                  type="number"
+                  min="0"
+                  step="any"
+                  [name]="rate"
+                  [(ngModel)]="form.prices[i]"
+              /></label>
+            }
+          </div>
+          <button
+            class="primary"
+            [disabled]="!form.url || !form.name || !form.model"
+          >
+            Add endpoint
+          </button>
+        </form>
+      </section>
+    }
+    @if (page === "settings") {
+      <section>
+        <h1>Settings</h1>
+        <button (click)="theme()">Switch light and dark</button>
+        @if (project && !phone) {
+          <h2>{{ project.name }}</h2>
+          <div class="row">
+            Safety <ng-container *ngTemplateOutlet="policyPicker" />
+          </div>
+          <p>
+            Strict asks before every permitted Mac command. Balanced and Trusted
+            skip prompts for version checks only.
+          </p>
+          <label
+            >Checker model<select
+              [ngModel]="project.validator_endpoint_id"
+              (ngModelChange)="policy(project.safety_mode, $event)"
+            >
+              <option [ngValue]="null">Human review only</option>
+              @for (e of data.endpoints; track e.id) {
+                <option [value]="e.id">
+                  {{ e.name }} · {{ e.default_model }}
+                </option>
+              }
+            </select></label
+          >
+          <p>
+            The checker receives command arguments, the folder and a Git diff
+            summary.
+          </p>
+        }
+        <h2>On this Mac</h2>
+        <ng-container *ngTemplateOutlet="hostList" />
+      </section>
+    }
+    @if (page === "project" && project) {
+      <header>
+        <h1>{{ cwd || project.name }}</h1>
+        @if (desktop) {
+          <button (click)="share()">View on iPhone</button>
+        }
+        @if (!phone) {
+          <ng-container *ngTemplateOutlet="policyPicker" />
+        }
+      </header>
+      <small>{{ project.root_path }}{{ cwd ? "/" + cwd : "" }}</small>
+      <div class="columns">
+        <article>
+          <div class="row between">
+            <h2>Sessions</h2>
+            <button
+              *ngIf="!phone"
+              class="primary"
+              (click)="go(endpoint ? 'new' : 'endpoints')"
+            >
+              {{ endpoint ? "+ New session" : "Add endpoint" }}
+            </button>
+          </div>
+          @if (!runs.length) {
+            <p>
+              {{
+                phone
+                  ? "No sessions in this folder."
+                  : endpoint
+                    ? "Start a session to work in this folder."
+                    : "Connect a model to start your first session."
+              }}
+            </p>
+          }
+          @for (s of runs; track s.id) {
+            <button class="entry" (click)="go('session', s.id)">
+              {{ s.task.slice(0, 120)
+              }}<small
+                >{{ s.model }} · {{ s.status }} ·
+                {{ s.created_at * 1000 | date: "short" }}</small
+              >
+            </button>
+          }
+          <h2>Changes</h2>
+          <pre>{{ folder.status || "No changes reported." }}</pre>
+          @if (folder.diff) {
+            <button (click)="go('diff')">View diff →</button>
+          }
+        </article>
+        <article>
+          <h2>Needs you</h2>
+          <ng-container *ngTemplateOutlet="decisions" />
+          <button (click)="go('log')">
+            Host commands · {{ audit.length }} →
+          </button>
+          <h2>Host</h2>
+          <ng-container *ngTemplateOutlet="hostList" />
+        </article>
+      </div>
+    }
+    @if (page === "new") {
+      <button aria-label="Close" class="close" (click)="go('project')">
+        ×
+      </button>
+      <section>
+        <h1>New session</h1>
+        <textarea
+          [(ngModel)]="task"
+          placeholder="What should we work on?"
+          aria-label="Task"
+        ></textarea>
+        <div class="toolbar">
+          <span>{{ project.name }} / {{ cwd || "Root" }}</span
+          ><select aria-label="Model" [(ngModel)]="endpoint">
+            @for (e of data.endpoints; track e.id) {
+              <option [value]="e.id">
+                {{ e.name }} · {{ e.default_model }}
+              </option>
+            }
+          </select>
+          <ng-container *ngTemplateOutlet="policyPicker" /><button
+            class="primary"
+            [disabled]="busy || !task.trim()"
+            (click)="start()"
+          >
+            Start
+          </button>
+        </div>
+      </section>
+    }
+    @if (page === "session" && current; as s) {
+      <header>
+        <h1>{{ s.task.split("\n")[0].slice(0, 80) }}</h1>
+        @if (!phone && running(s)) {
+          <button (click)="stop()">■ Stop</button>
+        }
+      </header>
+      <small
+        >{{ s.model }} · {{ s.subfolder_cwd || project.name }} ·
+        {{ s.status }} · {{ s.checkpoint || "No checkpoint" }}</small
+      >
+      @if (s.error) {
+        <p>⚠ {{ s.error }}</p>
+      }
+      <div class="columns">
+        <article>
+          @for (m of data.messages; track m.id) {
+            @if (m.role === "tool") {
+              <details>
+                <summary>$ {{ parse(m.tool_calls_json) }}</summary>
+                <pre>{{ m.content }}</pre>
+              </details>
+            } @else if (m.role === "user") {
+              <p class="brief">{{ m.content }}</p>
+            } @else {
+              <div class="md" [innerHTML]="markdown(m.content)"></div>
+            }
+          }
+          <ng-container *ngTemplateOutlet="decisions" />
+        </article>
+        <article>
+          <h3>Meter</h3>
+          <code>{{ meter }}</code>
+          <h2>Agents</h2>
+          @if (s.parent_session_id) {
+            <button (click)="go('session', s.parent_session_id)">
+              Parent session ↑
+            </button>
+          }
+          @for (t of team; track t.id) {
+            <button class="entry" (click)="go('session', t.id)">
+              {{ t.task }}<small>{{ t.model }} · {{ t.status }}</small>
+            </button>
+          }
+          <p>{{ team.length }} children · depth {{ s.depth }} of 2</p>
+          <button (click)="go('diff')">Changes →</button
+          ><button (click)="go('log')">Host commands →</button>
+        </article>
+      </div>
+    }
+    @if (page === "diff") {
+      <h1>Changes</h1>
+      <pre>{{ folder.status || "No changes reported." }}</pre>
+      @for (line of folder.diff.split("\n"); track $index) {
+        <pre [class.add]="line.startsWith('+')">{{ line }}</pre>
+      }
+    }
+    @if (page === "needs") {
+      <h1>Needs you</h1>
+      <ng-container *ngTemplateOutlet="decisions" />
+    }
+    @if (page === "log") {
+      <h1>Host commands</h1>
+      @for (l of audit; track l.id) {
+        <div class="entry">
+          <code>{{ l.binary }} {{ l.args_json }}</code
+          ><small
+            >{{ l.created_at * 1000 | date: "medium" }} · {{ l.tier }} ·
+            {{ l.human_decision || l.verdict }} · exit
+            {{ l.exit_code ?? "…" }} · {{ l.duration_ms }} ms</small
+          >{{ l.reason }}
+        </div>
+      } @empty {
+        <p>No host commands yet.</p>
+      }
+    }
+  </main>
+</div>
+@if (page !== "new") {
+  <footer>
+    <button
+      aria-label="Navigation"
+      (click)="page === 'nav' ? go('project') : go('nav')"
+    >
+      <ng-container
+        *ngTemplateOutlet="icon; context: { $implicit: 'sidebar' }"
+      /></button
+    ><button (click)="go('project')" (dblclick)="wide = !wide">
+      {{ project?.name || "Paper Aero" }}
+    </button>
+    @if (page !== "project") {
+      <span> / </span
+      ><button (dblclick)="wide = !wide">{{ page | titlecase }}</button>
+    }
+    <div class="spacer"></div>
+    <code>{{ meter }}</code><button aria-label="Switch theme" (click)="theme()">
+      <ng-container *ngTemplateOutlet="icon; context: { $implicit: 'moon' }" />
+    </button>
+  </footer>
+}
+<ng-template #hostList>
+  @for (item of host | keyvalue; track item.key) {
+    <div class="row between">
+      {{ item.key
+      }}<small [class.ready]="item.value">{{
+        item.value ? "✓ Ready" : "Unavailable"
+      }}</small>
+    </div>
+  } @empty {
+    <p>Checking tools…</p>
+  }
+</ng-template>
+<ng-template #decisions>
+  @for (l of pending; track l.id) {
+    <div class="decision">
+      <b class="active">● Run on this Mac?</b>
+      <pre>{{ l.binary }} {{ l.args_json }}</pre>
+      <small>{{ project.name }} / {{ l.relative_cwd }}</small>
+      <p>{{ l.reason }}</p>
+      <p *ngIf="phone">Review on your Mac.</p>
+      <div *ngIf="!phone" class="row">
+        <button class="primary" (click)="decide(l.id, true)">Approve</button
+        ><button (click)="decide(l.id, false)">Deny</button>
+      </div>
+    </div>
+  } @empty {
+    <p>No pending approvals.</p>
+  }
+</ng-template>

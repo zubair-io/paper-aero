@@ -1,0 +1,64 @@
+CREATE TABLE IF NOT EXISTS projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    root_path TEXT NOT NULL UNIQUE,
+    safety_mode TEXT NOT NULL DEFAULT 'balanced', -- 'strict' | 'balanced' | 'trusted'
+    validator_endpoint_id TEXT,
+    validator_model TEXT,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS endpoints (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    base_url TEXT NOT NULL,           -- e.g., https://api.openai.com/v1, http://localhost:11434/v1
+    keychain_service TEXT,            -- macOS Keychain lookup key (nullable for local Ollama)
+    default_model TEXT NOT NULL,
+    models_json TEXT NOT NULL,        -- JSON array of available model IDs + pricing metadata
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    parent_session_id TEXT REFERENCES sessions(id),
+    depth INTEGER NOT NULL DEFAULT 0,
+    subfolder_cwd TEXT NOT NULL DEFAULT '',
+    endpoint_id TEXT NOT NULL REFERENCES endpoints(id),
+    model TEXT NOT NULL,
+    container_name TEXT NOT NULL,
+    task TEXT NOT NULL, checkpoint TEXT, error TEXT, context INTEGER DEFAULT 0,
+    status TEXT NOT NULL,             -- 'running' | 'waiting_approval' | 'completed' | 'failed' | 'killed'
+    tokens_in INTEGER NOT NULL DEFAULT 0,
+    tokens_out INTEGER NOT NULL DEFAULT 0,
+    tokens_cached INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL NOT NULL DEFAULT 0.0,
+    elapsed_ms INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    role TEXT NOT NULL,               -- 'system' | 'user' | 'assistant' | 'tool'
+    content TEXT,
+    tool_calls_json TEXT,
+    meter_json TEXT,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bridge_audit_logs (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    binary TEXT NOT NULL,
+    args_json TEXT NOT NULL,
+    relative_cwd TEXT NOT NULL,
+    tier TEXT NOT NULL,               -- 'tier1_fast' | 'tier2_validator' | 'tier3_human'
+    validator_model TEXT,
+    verdict TEXT NOT NULL,            -- 'ALLOW' | 'DENY' | 'ASK_HUMAN'
+    reason TEXT NOT NULL,
+    human_decision TEXT,              -- 'APPROVED' | 'REJECTED' | NULL
+    exit_code INTEGER,
+    duration_ms INTEGER,
+    created_at INTEGER NOT NULL
+);

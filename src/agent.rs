@@ -1,0 +1,313 @@
+use super::*;
+use std::process::Stdio;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+pub fn active(a: &App, k: &str) -> bool {
+    a.one("sessions", k)
+        .is_ok_and(|s| matches!(s["status"].as_str(), Some("running" | "waiting_approval")))
+}
+pub fn stop(a: &App, k: &str) -> Result<()> {
+    a.change("with recursive tree(id) as (select ? union all select s.id from sessions s join tree on s.parent_session_id=tree.id) update sessions set status='killed' where id in tree and status in ('running','waiting_approval')",[k])?;
+    Ok(())
+}
+pub fn launch(
+    a: App,
+    project: &str,
+    endpoint: &str,
+    cwd: &str,
+    task: &str,
+    parent: Option<&str>,
+) -> Result<V> {
+    let p = a.one("projects", project)?;
+    let e = a.one("endpoints", endpoint)?;
+    let root = PathBuf::from(field(&p, "root_path")?);
+    scope(&root, cwd)?;
+    let k = id();
+    let name = format!("paper-{k}");
+    let depth = if let Some(pk) = parent {
+        let s = a.one("sessions", pk)?;
+        ensure!(
+            s["project_id"] == project && s["depth"].as_i64().unwrap() < 2,
+            "Depth limit reached"
+        );
+        s["depth"].as_i64().unwrap() + 1
+    } else {
+        0
+    };
+    ensure!(a.change("insert into sessions(id,project_id,parent_session_id,depth,subfolder_cwd,endpoint_id,model,container_name,status,task,created_at) select ?1,?2,?3,?4,?5,?6,?7,?8,'running',?9,unixepoch() where ?3 is null or (exists(select 1 from sessions where id=?3 and status='running') and (select count(*) from sessions where project_id=?2 and depth>0 and status in ('running','waiting_approval'))<4)",params![k,project,parent,depth,cwd,endpoint,e["default_model"].as_str(),name,task])?==1,"Child limit or inactive parent");
+    let result = json!(k);
+    tokio::spawn(async move {
+        let start = Instant::now();
+        let outcome = tokio::select! {r=run(&a,&k,&root,&name,&e)=>r,_=async{while active(&a,&k){sleep(Duration::from_millis(250)).await;}}=>Err(anyhow::anyhow!("Stopped"))};
+        for delay in [0, 500, 1500] {
+            sleep(Duration::from_millis(delay)).await;
+            if Command::new("container")
+                .args(["delete", "--force", &name])
+                .output()
+                .await
+                .is_ok_and(|r| r.status.success())
+            {
+                break;
+            }
+        }
+        let _ = a.change(
+            "update sessions set status=?,error=?,elapsed_ms=? where id=? and status!='killed'",
+            params![
+                if outcome.is_ok() {
+                    "completed"
+                } else {
+                    "failed"
+                },
+                outcome.err().map(|e| e.to_string()),
+                start.elapsed().as_millis() as i64,
+                k
+            ],
+        );
+        let _=a.change("update bridge_audit_logs set human_decision='REJECTED' where session_id=? and verdict='ASK_HUMAN' and human_decision is null",[&k]);
+    });
+    Ok(result)
+}
+pub async fn request(a: &App, e: &V, body: V) -> Result<reqwest::Response> {
+    let mut r = a
+        .client
+        .post(format!("{}/chat/completions", field(e, "base_url")?))
+        .json(&body);
+    if let Some(service) = e["keychain_service"].as_str() {
+        let bytes = security_framework::passwords::get_generic_password(service, "api")?;
+        r = r.bearer_auth(String::from_utf8(bytes)?);
+    }
+    Ok(r.send().await?.error_for_status()?)
+}
+fn message(a: &App, k: &str, role: &str, text: &str, calls: &V, meter: &V) -> Result<String> {
+    let mid = id();
+    a.change(
+        "insert into messages values(?,?,?,?,?,?,unixepoch())",
+        params![mid, k, role, text, calls.to_string(), meter.to_string()],
+    )?;
+    Ok(mid)
+}
+async fn stream(a: &App, k: &str, e: &V, history: &[V]) -> Result<(String, Vec<V>, V)> {
+    let mut response=request(a,e,json!({"model":e["default_model"],"messages":history,"stream":true,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":"bash","description":"Run bash inside the isolated workspace","parameters":{"type":"object","properties":{"command":{"type":"string"},"timeout_sec":{"type":"integer","default":120}},"required":["command"]}}}]})).await?;
+    let mid = message(a, k, "assistant", "", &V::Null, &V::Null)?;
+    let mut buf = vec![];
+    let mut text = String::new();
+    let mut calls = Vec::<V>::new();
+    let mut usage = V::Null;
+    let mut finished = false;
+    'read: while let Some(bytes) = response.chunk().await? {
+        buf.extend(&bytes);
+        ensure!(buf.len() < 4_000_000, "Stream event too large");
+        while let Some(i) = buf.iter().position(|b| *b == b'\n') {
+            let line = String::from_utf8(buf.drain(..=i).collect())?;
+            let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+                continue;
+            };
+            if data == "[DONE]" {
+                finished = true;
+                break 'read;
+            }
+            let x: V = serde_json::from_str(data)?;
+            ensure!(x["error"].is_null(), "Provider stream error");
+            if x["usage"].is_object() {
+                usage = x["usage"].clone()
+            }
+            let ch = &x["choices"][0];
+            finished |= ch["finish_reason"].is_string();
+            let d = &ch["delta"];
+            if let Some(t) = d["content"].as_str() {
+                text.push_str(t);
+                a.change("update messages set content=? where id=?", [&text, &mid])?;
+            }
+            for part in d["tool_calls"].as_array().into_iter().flatten() {
+                let n = part["index"].as_u64().unwrap_or(0) as usize;
+                ensure!(n < 32, "Too many calls");
+                calls.resize_with(
+                    calls.len().max(n + 1),
+                    || json!({"type":"function","id":"","function":{"name":"","arguments":""}}),
+                );
+                let call = &mut calls[n];
+                if part["id"].is_string() {
+                    call["id"] = part["id"].clone()
+                }
+                for key in ["name", "arguments"] {
+                    if let Some(t) = part["function"][key].as_str() {
+                        call["function"][key] =
+                            json!(format!("{}{t}", call["function"][key].as_str().unwrap()))
+                    }
+                }
+            }
+        }
+    }
+    ensure!(
+        finished && (!text.is_empty() || !calls.is_empty()),
+        "Incomplete model response"
+    );
+    a.change(
+        "update messages set tool_calls_json=?,meter_json=? where id=?",
+        params![json!(calls).to_string(), usage.to_string(), mid],
+    )?;
+    Ok((text, calls, usage))
+}
+async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
+    let s = a.one("sessions", k)?;
+    let cwd = s["subfolder_cwd"].as_str().unwrap();
+    let start = Instant::now();
+    let out = Command::new("container")
+        .args([
+            "run",
+            "-d",
+            "--network",
+            "none",
+            "--name",
+            name,
+            "--user",
+            "501:20",
+            "-v",
+            &format!("{}:/workspace", root.display()),
+            "paperaero:local",
+            "sleep",
+            "infinity",
+        ])
+        .output()
+        .await
+        .context("Cannot start Apple Container")?;
+    ensure!(
+        out.status.success(),
+        "Sandbox startup failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    if s["depth"] == 0 && root.join(".git").is_dir() {
+        let r = format!("refs/paperaero/pre-{k}");
+        let cp = Command::new("container")
+            .args([
+                "exec",
+                "--user",
+                "501:20",
+                name,
+                "bash",
+                "-ec",
+                r#"
+            cd /workspace
+            export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/workspace
+            git rev-parse --git-dir >/dev/null
+            git rev-parse --verify HEAD >/dev/null 2>&1 || exit 0
+            hash=$(git -c user.email=checkpoint@paper.local -c user.name=Paper stash create)
+            if test -n "$hash"; then git update-ref "$1" "$hash"; echo recorded; fi
+        "#,
+                "checkpoint",
+                &r,
+            ])
+            .kill_on_drop(true)
+            .output()
+            .await?;
+        ensure!(
+            cp.status.success(),
+            "Git checkpoint failed: {}",
+            String::from_utf8_lossy(&cp.stderr)
+        );
+        if cp.stdout.ends_with(b"recorded\n") {
+            a.change("update sessions set checkpoint=? where id=?", params![r, k])?;
+        }
+    }
+    let mut relay = Command::new("container")
+        .args([
+            "exec",
+            "--user",
+            "501:20",
+            "-i",
+            name,
+            "python3",
+            "-I",
+            "/opt/relay.py",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut lines = BufReader::new(relay.stdout.take().unwrap()).lines();
+    ensure!(
+        timeout(Duration::from_secs(12), lines.next_line())
+            .await??
+            .as_deref()
+            == Some("ready"),
+        "Guest bridge unavailable"
+    );
+    let mut input = relay.stdin.take().unwrap();
+    let serve = async {
+        while let Some(line) = lines.next_line().await? {
+            let args: Vec<String> = serde_json::from_str(&line)?;
+            let reply = bridge::handle(a, k, root, &args)
+                .await
+                .unwrap_or_else(|err| json!([format!("[host-bridge blocked: {err}]\n"), 126]));
+            input.write_all(format!("{reply}\n").as_bytes()).await?;
+        }
+        bail!("Guest relay disconnected")
+    };
+    let work = async {
+        let system = format!(
+            "You are Paper Aero, a coding agent. Use the single bash tool in a Linux ARM64 VM with no outbound network. /workspace is the user's writable project, starting in /workspace/{cwd}. Preserve existing work. Use bash, git, rg, jq, python3, bun or cargo. Host shims swift, xcodebuild, gh, glab, git-push and mcp-call are subject to policy and explicit approval. Never seek secrets. Use subagent list-models, subagent spawn --model endpoint/model --cwd path --task text [--async], status ID, wait ID or kill ID to delegate. Children share project files. Wait for them before finishing. Manage your context using the telemetry in tool results. Verify work and summarize limitations."
+        );
+        let mut history = vec![
+            json!({"role":"system","content":system}),
+            json!({"role":"user","content":s["task"]}),
+        ];
+        message(a, k, "user", field(&s, "task")?, &V::Null, &V::Null)?;
+        let prices: Vec<f64> = serde_json::from_str(field(e, "models_json")?)?;
+        loop {
+            let (text, calls, u) = stream(a, k, e, &history).await?;
+            let count = |v: &V| v.as_u64().unwrap_or(0).min(1_000_000_000);
+            let tin = count(&u["prompt_tokens"]);
+            let tout = count(&u["completion_tokens"]);
+            let cache = count(&u["prompt_tokens_details"]["cached_tokens"]).min(tin);
+            let cost = ((tin - cache) as f64 * prices[0]
+                + cache as f64 * prices[1]
+                + tout as f64 * prices[2])
+                / 1e6;
+            a.change("update sessions set tokens_in=tokens_in+?,tokens_out=tokens_out+?,tokens_cached=tokens_cached+?,cost_usd=cost_usd+?,context=?,elapsed_ms=? where id=?",params![tin,tout,cache,cost,tin+tout,start.elapsed().as_millis() as i64,k])?;
+            if calls.is_empty() {
+                return Ok(());
+            }
+            history.push(json!({"role":"assistant","content":text,"tool_calls":calls}));
+            for call in calls {
+                ensure!(call["function"]["name"] == "bash", "Unsupported tool");
+                let params: V = serde_json::from_str(field(&call["function"], "arguments")?)?;
+                let command = field(&params, "command")?;
+                let sec = params["timeout_sec"].as_u64().unwrap_or(120).clamp(1, 600);
+                let cmd = Command::new("container")
+                    .args([
+                        "exec",
+                        "--user",
+                        "501:20",
+                        "-w",
+                        &format!("/workspace/{cwd}"),
+                        name,
+                        "timeout",
+                        "-k",
+                        "3",
+                        &sec.to_string(),
+                        "bash",
+                        "-lc",
+                        command,
+                    ])
+                    .kill_on_drop(true)
+                    .output();
+                let out = timeout(Duration::from_secs(sec + 10), cmd).await??;
+                let total=a.rows("with recursive tree(id) as (select ? union all select s.id from sessions s join tree on s.parent_session_id=tree.id) select sum(cost_usd) as cost from sessions where id in tree",&[k])?[0]["cost"].as_f64().unwrap_or(0.);
+                let meter = format!(
+                    "[meter: ctx={} | cached={}% | step=${cost:.5} | total=${total:.5} | elapsed={:.1}s]",
+                    tin + tout,
+                    cache * 100 / tin.max(1),
+                    start.elapsed().as_secs_f64()
+                );
+                let body = format!(
+                    "{}{}\nexit {}\n{meter}",
+                    String::from_utf8_lossy(&out.stdout[..out.stdout.len().min(64000)]),
+                    String::from_utf8_lossy(&out.stderr[..out.stderr.len().min(16000)]),
+                    out.status.code().unwrap_or(1)
+                );
+                message(a, k, "tool", &body, &json!(command), &u)?;
+                history.push(json!({"role":"tool","tool_call_id":call["id"],"content":body}));
+            }
+        }
+    };
+    tokio::select! {r=serve=>r,r=work=>r}
+}

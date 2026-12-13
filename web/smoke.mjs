@@ -1,0 +1,79 @@
+import { chromium } from "playwright";
+import { spawn } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { once } from "node:events";
+import assert from "node:assert";
+import { spawnSync } from "node:child_process";
+let vm;
+let home = mkdtempSync(tmpdir() + "/aero-");
+mkdirSync(home + "/example/api", { recursive: true });
+let d = spawn("../target/debug/paperaerod", [], {
+  env: { ...process.env, PAPER_HOME: home + "/db" },
+});
+let link = (await once(d.stdout, "data"))[0].toString().trim();
+let browser = await chromium.launch({ channel: "chrome" });
+try {
+  let page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  let errors = [];
+  page.on("pageerror", (e) => {
+    errors.push(e);
+    console.log(e.stack?.slice(0, 800));
+  });
+  page.on("console", (m) => {
+    if (m.type() === "error") console.log(m.text().slice(0, 300));
+  });
+  page.setDefaultTimeout(6000);
+  await page.goto(link);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: "/tmp/aero-start.png" });
+  let click = (name) =>
+    page.getByRole("button", { name, exact: true }).last().click();
+  let fill = (name, s) => page.locator('[name="' + name + '"]').fill(s);
+  await fill("path", home + "/example");
+  await click("Add project");
+  await click("Add endpoint");
+  await fill("name", "Test");
+  await fill("url", "http://127.0.0.1:1/v1");
+  await fill("model", "fixture");
+  await click("Add endpoint");
+  await click("api");
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: "/tmp/aero-active.png" });
+  await click("+ New session");
+  await page.getByLabel("Task").fill("Check sandbox");
+  await click("Start");
+  await page.getByText("Host commands →").waitFor();
+  const state = async () =>
+    await (
+      await fetch(link.split("#")[0] + "api", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + link.split("#")[1],
+          "Content-Type": "application/json",
+        },
+        body: '{"op":"state"}',
+      })
+    ).json();
+  vm = (await state()).sessions[0].container_name;
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.screenshot({ path: "/tmp/aero-mobile.png" });
+  await click("Navigation");
+  await click("Settings");
+  await click("Switch light and dark");
+  assert.equal(
+    await page.evaluate(
+      () => document.querySelector("main").scrollWidth > innerWidth,
+    ),
+    false,
+  );
+  assert.deepEqual(errors, []);
+  console.log("UI passed", vm);
+} finally {
+  await browser.close();
+  d.kill();
+  await once(d, "exit");
+  rmSync(home, { recursive: true });
+}
+
+assert.notEqual(spawnSync("container", ["inspect", vm]).status, 0);

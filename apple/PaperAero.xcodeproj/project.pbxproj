@@ -1,0 +1,502 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0DC5C0C29C1BE1E230BB219F /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A5995DBC6A611BF10FBAED1 /* App.swift */; };
+		1557E5DA46940DF712E2DF13 /* Model.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAE93B112D47ABF29AEC90C2 /* Model.swift */; };
+		26A46BD8FE467CDF5BF7D267 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F75D8992AA9343A24B00694C /* Cocoa.framework */; };
+		2ADEDAEC7ABEF125B75D23CC /* Channel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A9818C729D01BEF0B5287A9 /* Channel.swift */; };
+		5E9EF01A9C1A75B4D6A00F8C /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A5995DBC6A611BF10FBAED1 /* App.swift */; };
+		70567CA16C4D471DA463727C /* Host.swift in Sources */ = {isa = PBXBuildFile; fileRef = E29C5E78E97310D19FB756E2 /* Host.swift */; };
+		8F2C454DAC0D6955B5BEB2EB /* Host.swift in Sources */ = {isa = PBXBuildFile; fileRef = E29C5E78E97310D19FB756E2 /* Host.swift */; };
+		9CCCF365E6E313AA50EDC872 /* Channel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A9818C729D01BEF0B5287A9 /* Channel.swift */; };
+		E25FC1599EC99858B3AACF7B /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FCF7A253B925F49B30F1B5FF /* Foundation.framework */; };
+		F48794F08CC5441F8433A1E0 /* Model.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAE93B112D47ABF29AEC90C2 /* Model.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		01307634D5E1D7332B046643 /* Paper Aero Mac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Paper Aero Mac.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		2A9818C729D01BEF0B5287A9 /* Channel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Channel.swift; sourceTree = "<group>"; };
+		6EF9F0B46D9A7B9EF67BE2FC /* Paper Aero iOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Paper Aero iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		9A5995DBC6A611BF10FBAED1 /* App.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		E29C5E78E97310D19FB756E2 /* Host.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Host.swift; sourceTree = "<group>"; };
+		EAE93B112D47ABF29AEC90C2 /* Model.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Model.swift; sourceTree = "<group>"; };
+		F75D8992AA9343A24B00694C /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.0.sdk/System/Library/Frameworks/Cocoa.framework; sourceTree = DEVELOPER_DIR; };
+		FCF7A253B925F49B30F1B5FF /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		0DC46C928DB54B25130652D2 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				26A46BD8FE467CDF5BF7D267 /* Cocoa.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3B92F09CE9290F32DF221955 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E25FC1599EC99858B3AACF7B /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		23E20DF8C498DD0AF258EF06 /* OS X */ = {
+			isa = PBXGroup;
+			children = (
+				F75D8992AA9343A24B00694C /* Cocoa.framework */,
+			);
+			name = "OS X";
+			sourceTree = "<group>";
+		};
+		4B0B0839800006E392D1C38F /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				01307634D5E1D7332B046643 /* Paper Aero Mac.app */,
+				6EF9F0B46D9A7B9EF67BE2FC /* Paper Aero iOS.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		54F600E34436EA79A434E185 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				23E20DF8C498DD0AF258EF06 /* OS X */,
+				CC54E6D76E9F11E1F6CA8B99 /* iOS */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		79EEDC0414A95516B2C682A4 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				9A5995DBC6A611BF10FBAED1 /* App.swift */,
+				2A9818C729D01BEF0B5287A9 /* Channel.swift */,
+				E29C5E78E97310D19FB756E2 /* Host.swift */,
+				EAE93B112D47ABF29AEC90C2 /* Model.swift */,
+			);
+			name = Sources;
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		CC54E6D76E9F11E1F6CA8B99 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				FCF7A253B925F49B30F1B5FF /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
+		D92DC1C01B6C72446C640E27 = {
+			isa = PBXGroup;
+			children = (
+				4B0B0839800006E392D1C38F /* Products */,
+				54F600E34436EA79A434E185 /* Frameworks */,
+				79EEDC0414A95516B2C682A4 /* Sources */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		1ECAC28D0C5D931128B37ECA /* Paper Aero Mac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 29B5A9FB0096B9368201A117 /* Build configuration list for PBXNativeTarget "Paper Aero Mac" */;
+			buildPhases = (
+				5774E1C4729267DA453A631E /* Sources */,
+				0DC46C928DB54B25130652D2 /* Frameworks */,
+				A3A145F100F0F66B1E32D674 /* Resources */,
+				E73025FCE5141FB6C3EB456F /* Bundle Angular and native runtime */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "Paper Aero Mac";
+			productName = "Paper Aero Mac";
+			productReference = 01307634D5E1D7332B046643 /* Paper Aero Mac.app */;
+			productType = "com.apple.product-type.application";
+		};
+		3DF0B0AD26EB7BFE35A64F8F /* Paper Aero iOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0723FA49C88004EEBF125CFD /* Build configuration list for PBXNativeTarget "Paper Aero iOS" */;
+			buildPhases = (
+				F7FD621A1EC0F2D09C5917DD /* Sources */,
+				3B92F09CE9290F32DF221955 /* Frameworks */,
+				5A0D6942626CF07C542EF76F /* Resources */,
+				F45EE673D2D9E5956E06D516 /* Bundle Angular and native runtime */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "Paper Aero iOS";
+			productName = "Paper Aero iOS";
+			productReference = 6EF9F0B46D9A7B9EF67BE2FC /* Paper Aero iOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		4E848810329CEC76BCA05468 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = D1657B99FB50C3893B038295 /* Build configuration list for PBXProject "PaperAero" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = D92DC1C01B6C72446C640E27;
+			minimizedProjectReferenceProxies = 0;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4B0B0839800006E392D1C38F /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				1ECAC28D0C5D931128B37ECA /* Paper Aero Mac */,
+				3DF0B0AD26EB7BFE35A64F8F /* Paper Aero iOS */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		5A0D6942626CF07C542EF76F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A3A145F100F0F66B1E32D674 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		E73025FCE5141FB6C3EB456F /* Bundle Angular and native runtime */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle Angular and native runtime";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "bash \"$SRCROOT/build.sh\"";
+		};
+		F45EE673D2D9E5956E06D516 /* Bundle Angular and native runtime */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle Angular and native runtime";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "bash \"$SRCROOT/build.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		5774E1C4729267DA453A631E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0DC5C0C29C1BE1E230BB219F /* App.swift in Sources */,
+				9CCCF365E6E313AA50EDC872 /* Channel.swift in Sources */,
+				8F2C454DAC0D6955B5BEB2EB /* Host.swift in Sources */,
+				1557E5DA46940DF712E2DF13 /* Model.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F7FD621A1EC0F2D09C5917DD /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5E9EF01A9C1A75B4D6A00F8C /* App.swift in Sources */,
+				2ADEDAEC7ABEF125B75D23CC /* Channel.swift in Sources */,
+				70567CA16C4D471DA463727C /* Host.swift in Sources */,
+				F48794F08CC5441F8433A1E0 /* Model.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		2EA68CC98999555557AE86F9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect Paper Aero to one phone on your local network when you choose to share a project.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = aero.paper.app;
+				PRODUCT_NAME = "Paper Aero";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		4F41972BA5C425E646CE9808 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect Paper Aero to one phone on your local network when you choose to share a project.";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = aero.paper.app;
+				PRODUCT_NAME = "Paper Aero";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		5EC4D93F16CE58A50ED12664 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect Paper Aero to one phone on your local network when you choose to share a project.";
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = aero.paper.app;
+				PRODUCT_NAME = "Paper Aero";
+				SDKROOT = macosx;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		8C58A6EDF78A9F6B0029F35F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		90783DE7E0952E6C6D835AF2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect Paper Aero to one phone on your local network when you choose to share a project.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = aero.paper.app;
+				PRODUCT_NAME = "Paper Aero";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D72D9EC75388944F7DF2C370 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		0723FA49C88004EEBF125CFD /* Build configuration list for PBXNativeTarget "Paper Aero iOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2EA68CC98999555557AE86F9 /* Release */,
+				90783DE7E0952E6C6D835AF2 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		29B5A9FB0096B9368201A117 /* Build configuration list for PBXNativeTarget "Paper Aero Mac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5EC4D93F16CE58A50ED12664 /* Release */,
+				4F41972BA5C425E646CE9808 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D1657B99FB50C3893B038295 /* Build configuration list for PBXProject "PaperAero" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8C58A6EDF78A9F6B0029F35F /* Debug */,
+				D72D9EC75388944F7DF2C370 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 4E848810329CEC76BCA05468 /* Project object */;
+}
