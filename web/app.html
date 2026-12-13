@@ -167,7 +167,7 @@
         @for (e of data.endpoints; track e.id) {
           <div class="entry">
             <div class="row between">
-              <b>{{ e.name }} · {{ e.default_model }}</b>
+              <b>{{ e.name }} · {{ isAgent(e) ? "CLI" : e.default_model }}</b>
               @if (removing === e.id) {
                 <button (click)="remove(e.id)">Confirm removal</button
                 ><button (click)="removing = ''">Cancel</button>
@@ -243,17 +243,17 @@
             <small>Start Ollama with a tool-capable model, then refresh.</small>
           }
         </div>
-        <h2>External reviewers</h2>
+        <h2>Coding agents</h2>
         <p>
           Use the CLI’s own login and default model. Sign in through Terminal.
-          Adding a reviewer does not run it.
+          Choose Code or Review when starting a session. Coding requires a client with stdio MCP support.
         </p>
         @for (item of cli; track item[0]) {
           <div class="row between">
             <span>{{ item[1] }}</span>
             @if (available.agents.includes(item[0])) {
-              <button (click)="add(item[0], item[1], 'Review')">
-                Add reviewer
+              <button (click)="add(item[0], item[1], 'CLI')">
+                Add agent
               </button>
             } @else {
               <small>{{
@@ -356,7 +356,7 @@
               <option [ngValue]="null">Human review only</option>
               @for (e of checkers; track e.id) {
                 <option [value]="e.id">
-                  {{ e.name }} · {{ e.default_model }}
+                  {{ e.name }} · {{ isAgent(e) ? "CLI" : e.default_model }}
                 </option>
               }
             </select></label
@@ -475,35 +475,43 @@
             <button (click)="actUsage()">Manage usage ↗</button>
           </div>
         }
-        @if (review) {
-          <label class="review"
-            ><input type="checkbox" [(ngModel)]="confirmReview" /> Run
-            {{ selected.name }} on this Mac outside the sandbox. Send my prompt
-            and up to 100 KB of tracked changes from the whole project. The CLI
-            uses its own permissions and billing.</label
-          >
+        @if (external) {
+          <label for="agentMode">Agent mode</label>
+          <select id="agentMode" [(ngModel)]="agentMode" (ngModelChange)="confirmed = false">
+            <option value="code">Code · Edit files and run tests</option>
+            <option value="review">Review · Inspect tracked changes</option>
+          </select>
+          <label class="review">
+            <input type="checkbox" [(ngModel)]="confirmed" />
+            @if (review) {
+              Send my prompt and up to 100 KB of tracked changes from the whole project to {{ selected.name }} for review.
+            } @else {
+              Allow {{ selected.name }} to run commands in the VM, edit writable folders and send tool output to its provider.
+            }
+            The CLI runs on this Mac with its own login and billing.
+          </label>
         }
         <div class="toolbar">
           <span>{{ project.name }} / {{ cwd || "Root" }}</span
           ><select
             aria-label="Model"
             [(ngModel)]="endpoint"
-            (ngModelChange)="confirmReview = false"
+            (ngModelChange)="confirmed = false"
           >
             @for (e of data.endpoints; track e.id) {
               <option [value]="e.id">
-                {{ e.name }} · {{ e.default_model }}
+                {{ e.name }} · {{ isAgent(e) ? "CLI" : e.default_model }}
               </option>
             }
           </select>
           <ng-container *ngTemplateOutlet="policyPicker" /><button
             class="primary"
             [disabled]="
-              busy || !task.trim() || !selected || (review && !confirmReview)
+              busy || !task.trim() || !selected || (external && !confirmed)
             "
             (click)="start()"
           >
-            {{ review ? "Run review" : "Start" }}
+            {{ review ? "Run review" : external ? "Start coding" : "Start" }}
           </button>
         </div>
       </section>

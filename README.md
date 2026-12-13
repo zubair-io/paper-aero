@@ -22,7 +22,7 @@ To pair, open a project on the Mac, choose **View on iPhone** and **Copy pairing
 
 ## Providers
 
-Select **Providers** to register a model or an external reviewer. Use the selector in a new session to choose the connection. Removing a connection keeps its past transcripts. It is separate from revoking an account grant.
+Select **Providers** to register a model or a coding agent. Use the selector in a new session to choose the connection. Removing a connection keeps its past transcripts. It is separate from revoking an account grant.
 
 | Connection | Setup | Execution |
 | --- | --- | --- |
@@ -34,7 +34,18 @@ Select **Providers** to register a model or an external reviewer. Use the select
 
 The [ChatGPT plan integration](https://developers.openai.com/siwc/token-sharing-open-source) is experimental and subject to eligibility, supported models, app limits and plan credits. Tokens remain in macOS Keychain. Paper Aero never reads another app’s login files for this connection. There is no automatic fallback to a paid API. Checker selection is restricted to Chat Completions models.
 
-**External reviews run on the Mac outside the VM.** Sign into Codex, Claude Code or OpenCode in Terminal before adding it. Detection checks installation only. For ACP set PAPER_ACP_BIN to the absolute path of a trusted executable that starts an ACP v1 stdio agent without arguments. The selected CLI owns its authentication, defaults, permissions and billing. Paper Aero starts it in a temporary directory and sends your prompt and up to 100 KB of the current tracked diff after explicit confirmation. Review the diff for sensitive material first. Third-party software retains its own host privileges. Reviews cannot be triggered by sub-agents or used as safety checkers.
+### Code or review with an installed agent
+
+Sign in to Codex, Claude Code or OpenCode in Terminal. In **Providers → Coding agents**, select **Add agent**. Existing reviewer registrations can use either mode. Detection checks installation only. The client uses its own login, model defaults and billing. Check its account and usage limits before starting. Paper Aero does not measure CLI costs.
+
+In **New session**, choose the agent and mode, then confirm that run.
+
+- **Code** gives the client a per-session MCP tool named `paper/bash`. It can inspect files, make edits and run tests in the project's Apple Container with the same folder permissions, Git checkpoint and host command policy as built-in sessions. Review commands and results in the transcript. The VM has no outbound network. Stopping a session closes the tool and removes the VM. Edits remain on disk. The time limit is one hour. A session that never uses the VM tool is marked failed.
+- **Review** sends the prompt and up to 100 KB of tracked changes to the CLI in a temporary directory without the VM tool. Review the diff for sensitive data first. This mode runs outside the VM with the CLI’s host privileges.
+
+Install only trusted clients. In Code mode the CLI runs on the Mac in a temporary folder under a macOS file access profile. It retains network access, its credentials and client state. Model requests can include command output and project content. Keep client settings, plugins and hooks trusted. If the profile, CLI or MCP connection fails, there is no fallback to running project commands directly on the Mac. External agents require explicit user selection and cannot be safety checkers or automatically launched as children.
+
+For **ACP**, set `PAPER_ACP_BIN` to the absolute path of an executable that starts an ACP v1 stdio client without arguments. Code mode requires support for stdio MCP servers supplied at session creation. The default profile allows client state in `~/.config/acp` and `~/.local/share/acp`. For a trusted wrapper around a supported client, set `PAPER_ACP_PROFILE` to `opencode`, `codex` or `claude` to use that client's state directories instead. ACP requests for additional client permissions are denied.
 
 ## Boundaries
 
@@ -57,6 +68,7 @@ sh runtime/build.sh
 cargo build --locked
 cargo test --locked
 python3 tests/providers.py
+python3 tests/coding.py  # fixture CLIs, real Apple Container, no model billing
 cargo clippy --all-targets -- -D warnings
 python3 tests/run.py
 (cd web && node smoke.mjs)

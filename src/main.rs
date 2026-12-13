@@ -18,18 +18,20 @@ use tokio::{
     process::Command,
     time::{sleep, timeout},
 };
+mod agent_tools;
 mod changes;
+mod external;
 mod folders;
 mod login;
 mod mcp;
 mod native;
 mod providers;
-mod review;
 use notify::Watcher;
 mod agent;
 mod bridge;
 type App = Arc<Server>;
 struct Server {
+    runners: tokio::sync::watch::Sender<()>,
     dir: PathBuf,
     watcher: Mutex<notify::RecommendedWatcher>,
     db: Mutex<Connection>,
@@ -322,10 +324,15 @@ async fn action(a: App, v: V) -> Result<V> {
         }
         "start" => {
             let ep = a.one("endpoints", field(&v, "endpoint")?)?;
-            ensure!(
-                !providers::external(field(&ep, "kind")?) || v["confirmReview"] == true,
-                "Confirm external review before sharing changes"
-            );
+            let mode = if providers::external(field(&ep, "kind")?) {
+                match (v["confirmCode"] == true, v["confirmReview"] == true) {
+                    (true, false) => agent::Mode::Code,
+                    (false, true) => agent::Mode::Review,
+                    _ => bail!("Confirm either coding or review for this agent"),
+                }
+            } else {
+                agent::Mode::Direct
+            };
             return agent::launch(
                 a,
                 key,
@@ -333,6 +340,7 @@ async fn action(a: App, v: V) -> Result<V> {
                 cwd,
                 field(&v, "task")?,
                 None,
+                mode,
             );
         }
         "stop" => agent::stop(&a, key)?,
@@ -368,6 +376,9 @@ async fn git(root: &Path, args: &[&str]) -> Result<String> {
 }
 #[tokio::main]
 async fn main() -> Result<()> {
+    if env::args().nth(1).as_deref() == Some("--agent-tools") {
+        return agent_tools::proxy();
+    }
     use std::os::unix::fs::PermissionsExt;
     let dir = env::var_os("PAPER_HOME")
         .map(PathBuf::from)
@@ -425,6 +436,7 @@ async fn main() -> Result<()> {
         let _ = watcher.watch(Path::new(&path), notify::RecursiveMode::Recursive);
     }
     let server = Arc::new(Server {
+        runners: tokio::sync::watch::channel(()).0,
         dir,
         watcher: Mutex::new(watcher),
         db: Mutex::new(db),
@@ -468,9 +480,9 @@ async fn main() -> Result<()> {
     for row in &active {
         agent::stop(&server, field(row, "id")?)?;
     }
-    if !active.is_empty() {
-        sleep(Duration::from_secs(2)).await;
-    }
+    // Stop marks a session killed before its asynchronous VM cleanup finishes.
+    // Wait for those runners even if the active query was already empty.
+    let _ = timeout(Duration::from_secs(6), server.runners.closed()).await;
     for row in &active {
         let _ = Command::new("container")
             .args(["delete", "-f", &format!("paper-{}", field(row, "id")?)])

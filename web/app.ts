@@ -87,7 +87,8 @@ class Paper {
   ];
   kind = "compatible";
   connecting = false;
-  confirmReview = false;
+  agentMode = "code";
+  confirmed = false;
   chatModels = [];
   chatModel = "";
   localModel = "";
@@ -96,8 +97,14 @@ class Paper {
   get selected() {
     return this.data.endpoints.find((x) => x.id === this.endpoint);
   }
+  isAgent(e) {
+    return this.cli.some(([k]) => e?.kind === k);
+  }
+  get external() {
+    return this.isAgent(this.selected);
+  }
   get review() {
-    return this.cli.some(([k]) => this.selected?.kind === k);
+    return this.external && this.agentMode === "review";
   }
   get checkers() {
     return this.data.endpoints.filter((e) =>
@@ -203,7 +210,7 @@ class Paper {
     const sum = (k) => group.reduce((n, m) => n + m[k], 0);
     const kind = this.data.endpoints.find((e) => e.id === s.endpoint_id)?.kind;
     if (this.cli.some(([k]) => k === kind))
-      return "External review · CLI billing";
+      return "External agent · CLI billing";
     if (kind === "apple") return "Apple · On-device";
     const cost =
       kind === "chatgpt"
@@ -286,8 +293,10 @@ class Paper {
     if (this.phone && !data.projects.some((p) => p.id === this.pid))
       this.pid = "";
     this.pid ||= data.projects[0]?.id || "";
-    if (!data.endpoints.some((x) => x.id === this.endpoint))
+    if (!data.endpoints.some((x) => x.id === this.endpoint)) {
+      this.confirmed = false;
       this.endpoint = data.endpoints[0]?.id || "";
+    }
     this.cd.markForCheck();
   }
   async folders() {
@@ -349,7 +358,7 @@ class Paper {
       page === "folders"
         ? this.allowed.map((f) => ({ path: f.path, writable: !!f.writable }))
         : [];
-    this.confirmReview = false;
+    this.confirmed = false;
     if (page === "endpoints") {
       this.discover();
       this.preset("compatible");
@@ -402,7 +411,8 @@ class Paper {
           id: this.pid,
           task: this.task,
           endpoint: this.endpoint,
-          confirmReview: this.review && this.confirmReview,
+          confirmReview: this.review && this.confirmed,
+          confirmCode: this.external && !this.review && this.confirmed,
           cwd: this.cwd,
         });
         this.task = "";

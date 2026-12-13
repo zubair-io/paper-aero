@@ -1,0 +1,140 @@
+use super::*;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    net::UnixListener,
+};
+pub struct Guest<'a> {
+    pub a: &'a App,
+    pub k: &'a str,
+    pub name: &'a str,
+    pub cwd: &'a str,
+}
+impl Guest<'_> {
+    pub async fn execute(&self, command: &str, params: &V) -> Result<String> {
+        let name = self.name;
+        let cwd = self.cwd;
+        ensure!(agent::active(self.a, self.k), "Stopped");
+        let sec = params["timeout_sec"].as_u64().unwrap_or(120).clamp(1, 600);
+        let cmd = Command::new("container")
+            .args([
+                "exec",
+                "--user",
+                "501:20",
+                "-w",
+                &format!("/workspace/{cwd}"),
+                name,
+                "timeout",
+                "-k",
+                "3",
+                &sec.to_string(),
+                "bash",
+                "-lc",
+                command,
+            ])
+            .kill_on_drop(true)
+            .output();
+        let out = timeout(Duration::from_secs(sec + 10), cmd).await??;
+        let body = format!(
+            "{}{}\nexit {}",
+            String::from_utf8_lossy(&out.stdout[..out.stdout.len().min(64000)]),
+            String::from_utf8_lossy(&out.stderr[..out.stderr.len().min(16000)]),
+            out.status.code().unwrap_or(1)
+        );
+        Ok(body)
+    }
+}
+
+// The CLI starts this executable in proxy mode. Only the parent daemon owns
+// project paths, the container name, and the authenticated host bridge.
+pub fn proxy() -> Result<()> {
+    use std::io;
+    let mut socket = std::os::unix::net::UnixStream::connect(
+        env::args_os().nth(2).context("Missing tool socket")?,
+    )?;
+    let mut writer = socket.try_clone()?;
+    std::thread::spawn(move || {
+        let _ = io::copy(&mut io::stdin().lock(), &mut writer);
+        let _ = writer.shutdown(std::net::Shutdown::Write);
+    });
+    io::copy(&mut socket, &mut io::stdout().lock())?;
+    Ok(())
+}
+
+impl Guest<'_> {
+    pub async fn serve(
+        &self,
+        listener: UnixListener,
+        used: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
+        let mut tasks = tokio::task::JoinSet::new();
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        loop {
+            let (conn, _) = tokio::select! {
+                c=listener.accept()=>c?,
+                Some(done)=tasks.join_next()=>{done??;continue;}
+            };
+            let (a, k, name, cwd) = (
+                self.a.clone(),
+                self.k.to_owned(),
+                self.name.to_owned(),
+                self.cwd.to_owned(),
+            );
+            let used = used.clone();
+            let lock = lock.clone();
+            tasks.spawn(async move {
+                let guest = Guest {
+                    a: &a,
+                    k: &k,
+                    name: &name,
+                    cwd: &cwd,
+                };
+                guest.connection(conn, &lock, &used).await
+            });
+        }
+    }
+    async fn connection(
+        &self,
+        mut conn: tokio::net::UnixStream,
+        lock: &tokio::sync::Mutex<()>,
+        used: &std::sync::atomic::AtomicBool,
+    ) -> Result<()> {
+        let (rx, mut tx) = conn.split();
+        let mut lines = BufReader::new(rx).lines();
+        while let Some(line) = lines.next_line().await? {
+            ensure!(line.len() <= 1024 * 1024, "Agent request too large");
+            let msg: V = serde_json::from_str(&line)?;
+            let id = &msg["id"];
+            if id.is_null() {
+                continue;
+            }
+            let mut reply = json!({"jsonrpc":"2.0","id":id});
+            let params = &msg["params"];
+            reply["result"] = match msg["method"].as_str() {
+                Some("initialize") => {
+                    json!({"protocolVersion":params["protocolVersion"].as_str().unwrap_or("2025-06-18"),"capabilities":{"tools":{}},"serverInfo":{"name":"paper","version":env!("CARGO_PKG_VERSION")}})
+                }
+                Some("ping") => json!({}),
+                Some("tools/list") => {
+                    json!({"tools":[{"name":"bash","description":"Run bash in the Paper Aero project VM. Read and edit files and run tests here.","inputSchema":{"type":"object","properties":{"command":{"type":"string"},"timeout_sec":{"type":"integer","minimum":1,"maximum":600}},"required":["command"],"additionalProperties":false}}]})
+                }
+                Some("tools/call") if params["name"] == "bash" => {
+                    let args = &params["arguments"];
+                    let command = field(args, "command")?;
+                    let _guard = lock.lock().await;
+                    let result = self.execute(command, args).await?;
+                    agent::message(self.a, self.k, "tool", &result, &json!(command), &V::Null)?;
+                    used.store(true, std::sync::atomic::Ordering::Relaxed);
+                    json!({"content":[{"type":"text","text":result}],"isError":!result.ends_with("\nexit 0")})
+                }
+                _ => {
+                    reply["error"] =
+                        json!({"code":-32601,"message":"Unsupported agent tool or method"});
+                    tx.write_all(format!("{reply}\n").as_bytes()).await?;
+                    continue;
+                }
+            };
+            tx.write_all(format!("{reply}\n").as_bytes()).await?;
+        }
+        Ok(())
+    }
+}

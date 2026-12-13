@@ -1,0 +1,13 @@
+(version 1)
+; The installed client needs its login, network and private state.
+; Project I/O goes through the session's tool socket.
+(allow default)
+(deny file-read-data file-write*)
+(allow file-read-data
+    (literal "/") (subpath "/System") (subpath "/Library") (subpath "/usr")
+    (subpath "/opt/homebrew") (subpath "/bin") (subpath "/sbin")
+    (subpath "/private/etc") (subpath "/private/var/db")
+    (subpath "/Applications") (subpath "/dev")
+    (literal (param "CLIENT")) (literal (param "PROXY")))
+(allow file-write-data (literal "/dev/null"))
+(allow file-read-data file-write* (subpath (param "TEMP")))

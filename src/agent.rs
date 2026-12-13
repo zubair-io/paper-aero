@@ -9,6 +9,12 @@ pub fn stop(a: &App, k: &str) -> Result<()> {
     a.change("with recursive tree(id) as (select ? union all select s.id from sessions s join tree on s.parent_session_id=tree.id) update sessions set status='killed' where id in tree and status in ('running','waiting_approval')",[k])?;
     Ok(())
 }
+#[derive(PartialEq, Eq, Clone, Copy)]
+pub enum Mode {
+    Direct,
+    Code,
+    Review,
+}
 pub fn launch(
     a: App,
     project: &str,
@@ -16,14 +22,15 @@ pub fn launch(
     cwd: &str,
     task: &str,
     parent: Option<&str>,
+    mode: Mode,
 ) -> Result<V> {
     let p = a.one("projects", project)?;
     let e = a.one("endpoints", endpoint)?;
     ensure!(e["disabled"] == 0, "Provider removed");
     let external = providers::external(field(&e, "kind")?);
     ensure!(
-        !external || parent.is_none(),
-        "External reviews require explicit user action"
+        external == (mode != Mode::Direct) && (!external || parent.is_none()),
+        "External agents require explicit user action"
     );
     let root = PathBuf::from(field(&p, "root_path")?);
     scope(&root, cwd)?;
@@ -39,13 +46,35 @@ pub fn launch(
     } else {
         0
     };
-    ensure!(a.change("insert into sessions(id,project_id,parent_session_id,depth,subfolder_cwd,endpoint_id,model,container_name,status,task,created_at) select ?1,?2,?3,?4,?5,?6,?7,?8,'running',?9,unixepoch() where ?3 is null or (exists(select 1 from sessions where id=?3 and status='running') and (select count(*) from sessions where project_id=?2 and depth>0 and status in ('running','waiting_approval'))<4)",params![k,project,parent,depth,cwd,endpoint,e["default_model"].as_str(),name,task])?==1,"Child limit or inactive parent");
+    let model = match mode {
+        Mode::Direct => field(&e, "default_model")?.to_owned(),
+        Mode::Code => format!("{} · Code", field(&e, "name")?),
+        Mode::Review => format!("{} · Review", field(&e, "name")?),
+    };
+    ensure!(a.change("insert into sessions(id,project_id,parent_session_id,depth,subfolder_cwd,endpoint_id,model,container_name,status,task,created_at) select ?1,?2,?3,?4,?5,?6,?7,?8,'running',?9,unixepoch() where ?3 is null or (exists(select 1 from sessions where id=?3 and status='running') and (select count(*) from sessions where project_id=?2 and depth>0 and status in ('running','waiting_approval'))<4)",params![k,project,parent,depth,cwd,endpoint,model,name,task])?==1,"Child limit or inactive parent");
     let result = json!(k);
+    let runner = a.runners.subscribe();
     tokio::spawn(async move {
+        let _runner = runner;
         let start = Instant::now();
-        let outcome = tokio::select! {r=async{if external{timeout(Duration::from_secs(300),review::run(&a,&k,&root,&e)).await?}else{run(&a,&k,&root,&name,&e).await}}=>r,_=async{while active(&a,&k){sleep(Duration::from_millis(250)).await;}}=>Err(anyhow::anyhow!("Stopped"))};
+        let work = async {
+            match mode {
+                Mode::Review => {
+                    timeout(
+                        Duration::from_secs(300),
+                        external::review(&a, &k, &root, &e),
+                    )
+                    .await?
+                }
+                Mode::Code => timeout(Duration::from_secs(3600), run(&a, &k, &root, &name, &e))
+                    .await
+                    .context("Coding session reached its one-hour limit")?,
+                Mode::Direct => run(&a, &k, &root, &name, &e).await,
+            }
+        };
+        let outcome = tokio::select! {r=work=>r,_=async{while active(&a,&k){sleep(Duration::from_millis(250)).await;}}=>Err(anyhow::anyhow!("Stopped"))};
         for delay in [0, 500, 1500] {
-            if external {
+            if mode == Mode::Review {
                 break;
             }
             sleep(Duration::from_millis(delay)).await;
@@ -272,6 +301,10 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             history[0]["folder_access"] = json!(access);
         }
         message(a, k, "user", field(&s, "task")?, &V::Null, &V::Null)?;
+        if providers::external(field(e, "kind")?) {
+            let tools = agent_tools::Guest { a, k, name, cwd };
+            return external::code(&tools, e, &system, &s).await;
+        }
         let prices: Vec<f64> = serde_json::from_str(field(e, "models_json")?)?;
         loop {
             let (text, calls, u) = stream(a, k, e, &history).await?;
@@ -292,26 +325,9 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                 ensure!(call["function"]["name"] == "bash", "Unsupported tool");
                 let params: V = serde_json::from_str(field(&call["function"], "arguments")?)?;
                 let command = field(&params, "command")?;
-                let sec = params["timeout_sec"].as_u64().unwrap_or(120).clamp(1, 600);
-                let cmd = Command::new("container")
-                    .args([
-                        "exec",
-                        "--user",
-                        "501:20",
-                        "-w",
-                        &format!("/workspace/{cwd}"),
-                        name,
-                        "timeout",
-                        "-k",
-                        "3",
-                        &sec.to_string(),
-                        "bash",
-                        "-lc",
-                        command,
-                    ])
-                    .kill_on_drop(true)
-                    .output();
-                let out = timeout(Duration::from_secs(sec + 10), cmd).await??;
+                let body = agent_tools::Guest { a, k, name, cwd }
+                    .execute(command, &params)
+                    .await?;
                 let total=a.rows("with recursive tree(id) as (select ? union all select s.id from sessions s join tree on s.parent_session_id=tree.id) select sum(cost_usd) as cost from sessions where id in tree",&[k])?[0]["cost"].as_f64().unwrap_or(0.);
                 let meter = format!(
                     "[meter: ctx={} | cached={}% | step=${cost:.5} | total=${total:.5} | elapsed={:.1}s]",
@@ -319,12 +335,7 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                     cache * 100 / tin.max(1),
                     start.elapsed().as_secs_f64()
                 );
-                let body = format!(
-                    "{}{}\nexit {}\n{meter}",
-                    String::from_utf8_lossy(&out.stdout[..out.stdout.len().min(64000)]),
-                    String::from_utf8_lossy(&out.stderr[..out.stderr.len().min(16000)]),
-                    out.status.code().unwrap_or(1)
-                );
+                let body = format!("{body}\n{meter}");
                 message(a, k, "tool", &body, &json!(command), &u)?;
                 history.push(json!({"role":"tool","tool_call_id":call["id"],"content":body}));
             }
