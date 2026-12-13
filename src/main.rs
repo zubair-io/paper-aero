@@ -19,6 +19,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 mod changes;
+mod folders;
 mod login;
 mod mcp;
 mod native;
@@ -42,7 +43,10 @@ fn id() -> String {
 }
 fn field<'a>(v: &'a V, k: &str) -> Result<&'a str> {
     v[k].as_str()
-        .map(str::trim)
+        .map(|s| match k {
+            "path" | "root_path" | "mount" => s,
+            _ => s.trim(),
+        })
         .filter(|s| !s.is_empty())
         .with_context(|| format!("Enter {k}"))
 }
@@ -145,29 +149,12 @@ async fn action(a: App, v: V) -> Result<V> {
     match field(&v, "op")? {
         "state" => {
             return Ok(
-                json!({"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select * from sessions order by rowid desc",&[])?,"audit":a.rows("select * from bridge_audit_logs order by rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
+                json!({"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select * from sessions order by rowid desc",&[])?,"audit":a.rows("select * from bridge_audit_logs order by rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
             );
         }
-        "project" => {
-            let p = Path::new(field(&v, "path")?).canonicalize()?;
-            let home = PathBuf::from(env::var("HOME")?);
-            ensure!(
-                p.is_dir()
-                    && !home.starts_with(&p)
-                    && !a.dir.starts_with(&p)
-                    && !p.starts_with(&a.dir)
-                    && !p.to_string_lossy().contains([':', ',', '\n']),
-                "Choose a project directory"
-            );
-            let k = id();
-            a.change("insert into projects(id,name,root_path,safety_mode,created_at)values(?,?,?,'strict',unixepoch())",params![k,p.file_name().unwrap().to_string_lossy(),p.to_str().context("Invalid path")?])?;
-            let _ = a
-                .watcher
-                .lock()
-                .unwrap()
-                .watch(&p, notify::RecursiveMode::Recursive);
-            return Ok(json!(k));
-        }
+        "project" => return folders::save(&a, &v, true),
+        "saveFolders" => return folders::save(&a, &v, false),
+        "pickFolders" => return folders::pick(v["multiple"] == true).await,
         "discover" => return Ok(providers::discover(&a).await),
         "connect" => {
             login::connect(&a).await?;

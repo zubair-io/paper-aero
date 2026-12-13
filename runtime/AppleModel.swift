@@ -30,10 +30,11 @@ struct Turn {
       let messages =
         try JSONSerialization.jsonObject(with: FileHandle.standardInput.readDataToEndOfFile())
         as? [[String: Any]] ?? []
+      let access = messages.first?["folder_access"] as? String ?? ""
       let session = LanguageModelSession(
         model: model,
         instructions: """
-          You control one bash tool. The tool runner performs commands for you. Select bash only for an unfinished action. After a successful tool result, select final and answer the original request using the observed output. Never rerun a successful command. If copying a file use cp to preserve its contents. You work in an offline Linux VM within /workspace. Preserve existing work.
+          You control one bash tool. The tool runner performs commands for you. Select bash only for an unfinished action. After a successful tool result, select final and answer the original request using the observed output. Never rerun a successful command. If copying a file use cp to preserve its contents. You work in an offline Linux VM within /workspace. Preserve existing work. \(access)
           """)
       let prompt = messages.dropFirst().map { m in
         let role = m["role"] as? String ?? ""

@@ -122,6 +122,17 @@ section {
   letter-spacing: -0.015em;
   margin: 32px 0 16px;
 }
+.intro.hasExtras {
+  margin-top: 0;
+}
+.intro.hasExtras .brand {
+  display: none;
+}
+.intro.hasExtras h1 {
+  margin: 0 0 16px;
+  font-size: 2.5rem;
+  line-height: 2.75rem;
+}
 .intro p {
   max-width: 500px;
 }
@@ -354,4 +365,46 @@ textarea {
   width: 20px;
   height: 20px;
   vertical-align: middle;
+}
+.folderPick input {
+  min-width: 0;
+  margin: 0;
+}
+label[for="mainFolder"] {
+  margin-bottom: 8px;
+}
+.foldersLink {
+  margin-top: 4px;
+  padding-left: 0;
+}
+.accessTitle {
+  margin: 24px 0 8px;
+}
+.accessTitle h2 {
+  margin: 0;
+}
+.grant {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.grant span {
+  flex: 1;
+  min-width: min(100%, 220px);
+  font: 500 0.8125rem/1.375rem var(--mono);
+}
+.accessSpace {
+  height: 24px;
+}
+@media (max-width: 520px) {
+  .folderPick {
+    flex-wrap: wrap;
+  }
+  .intro {
+    margin-top: 0;
+  }
 }

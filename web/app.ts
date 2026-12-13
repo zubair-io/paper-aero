@@ -35,6 +35,43 @@ class Paper {
   cwd = "";
   endpoint = "";
   path = "";
+  grants: { path: string; writable: boolean }[] = [];
+  choosing = false;
+  get allowed() {
+    return (this.data.folders ?? []).filter((f) => f.project_id === this.pid);
+  }
+  get activeProject() {
+    return this.sessions.some((s) => this.running(s));
+  }
+  pick(multiple = false) {
+    if (this.choosing) return;
+    const draft = this.grants;
+    this.choosing = true;
+    this.act(async () => {
+      try {
+        const paths = await this.api("pickFolders", { multiple });
+        if (!paths.length || draft !== this.grants) return;
+        if (!multiple) {
+          this.path = paths[0];
+          return;
+        }
+        for (const path of paths) {
+          if (!draft.some((f) => f.path === path))
+            draft.push({ path, writable: false });
+        }
+      } finally {
+        this.choosing = false;
+      }
+    });
+  }
+  saveFolders() {
+    const project = this.pid;
+    this.act(async () => {
+      await this.api("saveFolders", { id: project, folders: this.grants });
+      await this.refresh();
+      if (this.pid === project) this.go("project");
+    });
+  }
   task = "";
   error = "";
   wide = false;
@@ -307,6 +344,11 @@ class Paper {
   go(page, sid = "") {
     this.error = "";
     this.page = page;
+    this.path = "";
+    this.grants =
+      page === "folders"
+        ? this.allowed.map((f) => ({ path: f.path, writable: !!f.writable }))
+        : [];
     this.confirmReview = false;
     if (page === "endpoints") {
       this.discover();
@@ -325,7 +367,10 @@ class Paper {
   }
   saveProject() {
     this.act(async () => {
-      let id = await this.api("project", { path: this.path });
+      let id = await this.api("project", {
+        path: this.path,
+        folders: this.grants,
+      });
       this.path = "";
       await this.refresh();
       this.select(id);

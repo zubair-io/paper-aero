@@ -14,7 +14,10 @@ To pair, open a project on the Mac, choose **View on iPhone** and **Copy pairing
 
 1. Open the Mac app. For browser mode instead, double-click **Paper Aero.command**. Leave Terminal open. The launcher opens the private browser link. Stop the daemon with Control-C. Keep the link private because it grants control of the daemon.
 2. In **Providers**, enter a name, base URL ending in the provider’s API prefix (often `/v1`), and exact model ID. Add one entry per model. HTTPS is required except for loopback HTTP. An optional API key goes into macOS Keychain. Input, cached input and output prices are USD per million tokens. A zero price or missing provider usage can make a paid call appear free.
-3. Add an absolute project directory. Use a disposable, trusted copy without secrets. Select a subfolder to set the initial working directory. The entire project remains writable. In **Settings**, optionally choose a separate checker. The default is Strict with human review.
+3. Click **Choose folder** on the Mac or paste an absolute path. Use a trusted copy without secrets. The main folder is writable at `/workspace`, including all its subfolders. Selecting a subfolder only changes the starting directory.
+   - Use **Add folders** to select separate folders, including siblings. Command-click to select several. Each starts read-only. Choose **Read and write** individually if needed. Sessions and their children see them at `/folders/<name>`. Git checkpoints and the changes view cover only the main folder.
+   - To change or revoke access, stop active sessions and open **Folder access** on the Mac. Choose **Remove** and **Save access** to detach a folder without deleting files. The iPhone viewer cannot grant access. The local browser picker requires Xcode with Swift 6.
+   - In **Settings**, optionally choose a separate checker. The default is Strict with human review.
 4. Choose **New session**, enter the task and press **Start**. Review requests in **Needs you**. Expand tool output, inspect child transcripts, or use **Changes** to review tracked edits. Untracked files appear by name. An ordinary dirty Git repository gets a recovery ref for tracked edits under `refs/paperaero/pre-<session>`. There is no automatic rollback. Linked worktrees with a .git file and untracked files are outside checkpoint coverage.
 
 ## Providers

@@ -98,7 +98,7 @@
     @if (phone && !project) {
       <p>Loading shared project…</p>
     } @else if ((page === "project" && !project) || page === "add") {
-      <section class="intro">
+      <section class="intro" [class.hasExtras]="grants.length > 0">
         <ng-container *ngTemplateOutlet="brand" />
         <h1>Open a project</h1>
         <p>
@@ -107,21 +107,52 @@
           model provider.
         </p>
         <form (ngSubmit)="saveProject()">
-          <label
-            >Project folder<input
+          <label for="mainFolder">Main folder · Read and write</label>
+          <div class="row folderPick">
+            <input
+              id="mainFolder"
               required
               name="path"
-              placeholder="/Users/you/Projects/example"
+              placeholder="Choose a folder or paste a path"
               [(ngModel)]="path"
-          /></label>
+            />
+            <button type="button" (click)="pick()" [disabled]="choosing">
+              <ng-container
+                *ngTemplateOutlet="icon; context: { $implicit: 'folder' }"
+              />Choose folder
+            </button>
+          </div>
+          <ng-container *ngTemplateOutlet="extraFolders" />
           <div class="row">
-            <button class="primary" [disabled]="!path.trim()">
+            <button class="primary" [disabled]="choosing || !path.trim()">
               Add project</button
             ><button type="button" (click)="go('endpoints')">
               Set up providers →
             </button>
           </div>
         </form>
+      </section>
+    }
+    @if (page === "folders" && project && !phone) {
+      <section>
+        <h1>Folder access</h1>
+        <h2>{{ project.name }}</h2>
+        <small>Main folder · Read and write</small>
+        <p>{{ project.root_path }}</p>
+        <ng-container *ngTemplateOutlet="extraFolders" />
+        @if (activeProject) {
+          <p>Finish or stop this project’s sessions before changing access.</p>
+        }
+        <div class="row">
+          <button
+            class="primary"
+            [disabled]="choosing || activeProject"
+            (click)="saveFolders()"
+          >
+            Save access
+          </button>
+          <button (click)="go('project')">Cancel</button>
+        </div>
       </section>
     }
     @if (page === "endpoints") {
@@ -309,6 +340,7 @@
         <button (click)="theme()">Switch light and dark</button>
         @if (project && !phone) {
           <h2>{{ project.name }}</h2>
+          <button (click)="go('folders')">Folder access →</button>
           <div class="row">
             Safety <ng-container *ngTemplateOutlet="policyPicker" />
           </div>
@@ -349,6 +381,20 @@
         }
       </header>
       <small>{{ project.root_path }}{{ cwd ? "/" + cwd : "" }}</small>
+      @if (!phone) {
+        <button class="foldersLink" (click)="go('folders')">
+          <ng-container
+            *ngTemplateOutlet="icon; context: { $implicit: 'folder' }"
+          />Folder access · {{ allowed.length + 1 }}
+          {{ allowed.length ? "folders" : "folder" }} →
+        </button>
+        @for (f of allowed; track f.path) {
+          <small
+            >{{ f.mount }} ·
+            {{ f.writable ? "Read and write" : "Read only" }}</small
+          >
+        }
+      }
       <div class="columns">
         <article>
           <div class="row between">
@@ -409,6 +455,20 @@
           placeholder="What should we work on?"
           aria-label="Task"
         ></textarea>
+        @if (!review && allowed.length) {
+          <details>
+            <summary>
+              Also available · {{ allowed.length }} extra
+              {{ allowed.length === 1 ? "folder" : "folders" }}
+            </summary>
+            @for (f of allowed; track f.path) {
+              <small
+                >{{ f.mount }} ·
+                {{ f.writable ? "Read and write" : "Read only" }}</small
+              >
+            }
+          </details>
+        }
         @if (selected?.kind === "chatgpt") {
           <div class="row">
             Using ChatGPT plan
@@ -576,4 +636,42 @@
   } @empty {
     <p>No pending approvals.</p>
   }
+</ng-template>
+
+<ng-template #extraFolders>
+  <div class="row between wrap accessTitle">
+    <h2>Extra folders</h2>
+    <button type="button" (click)="pick(true)" [disabled]="choosing">
+      <ng-container
+        *ngTemplateOutlet="icon; context: { $implicit: 'plus' }"
+      />Add folders
+    </button>
+  </div>
+  <small
+    >Each folder includes its subfolders. Sessions and child agents can read
+    them and send tool output to the model. Only allow edits where
+    needed.</small
+  >
+  @for (f of grants; track f.path; let i = $index) {
+    <div class="grant">
+      <span>{{ f.path }}</span>
+      <div class="row wrap">
+        <select
+          [attr.aria-label]="'Access for ' + f.path"
+          [(ngModel)]="f.writable"
+          [ngModelOptions]="{ standalone: true }"
+        >
+          <option [ngValue]="false">Read only</option>
+          <option [ngValue]="true">Read and write</option>
+        </select>
+        <button type="button" (click)="grants.splice(i, 1)">Remove</button>
+      </div>
+    </div>
+  }
+  @if (grants.length) {
+    <small
+      >Git checkpoints and the Changes view cover the main folder only.</small
+    >
+  }
+  <div class="accessSpace"></div>
 </ng-template>

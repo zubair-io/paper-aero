@@ -169,6 +169,7 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
     let s = a.one("sessions", k)?;
     let cwd = s["subfolder_cwd"].as_str().unwrap();
     let start = Instant::now();
+    let (extra, access) = folders::mounts(a, field(&s, "project_id")?, root)?;
     let out = Command::new("container")
         .args([
             "run",
@@ -181,10 +182,9 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             "501:20",
             "-v",
             &format!("{}:/workspace", root.display()),
-            "paperaero:local",
-            "sleep",
-            "infinity",
         ])
+        .args(extra)
+        .args(["paperaero:local", "sleep", "infinity"])
         .output()
         .await
         .context("Cannot start Apple Container")?;
@@ -262,12 +262,15 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
     };
     let work = async {
         let system = format!(
-            "You are Paper Aero, a coding agent. Use the single bash tool in a Linux ARM64 VM with no outbound network. /workspace is the user's writable project, starting in /workspace/{cwd}. Preserve existing work. Use bash, git, rg, jq, python3, bun or cargo. Host shims swift, xcodebuild, gh, glab, git-push and mcp-call are subject to policy and explicit approval. Never seek secrets. Use subagent list-models, subagent spawn --model endpoint/model --cwd path --task text [--async], status ID, wait ID or kill ID to delegate. Children share project files. Wait for them before finishing. Manage your context using the telemetry in tool results. Verify work and summarize limitations."
+            "You are Paper Aero, a coding agent. Use the single bash tool in a Linux ARM64 VM with no outbound network. /workspace is the user's writable project, starting in /workspace/{cwd}. Preserve existing work. Use bash, git, rg, jq, python3, bun or cargo. Host shims swift, xcodebuild, gh, glab, git-push and mcp-call are subject to policy and explicit approval. Never seek secrets. Use subagent list-models, subagent spawn --model endpoint/model --cwd path --task text [--async], status ID, wait ID or kill ID to delegate. Children share project files. Wait for them before finishing. Manage your context using the telemetry in tool results. Verify work and summarize limitations. {access}"
         );
         let mut history = vec![
             json!({"role":"system","content":system}),
             json!({"role":"user","content":s["task"]}),
         ];
+        if e["kind"] == "apple" {
+            history[0]["folder_access"] = json!(access);
+        }
         message(a, k, "user", field(&s, "task")?, &V::Null, &V::Null)?;
         let prices: Vec<f64> = serde_json::from_str(field(e, "models_json")?)?;
         loop {

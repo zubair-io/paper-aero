@@ -71,3 +71,13 @@ CREATE TABLE IF NOT EXISTS chatgpt (
  subject TEXT,
  active INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS project_folders (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    mount TEXT NOT NULL,
+    writable INTEGER NOT NULL CHECK (writable IN (0,1)),
+    identity TEXT NOT NULL,
+    PRIMARY KEY (project_id,path),
+    UNIQUE (project_id,mount)
+);
