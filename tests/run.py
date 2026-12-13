@@ -30,6 +30,9 @@ class Model(http.server.BaseHTTPRequestHandler):
             self.wfile.write(("data: " + json.dumps(x) + "\n\n").encode())
 
         msgs = payload["messages"]
+        assert "/folders/Reference files" in msgs[0]["content"]
+        assert "/folders/Editable" in msgs[0]["content"]
+        assert str(reference) not in msgs[0]["content"]
         if msgs[1]["content"] == "child":
             delta = {"content": "child done"}
         elif msgs[-1]["role"] == "tool":
@@ -41,6 +44,9 @@ class Model(http.server.BaseHTTPRequestHandler):
                     x in result
                     for x in [
                         "child done",
+                        "reference-visible",
+                        "read-only-enforced",
+                        "sibling-hidden",
                         "/workspace/api",
                         "uid=501",
                         "blocked",
@@ -53,7 +59,14 @@ class Model(http.server.BaseHTTPRequestHandler):
                 else "bad result"
             }
         else:
-            command = f"id; pwd; git --version; echo ok > proof; gh auth token; gh --version; mcp-call fixture echo '{{}}'; subagent spawn --model {ep}/test --cwd api --task child"
+            command = (
+                """cat '/folders/Reference files/nested/file'
+touch '/folders/Reference files/unwanted' || echo read-only-enforced
+echo editable > /folders/Editable/proof
+test ! -e /folders/Unshared && echo sibling-hidden
+"""
+                + f"id; pwd; git --version; echo ok > proof; gh auth token; gh --version; mcp-call fixture echo '{{}}'; subagent spawn --model {ep}/test --cwd api --task child"
+            )
             send(
                 choices=[
                     {
@@ -92,6 +105,13 @@ class Model(http.server.BaseHTTPRequestHandler):
 with tempfile.TemporaryDirectory() as tmp:
     root = pathlib.Path(tmp) / "project"
     (root / "api").mkdir(parents=True)
+
+    reference = pathlib.Path(tmp) / "Reference files"
+    (reference / "nested").mkdir(parents=True)
+    (reference / "nested/file").write_text("reference-visible\n")
+    editable = pathlib.Path(tmp) / "Editable"
+    editable.mkdir()
+    (pathlib.Path(tmp) / "Unshared").mkdir()
 
     def git(*args):
         subprocess.run(
@@ -145,7 +165,29 @@ with tempfile.TemporaryDirectory() as tmp:
                     }
                 )
             )
-            p = api("project", path=str(root))
+            extras = [
+                {"path": str(reference)},
+                {"path": str(editable), "writable": True},
+            ]
+            p = api("project", path=str(root), folders=extras)
+
+            def reject(folders):
+                try:
+                    api("saveFolders", id=p, folders=folders)
+                except urllib.error.HTTPError as e:
+                    assert e.code == 400
+                else:
+                    raise AssertionError("Expected access change to fail")
+
+            for invalid in [
+                root,
+                root / "api",
+                pathlib.Path(tmp),
+                reference / "nested",
+                pathlib.Path(tmp) / "db",
+            ]:
+                reject(extras + [{"path": str(invalid)}])
+            assert len(api("state")["folders"]) == 2
             ep = api(
                 "endpoint",
                 name="fixture",
@@ -155,6 +197,7 @@ with tempfile.TemporaryDirectory() as tmp:
             )
             api("policy", id=p, mode="strict", checker=ep)
             k = api("start", id=p, endpoint=ep, cwd="api", task="run")
+            reject([])
             for i in range(300):
                 state = api("state", id=k)
                 s = state["sessions"][-1]
@@ -180,6 +223,13 @@ with tempfile.TemporaryDirectory() as tmp:
                 root / "file"
             ).read_text() == "dirty"
             assert state["messages"][-1]["content"] == "passed"
+            assert (editable / "proof").read_text() == "editable\n"
+            assert not (reference / "unwanted").exists()
+            api("saveFolders", id=p, folders=[{"path": str(editable)}])
+            saved = api("state")["folders"]
+            assert len(saved) == 1 and saved[0]["writable"] == 0
+            api("saveFolders", id=p, folders=[])
+            assert not api("state")["folders"]
             assert (
                 len(state["sessions"]) == 2 and state["audit"][-1]["exit_code"] == 126
             )

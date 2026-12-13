@@ -10,6 +10,7 @@
 		0DC5C0C29C1BE1E230BB219F /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A5995DBC6A611BF10FBAED1 /* App.swift */; };
 		1557E5DA46940DF712E2DF13 /* Model.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAE93B112D47ABF29AEC90C2 /* Model.swift */; };
 		26A46BD8FE467CDF5BF7D267 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F75D8992AA9343A24B00694C /* Cocoa.framework */; };
+		2885EBBD8E31AD76B7E7653B /* FolderPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51482B8E51EBB5B102B3109C /* FolderPicker.swift */; };
 		2ADEDAEC7ABEF125B75D23CC /* Channel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A9818C729D01BEF0B5287A9 /* Channel.swift */; };
 		5E9EF01A9C1A75B4D6A00F8C /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A5995DBC6A611BF10FBAED1 /* App.swift */; };
 		70567CA16C4D471DA463727C /* Host.swift in Sources */ = {isa = PBXBuildFile; fileRef = E29C5E78E97310D19FB756E2 /* Host.swift */; };
@@ -22,6 +23,7 @@
 /* Begin PBXFileReference section */
 		01307634D5E1D7332B046643 /* Paper Aero Mac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Paper Aero Mac.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		2A9818C729D01BEF0B5287A9 /* Channel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Channel.swift; sourceTree = "<group>"; };
+		51482B8E51EBB5B102B3109C /* FolderPicker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FolderPicker.swift; sourceTree = "<group>"; };
 		6EF9F0B46D9A7B9EF67BE2FC /* Paper Aero iOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Paper Aero iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		9A5995DBC6A611BF10FBAED1 /* App.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		E29C5E78E97310D19FB756E2 /* Host.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Host.swift; sourceTree = "<group>"; };
@@ -83,6 +85,7 @@
 				2A9818C729D01BEF0B5287A9 /* Channel.swift */,
 				E29C5E78E97310D19FB756E2 /* Host.swift */,
 				EAE93B112D47ABF29AEC90C2 /* Model.swift */,
+				51482B8E51EBB5B102B3109C /* FolderPicker.swift */,
 			);
 			name = Sources;
 			path = Sources;
@@ -241,6 +244,7 @@
 				9CCCF365E6E313AA50EDC872 /* Channel.swift in Sources */,
 				8F2C454DAC0D6955B5BEB2EB /* Host.swift in Sources */,
 				1557E5DA46940DF712E2DF13 /* Model.swift in Sources */,
+				2885EBBD8E31AD76B7E7653B /* FolderPicker.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

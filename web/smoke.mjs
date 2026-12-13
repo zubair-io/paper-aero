@@ -1,12 +1,12 @@
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { realpathSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import assert from "node:assert";
 import { spawnSync } from "node:child_process";
 let vm;
-let home = mkdtempSync(tmpdir() + "/aero-");
+let home = mkdtempSync(realpathSync(tmpdir()) + "/aero-");
 mkdirSync(home + "/example/api", { recursive: true });
 let d = spawn("../target/debug/paperaerod", [], {
   env: { ...process.env, PAPER_HOME: home + "/db" },
@@ -30,8 +30,31 @@ try {
   let click = (name) =>
     page.getByRole("button", { name, exact: true }).last().click();
   let fill = (name, s) => page.locator('[name="' + name + '"]').fill(s);
-  await fill("path", home + "/example");
+  const refs = [home + "/Reference files", home + "/Editable"];
+  refs.forEach((path) => mkdirSync(path));
+  await page.route("**/api", async (route) => {
+    const req = route.request().postDataJSON();
+    if (req.op !== "pickFolders") return route.continue();
+    await route.fulfill({ json: req.multiple ? refs : [home + "/example"] });
+  });
+  await click("Choose folder");
+  await click("Add folders");
+  await page
+    .getByLabel("Access for " + refs[1])
+    .selectOption({ label: "Read and write" });
+  await page.screenshot({ path: "/tmp/aero-picked.png" });
   await click("Add project");
+  await click("Folder access · 3 folders →");
+  assert.equal(
+    await page
+      .getByLabel("Access for " + refs[1])
+      .locator("option:checked")
+      .innerText(),
+    "Read and write",
+  );
+  await click("Remove");
+  await click("Save access");
+  await page.getByText("Folder access · 2 folders").waitFor();
   await click("Add endpoint");
   await page.getByText("Continue with ChatGPT", { exact: true }).waitFor();
   await page.getByLabel("API provider").selectOption("anthropic");

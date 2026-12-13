@@ -128,7 +128,11 @@ final class Model: ObservableObject {
       }
     }
     func request(_ body: Object, reply: @escaping (Object) -> Void) {
-      if body["op"] as? String == "share", let id = body["id"] as? String {
+      if body["op"] as? String == "pickFolders" {
+        DispatchQueue.main.async {
+          reply(["data": chooseFolders(multiple: body["multiple"] as? Bool == true)])
+        }
+      } else if body["op"] as? String == "share", let id = body["id"] as? String {
         do {
           try share(id, body["name"] as? String ?? "Project")
           reply(["data": true])
