@@ -7,5 +7,8 @@ if [[ ! -x target/debug/paperaerod ]]; then
   (cd web && npm ci && npm run build)
   cargo build --locked
 fi
+if [[ ! -x target/debug/paper-apple || runtime/AppleModel.swift -nt target/debug/paper-apple ]]; then
+  xcrun swiftc -parse-as-library runtime/AppleModel.swift -o target/debug/paper-apple
+fi
 export PAPER_OPEN=1
 exec ./target/debug/paperaerod

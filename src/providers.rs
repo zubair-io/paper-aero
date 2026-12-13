@@ -1,0 +1,321 @@
+use super::*;
+use std::process::Stdio;
+use tokio::io::AsyncWriteExt;
+
+pub fn apple_path() -> Result<PathBuf> {
+    Ok(env::current_exe()?.with_file_name("paper-apple"))
+}
+pub fn external(kind: &str) -> bool {
+    matches!(kind, "codex" | "claude" | "opencode" | "acp")
+}
+pub fn program(kind: &str) -> Option<PathBuf> {
+    let home = PathBuf::from(env::var_os("HOME")?);
+    if kind == "acp" {
+        return env::var_os("PAPER_ACP_BIN")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute() && p.is_file());
+    }
+    if !matches!(kind, "codex" | "claude" | "opencode") {
+        return None;
+    }
+    [
+        home.join(".local/bin"),
+        home.join(".opencode/bin"),
+        "/opt/homebrew/bin".into(),
+        "/usr/local/bin".into(),
+    ]
+    .into_iter()
+    .map(|d| d.join(kind))
+    .find(|p| p.is_file())
+}
+pub async fn discover(a: &App) -> V {
+    let mut result = json!({"ollama":[],"apple":false,"agents":[]});
+    for k in ["codex", "claude", "opencode", "acp"] {
+        if program(k).is_some() {
+            result["agents"].as_array_mut().unwrap().push(json!(k));
+        }
+    }
+    if let Ok(path) = apple_path() {
+        result["apple"] = json!(
+            matches!(timeout(Duration::from_secs(5),Command::new(path).arg("--probe").kill_on_drop(true).output()).await,Ok(Ok(r)) if r.status.success())
+        )
+    }
+    if let Ok(r) = a
+        .client
+        .get("http://127.0.0.1:11434/api/tags")
+        .timeout(Duration::from_secs(3))
+        .send()
+        .await
+        && let Ok(data) = r.json::<V>().await
+    {
+        for model in data["models"].as_array().into_iter().flatten() {
+            if model["capabilities"]
+                .as_array()
+                .is_some_and(|c| !c.contains(&json!("tools")))
+            {
+                continue;
+            }
+            if let Some(name) = model["name"].as_str() {
+                result["ollama"].as_array_mut().unwrap().push(json!(name))
+            }
+        }
+    }
+    result
+}
+pub async fn models(a: &App) -> Result<V> {
+    let data: V = a
+        .client
+        .get("https://api.openai.com/v1/models")
+        .bearer_auth(login::access(a).await?)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(json!(
+        data["data"]
+            .as_array()
+            .context("No model catalog")?
+            .iter()
+            .filter_map(|m| m["id"].as_str())
+            .collect::<Vec<_>>()
+    ))
+}
+pub fn bash_call(code: &str, call: &str) -> V {
+    json!({"type":"function","id":call,"function":{"name":"bash","arguments":json!({"command":code}).to_string()}})
+}
+async fn apple(history: &[V]) -> Result<(String, Vec<V>, V)> {
+    let mut child = Command::new(apple_path()?)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .context("Build the Apple model helper first")?;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&serde_json::to_vec(history)?)
+        .await?;
+    let out = timeout(Duration::from_secs(120), child.wait_with_output()).await??;
+    ensure!(
+        out.status.success(),
+        "Apple model unavailable or context too large"
+    );
+    let reply: V = serde_json::from_slice(&out.stdout)?;
+    let body = field(&reply, "content")?;
+    match field(&reply, "action")? {
+        "bash" => Ok((String::new(), vec![bash_call(body, &id())], V::Null)),
+        "final" => Ok((body.into(), vec![], V::Null)),
+        _ => bail!("Invalid Apple response"),
+    }
+}
+fn payload(kind: &str, model: &str, history: &[V]) -> Result<V> {
+    let mut input = vec![];
+    let schema = json!({"type":"object","properties":{"command":{"type":"string"}},"required":["command"],"additionalProperties":false});
+    let anthropic = kind == "anthropic";
+    for m in &history[1..] {
+        if m["role"] == "tool" {
+            let part = if anthropic {
+                json!({"type":"tool_result","tool_use_id":m["tool_call_id"],"content":m["content"]})
+            } else {
+                json!({"type":"function_call_output","call_id":m["tool_call_id"],"output":m["content"]})
+            };
+            if anthropic {
+                input.push(json!({"role":"user","content":[part]}))
+            } else {
+                input.push(part)
+            }
+            continue;
+        }
+        let mut parts = vec![];
+        if let Some(text) = m["content"].as_str().filter(|t| !t.is_empty()) {
+            if anthropic {
+                parts.push(json!({"type":"text","text":text}))
+            } else {
+                input.push(json!({"role":m["role"],"content":text}))
+            }
+        }
+        for call in m["tool_calls"].as_array().into_iter().flatten() {
+            let args = field(&call["function"], "arguments")?;
+            if anthropic {
+                parts.push(json!({"type":"tool_use","id":call["id"],"name":"bash","input":serde_json::from_str::<V>(args)?}))
+            } else {
+                input.push(json!({"type":"function_call","call_id":call["id"],"namespace":"workspace","name":"bash","arguments":args}))
+            }
+        }
+        if anthropic {
+            input.push(json!({"role":m["role"],"content":parts}))
+        }
+    }
+    Ok(if anthropic {
+        json!({"model":model,"system":history[0]["content"],"messages":input,"max_tokens":4096,"stream":true,"tools":[{"name":"bash","description":"Run bash inside the isolated project","input_schema":schema}]})
+    } else {
+        json!({"model":model,"instructions":history[0]["content"],"input":input,"store":false,"stream":true,"tools":[{"type":"namespace","name":"workspace","description":"Tools in the project sandbox","tools":[{"type":"function","name":"bash","description":"Execute bash in the isolated project","parameters":schema,"strict":true}]}]})
+    })
+}
+#[derive(Default)]
+struct Stream {
+    text: String,
+    calls: Vec<V>,
+    usage: V,
+    done: bool,
+}
+impl Stream {
+    fn event(&mut self, x: &V) -> Result<()> {
+        let u = &x["response"]["usage"];
+        let delta = &x["delta"];
+        match x["type"].as_str().unwrap_or("") {
+            "response.output_text.delta" => self.text.push_str(delta.as_str().unwrap_or("")),
+            "response.completed" => {
+                ensure!(
+                    x["response"]["status"] == "completed",
+                    "Response incomplete"
+                );
+                self.done = true;
+                self.usage = json!({"prompt_tokens":u["input_tokens"],"completion_tokens":u["output_tokens"],"prompt_tokens_details":{"cached_tokens":u["input_tokens_details"]["cached_tokens"]}});
+                for item in x["response"]["output"].as_array().into_iter().flatten() {
+                    if item["type"] == "function_call" {
+                        ensure!(item["name"] == "bash", "Unknown function");
+                        self.calls.push(json!({"type":"function","id":field(item,"call_id")?,"function":{"name":"bash","arguments":field(item,"arguments")?}}))
+                    }
+                }
+            }
+            "message_start" => {
+                let data = &x["message"]["usage"];
+                let n = |k: &str| data[k].as_u64().unwrap_or_default();
+                self.usage = json!({"prompt_tokens":n("input_tokens")+n("cache_read_input_tokens")+n("cache_creation_input_tokens"),"prompt_tokens_details":{"cached_tokens":n("cache_read_input_tokens")}})
+            }
+            "content_block_start" if x["content_block"]["type"] == "tool_use" => {
+                let block = &x["content_block"];
+                ensure!(block["name"] == "bash", "Unknown tool");
+                self.calls.push(json!({"type":"function","id":field(block,"id")?,"function":{"name":"bash","arguments":""}}))
+            }
+            "content_block_delta" => {
+                if let Some(t) = delta["text"].as_str() {
+                    self.text.push_str(t)
+                }
+                if let Some(arg) = delta["partial_json"].as_str() {
+                    let call = self.calls.last_mut().context("Missing tool call")?;
+                    call["function"]["arguments"] = json!(format!(
+                        "{}{arg}",
+                        call["function"]["arguments"].as_str().unwrap()
+                    ))
+                }
+            }
+            "message_delta" => {
+                ensure!(
+                    !matches!(
+                        delta["stop_reason"].as_str(),
+                        Some("max_tokens" | "refusal")
+                    ),
+                    "Claude stopped before completion"
+                );
+                self.usage["completion_tokens"] = x["usage"]["output_tokens"].clone()
+            }
+            "message_stop" => self.done = true,
+            "response.failed" | "response.incomplete" | "error" => {
+                bail!("Provider failed or stopped early. Check access, context and usage limits.")
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+pub async fn turn(a: &App, e: &V, history: &[V], mid: &str) -> Result<(String, Vec<V>, V)> {
+    let k = field(e, "kind")?;
+    if k == "apple" {
+        return apple(history).await;
+    }
+    let req = match k {
+        "chatgpt" => a
+            .client
+            .post("https://api.openai.com/v1/responses")
+            .bearer_auth(login::access(a).await?),
+        "anthropic" => {
+            let key = security_framework::passwords::get_generic_password(
+                field(e, "keychain_service")?,
+                "api",
+            )?;
+            a.client
+                .post("https://api.anthropic.com/v1/messages")
+                .header("x-api-key", key)
+                .header("anthropic-version", "2023-06-01")
+        }
+        _ => bail!("Unknown model provider"),
+    };
+    let mut r = req
+        .json(&payload(k, field(e, "default_model")?, history)?)
+        .send()
+        .await?;
+    ensure!(
+        r.status().as_u16() != 429,
+        "Provider usage limit reached. Review usage in Providers. No automatic fallback."
+    );
+    r.error_for_status_ref()?;
+    let mut stream = Stream::default();
+    let mut buf = vec![];
+    while let Some(chunk) = r.chunk().await? {
+        buf.extend(&chunk);
+        ensure!(buf.len() < 8_000_000, "Oversized event");
+        while let Some(i) = buf.iter().position(|b| *b == b'\n') {
+            let line = String::from_utf8(buf.drain(..=i).collect())?;
+            let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+                continue;
+            };
+            if data == "[DONE]" {
+                continue;
+            }
+            let n = stream.text.len();
+            stream.event(&serde_json::from_str(data)?)?;
+            if n != stream.text.len() {
+                a.change(
+                    "update messages set content=? where id=?",
+                    params![stream.text, mid],
+                )?;
+            }
+        }
+        if stream.done {
+            break;
+        }
+    }
+    ensure!(
+        stream.done && (!stream.text.is_empty() || !stream.calls.is_empty()),
+        "Incomplete provider response"
+    );
+    Ok((stream.text, stream.calls, stream.usage))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn provider_round_trip() {
+        let mut s = Stream::default();
+        s.event(&json!({"type":"response.completed","response":{"status":"completed","output":[{"type":"function_call","call_id":"a","name":"bash","arguments":"{\"command\":\"pwd\"}"}],"usage":{"input_tokens":22,"output_tokens":6}}})).unwrap();
+        assert_eq!(s.usage["prompt_tokens"], 22);
+        let h = [
+            json!({"content":"instructions"}),
+            json!({"role":"user","content":"test"}),
+            json!({"role":"assistant","tool_calls":s.calls}),
+            json!({"role":"tool","tool_call_id":"a","content":"/workspace"}),
+        ];
+        let r = payload("chatgpt", "test", &h).unwrap();
+        assert_eq!(r["store"], false);
+        assert_eq!(r["input"][2]["call_id"], "a");
+        let r = payload("anthropic", "test", &h).unwrap();
+        assert_eq!(r["messages"][1]["content"][0]["input"]["command"], "pwd");
+        let mut s = Stream::default();
+        for e in [
+            json!({"type":"message_start","message":{"usage":{"input_tokens":11}}}),
+            json!({"type":"content_block_start","content_block":{"type":"tool_use","name":"bash","id":"b"}}),
+            json!({"type":"content_block_delta","delta":{"partial_json":"{}"}}),
+            json!({"type":"message_delta","usage":{"output_tokens":8}}),
+            json!({"type":"message_stop"}),
+        ] {
+            s.event(&e).unwrap()
+        }
+        assert!(s.done);
+        assert_eq!(s.calls[0]["function"]["arguments"], "{}");
+        assert_eq!(s.usage["completion_tokens"], 8);
+    }
+}

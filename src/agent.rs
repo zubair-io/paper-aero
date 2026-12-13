@@ -19,6 +19,12 @@ pub fn launch(
 ) -> Result<V> {
     let p = a.one("projects", project)?;
     let e = a.one("endpoints", endpoint)?;
+    ensure!(e["disabled"] == 0, "Provider removed");
+    let external = providers::external(field(&e, "kind")?);
+    ensure!(
+        !external || parent.is_none(),
+        "External reviews require explicit user action"
+    );
     let root = PathBuf::from(field(&p, "root_path")?);
     scope(&root, cwd)?;
     let k = id();
@@ -37,8 +43,11 @@ pub fn launch(
     let result = json!(k);
     tokio::spawn(async move {
         let start = Instant::now();
-        let outcome = tokio::select! {r=run(&a,&k,&root,&name,&e)=>r,_=async{while active(&a,&k){sleep(Duration::from_millis(250)).await;}}=>Err(anyhow::anyhow!("Stopped"))};
+        let outcome = tokio::select! {r=async{if external{timeout(Duration::from_secs(300),review::run(&a,&k,&root,&e)).await?}else{run(&a,&k,&root,&name,&e).await}}=>r,_=async{while active(&a,&k){sleep(Duration::from_millis(250)).await;}}=>Err(anyhow::anyhow!("Stopped"))};
         for delay in [0, 500, 1500] {
+            if external {
+                break;
+            }
             sleep(Duration::from_millis(delay)).await;
             if Command::new("container")
                 .args(["delete", "--force", &name])
@@ -77,7 +86,7 @@ pub async fn request(a: &App, e: &V, body: V) -> Result<reqwest::Response> {
     }
     Ok(r.send().await?.error_for_status()?)
 }
-fn message(a: &App, k: &str, role: &str, text: &str, calls: &V, meter: &V) -> Result<String> {
+pub fn message(a: &App, k: &str, role: &str, text: &str, calls: &V, meter: &V) -> Result<String> {
     let mid = id();
     a.change(
         "insert into messages values(?,?,?,?,?,?,unixepoch())",
@@ -86,6 +95,15 @@ fn message(a: &App, k: &str, role: &str, text: &str, calls: &V, meter: &V) -> Re
     Ok(mid)
 }
 async fn stream(a: &App, k: &str, e: &V, history: &[V]) -> Result<(String, Vec<V>, V)> {
+    if matches!(field(e, "kind")?, "chatgpt" | "apple" | "anthropic") {
+        let mid = message(a, k, "assistant", "", &V::Null, &V::Null)?;
+        let (text, calls, usage) = providers::turn(a, e, history, &mid).await?;
+        a.change(
+            "update messages set content=?,tool_calls_json=?,meter_json=? where id=?",
+            params![text, json!(calls).to_string(), usage.to_string(), mid],
+        )?;
+        return Ok((text, calls, usage));
+    }
     let mut response=request(a,e,json!({"model":e["default_model"],"messages":history,"stream":true,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":"bash","description":"Run bash inside the isolated workspace","parameters":{"type":"object","properties":{"command":{"type":"string"},"timeout_sec":{"type":"integer","default":120}},"required":["command"]}}}]})).await?;
     let mid = message(a, k, "assistant", "", &V::Null, &V::Null)?;
     let mut buf = vec![];

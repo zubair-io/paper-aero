@@ -4,7 +4,7 @@ async fn child(a: &App, k: &str, project: &str, args: &[String]) -> Result<V> {
     let mut ids = args[1..].to_vec();
     if cmd == "list-models" {
         let names = a.rows(
-            "select id || '/' || default_model as model from endpoints",
+            "select id || '/' || default_model as model from endpoints where disabled=0 and kind not in ('claude','codex','opencode','acp') and (kind!='chatgpt' or (select active from chatgpt)=1)",
             &[],
         )?;
         return Ok(json!([format!("{}\n", json!(names)), 0]));

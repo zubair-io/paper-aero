@@ -33,6 +33,10 @@ try {
   await fill("path", home + "/example");
   await click("Add project");
   await click("Add endpoint");
+  await page.getByText("Continue with ChatGPT", { exact: true }).waitFor();
+  await page.getByLabel("API provider").selectOption("anthropic");
+  assert.equal(await page.locator('[name="url"]').count(), 0);
+  await page.getByLabel("API provider").selectOption("compatible");
   await fill("name", "Test");
   await fill("url", "http://127.0.0.1:1/v1");
   await fill("model", "fixture");

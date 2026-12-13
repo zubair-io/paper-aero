@@ -98,7 +98,7 @@ h2 {
   margin: 24px 0 12px;
 }
 h3 {
-  font: 900 0.6875rem/.875rem var(--lato);
+  font: 900 0.6875rem/0.875rem var(--lato);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--i3);
@@ -340,4 +340,18 @@ textarea {
   .intro .row {
     flex-wrap: wrap;
   }
+}
+.wrap {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.review {
+  font-size: 1rem;
+  line-height: 1.5;
+}
+.review input {
+  display: inline-block;
+  width: 20px;
+  height: 20px;
+  vertical-align: middle;
 }
