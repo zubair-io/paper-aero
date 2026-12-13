@@ -16,7 +16,7 @@
       process.executableURL = url
       process.arguments = ["--stdio"]
       var env = ProcessInfo.processInfo.environment
-      env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+      env["PATH"] = "\(NSHomeDirectory())/.local/bin:\(NSHomeDirectory())/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
       process.environment = env
       process.standardInput = input
       process.standardOutput = output

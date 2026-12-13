@@ -19,8 +19,11 @@ use tokio::{
     time::{sleep, timeout},
 };
 mod changes;
+mod login;
 mod mcp;
 mod native;
+mod providers;
+mod review;
 use notify::Watcher;
 mod agent;
 mod bridge;
@@ -142,7 +145,7 @@ async fn action(a: App, v: V) -> Result<V> {
     match field(&v, "op")? {
         "state" => {
             return Ok(
-                json!({"projects":a.rows("select * from projects order by name",&[])?,"endpoints":a.rows("select * from endpoints order by name",&[])?,"sessions":a.rows("select * from sessions order by rowid desc",&[])?,"audit":a.rows("select * from bridge_audit_logs order by rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
+                json!({"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select * from sessions order by rowid desc",&[])?,"audit":a.rows("select * from bridge_audit_logs order by rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
             );
         }
         "project" => {
@@ -165,14 +168,70 @@ async fn action(a: App, v: V) -> Result<V> {
                 .watch(&p, notify::RecursiveMode::Recursive);
             return Ok(json!(k));
         }
+        "discover" => return Ok(providers::discover(&a).await),
+        "connect" => {
+            login::connect(&a).await?;
+        }
+        "signout" => {
+            login::disconnect(&a).await?;
+        }
+        "models" => return providers::models(&a).await,
+        "usage" => {
+            Command::new("/usr/bin/open")
+                .arg("https://chatgpt.com/settings/usage")
+                .status()
+                .await?;
+        }
+        "remove" => {
+            let e = a.one("endpoints", key)?;
+            ensure!(a.rows("select id from sessions where endpoint_id=? and status in ('running','waiting_approval')",&[key])?.is_empty(),"Stop sessions using this connection first");
+            ensure!(
+                a.rows(
+                    "select id from projects where validator_endpoint_id=?",
+                    &[key]
+                )?
+                .is_empty(),
+                "Change the checker model first"
+            );
+            if let Some(name) = e["keychain_service"].as_str() {
+                security_framework::passwords::delete_generic_password(name, "api")?;
+            }
+            a.change(
+                "update endpoints set disabled=1,keychain_service=null where id=?",
+                [key],
+            )?;
+        }
         "endpoint" => {
-            let url = reqwest::Url::parse(field(&v, "url")?)?;
+            let kind = v["kind"].as_str().unwrap_or("compatible");
+            let model = field(&v, "model")?;
+            let name = field(&v, "name")?;
+            let address = match kind {
+                "compatible" => field(&v, "url")?,
+                "openai" => "https://api.openai.com/v1",
+                "ollama" => "http://127.0.0.1:11434/v1",
+                "chatgpt" => {
+                    ensure!(
+                        a.rows("select active from chatgpt", &[])?[0]["active"] == 1,
+                        "Sign in to ChatGPT first"
+                    );
+                    "https://api.openai.com/v1/responses"
+                }
+                "anthropic" => "https://api.anthropic.com/v1/messages",
+                "apple" => "local://apple",
+                k if providers::external(k) => {
+                    ensure!(providers::program(k).is_some(), "CLI not installed");
+                    "local://agent"
+                }
+                _ => bail!("Unknown provider"),
+            };
+            let url = reqwest::Url::parse(address)?;
             ensure!(
                 url.username().is_empty()
                     && url.password().is_none()
                     && url.query().is_none()
                     && url.fragment().is_none()
-                    && (url.scheme() == "https"
+                    && ((kind != "compatible" && url.scheme() == "local")
+                        || url.scheme() == "https"
                         || (url.scheme() == "http"
                             && matches!(
                                 url.host_str(),
@@ -193,6 +252,14 @@ async fn action(a: App, v: V) -> Result<V> {
                 .as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
+            ensure!(
+                secret.is_some() || !matches!(kind, "openai" | "anthropic"),
+                "Enter an API key"
+            );
+            ensure!(
+                secret.is_none() || matches!(kind, "compatible" | "openai" | "anthropic"),
+                "No API key needed"
+            );
             if let Some(key) = secret {
                 security_framework::passwords::set_generic_password(
                     &service,
@@ -201,14 +268,14 @@ async fn action(a: App, v: V) -> Result<V> {
                 )?;
             }
             a.change(
-                "insert into endpoints values(?,?,?,?,?,?,unixepoch())",
+                "insert into endpoints(id,name,base_url,keychain_service,default_model,models_json,created_at,kind) values(?,?,?,?,?,?,unixepoch(),?)",
                 params![
                     k,
-                    field(&v, "name")?,
+                    name,
                     url.as_str().trim_end_matches('/'),
                     secret.map(|_| service),
-                    field(&v, "model")?,
-                    rates.to_string()
+                    model,
+                    rates.to_string(),kind
                 ],
             )?;
             return Ok(json!(k));
@@ -220,6 +287,14 @@ async fn action(a: App, v: V) -> Result<V> {
                 "Invalid mode"
             );
             let checker = v["checker"].as_str().filter(|s| !s.is_empty());
+            if let Some(c) = checker {
+                let e = a.one("endpoints", c)?;
+                ensure!(
+                    e["disabled"] == 0
+                        && matches!(e["kind"].as_str(), Some("compatible" | "openai" | "ollama")),
+                    "Select a Chat Completions checker"
+                );
+            }
             a.change("update projects set safety_mode=?,validator_endpoint_id=?,validator_model=(select default_model from endpoints where id=?) where id=?",params![mode,checker,checker,key])?;
         }
         "folder" => {
@@ -259,6 +334,11 @@ async fn action(a: App, v: V) -> Result<V> {
             return Ok(o);
         }
         "start" => {
+            let ep = a.one("endpoints", field(&v, "endpoint")?)?;
+            ensure!(
+                !providers::external(field(&ep, "kind")?) || v["confirmReview"] == true,
+                "Confirm external review before sharing changes"
+            );
             return agent::launch(
                 a,
                 key,
@@ -312,6 +392,17 @@ async fn main() -> Result<()> {
     let db = Connection::open(dir.join("state.db"))?;
     db.execute_batch("pragma journal_mode=WAL;pragma foreign_keys=ON;")?;
     db.execute_batch(include_str!("schema.sql"))?;
+    if !db
+        .prepare("select * from endpoints")?
+        .column_names()
+        .contains(&"kind")
+    {
+        db.execute_batch("begin immediate; alter table endpoints add column kind text not null default 'compatible'; alter table endpoints add column disabled integer not null default 0; commit;")?;
+    }
+    db.execute(
+        "insert or ignore into chatgpt(slot,host) values(1,?)",
+        [format!("urn:uuid:{}", uuid::Uuid::new_v4())],
+    )?;
     db.execute_batch("update sessions set status='failed',error='Daemon restarted' where status in ('running','waiting_approval'); update bridge_audit_logs set human_decision='REJECTED' where verdict='ASK_HUMAN' and human_decision is null;")?;
     let pipe = env::args().nth(1).as_deref() == Some("--stdio");
     let listener = if pipe {

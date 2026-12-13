@@ -76,7 +76,7 @@
         ? [["settings", "settings", "Settings"]]
         : [
             ["needs", "ask", "Needs you"],
-            ["endpoints", "plug", "Endpoints"],
+            ["endpoints", "plug", "Providers"],
             ["settings", "settings", "Settings"],
           ];
       track item[0]
@@ -118,7 +118,7 @@
             <button class="primary" [disabled]="!path.trim()">
               Add project</button
             ><button type="button" (click)="go('endpoints')">
-              Set up endpoints →
+              Set up providers →
             </button>
           </div>
         </form>
@@ -126,17 +126,121 @@
     }
     @if (page === "endpoints") {
       <section>
-        <h1>Endpoints</h1>
+        <header>
+          <h1>Providers</h1>
+          <button (click)="discover()">Refresh</button>
+        </header>
+        @if (data.endpoints.length) {
+          <h3>Session choices</h3>
+        }
         @for (e of data.endpoints; track e.id) {
           <div class="entry">
-            <b>{{ e.name }}</b> · {{ e.default_model
-            }}<small
-              >{{ e.base_url }} ·
-              {{ e.keychain_service ? "Keychain" : "No key" }}</small
+            <div class="row between">
+              <b>{{ e.name }} · {{ e.default_model }}</b>
+              @if (removing === e.id) {
+                <button (click)="remove(e.id)">Confirm removal</button
+                ><button (click)="removing = ''">Cancel</button>
+              } @else {
+                <button (click)="removing = e.id">Remove</button>
+              }
+            </div>
+            <small
+              >{{ e.base_url }}
+              {{ e.keychain_service ? "· Keychain" : "" }}</small
             >
           </div>
         }
-        <h2>Add an OpenAI-compatible model</h2>
+        <h2>ChatGPT plan</h2>
+        @if (data.chatgpt) {
+          <div class="row wrap">
+            <button (click)="chat('models')" [disabled]="connecting">
+              Load models
+            </button>
+            <button (click)="actUsage()">Manage usage ↗</button
+            ><button (click)="chat('signout')" [disabled]="connecting">
+              Sign out
+            </button>
+          </div>
+          @if (chatModels.length) {
+            <div class="row wrap">
+              <select aria-label="ChatGPT model" [(ngModel)]="chatModel">
+                @for (m of chatModels; track m) {
+                  <option [value]="m">{{ m }}</option>
+                }</select
+              ><button (click)="add('chatgpt', 'ChatGPT', chatModel)">
+                Add model
+              </button>
+            </div>
+          }
+        } @else {
+          <p>
+            Use your eligible ChatGPT plan or credits for model requests. Paper
+            Aero runs tools locally.
+          </p>
+          <button
+            class="primary"
+            [disabled]="connecting"
+            (click)="chat('connect')"
+          >
+            {{
+              connecting ? "Finish in your browser…" : "Continue with ChatGPT"
+            }}
+          </button>
+        }
+        <h2>On this Mac</h2>
+        <div class="row between">
+          <span>Apple Intelligence</span>
+          @if (available.apple) {
+            <button (click)="add('apple', 'Apple', 'On-device')">
+              Add Apple model
+            </button>
+          } @else {
+            <small>Unavailable</small>
+          }
+        </div>
+        <div class="row wrap">
+          <span>Ollama</span>
+          @if (available.ollama.length) {
+            <select aria-label="Ollama model" [(ngModel)]="localModel">
+              @for (m of available.ollama; track m) {
+                <option [value]="m">{{ m }}</option>
+              }</select
+            ><button (click)="add('ollama', 'Ollama', localModel)">
+              Add Ollama model
+            </button>
+          } @else {
+            <small>Start Ollama with a tool-capable model, then refresh.</small>
+          }
+        </div>
+        <h2>External reviewers</h2>
+        <p>
+          Use the CLI’s own login and default model. Sign in through Terminal.
+          Adding a reviewer does not run it.
+        </p>
+        @for (item of cli; track item[0]) {
+          <div class="row between">
+            <span>{{ item[1] }}</span>
+            @if (available.agents.includes(item[0])) {
+              <button (click)="add(item[0], item[1], 'Review')">
+                Add reviewer
+              </button>
+            } @else {
+              <small>{{
+                item[0] === "acp" ? "Set PAPER_ACP_BIN" : "CLI unavailable"
+              }}</small>
+            }
+          </div>
+        }
+        <h2>API connection</h2>
+        <select
+          aria-label="API provider"
+          [ngModel]="kind"
+          (ngModelChange)="preset($event)"
+        >
+          <option value="compatible">OpenAI-compatible endpoint</option>
+          <option value="openai">OpenAI API</option>
+          <option value="anthropic">Anthropic API</option>
+        </select>
         <form (ngSubmit)="saveEndpoint()">
           <label
             >Name<input
@@ -145,7 +249,7 @@
               placeholder="Local"
               [(ngModel)]="form.name"
           /></label>
-          <label
+          <label *ngIf="kind === 'compatible'"
             >Base URL<input
               type="url"
               required
@@ -161,7 +265,8 @@
               [(ngModel)]="form.model"
           /></label>
           <label
-            >API key · optional, saved in Keychain<input
+            >API key · {{ kind === "compatible" ? "optional, " : "" }}saved in
+            Keychain<input
               name="secret"
               type="password"
               autocomplete="off"
@@ -187,7 +292,11 @@
           </div>
           <button
             class="primary"
-            [disabled]="!form.url || !form.name || !form.model"
+            [disabled]="
+              (kind === 'compatible' ? !form.url : !form.secret) ||
+              !form.name ||
+              !form.model
+            "
           >
             Add endpoint
           </button>
@@ -213,7 +322,7 @@
               (ngModelChange)="policy(project.safety_mode, $event)"
             >
               <option [ngValue]="null">Human review only</option>
-              @for (e of data.endpoints; track e.id) {
+              @for (e of checkers; track e.id) {
                 <option [value]="e.id">
                   {{ e.name }} · {{ e.default_model }}
                 </option>
@@ -300,9 +409,27 @@
           placeholder="What should we work on?"
           aria-label="Task"
         ></textarea>
+        @if (selected?.kind === "chatgpt") {
+          <div class="row">
+            Using ChatGPT plan
+            <button (click)="actUsage()">Manage usage ↗</button>
+          </div>
+        }
+        @if (review) {
+          <label class="review"
+            ><input type="checkbox" [(ngModel)]="confirmReview" /> Run
+            {{ selected.name }} on this Mac outside the sandbox. Send my prompt
+            and up to 100 KB of tracked changes from the whole project. The CLI
+            uses its own permissions and billing.</label
+          >
+        }
         <div class="toolbar">
           <span>{{ project.name }} / {{ cwd || "Root" }}</span
-          ><select aria-label="Model" [(ngModel)]="endpoint">
+          ><select
+            aria-label="Model"
+            [(ngModel)]="endpoint"
+            (ngModelChange)="confirmReview = false"
+          >
             @for (e of data.endpoints; track e.id) {
               <option [value]="e.id">
                 {{ e.name }} · {{ e.default_model }}
@@ -311,10 +438,12 @@
           </select>
           <ng-container *ngTemplateOutlet="policyPicker" /><button
             class="primary"
-            [disabled]="busy || !task.trim()"
+            [disabled]="
+              busy || !task.trim() || !selected || (review && !confirmReview)
+            "
             (click)="start()"
           >
-            Start
+            {{ review ? "Run review" : "Start" }}
           </button>
         </div>
       </section>

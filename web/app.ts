@@ -41,7 +41,89 @@ class Paper {
   busy = false;
   folder: any = { folders: [], status: "", diff: "" };
   host: any = {};
+  available: any = { agents: [], ollama: [], apple: false };
+  cli = [
+    ["codex", "Codex"],
+    ["claude", "Claude Code"],
+    ["opencode", "OpenCode"],
+    ["acp", "ACP agent"],
+  ];
+  kind = "compatible";
+  connecting = false;
+  confirmReview = false;
+  chatModels = [];
+  chatModel = "";
+  localModel = "";
+  removing = "";
   form = this.newForm();
+  get selected() {
+    return this.data.endpoints.find((x) => x.id === this.endpoint);
+  }
+  get review() {
+    return this.cli.some(([k]) => this.selected?.kind === k);
+  }
+  get checkers() {
+    return this.data.endpoints.filter((e) =>
+      ["compatible", "ollama", "openai"].includes(e.kind),
+    );
+  }
+  actUsage() {
+    this.act(() => this.api("usage"));
+  }
+  discover() {
+    this.act(async () => {
+      this.available = await this.api("discover");
+      this.localModel = this.available.ollama[0] || "";
+    });
+  }
+  chat(op) {
+    this.act(async () => {
+      this.connecting = true;
+      try {
+        if (op !== "models") {
+          await this.api(op);
+          await this.refresh();
+        }
+        this.chatModels = [];
+        this.chatModel = "";
+        if (this.data.chatgpt) {
+          this.chatModels = await this.api("models");
+          this.chatModel = this.chatModels[0] || "";
+        }
+      } finally {
+        this.connecting = false;
+      }
+    });
+  }
+  remove(id) {
+    this.act(async () => {
+      await this.api("remove", { id });
+      this.removing = "";
+      await this.refresh();
+    });
+  }
+  add(kind, name, model) {
+    this.act(async () => {
+      this.endpoint = await this.api("endpoint", {
+        kind,
+        name,
+        model,
+        prices: [0, 0, 0],
+      });
+      await this.refresh();
+    });
+  }
+  preset(kind) {
+    this.kind = kind;
+    this.form = this.newForm();
+    this.form.name =
+      kind === "openai"
+        ? "OpenAI API"
+        : kind === "anthropic"
+          ? "Anthropic API"
+          : "";
+  }
+
   newForm() {
     return { name: "", url: "", model: "", secret: "", prices: [0, 0, 0] };
   }
@@ -82,12 +164,22 @@ class Paper {
         ...this.sessions.filter((t) => t.parent_session_id === member.id),
       );
     const sum = (k) => group.reduce((n, m) => n + m[k], 0);
+    const kind = this.data.endpoints.find((e) => e.id === s.endpoint_id)?.kind;
+    if (this.cli.some(([k]) => k === kind))
+      return "External review · CLI billing";
+    if (kind === "apple") return "Apple · On-device";
+    const cost =
+      kind === "chatgpt"
+        ? "ChatGPT plan"
+        : kind === "ollama"
+          ? "Ollama · Local"
+          : "$" + sum("cost_usd").toFixed(5);
     return (
       s.context +
       " ctx · " +
       Math.round((100 * sum("tokens_cached")) / Math.max(1, sum("tokens_in"))) +
-      "% cached · $" +
-      sum("cost_usd").toFixed(5) +
+      "% cached · " +
+      cost +
       " · " +
       (this.running(s)
         ? Math.max(0, Date.now() / 1000 - s.created_at)
@@ -157,7 +249,8 @@ class Paper {
     if (this.phone && !data.projects.some((p) => p.id === this.pid))
       this.pid = "";
     this.pid ||= data.projects[0]?.id || "";
-    this.endpoint ||= data.endpoints[0]?.id || "";
+    if (!data.endpoints.some((x) => x.id === this.endpoint))
+      this.endpoint = data.endpoints[0]?.id || "";
     this.cd.markForCheck();
   }
   async folders() {
@@ -214,6 +307,11 @@ class Paper {
   go(page, sid = "") {
     this.error = "";
     this.page = page;
+    this.confirmReview = false;
+    if (page === "endpoints") {
+      this.discover();
+      this.preset("compatible");
+    } else this.form = this.newForm();
     this.sid = sid;
     this.wide = false;
     if (sid) this.act(() => this.refresh());
@@ -235,7 +333,10 @@ class Paper {
   }
   saveEndpoint() {
     this.act(async () => {
-      this.endpoint = await this.api("endpoint", this.form);
+      this.endpoint = await this.api("endpoint", {
+        ...this.form,
+        kind: this.kind,
+      });
       this.form = this.newForm();
       await this.refresh();
       this.go(this.pid ? "project" : "endpoints");
@@ -256,6 +357,7 @@ class Paper {
           id: this.pid,
           task: this.task,
           endpoint: this.endpoint,
+          confirmReview: this.review && this.confirmReview,
           cwd: this.cwd,
         });
         this.task = "";

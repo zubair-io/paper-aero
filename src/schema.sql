@@ -62,3 +62,12 @@ CREATE TABLE IF NOT EXISTS bridge_audit_logs (
     duration_ms INTEGER,
     created_at INTEGER NOT NULL
 );
+
+
+CREATE TABLE IF NOT EXISTS chatgpt (
+ slot INTEGER PRIMARY KEY CHECK(slot=1),
+ host TEXT NOT NULL,
+ client TEXT,
+ subject TEXT,
+ active INTEGER NOT NULL DEFAULT 0
+);

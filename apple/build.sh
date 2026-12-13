@@ -16,3 +16,8 @@ if [[ "$PLATFORM_NAME" == macosx ]]; then
  cp target/debug/paperaerod "$out"
  codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$out"
 fi
+if [[ "$PLATFORM_NAME" == macosx ]]; then
+ apple="$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/paper-apple"
+ xcrun --sdk macosx swiftc -parse-as-library runtime/AppleModel.swift -o "$apple"
+ codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$apple"
+fi

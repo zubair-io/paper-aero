@@ -17,3 +17,7 @@ security-framework = "3"
 fs2 = "0.4"
 git2 = { version = "0.21.0", default-features = false }
 notify = "9.0.0"
+sha2 = "0.10"
+base64 = "0.22"
+jsonwebtoken = "9"
+tempfile = "3"
