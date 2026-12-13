@@ -9,7 +9,11 @@ let vm;
 let home = mkdtempSync(realpathSync(tmpdir()) + "/aero-");
 mkdirSync(home + "/example/api", { recursive: true });
 let d = spawn("../target/debug/paperaerod", [], {
-  env: { ...process.env, PAPER_HOME: home + "/db" },
+  env: {
+    ...process.env,
+    PAPER_ACP_BIN: "/usr/bin/false",
+    PAPER_HOME: home + "/db",
+  },
 });
 let link = (await once(d.stdout, "data"))[0].toString().trim();
 let browser = await chromium.launch({ channel: "chrome" });
@@ -57,6 +61,12 @@ try {
   await page.getByText("Folder access · 2 folders").waitFor();
   await click("Add endpoint");
   await page.getByText("Continue with ChatGPT", { exact: true }).waitFor();
+  await page
+    .locator(".row")
+    .filter({ hasText: "ACP agent" })
+    .getByRole("button", { name: "Add agent" })
+    .click();
+  await page.getByText("ACP agent · CLI", { exact: true }).waitFor();
   await page.getByLabel("API provider").selectOption("anthropic");
   assert.equal(await page.locator('[name="url"]').count(), 0);
   await page.getByLabel("API provider").selectOption("compatible");
@@ -69,6 +79,17 @@ try {
   await page.screenshot({ path: "/tmp/aero-active.png" });
   await click("+ New session");
   await page.getByLabel("Task").fill("Check sandbox");
+  const model = page.getByLabel("Model", { exact: true });
+  await model.selectOption({ label: "ACP agent · CLI" });
+  const code = page.getByRole("button", { name: "Start coding" });
+  assert(await code.isDisabled());
+  await page.getByRole("checkbox").check();
+  await page
+    .getByRole("button", { name: "Start coding", disabled: false })
+    .waitFor();
+  await page.getByLabel("Agent mode").selectOption("review");
+  assert(await page.getByRole("button", { name: "Run review" }).isDisabled());
+  await model.selectOption({ label: "Test · fixture" });
   await click("Start");
   await page.getByText("Host commands →").waitFor();
   const state = async () =>

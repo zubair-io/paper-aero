@@ -25,6 +25,7 @@ async fn child(a: &App, k: &str, project: &str, args: &[String]) -> Result<V> {
             flag("--cwd").unwrap_or(""),
             flag("--task").context("Missing task")?,
             Some(k),
+            agent::Mode::Direct,
         )?;
         if args.iter().any(|s| s == "--async") {
             return Ok(json!([format!("{}\n", key.as_str().unwrap()), 0]));
