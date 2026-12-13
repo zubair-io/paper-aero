@@ -1,0 +1,26 @@
+target/
+web/dist/
+web/node_modules/
+runtime/host-shim
+*.log
+.DS_Store
+runtime/packages/
+.ruff_cache/
+xcuserdata/
+# Private working notes, reference prototype and local configuration
+/index.html
+/paper.aero.md
+/MOBILE.md
+/proposals/
+/design/*
+!/design/fonts/
+!/design/icons.json
+!/design/src/
+design/src/*
+!design/src/style.css
+.env*
+*.db*
+*.key
+*.p12
+*.mobileprovision
+*.xcuserstate
