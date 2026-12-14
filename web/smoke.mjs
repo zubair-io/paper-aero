@@ -5,6 +5,21 @@ import { tmpdir } from "node:os";
 import { once } from "node:events";
 import assert from "node:assert";
 import { spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+const catalog = createServer((req, res) => {
+  if (req.url === "/v1/models") {
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        data: [{ id: "second" }, { id: "fixture" }, { id: "fixture" }],
+      }),
+    );
+  } else {
+    res.writeHead(404).end();
+  }
+});
+catalog.listen(0, "127.0.0.1");
+await once(catalog, "listening");
 let vm;
 let home = mkdtempSync(realpathSync(tmpdir()) + "/aero-");
 mkdirSync(home + "/example/api", { recursive: true });
@@ -36,8 +51,29 @@ try {
   let fill = (name, s) => page.locator('[name="' + name + '"]').fill(s);
   const refs = [home + "/Reference files", home + "/Editable"];
   refs.forEach((path) => mkdirSync(path));
+  let signedIn = false;
+  let planRequest;
   await page.route("**/api", async (route) => {
     const req = route.request().postDataJSON();
+    if (req.op === "endpoint" && req.kind === "chatgpt") {
+      assert.equal(req.model, "test-chat-model");
+      return route.fulfill({ json: "plan-fixture-id" });
+    }
+    if (req.op === "start" && req.endpoint === "plan-fixture-id") {
+      planRequest = req;
+      return route.fulfill({
+        status: 400,
+        json: { error: "Fixture stopped before inference" },
+      });
+    }
+    if (req.op === "state" && signedIn) {
+      const res = await route.fetch();
+      return route.fulfill({ json: { ...(await res.json()), chatgpt: true } });
+    }
+    if (req.op === "models")
+      return route.fulfill({
+        json: [{ slug: "test-chat-model", display_name: "Plan model" }],
+      });
     if (req.op !== "pickFolders") return route.continue();
     await route.fulfill({ json: req.multiple ? refs : [home + "/example"] });
   });
@@ -72,24 +108,64 @@ try {
   await page.getByLabel("API provider").selectOption("compatible");
   await fill("name", "Test");
   await fill("url", "http://127.0.0.1:1/v1");
-  await fill("model", "fixture");
+  await page.getByText(/Enter a model ID manually/).waitFor();
+  await fill("url", "http://127.0.0.1:" + catalog.address().port + "/v1");
+  await page.locator("select[name=model]").selectOption("fixture");
+  assert.equal(await page.locator("select[name=model] option").count(), 3);
+  signedIn = true;
   await click("Add endpoint");
   await click("api");
   await page.waitForTimeout(300);
   await page.screenshot({ path: "/tmp/aero-active.png" });
   await click("+ New session");
-  await page.getByLabel("Task").fill("Check sandbox");
-  const model = page.getByLabel("Model", { exact: true });
-  await model.selectOption({ label: "ACP agent · CLI" });
-  const code = page.getByRole("button", { name: "Start coding" });
-  assert(await code.isDisabled());
-  await page.getByRole("checkbox").check();
+  await page.getByLabel("Title", { exact: true }).waitFor();
+  await page.screenshot({ path: "../target/session-built.png" });
+  assert.equal(await page.locator(".ftb").evaluate((e) => e.offsetWidth), 800);
+  assert.equal(
+    await page
+      .locator(".ptitle")
+      .evaluate((e) => e.getBoundingClientRect().top),
+    104,
+  );
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.screenshot({ path: "../target/session-phone.png" });
+  assert(
+    await page.locator(".ftb").evaluate((e) => e.scrollWidth <= e.clientWidth),
+  );
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByLabel("Title", { exact: true }).fill("Test session");
+  await page.getByLabel("Task", { exact: true }).fill("Check sandbox");
+  await click("Model");
+  await click("Plan model");
+  await page.getByText("ChatGPT · Plan model", { exact: true }).waitFor();
+  await click("Model");
+  await page.keyboard.press("Escape");
+  await click("Start");
   await page
-    .getByRole("button", { name: "Start coding", disabled: false })
+    .getByRole("alert")
+    .filter({ hasText: "Fixture stopped" })
     .waitFor();
-  await page.getByLabel("Agent mode").selectOption("review");
-  assert(await page.getByRole("button", { name: "Run review" }).isDisabled());
-  await model.selectOption({ label: "Test · fixture" });
+  assert.equal(planRequest.confirmReview, false);
+  assert.equal(planRequest.confirmCode, false);
+  assert.equal(planRequest.task, "Test session\n\nCheck sandbox");
+  await click("Model");
+  await click("ACP agent · Code");
+  await click("Start");
+  await page.getByText("Start coding", { exact: true }).waitFor();
+  await click("Cancel");
+  await click("Model");
+  await click("ACP agent · Review");
+  await click("Review");
+  await page.getByText("Run review", { exact: true }).waitFor();
+  await click("Cancel");
+  await click("Model");
+  await click("Test · fixture");
+  await click("Folder");
+  await click("↑ Parent folder");
+  await click("api");
+  await click("Use this folder");
+  await click("Safety");
+  await page.getByText("Strict", { exact: true }).last().click();
   await click("Start");
   await page.getByText("Host commands →").waitFor();
   const state = async () =>
@@ -103,7 +179,10 @@ try {
         body: '{"op":"state"}',
       })
     ).json();
-  vm = (await state()).sessions[0].container_name;
+  const run = (await state()).sessions[0];
+  assert.equal(run.task, "Test session\n\nCheck sandbox");
+  assert.equal(run.subfolder_cwd, "api");
+  vm = run.container_name;
   await page.setViewportSize({ width: 393, height: 852 });
   await page.screenshot({ path: "/tmp/aero-mobile.png" });
   await click("Navigation");
@@ -118,6 +197,7 @@ try {
   assert.deepEqual(errors, []);
   console.log("UI passed", vm);
 } finally {
+  catalog.close();
   await browser.close();
   d.kill();
   await once(d, "exit");

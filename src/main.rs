@@ -164,7 +164,15 @@ async fn action(a: App, v: V) -> Result<V> {
         "signout" => {
             login::disconnect(&a).await?;
         }
-        "models" => return providers::models(&a).await,
+        "models" => return providers::models(&a, "chatgpt", &v).await,
+        "endpointModels" => {
+            let kind = field(&v, "kind")?;
+            ensure!(
+                matches!(kind, "compatible" | "openai" | "anthropic"),
+                "Choose an API provider"
+            );
+            return providers::models(&a, kind, &v).await;
+        }
         "usage" => {
             Command::new("/usr/bin/open")
                 .arg("https://chatgpt.com/settings/usage")
@@ -213,21 +221,7 @@ async fn action(a: App, v: V) -> Result<V> {
                 }
                 _ => bail!("Unknown provider"),
             };
-            let url = reqwest::Url::parse(address)?;
-            ensure!(
-                url.username().is_empty()
-                    && url.password().is_none()
-                    && url.query().is_none()
-                    && url.fragment().is_none()
-                    && ((kind != "compatible" && url.scheme() == "local")
-                        || url.scheme() == "https"
-                        || (url.scheme() == "http"
-                            && matches!(
-                                url.host_str(),
-                                Some("localhost" | "127.0.0.1" | "[::1]")
-                            ))),
-                "Use HTTPS or local HTTP without credentials"
-            );
+            let url = providers::endpoint_url(address, kind != "compatible")?;
             let rates = &v["prices"];
             ensure!(
                 rates.as_array().is_some_and(
@@ -296,12 +290,13 @@ async fn action(a: App, v: V) -> Result<V> {
                 .filter(|s| !s.starts_with('.') && s != "node_modules" && s != "target")
                 .collect::<Vec<_>>();
             folders.sort();
+            let checkpoint = root.join(".git").is_dir();
             let root = root.to_owned();
             let (status, diff) = tokio::task::spawn_blocking(move || changes::read(&root))
                 .await?
                 .unwrap_or_else(|_| ("Git changes unavailable".into(), String::new()));
             return Ok(
-                json!({"folders":folders,"diff":diff.chars().take(100000).collect::<String>(),"status":status}),
+                json!({"checkpoint":checkpoint,"folders":folders,"diff":diff.chars().take(100000).collect::<String>(),"status":status}),
             );
         }
         "host" => {

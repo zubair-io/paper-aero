@@ -72,6 +72,123 @@ class Paper {
       if (this.pid === project) this.go("project");
     });
   }
+  brief = "";
+  menu = "";
+  search = "";
+  pendingChat = "";
+  catalogError = "";
+  apiModels: string[] = [];
+  apiStatus = "";
+  manual = false;
+  lookup = 0;
+  timer;
+  safetyOptions = [
+    ["strict", "Strict", "Ask before running host commands."],
+    ["balanced", "Balanced", "Skip prompts for version checks only."],
+    ["trusted", "Trusted", "Currently the same rules as Balanced."],
+  ];
+  get canCompose() {
+    return !!(this.endpoint || this.data.chatgpt);
+  }
+  get chatChoices() {
+    const choices = this.catalogError
+      ? this.data.endpoints
+          .filter((e) => e.kind === "chatgpt")
+          .map((e) => ({
+            slug: e.default_model,
+            display_name: e.default_model,
+          }))
+      : this.chatModels;
+    return choices.filter((m) =>
+      this.matches("ChatGPT " + m.display_name + " " + m.slug),
+    );
+  }
+  chatLabel(slug) {
+    return this.chatModels.find((m) => m.slug === slug)?.display_name || slug;
+  }
+  matches(text) {
+    return text.toLowerCase().includes(this.search.toLowerCase().trim());
+  }
+  toggle(menu) {
+    this.search = "";
+    this.menu = this.menu === menu ? "" : menu;
+    if (
+      this.menu === "model" &&
+      this.data.chatgpt &&
+      !this.chatModels.length &&
+      !this.connecting &&
+      !this.catalogError
+    )
+      this.chat("models");
+  }
+  choose(id, mode = "code", model = "") {
+    this.endpoint = id;
+    this.pendingChat = model;
+    this.agentMode = mode;
+    this.confirmed = false;
+    this.menu = "";
+  }
+  chooseChat(model) {
+    const saved = this.data.endpoints.find(
+      (e) => e.kind === "chatgpt" && e.default_model === model,
+    );
+    if (saved) this.choose(saved.id);
+    else this.choose("", "code", model);
+  }
+  get modelLabel() {
+    const e = this.selected;
+    if (!e) return this.data.chatgpt ? "ChatGPT" : "Model";
+    if (this.external) return e.name + (this.review ? " · Review" : "");
+    return e.kind === "chatgpt"
+      ? "ChatGPT · " + this.chatLabel(e.default_model)
+      : e.default_model;
+  }
+  changeFolder(path) {
+    this.cwd = path;
+    this.confirmed = false;
+    this.folder = { folders: [], diff: "", status: "" };
+    this.act(() => this.folders());
+  }
+  resize(el) {
+    el.style.height = "auto";
+    el.style.height = el.scrollHeight + "px";
+  }
+  resetLookup() {
+    clearTimeout(this.timer);
+    this.lookup++;
+    this.apiModels = [];
+    this.apiStatus = "";
+    this.manual = false;
+  }
+  lookupModels(changedURL = false) {
+    if (this.apiModels.length && !this.manual) this.form.model = "";
+    this.resetLookup();
+    if (changedURL) this.form.secret = "";
+    const { url, secret } = this.form;
+    const kind = this.kind;
+    if (
+      kind === "compatible"
+        ? !/^https?:\/\/[^/]+/i.test(url.trim())
+        : !secret.trim()
+    )
+      return;
+    const n = this.lookup;
+    this.apiStatus = "Loading models…";
+    this.timer = setTimeout(async () => {
+      try {
+        const models = await this.api("endpointModels", { kind, url, secret });
+        if (n !== this.lookup) return;
+        this.apiModels = models;
+        this.apiStatus = "";
+        this.manual = !!this.form.model && !models.includes(this.form.model);
+      } catch (e) {
+        if (n === this.lookup)
+          this.apiStatus = e.message + " Enter a model ID manually.";
+      } finally {
+        this.cd.markForCheck();
+      }
+    }, 500);
+  }
   task = "";
   error = "";
   wide = false;
@@ -95,6 +212,12 @@ class Paper {
   removing = "";
   form = this.newForm();
   get selected() {
+    if (this.pendingChat && this.data.chatgpt)
+      return {
+        kind: "chatgpt",
+        default_model: this.pendingChat,
+        name: "ChatGPT",
+      };
     return this.data.endpoints.find((x) => x.id === this.endpoint);
   }
   isAgent(e) {
@@ -121,6 +244,8 @@ class Paper {
     });
   }
   chat(op) {
+    if (this.connecting) return;
+    this.catalogError = "";
     this.act(async () => {
       this.connecting = true;
       try {
@@ -131,8 +256,15 @@ class Paper {
         this.chatModels = [];
         this.chatModel = "";
         if (this.data.chatgpt) {
-          this.chatModels = await this.api("models");
-          this.chatModel = this.chatModels[0] || "";
+          try {
+            this.chatModels = await this.api("models");
+          } catch (e) {
+            this.catalogError = e.message;
+            return;
+          }
+          this.chatModel = this.chatModels[0]?.slug || "";
+          if (!this.endpoint && !this.pendingChat && this.chatModel)
+            this.pendingChat = this.chatModel;
         }
       } finally {
         this.connecting = false;
@@ -148,6 +280,7 @@ class Paper {
   }
   add(kind, name, model) {
     this.act(async () => {
+      this.pendingChat = "";
       this.endpoint = await this.api("endpoint", {
         kind,
         name,
@@ -158,6 +291,7 @@ class Paper {
     });
   }
   preset(kind) {
+    this.resetLookup();
     this.kind = kind;
     this.form = this.newForm();
     this.form.name =
@@ -290,10 +424,18 @@ class Paper {
     const data = await this.api("state", { id: this.sid });
     if (n !== this.seq) return;
     this.data = data;
+    if (!data.chatgpt) {
+      this.pendingChat = "";
+      this.chatModels = [];
+      this.catalogError = "";
+    }
     if (this.phone && !data.projects.some((p) => p.id === this.pid))
       this.pid = "";
     this.pid ||= data.projects[0]?.id || "";
-    if (!data.endpoints.some((x) => x.id === this.endpoint)) {
+    if (
+      !this.pendingChat &&
+      !data.endpoints.some((x) => x.id === this.endpoint)
+    ) {
       this.confirmed = false;
       this.endpoint = data.endpoints[0]?.id || "";
     }
@@ -353,6 +495,22 @@ class Paper {
   go(page, sid = "") {
     this.error = "";
     this.page = page;
+    this.menu = "";
+    this.search = "";
+    this.resetLookup();
+    if (page === "new") {
+      requestAnimationFrame(() => {
+        document.getElementById("sessionTitle")?.focus();
+        const el = document.getElementById("brief");
+        if (el) this.resize(el);
+      });
+    }
+    if (
+      (page === "new" || page === "endpoints") &&
+      this.data.chatgpt &&
+      !this.chatModels.length
+    )
+      this.chat("models");
     this.path = "";
     this.grants =
       page === "folders"
@@ -368,6 +526,10 @@ class Paper {
     if (sid) this.act(() => this.refresh());
   }
   select(pid, cwd = "") {
+    if (this.pid !== pid) {
+      this.task = "";
+      this.brief = "";
+    }
     this.pid = pid;
     this.cwd = cwd;
     this.folder = { folders: [], status: "", diff: "" };
@@ -387,6 +549,7 @@ class Paper {
   }
   saveEndpoint() {
     this.act(async () => {
+      this.pendingChat = "";
       this.endpoint = await this.api("endpoint", {
         ...this.form,
         kind: this.kind,
@@ -403,22 +566,50 @@ class Paper {
     });
   }
   start() {
-    if (this.busy) return;
+    if (this.busy || !this.task.trim()) return;
+    if (!this.selected) {
+      this.toggle("model");
+      return;
+    }
+    if (this.external && !this.confirmed) {
+      this.menu = "confirm";
+      return;
+    }
+    this.menu = "";
+    const confirmReview = this.review && this.confirmed;
+    const confirmCode = this.external && !this.review && this.confirmed;
     this.busy = true;
     this.act(async () => {
       try {
+        let endpoint = this.endpoint;
+        if (this.pendingChat) {
+          const model = this.pendingChat;
+          endpoint = await this.api("endpoint", {
+            kind: "chatgpt",
+            name: "ChatGPT",
+            model,
+            prices: [0, 0, 0],
+          });
+          this.endpoint = endpoint;
+          this.pendingChat = "";
+          await this.refresh();
+        }
         let id = await this.api("start", {
           id: this.pid,
-          task: this.task,
-          endpoint: this.endpoint,
-          confirmReview: this.review && this.confirmed,
-          confirmCode: this.external && !this.review && this.confirmed,
+          task: [this.task.trim(), this.brief.trim()]
+            .filter(Boolean)
+            .join("\n\n"),
+          endpoint,
+          confirmReview,
+          confirmCode,
           cwd: this.cwd,
         });
         this.task = "";
+        this.brief = "";
         this.go("session", id);
         await this.refresh();
       } finally {
+        this.confirmed = false;
         this.busy = false;
       }
     });
@@ -433,7 +624,10 @@ class Paper {
     this.act(() => this.api("stop", { id: this.sid }));
   }
   @HostListener("window:keydown", ["$event"]) key(e) {
-    if (e.key === "Escape") this.go("project");
+    if (e.key === "Escape" && !this.busy) {
+      if (this.menu) this.menu = "";
+      else this.go("project");
+    }
     if (e.altKey && e.key === "Enter") this.wide = !this.wide;
   }
 }

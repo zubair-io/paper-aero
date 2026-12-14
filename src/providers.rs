@@ -62,24 +62,106 @@ pub async fn discover(a: &App) -> V {
     }
     result
 }
-pub async fn models(a: &App) -> Result<V> {
-    let data: V = a
+pub fn endpoint_url(address: &str, local: bool) -> Result<reqwest::Url> {
+    let url = reqwest::Url::parse(address)?;
+    ensure!(
+        url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && ((local && url.scheme() == "local")
+                || url.scheme() == "https"
+                || (url.scheme() == "http"
+                    && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))),
+        "Use HTTPS or local HTTP without credentials"
+    );
+    Ok(url)
+}
+
+pub async fn models(a: &App, kind: &str, v: &V) -> Result<V> {
+    let base = match kind {
+        "compatible" => field(v, "url")?,
+        "openai" | "chatgpt" => "https://api.openai.com/v1",
+        "anthropic" => "https://api.anthropic.com/v1",
+        _ => bail!("Unknown provider"),
+    };
+    let url = endpoint_url(base, false)?;
+    let mut request = a
         .client
-        .get("https://api.openai.com/v1/models")
-        .bearer_auth(login::access(a).await?)
+        .get(format!("{}/models", url.as_str().trim_end_matches('/')))
+        .timeout(Duration::from_secs(12));
+    let secret = v["secret"]
+        .as_str()
+        .map(str::trim)
+        .filter(|key| !key.is_empty());
+    request = match kind {
+        "chatgpt" => request.bearer_auth(login::access(a).await?),
+        "anthropic" => request
+            .header("anthropic-version", "2023-06-01")
+            .header("x-api-key", secret.context("Enter an API key")?),
+        "openai" => request.bearer_auth(secret.context("Enter an API key")?),
+        _ => {
+            if let Some(key) = secret {
+                request.bearer_auth(key)
+            } else {
+                request
+            }
+        }
+    };
+    let response = request
         .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
-    Ok(json!(
-        data["data"]
+        .await
+        .context("Could not reach the model catalog")?;
+    let status = response.status();
+    ensure!(
+        status.is_success(),
+        "Model catalog unavailable (HTTP {}).",
+        status.as_u16()
+    );
+    let data: V = response.json().await.context("Invalid model catalog")?;
+    parse_catalog(kind, &data)
+}
+
+fn parse_catalog(kind: &str, data: &V) -> Result<V> {
+    if kind == "chatgpt" {
+        // Plan catalogs have a separate schema and a server-defined display order.
+        let mut seen = std::collections::HashSet::new();
+        let mut models = Vec::new();
+        for m in data["models"]
             .as_array()
-            .context("No model catalog")?
-            .iter()
-            .filter_map(|m| m["id"].as_str())
-            .collect::<Vec<_>>()
-    ))
+            .context("Missing ChatGPT model catalog.")?
+        {
+            if m["visibility"] != "list" {
+                continue;
+            }
+            if let Ok(slug) = field(m, "slug")
+                && seen.insert(slug)
+            {
+                models.push(
+                    json!({"slug":slug,"display_name":field(m,"display_name").unwrap_or(slug)}),
+                );
+            }
+        }
+        ensure!(
+            !models.is_empty(),
+            "No eligible models listed for this ChatGPT plan."
+        );
+        return Ok(json!(models));
+    }
+    let rows = data["data"]
+        .as_array()
+        .or_else(|| data.as_array())
+        .context("No model catalog")?;
+    let mut ids = rows
+        .iter()
+        .filter_map(|m| m["id"].as_str().or_else(|| m.as_str()))
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .collect::<Vec<_>>();
+    ids.sort_unstable();
+    ids.dedup();
+    ensure!(!ids.is_empty(), "No models returned.");
+    Ok(json!(ids))
 }
 pub fn bash_call(code: &str, call: &str) -> V {
     json!({"type":"function","id":call,"function":{"name":"bash","arguments":json!({"command":code}).to_string()}})
@@ -288,6 +370,36 @@ pub async fn turn(a: &App, e: &V, history: &[V], mid: &str) -> Result<(String, V
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn catalogs_keep_plan_order_and_hide_unlisted_models() {
+        let plan = json!({"models":[
+            {"slug":"z","display_name":"First choice","visibility":"list"},
+            {"slug":"internal","visibility":"hide"},
+            {"slug":"a","visibility":"list"},
+            {"slug":"z","visibility":"list"}
+        ]});
+        assert_eq!(
+            parse_catalog("chatgpt", &plan).unwrap(),
+            json!([{"slug":"z","display_name":"First choice"},{"slug":"a","display_name":"a"}])
+        );
+        assert!(parse_catalog("chatgpt", &json!({"models":[{"slug":"hidden"}]})).is_err());
+        assert_eq!(
+            parse_catalog(
+                "compatible",
+                &json!({"data":[{"id":"z"},{"id":"a"},{"id":"z"}]})
+            )
+            .unwrap(),
+            json!(["a", "z"])
+        );
+        for bad in [
+            "http://example.org",
+            "https://user:key@example.org",
+            "https://example.org/v1?key=private",
+            "local://agent",
+        ] {
+            assert!(endpoint_url(bad, false).is_err());
+        }
+    }
     #[test]
     fn provider_round_trip() {
         let mut s = Stream::default();
