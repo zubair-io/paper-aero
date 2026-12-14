@@ -11,7 +11,9 @@
 		1557E5DA46940DF712E2DF13 /* Model.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAE93B112D47ABF29AEC90C2 /* Model.swift */; };
 		26A46BD8FE467CDF5BF7D267 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F75D8992AA9343A24B00694C /* Cocoa.framework */; };
 		2885EBBD8E31AD76B7E7653B /* FolderPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51482B8E51EBB5B102B3109C /* FolderPicker.swift */; };
+		28C7A89A36CEFBBC94AAD3AB /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = ECF54B77345230120D55174C /* AppIcon.icon */; };
 		2ADEDAEC7ABEF125B75D23CC /* Channel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A9818C729D01BEF0B5287A9 /* Channel.swift */; };
+		43232AA287D2E38569346046 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = ECF54B77345230120D55174C /* AppIcon.icon */; };
 		5E9EF01A9C1A75B4D6A00F8C /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A5995DBC6A611BF10FBAED1 /* App.swift */; };
 		70567CA16C4D471DA463727C /* Host.swift in Sources */ = {isa = PBXBuildFile; fileRef = E29C5E78E97310D19FB756E2 /* Host.swift */; };
 		8F2C454DAC0D6955B5BEB2EB /* Host.swift in Sources */ = {isa = PBXBuildFile; fileRef = E29C5E78E97310D19FB756E2 /* Host.swift */; };
@@ -28,6 +30,7 @@
 		9A5995DBC6A611BF10FBAED1 /* App.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		E29C5E78E97310D19FB756E2 /* Host.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Host.swift; sourceTree = "<group>"; };
 		EAE93B112D47ABF29AEC90C2 /* Model.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Model.swift; sourceTree = "<group>"; };
+		ECF54B77345230120D55174C /* AppIcon.icon */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		F75D8992AA9343A24B00694C /* Cocoa.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Cocoa.framework; path = Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.0.sdk/System/Library/Frameworks/Cocoa.framework; sourceTree = DEVELOPER_DIR; };
 		FCF7A253B925F49B30F1B5FF /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 /* End PBXFileReference section */
@@ -105,6 +108,7 @@
 				4B0B0839800006E392D1C38F /* Products */,
 				54F600E34436EA79A434E185 /* Frameworks */,
 				79EEDC0414A95516B2C682A4 /* Sources */,
+				ECF54B77345230120D55174C /* AppIcon.icon */,
 			);
 			sourceTree = "<group>";
 		};
@@ -182,6 +186,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				43232AA287D2E38569346046 /* AppIcon.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -189,6 +194,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				28C7A89A36CEFBBC94AAD3AB /* AppIcon.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -209,6 +215,9 @@
 			outputFileListPaths = (
 			);
 			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Web",
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/paperaerod",
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/paper-apple",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -228,6 +237,7 @@
 			outputFileListPaths = (
 			);
 			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Web",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -266,7 +276,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -292,7 +301,6 @@
 			buildSettings = {
 				ARCHS = arm64;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
@@ -314,7 +322,6 @@
 			buildSettings = {
 				ARCHS = arm64;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
@@ -396,7 +403,6 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;

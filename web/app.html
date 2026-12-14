@@ -11,17 +11,11 @@
     aria-hidden="true"
   >
     <path [attr.d]="icons[name]" />
-    @if (name === "plane") {
-      <path d="M9.6 11.1 L8.2 15.6 L10.9 13.7" stroke="var(--mk)" />
-    }</svg
-></ng-template>
-<ng-template #brand
-  ><span class="brand"
-    ><ng-container
-      *ngTemplateOutlet="icon; context: { $implicit: 'plane' }"
-    />Paper Aero</span
-  ></ng-template
->
+  </svg>
+</ng-template>
+<ng-template #brand>
+  <span class="brand"><img src="plane.svg" width="30" height="30" alt="" />Paper Aero</span>
+</ng-template>
 <ng-template #policyPicker
   ><select
     aria-label="Safety"
