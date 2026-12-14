@@ -314,6 +314,45 @@ async fn action(a: App, v: V) -> Result<V> {
             return Ok(o);
         }
         "catalog" => return providers::catalog(&a, key).await,
+        "chat" => {
+            let text = field(&v, "text")?;
+            ensure!(text.len() <= 128 * 1024, "Message exceeds 128 KiB");
+            let s = a.one("sessions", key)?;
+            let endpoint = field(&v, "endpoint")?;
+            ensure!(
+                s["parent_session_id"].is_null()
+                    && s["project_id"] == v["project"]
+                    && s["endpoint_id"] == endpoint
+                    && s["model"] == v["currentModel"],
+                "Session changed. Check the current model before sending."
+            );
+            let ep = a.one("endpoints", endpoint)?;
+            let mode = if !providers::external(field(&ep, "kind")?) {
+                agent::Mode::Direct
+            } else if field(&s, "model")?.ends_with(" · Review") {
+                agent::Mode::Review
+            } else {
+                ensure!(
+                    field(&s, "model")?.ends_with(" · Code"),
+                    "Choose and confirm an agent mode first"
+                );
+                agent::Mode::Code
+            };
+            return agent::launch(
+                a,
+                agent::Launch {
+                    project: field(&s, "project_id")?,
+                    endpoint,
+                    task: field(&s, "task")?,
+                    parent: None,
+                    mode,
+                    model: s["model_choice"].as_str(),
+                    resume: Some(key),
+                    follow_up: Some((text, field(&s, "model")?)),
+                },
+            )
+            .await;
+        }
         "start" | "restart" => {
             let ep = a.one("endpoints", field(&v, "endpoint")?)?;
             let mode = if providers::external(field(&ep, "kind")?) {
@@ -345,6 +384,7 @@ async fn action(a: App, v: V) -> Result<V> {
                     mode,
                     model: v["model"].as_str(),
                     resume: previous.as_ref().map(|_| key),
+                    follow_up: None,
                 },
             )
             .await;
@@ -409,6 +449,20 @@ async fn main() -> Result<()> {
         .contains(&"model_choice")
     {
         db.execute_batch("alter table sessions add column model_choice text")?;
+    }
+    if !db
+        .prepare("select * from messages")?
+        .column_names()
+        .contains(&"author")
+    {
+        db.execute_batch("alter table messages add column author text")?;
+    }
+    if !db
+        .prepare("select * from sessions")?
+        .column_names()
+        .contains(&"run_started")
+    {
+        db.execute_batch("alter table sessions add column run_started integer")?;
     }
     db.execute(
         "insert or ignore into chatgpt(slot,host) values(1,?)",

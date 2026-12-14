@@ -33,7 +33,25 @@ class Model(http.server.BaseHTTPRequestHandler):
         assert "/folders/Reference files" in msgs[0]["content"]
         assert "/folders/Editable" in msgs[0]["content"]
         assert str(reference) not in msgs[0]["content"]
-        if msgs[1]["content"] == "child":
+        if "resume question" in msgs[1]["content"] and len(msgs) == 2:
+            for expected in [
+                "fixture response",
+                "child done",
+                "passed",
+                "resume question",
+                "git --version",
+            ]:
+                assert expected in msgs[1]["content"], expected
+            if "steer now" in msgs[1]["content"]:
+                assert "steering received" in msgs[1]["content"]
+                delta = {"content": "model switched"}
+            else:
+                time.sleep(1.2)
+                delta = {"content": "history received"}
+        elif msgs[-1]["content"] == "steer now":
+            assert msgs[-2]["role"] == "assistant"
+            delta = {"content": "steering received"}
+        elif msgs[1]["content"] == "child":
             delta = {"content": "child done"}
         elif msgs[-1]["role"] == "tool":
             result = msgs[-1]["content"]
@@ -225,6 +243,42 @@ with tempfile.TemporaryDirectory() as tmp:
             assert state["messages"][-1]["content"] == "passed"
             assert (editable / "proof").read_text() == "editable\n"
             assert not (reference / "unwanted").exists()
+
+            def await_answer(text):
+                for _ in range(180):
+                    st = api("state", id=k)
+                    row = next(t for t in st["sessions"] if t["id"] == k)
+                    if row["status"] != "running":
+                        assert row["status"] == "completed", row
+                        assert st["messages"][-1]["content"] == text, st["messages"][-1]
+                        return
+                    time.sleep(0.1)
+                raise AssertionError("chat timed out")
+
+            args = dict(id=k, endpoint=ep, currentModel="test", project=p)
+            for invalid in [
+                dict(project="another"),
+                dict(currentModel="wrong"),
+                dict(text=" "),
+            ]:
+                try:
+                    api("chat", **{**args, "text": "ignore", **invalid})
+                    raise AssertionError("Invalid message accepted")
+                except urllib.error.HTTPError as exc:
+                    assert exc.code == 400
+            assert api("chat", text="resume question", **args) == k
+            for _ in range(150):
+                if any(
+                    m["content"] == "resume question" and m["role"] == "user"
+                    for m in api("state", id=k)["messages"]
+                ):
+                    break
+                time.sleep(0.05)
+            assert api("chat", text="steer now", **args) == k
+            await_answer("steering received")
+            assert api("restart", id=k, endpoint=ep, model="other") == k
+            await_answer("model switched")
+            print("Active steering, follow-up and model history passed")
             api("saveFolders", id=p, folders=[{"path": str(editable)}])
             saved = api("state")["folders"]
             assert len(saved) == 1 and saved[0]["writable"] == 0

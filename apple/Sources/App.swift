@@ -75,6 +75,7 @@ struct Workspace: PlatformView {
 }
 @main struct PaperAeroApp: App {
   @StateObject private var model = Model()
+  @State private var confirmChat = false
   @State private var usedFixture = false
   @State private var code = ""
   var body: some Scene {
@@ -86,7 +87,8 @@ struct Workspace: PlatformView {
             HStack {
               Text(
                 model.connected
-                  ? "Sharing \(model.projectName) · Read only"
+                  ? "Sharing \(model.projectName) · "
+                    + (model.canChat ? "Chat enabled" : "Read only")
                   : "Share \(model.projectName) · One phone, five minutes to join")
               Spacer()
               if !model.invitation.isEmpty {
@@ -95,18 +97,32 @@ struct Workspace: PlatformView {
                   NSPasteboard.general.setString(model.invitation, forType: .string)
                 }
               }
+              if model.connected {
+                Button(model.canChat ? "Disable chat" : "Allow chat") {
+                  if model.canChat { model.allowChat(false) } else { confirmChat = true }
+                }
+                .alert("Allow this phone to send instructions?", isPresented: $confirmChat) {
+                  Button("Cancel", role: .cancel) {}
+                  Button("Allow chat") { model.allowChat(true) }
+                } message: {
+                  Text(
+                    "The paired phone can continue sessions in this project, edit files through agents, and incur provider charges. Approvals remain on the Mac."
+                  )
+                }
+              }
               Button("Stop sharing") { model.disconnect() }
             }.padding()
           }
           Workspace(model: model)
         }.frame(minWidth: 740, minHeight: 480).onDisappear { model.disconnect() }
-      }.defaultSize(width: 1200, height: 800)
+      }.onChange(of: model.connected) { _, _ in confirmChat = false }.defaultSize(
+        width: 1200, height: 800)
     #else
       WindowGroup {
         if model.connected {
           VStack(spacing: 0) {
             HStack {
-              Text("Paper Aero · Read only")
+              Text(model.canChat ? "Paper Aero · Chat enabled" : "Paper Aero · Read only")
               Spacer()
               Button("Disconnect") { model.disconnect() }.tint(.primary)
             }.padding(.horizontal).frame(minHeight: 44)

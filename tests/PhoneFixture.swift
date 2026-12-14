@@ -20,6 +20,9 @@ import Foundation
       model.request(["op": "project", "path": demo.path]) { result in
         let id = result["data"] as! String
         try! model.share(id, "Shared example")
+        model.remote(["op": "chat", "id": "test"]) {
+          assert($0["error"] as? String == "Read-only connection")
+        }
         model.remote(["op": "stop", "id": "test"]) { assert($0["error"] != nil) }
         model.remote(["op": "folder", "id": otherID]) { assert($0["error"] != nil) }
         model.remote(["op": "state"]) { response in
@@ -44,6 +47,13 @@ import Foundation
       }
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 13) {
+      if model.connected {
+        model.allowChat(true)
+        assert(model.canChat)
+        model.remote(["op": "restart", "id": "test"]) { assert($0["error"] != nil) }
+        model.allowChat(false)
+        assert(!model.canChat)
+      }
       print("Simulator paired:", model.connected)
       exit(model.connected ? 0 : 1)
     }

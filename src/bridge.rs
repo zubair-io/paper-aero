@@ -28,6 +28,7 @@ async fn child(a: &App, k: &str, project: &str, args: &[String]) -> Result<V> {
                 mode: agent::Mode::Direct,
                 model: None,
                 resume: None,
+                follow_up: None,
             },
         )
         .await?;

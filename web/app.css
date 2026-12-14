@@ -745,3 +745,294 @@ main.paper {
     margin: 0 4px;
   }
 }
+
+main:has(.conversation) {
+  padding-block: clamp(16px, 4vh, 44px) 16px;
+  overflow: hidden;
+}
+.conversation {
+  display: flex;
+  flex-direction: column;
+  max-width: 800px;
+  height: 100%;
+  margin: auto;
+}
+.conversation header {
+  margin: 0;
+  align-items: start;
+  justify-content: space-between;
+}
+.conversation h1 {
+  font: 300 clamp(30px, 3.4vw, 48px)/1.12 var(--lato);
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.conversation .sessionControls {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: nowrap;
+  border-bottom: 1px solid var(--line);
+  margin: 4px 0 0;
+  padding: 0 0 8px;
+}
+.conversation .switchAgent {
+  padding: 0;
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  white-space: nowrap;
+  text-align: left;
+}
+.conversation small,
+.turn strong {
+  font: 400 14px/20px var(--lato);
+  color: var(--i3);
+}
+.thread {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 24px 10px 8px 0;
+  min-height: 0;
+}
+.turn,
+.event {
+  display: block;
+  margin: 0 0 24px;
+}
+.turn strong {
+  font-weight: 700;
+  color: var(--i2);
+}
+.turn p {
+  font: 400 18px/1.5 var(--lato);
+  white-space: pre-wrap;
+  margin: 4px 0 0;
+  max-width: 68ch;
+}
+.turn.mine {
+  border-left: 2px solid var(--line);
+  padding-left: 16px;
+}
+.compose {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 6px;
+}
+.compose:focus-within {
+  border-color: var(--i3);
+}
+.compose textarea {
+  background: transparent;
+  resize: none;
+  border: 0;
+  outline: 0;
+  padding: 10px;
+  min-height: 44px;
+  max-height: 22dvh;
+  color: var(--i1);
+  font: 400 17px/24px var(--lato);
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.compose textarea::placeholder {
+  color: var(--i3);
+}
+.compose button {
+  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  justify-content: center;
+  background: var(--btn);
+  color: var(--btn-i);
+}
+@media (max-width: 760px) {
+  .conversation .sessionControls {
+    gap: 8px;
+  }
+  .thread {
+    padding-top: 16px;
+  }
+  .turn p {
+    font-size: 17px;
+  }
+  .conversation small {
+    font-size: 13px;
+  }
+  .conversation header button {
+    padding: 0 4px;
+  }
+}
+@media (max-height: 490px) {
+  .conversation h1 {
+    font-size: 22px;
+    -webkit-line-clamp: 1;
+  }
+  .conversation .sessionControls {
+    margin: 0;
+    padding: 0;
+  }
+  main:has(.conversation) {
+    padding-block: 4px;
+  }
+}
+.conversation header {
+  flex-wrap: nowrap;
+}
+.conversation h1 {
+  min-width: 0;
+}
+.workView {
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 760px) minmax(242px, 310px);
+  gap: clamp(28px, 4vw, 64px);
+  justify-content: center;
+}
+.workView .conversation {
+  width: 100%;
+  min-height: 0;
+  min-width: 0;
+  margin: 0;
+}
+.workView {
+  grid-template-rows: minmax(0, 1fr);
+}
+.contextPanel {
+  overflow: auto;
+  min-width: 0;
+  padding: 6px 4px 16px 0;
+}
+.contextPanel section {
+  padding-bottom: 18px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--line);
+}
+.contextPanel h2 {
+  font: 400 21px/28px var(--lato);
+  margin: 0 0 10px;
+}
+.contextPanel p,
+.contextPanel small {
+  font: 400 15px/22px var(--lato);
+  white-space: pre-wrap;
+  margin: 4px 0;
+}
+.contextPanel small {
+  color: var(--i3);
+}
+.workView details {
+  border: 0;
+  background: none;
+  margin: 0;
+  padding: 0;
+}
+.workView summary {
+  cursor: pointer;
+  min-height: 42px;
+  padding: 10px 0;
+  color: var(--i2);
+  font: 400 15px/22px var(--lato);
+}
+.workView .command {
+  margin: -10px 0 18px;
+}
+.command summary,
+.workView pre,
+.delta,
+.contextPanel dd {
+  font: 400 13px/21px var(--mono);
+}
+.workView pre {
+  padding: 12px;
+  background: var(--raised);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0 0 8px;
+}
+.delta {
+  float: right;
+  color: var(--i3);
+}
+.contextPanel dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  color: var(--i2);
+}
+.contextPanel dd {
+  text-align: right;
+  margin: 0;
+}
+.workView .contextToggle,
+.workView .closeContext {
+  display: none;
+}
+@media (max-width: 1060px) {
+  .workView {
+    display: block;
+  }
+  .workView .conversation {
+    margin: auto;
+  }
+  .workView .contextToggle,
+  .workView .closeContext {
+    display: flex;
+    padding: 0;
+  }
+  .contextPanel {
+    display: none;
+    height: 100%;
+    max-width: 760px;
+    margin: auto;
+  }
+  .showDetails .contextPanel {
+    display: block;
+  }
+  .showDetails .conversation {
+    display: none;
+  }
+  .workView .closeContext {
+    margin-bottom: 16px;
+  }
+}
+.turn .md p {
+  white-space: normal;
+  margin: 6px 0;
+}
+.chatError {
+  max-height: 15dvh;
+  overflow: auto;
+}
+.thread .md {
+  overflow-wrap: anywhere;
+}
+.workView .contextPanel {
+  overflow-wrap: anywhere;
+}
+.workView .switchAgent {
+  max-width: 60%;
+}
+.workView .thread .md pre {
+  overflow: auto;
+  white-space: pre;
+}
+@media (max-width: 500px) {
+  .workView .switchAgent {
+    max-width: 40%;
+  }
+}
