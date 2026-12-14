@@ -24,10 +24,10 @@ else:
  reply(req,{"sessionId":"test"})
  req=json.loads(input())
 prompt=req["params"]["prompt"][0]["text"] if kind=="acp" else sys.stdin.read()
-if "no tool fixture" in prompt:
+if "no tool fixture" in prompt and "--model" not in args:
  print("unverified completion")
  sys.exit(0)
-assert "fixture coding" in prompt and "/folders/Reference" in prompt
+assert ("fixture coding" in prompt or "--model" in args) and "/folders/Reference" in prompt
 for p,mode in [("project/source","r"),("project/escape","w"),("Reference/source","r"),("state/state.db","r"),("sibling","r")]:
  try:
   open(os.path.join(os.environ["HOME"],p),mode)
@@ -42,11 +42,11 @@ with subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True
  assert "error" in call("tools/call",name="host")
  def run(command):
   return call("tools/call",name="bash",arguments={"command":command})["result"]
- if "stop fixture" in prompt:
+ if "stop fixture" in prompt and "--model" not in args:
   run("echo waiting")
   run("sleep 30")
  assert run("false")["isError"]
- assert not run("test $(pwd) = /workspace/sub && cat ../source /folders/Reference/source > "+kind+" && ! touch /folders/Reference/escape")["isError"]
+ assert not run("test $(pwd) = /workspace && cat source /folders/Reference/source > "+kind+" && ! touch /folders/Reference/escape")["isError"]
  assert "passed" in run("test $(wc -l < "+kind+") = 2 && echo passed")["content"][0]["text"]
  proxy.stdin.close()
 out="fixture complete"
@@ -105,6 +105,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 ep = call(
                     "endpoint", kind=kind, name=kind, model="default", prices=[0, 0, 0]
                 )
+                if kind == "codex":
+                    codex = ep
+                if kind == "claude":
+                    claude = ep
                 params = dict(id=pid, endpoint=ep, task="fixture coding", cwd="sub")
                 call("start", True, **params)
                 call("start", True, confirmCode=True, confirmReview=True, **params)
@@ -116,7 +120,7 @@ with tempfile.TemporaryDirectory() as tmp:
                         break
                     time.sleep(0.1)
                 assert s["status"] == "completed", (s, result["messages"][-1])
-                assert (project / "sub" / kind).read_text() == "one\ntwo\n"
+                assert (project / kind).read_text() == "one\ntwo\n"
                 assert (
                     not (project / "escape").exists() and not (ref / "escape").exists()
                 )
@@ -153,5 +157,42 @@ with tempfile.TemporaryDirectory() as tmp:
                                 time.sleep(0.1)
                             else:
                                 raise AssertionError("VM still running after Stop")
+            for task in ["no tool fixture", "fixture coding stop fixture"]:
+                old = call("start", id=pid, endpoint=codex, confirmCode=True, task=task)
+                for _ in range(150):
+                    state = call("state", id=old)
+                    if state["sessions"][0]["status"] == "failed" or any(
+                        m["role"] == "tool" for m in state["messages"]
+                    ):
+                        break
+                    time.sleep(0.1)
+                assert state["sessions"][0]["status"] == (
+                    "failed" if task.startswith("no") else "running"
+                )
+                call("restart", True, id=old, endpoint=claude)
+                assert (
+                    call(
+                        "restart",
+                        id=old,
+                        endpoint=claude,
+                        model="fixture-model",
+                        confirmCode=True,
+                    )
+                    == old
+                )
+                for _ in range(150):
+                    state = call("state", id=old)
+                    row = state["sessions"][0]
+                    if row["status"] != "running":
+                        break
+                    time.sleep(0.1)
+                assert (
+                    row["status"] == "completed"
+                    and row["endpoint_id"] == claude
+                    and row["model_choice"] == "fixture-model"
+                ), row
+                assert len([m for m in state["messages"] if m["role"] == "user"]) == 1
+                assert any(m["role"] == "system" for m in state["messages"])
+                print("same-session switch passed", task, flush=True)
         finally:
             d.stdin.close()

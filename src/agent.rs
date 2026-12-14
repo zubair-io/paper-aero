@@ -15,47 +15,139 @@ pub enum Mode {
     Code,
     Review,
 }
-pub fn launch(
-    a: App,
-    project: &str,
-    endpoint: &str,
-    cwd: &str,
-    task: &str,
-    parent: Option<&str>,
-    mode: Mode,
-) -> Result<V> {
+pub struct Launch<'a> {
+    pub project: &'a str,
+    pub endpoint: &'a str,
+    pub task: &'a str,
+    pub parent: Option<&'a str>,
+    pub mode: Mode,
+    pub model: Option<&'a str>,
+    pub resume: Option<&'a str>,
+}
+
+pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
+    let Launch {
+        project,
+        endpoint,
+        task,
+        parent,
+        mode,
+        model: choice,
+        resume,
+    } = req;
     let p = a.one("projects", project)?;
-    let e = a.one("endpoints", endpoint)?;
+    let mut e = a.one("endpoints", endpoint)?;
     ensure!(e["disabled"] == 0, "Provider removed");
-    let external = providers::external(field(&e, "kind")?);
+    let kind = field(&e, "kind")?.to_owned();
+    let external = providers::external(&kind);
     ensure!(
         external == (mode != Mode::Direct) && (!external || parent.is_none()),
         "External agents require explicit user action"
     );
-    let root = PathBuf::from(field(&p, "root_path")?);
-    scope(&root, cwd)?;
-    let k = id();
-    let name = format!("paper-{k}");
-    let depth = if let Some(pk) = parent {
-        let s = a.one("sessions", pk)?;
+    if external {
+        ensure!(providers::program(&kind).is_some(), "Agent unavailable");
+    }
+    if kind == "chatgpt" {
         ensure!(
-            s["project_id"] == project && s["depth"].as_i64().unwrap() < 2,
-            "Depth limit reached"
+            a.rows("select active from chatgpt", &[])?[0]["active"] == 1,
+            "Reconnect ChatGPT first"
         );
-        s["depth"].as_i64().unwrap() + 1
-    } else {
-        0
-    };
+    }
+    if let Some(choice) = choice {
+        ensure!(
+            !choice.is_empty()
+                && !choice.starts_with('-')
+                && !choice.chars().any(char::is_control)
+                && choice.len() < 512,
+            "Invalid model ID"
+        );
+        if external {
+            ensure!(kind != "acp", "Use the ACP agent's configured model");
+            e["cli_model"] = json!(choice);
+        } else if choice != e["default_model"] {
+            ensure!(kind != "apple", "Choose the on-device model");
+            e["default_model"] = json!(choice);
+            e["models_json"] = json!("[0,0,0]");
+        }
+    }
+    let root = PathBuf::from(field(&p, "root_path")?);
+    scope(&root, "")?;
     let model = match mode {
         Mode::Direct => field(&e, "default_model")?.to_owned(),
-        Mode::Code => format!("{} · Code", field(&e, "name")?),
-        Mode::Review => format!("{} · Review", field(&e, "name")?),
+        _ => format!(
+            "{}{} · {}",
+            field(&e, "name")?,
+            choice.map(|v| format!(" · {v}")).unwrap_or_default(),
+            if mode == Mode::Code { "Code" } else { "Review" }
+        ),
     };
-    ensure!(a.change("insert into sessions(id,project_id,parent_session_id,depth,subfolder_cwd,endpoint_id,model,container_name,status,task,created_at) select ?1,?2,?3,?4,?5,?6,?7,?8,'running',?9,unixepoch() where ?3 is null or (exists(select 1 from sessions where id=?3 and status='running') and (select count(*) from sessions where project_id=?2 and depth>0 and status in ('running','waiting_approval'))<4)",params![k,project,parent,depth,cwd,endpoint,model,name,task])?==1,"Child limit or inactive parent");
+    let k = resume.map(str::to_owned).unwrap_or_else(id);
+    let name = format!("paper-{k}");
+    if let Some(key) = resume {
+        let _switch = a
+            .switching
+            .try_lock()
+            .context("A session switch is already in progress")?;
+        let old = a.one("sessions", key)?;
+        ensure!(
+            old["project_id"] == project && old["parent_session_id"].is_null(),
+            "Open the parent project session"
+        );
+        stop(&a, key)?;
+        // Wait for every old writer, including child VMs and host approval handlers.
+        timeout(Duration::from_secs(20),async{
+            loop {
+                let tree=a.rows("with recursive tree(id) as (select ? union all select s.id from sessions s join tree on s.parent_session_id=tree.id) select id from tree",&[key])?;
+                if !tree.iter().any(|row|a.jobs.lock().unwrap().contains(row["id"].as_str().unwrap())){return Ok::<_,anyhow::Error>(());}
+                sleep(Duration::from_millis(80)).await;
+            }
+        }).await.context("Still stopping the previous run. Try again shortly.")??;
+        {
+            let mut db = a.db.lock().unwrap();
+            let tx = db.transaction()?;
+            ensure!(tx.execute("update sessions set endpoint_id=?,model=?,model_choice=?,subfolder_cwd='',error=null,status='running',context=0,elapsed_ms=0 where id=? and status not in ('running','waiting_approval') and exists(select 1 from endpoints where id=? and disabled=0)",params![endpoint,model,choice,key,endpoint])?==1,"Provider unavailable or session already running");
+            let notice = format!("{} → {}", field(&old, "model")?, model);
+            tx.execute(
+                "insert into messages values(?,?,'system',?,'null','null',unixepoch())",
+                params![id(), key, notice],
+            )?;
+            tx.commit()?;
+        }
+        a.signal("update");
+        a.jobs.lock().unwrap().insert(k.clone());
+        e["resume"] = json!(true);
+    } else {
+        let depth = if let Some(pk) = parent {
+            let s = a.one("sessions", pk)?;
+            ensure!(
+                s["project_id"] == project && s["depth"].as_i64().unwrap() < 2,
+                "Depth limit reached"
+            );
+            s["depth"].as_i64().unwrap() + 1
+        } else {
+            0
+        };
+        // Reserve the writer before the new session becomes visible to switch requests.
+        let mut jobs = a.jobs.lock().unwrap();
+        ensure!(a.change("insert into sessions(id,project_id,parent_session_id,depth,endpoint_id,model,container_name,status,task,created_at,model_choice) select ?1,?2,?3,?4,?5,?6,?7,'running',?8,unixepoch(),?9 where ?3 is null or (exists(select 1 from sessions where id=?3 and status='running') and (select count(*) from sessions where project_id=?2 and depth>0 and status in ('running','waiting_approval'))<4)",params![k,project,parent,depth,endpoint,model,name,task,choice])?==1,"Child limit or inactive parent");
+        jobs.insert(k.clone());
+    }
+
+    spawn_runner(a, k, name, root, e, mode)
+}
+
+fn spawn_runner(a: App, k: String, name: String, root: PathBuf, e: V, mode: Mode) -> Result<V> {
     let result = json!(k);
     let runner = a.runners.subscribe();
     tokio::spawn(async move {
         let _runner = runner;
+        struct Job(App, String);
+        impl Drop for Job {
+            fn drop(&mut self) {
+                self.0.jobs.lock().unwrap().remove(&self.1);
+            }
+        }
+        let _job = Job(a.clone(), k.clone());
         let start = Instant::now();
         let work = async {
             match mode {
@@ -222,7 +314,7 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
         "Sandbox startup failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    if s["depth"] == 0 && root.join(".git").is_dir() {
+    if s["depth"] == 0 && s["checkpoint"].is_null() && root.join(".git").is_dir() {
         let r = format!("refs/paperaero/pre-{k}");
         let cp = Command::new("container")
             .args([
@@ -291,8 +383,15 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
     };
     let work = async {
         let system = format!(
-            "You are Paper Aero, a coding agent. Use the single bash tool in a Linux ARM64 VM with no outbound network. /workspace is the user's writable project, starting in /workspace/{cwd}. Preserve existing work. Use bash, git, rg, jq, python3, bun or cargo. Host shims swift, xcodebuild, gh, glab, git-push and mcp-call are subject to policy and explicit approval. Never seek secrets. Use subagent list-models, subagent spawn --model endpoint/model --cwd path --task text [--async], status ID, wait ID or kill ID to delegate. Children share project files. Wait for them before finishing. Manage your context using the telemetry in tool results. Verify work and summarize limitations. {access}"
+            "You are Paper Aero, a coding agent. Use the single bash tool in a Linux ARM64 VM with no outbound network. /workspace is the user's writable project, starting in /workspace/{cwd}. Preserve existing work. Use bash, git, rg, jq, python3, bun or cargo. Host shims swift, xcodebuild, gh, glab, git-push and mcp-call are subject to policy and explicit approval. Never seek secrets. Use subagent list-models, subagent spawn --model endpoint/model --task text [--async], status ID, wait ID or kill ID to delegate. Children share project files. Wait for them before finishing. Manage your context using the telemetry in tool results. Verify work and summarize limitations. {access}"
         );
+        let system = if e["resume"] == true {
+            format!(
+                "{system} This session is resuming. Inspect the current files and existing changes first. Continue unfinished work and do not repeat completed actions."
+            )
+        } else {
+            system
+        };
         let mut history = vec![
             json!({"role":"system","content":system}),
             json!({"role":"user","content":s["task"]}),
@@ -300,7 +399,9 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
         if e["kind"] == "apple" {
             history[0]["folder_access"] = json!(access);
         }
-        message(a, k, "user", field(&s, "task")?, &V::Null, &V::Null)?;
+        if e["resume"] != true {
+            message(a, k, "user", field(&s, "task")?, &V::Null, &V::Null)?;
+        }
         if providers::external(field(e, "kind")?) {
             let tools = agent_tools::Guest { a, k, name, cwd };
             return external::code(&tools, e, &system, &s).await;

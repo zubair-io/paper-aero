@@ -47,7 +47,7 @@ class Model(http.server.BaseHTTPRequestHandler):
                         "reference-visible",
                         "read-only-enforced",
                         "sibling-hidden",
-                        "/workspace/api",
+                        "/workspace\n",
                         "uid=501",
                         "blocked",
                         "[meter:",
@@ -65,7 +65,7 @@ touch '/folders/Reference files/unwanted' || echo read-only-enforced
 echo editable > /folders/Editable/proof
 test ! -e /folders/Unshared && echo sibling-hidden
 """
-                + f"id; pwd; git --version; echo ok > proof; gh auth token; gh --version; mcp-call fixture echo '{{}}'; subagent spawn --model {ep}/test --cwd api --task child"
+                + f"id; pwd; git --version; echo ok > proof; gh auth token; gh --version; mcp-call fixture echo '{{}}'; subagent spawn --model {ep}/test --task child"
             )
             send(
                 choices=[
@@ -219,7 +219,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert (
                 s["status"] == "completed" and s["checkpoint"] and s["tokens_in"] == 200
             )
-            assert (root / "api/proof").read_text() == "ok\n" and (
+            assert (root / "proof").read_text() == "ok\n" and (
                 root / "file"
             ).read_text() == "dirty"
             assert state["messages"][-1]["content"] == "passed"

@@ -31,6 +31,8 @@ mod agent;
 mod bridge;
 type App = Arc<Server>;
 struct Server {
+    jobs: Mutex<std::collections::HashSet<String>>,
+    switching: tokio::sync::Mutex<()>,
     runners: tokio::sync::watch::Sender<()>,
     dir: PathBuf,
     watcher: Mutex<notify::RecommendedWatcher>,
@@ -147,7 +149,7 @@ async fn api(State(a): State<App>, h: HeaderMap, Json(v): Json<V>) -> Response {
 }
 async fn action(a: App, v: V) -> Result<V> {
     let key = v["id"].as_str().unwrap_or("");
-    let cwd = v["cwd"].as_str().unwrap_or("");
+
     match field(&v, "op")? {
         "state" => {
             return Ok(
@@ -283,20 +285,14 @@ async fn action(a: App, v: V) -> Result<V> {
         "folder" => {
             let p = a.one("projects", key)?;
             let root = Path::new(field(&p, "root_path")?);
-            let mut folders = fs::read_dir(scope(root, cwd)?)?
-                .flatten()
-                .filter(|d| d.file_type().is_ok_and(|f| f.is_dir()))
-                .filter_map(|d| d.file_name().into_string().ok())
-                .filter(|s| !s.starts_with('.') && s != "node_modules" && s != "target")
-                .collect::<Vec<_>>();
-            folders.sort();
+            scope(root, "")?;
             let checkpoint = root.join(".git").is_dir();
             let root = root.to_owned();
             let (status, diff) = tokio::task::spawn_blocking(move || changes::read(&root))
                 .await?
                 .unwrap_or_else(|_| ("Git changes unavailable".into(), String::new()));
             return Ok(
-                json!({"checkpoint":checkpoint,"folders":folders,"diff":diff.chars().take(100000).collect::<String>(),"status":status}),
+                json!({"checkpoint":checkpoint,"diff":diff.chars().take(100000).collect::<String>(),"status":status}),
             );
         }
         "host" => {
@@ -317,7 +313,8 @@ async fn action(a: App, v: V) -> Result<V> {
             }
             return Ok(o);
         }
-        "start" => {
+        "catalog" => return providers::catalog(&a, key).await,
+        "start" | "restart" => {
             let ep = a.one("endpoints", field(&v, "endpoint")?)?;
             let mode = if providers::external(field(&ep, "kind")?) {
                 match (v["confirmCode"] == true, v["confirmReview"] == true) {
@@ -328,15 +325,29 @@ async fn action(a: App, v: V) -> Result<V> {
             } else {
                 agent::Mode::Direct
             };
+            let previous = if v["op"] == "restart" {
+                Some(a.one("sessions", key)?)
+            } else {
+                None
+            };
+            let (project, task) = if let Some(s) = &previous {
+                (field(s, "project_id")?, field(s, "task")?)
+            } else {
+                (key, field(&v, "task")?)
+            };
             return agent::launch(
                 a,
-                key,
-                field(&v, "endpoint")?,
-                cwd,
-                field(&v, "task")?,
-                None,
-                mode,
-            );
+                agent::Launch {
+                    project,
+                    endpoint: field(&v, "endpoint")?,
+                    task,
+                    parent: None,
+                    mode,
+                    model: v["model"].as_str(),
+                    resume: previous.as_ref().map(|_| key),
+                },
+            )
+            .await;
         }
         "stop" => agent::stop(&a, key)?,
         "decide" => {
@@ -392,6 +403,13 @@ async fn main() -> Result<()> {
     {
         db.execute_batch("begin immediate; alter table endpoints add column kind text not null default 'compatible'; alter table endpoints add column disabled integer not null default 0; commit;")?;
     }
+    if !db
+        .prepare("select * from sessions")?
+        .column_names()
+        .contains(&"model_choice")
+    {
+        db.execute_batch("alter table sessions add column model_choice text")?;
+    }
     db.execute(
         "insert or ignore into chatgpt(slot,host) values(1,?)",
         [format!("urn:uuid:{}", uuid::Uuid::new_v4())],
@@ -431,6 +449,8 @@ async fn main() -> Result<()> {
         let _ = watcher.watch(Path::new(&path), notify::RecursiveMode::Recursive);
     }
     let server = Arc::new(Server {
+        jobs: Default::default(),
+        switching: Default::default(),
         runners: tokio::sync::watch::channel(()).0,
         dir,
         watcher: Mutex::new(watcher),
