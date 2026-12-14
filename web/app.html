@@ -92,7 +92,7 @@
     }
   </aside>
   <main [class.paper]="page === 'new'">
-    @if (error) {
+    @if (error && page !== "new") {
       <p role="alert">⚠ {{ error }}</p>
     }
     @if (phone && !project) {
@@ -192,11 +192,14 @@
               Sign out
             </button>
           </div>
+          @if (catalogError) {
+            <small>{{ catalogError }}</small>
+          }
           @if (chatModels.length) {
             <div class="row wrap">
               <select aria-label="ChatGPT model" [(ngModel)]="chatModel">
-                @for (m of chatModels; track m) {
-                  <option [value]="m">{{ m }}</option>
+                @for (m of chatModels; track m.slug) {
+                  <option [value]="m.slug">{{ m.display_name }}</option>
                 }</select
               ><button (click)="add('chatgpt', 'ChatGPT', chatModel)">
                 Add model
@@ -246,15 +249,14 @@
         <h2>Coding agents</h2>
         <p>
           Use the CLI’s own login and default model. Sign in through Terminal.
-          Choose Code or Review when starting a session. Coding requires a client with stdio MCP support.
+          Choose Code or Review when starting a session. Coding requires a
+          client with stdio MCP support.
         </p>
         @for (item of cli; track item[0]) {
           <div class="row between">
             <span>{{ item[1] }}</span>
             @if (available.agents.includes(item[0])) {
-              <button (click)="add(item[0], item[1], 'CLI')">
-                Add agent
-              </button>
+              <button (click)="add(item[0], item[1], 'CLI')">Add agent</button>
             } @else {
               <small>{{
                 item[0] === "acp" ? "Set PAPER_ACP_BIN" : "CLI unavailable"
@@ -287,13 +289,7 @@
               name="url"
               placeholder="http://localhost:11434/v1"
               [(ngModel)]="form.url"
-          /></label>
-          <label
-            >Model ID<input
-              required
-              name="model"
-              placeholder="Model served by this endpoint"
-              [(ngModel)]="form.model"
+              (ngModelChange)="lookupModels(true)"
           /></label>
           <label
             >API key · {{ kind === "compatible" ? "optional, " : "" }}saved in
@@ -302,7 +298,38 @@
               type="password"
               autocomplete="off"
               [(ngModel)]="form.secret"
+              (ngModelChange)="lookupModels()"
           /></label>
+          @if (apiStatus) {
+            <small role="status">{{ apiStatus }}</small>
+          }
+          @if (apiModels.length && !manual) {
+            <label
+              >Model
+              <select name="model" required [(ngModel)]="form.model">
+                <option value="" disabled>Choose a model</option>
+                @for (m of apiModels; track m) {
+                  <option [value]="m">{{ m }}</option>
+                }
+              </select>
+            </label>
+            <button type="button" (click)="manual = true; form.model = ''">
+              Enter model ID manually
+            </button>
+          } @else {
+            <label
+              >Model ID<input
+                required
+                name="model"
+                placeholder="Model served by this endpoint"
+                [(ngModel)]="form.model"
+            /></label>
+            @if (apiModels.length) {
+              <button type="button" (click)="manual = false; form.model = ''">
+                Choose from list
+              </button>
+            }
+          }
           <p>USD per million tokens · zero leaves costs unpriced</p>
           <div class="row">
             @for (
@@ -402,9 +429,9 @@
             <button
               *ngIf="!phone"
               class="primary"
-              (click)="go(endpoint ? 'new' : 'endpoints')"
+              (click)="go(canCompose ? 'new' : 'endpoints')"
             >
-              {{ endpoint ? "+ New session" : "Add endpoint" }}
+              {{ canCompose ? "+ New session" : "Add endpoint" }}
             </button>
           </div>
           @if (!runs.length) {
@@ -412,7 +439,7 @@
               {{
                 phone
                   ? "No sessions in this folder."
-                  : endpoint
+                  : canCompose
                     ? "Start a session to work in this folder."
                     : "Connect a model to start your first session."
               }}
@@ -445,76 +472,234 @@
       </div>
     }
     @if (page === "new") {
-      <button aria-label="Close" class="close" (click)="go('project')">
-        ×
-      </button>
-      <section>
-        <h1>New session</h1>
-        <textarea
-          [(ngModel)]="task"
-          placeholder="What should we work on?"
-          aria-label="Task"
-        ></textarea>
-        @if (!review && allowed.length) {
-          <details>
-            <summary>
-              Also available · {{ allowed.length }} extra
-              {{ allowed.length === 1 ? "folder" : "folders" }}
-            </summary>
-            @for (f of allowed; track f.path) {
-              <small
-                >{{ f.mount }} ·
-                {{ f.writable ? "Read and write" : "Read only" }}</small
-              >
-            }
-          </details>
-        }
-        @if (selected?.kind === "chatgpt") {
-          <div class="row">
-            Using ChatGPT plan
-            <button (click)="actUsage()">Manage usage ↗</button>
+      <div
+        class="fs"
+        role="dialog"
+        aria-label="New session"
+        [attr.aria-busy]="busy"
+      >
+        <button
+          aria-label="Close"
+          class="fclose"
+          [disabled]="busy"
+          (click)="go('project')"
+        >
+          <ng-container
+            *ngTemplateOutlet="icon; context: { $implicit: 'close' }"
+          />
+        </button>
+        <div class="sheet" (click)="menu = ''">
+          <div class="rules"></div>
+          <div class="col">
+            <input
+              class="ptitle"
+              id="sessionTitle"
+              #titleField
+              aria-label="Title"
+              placeholder="Title"
+              spellcheck="false"
+              [(ngModel)]="task"
+              [disabled]="busy"
+              (keydown.enter)="body.focus()"
+            />
+            <textarea
+              #body
+              id="brief"
+              class="pbody"
+              aria-label="Task"
+              rows="10"
+              [disabled]="busy"
+              [(ngModel)]="brief"
+              (input)="resize(body)"
+              placeholder="Write the task. What should change, what must not, and when it’s done."
+            ></textarea>
           </div>
-        }
-        @if (external) {
-          <label for="agentMode">Agent mode</label>
-          <select id="agentMode" [(ngModel)]="agentMode" (ngModelChange)="confirmed = false">
-            <option value="code">Code · Edit files and run tests</option>
-            <option value="review">Review · Inspect tracked changes</option>
-          </select>
-          <label class="review">
-            <input type="checkbox" [(ngModel)]="confirmed" />
-            @if (review) {
-              Send my prompt and up to 100 KB of tracked changes from the whole project to {{ selected.name }} for review.
-            } @else {
-              Allow {{ selected.name }} to run commands in the VM, edit writable folders and send tool output to its provider.
-            }
-            The CLI runs on this Mac with its own login and billing.
-          </label>
-        }
-        <div class="toolbar">
-          <span>{{ project.name }} / {{ cwd || "Root" }}</span
-          ><select
-            aria-label="Model"
-            [(ngModel)]="endpoint"
-            (ngModelChange)="confirmed = false"
-          >
-            @for (e of data.endpoints; track e.id) {
-              <option [value]="e.id">
-                {{ e.name }} · {{ isAgent(e) ? "CLI" : e.default_model }}
-              </option>
-            }
-          </select>
-          <ng-container *ngTemplateOutlet="policyPicker" /><button
-            class="primary"
-            [disabled]="
-              busy || !task.trim() || !selected || (external && !confirmed)
-            "
-            (click)="start()"
-          >
-            {{ review ? "Run review" : external ? "Start coding" : "Start" }}
-          </button>
         </div>
-      </section>
+        @if (error) {
+          <p class="sessionError" role="alert">{{ error }}</p>
+        }
+        <div class="ftb">
+          @for (tool of ["folder", "model", "safety"]; track tool) {
+            <button
+              class="tbp"
+              [class]="tool"
+              [disabled]="busy"
+              [attr.aria-label]="tool | titlecase"
+              [attr.aria-expanded]="menu === tool"
+              (click)="toggle(tool)"
+            >
+              <ng-container
+                *ngTemplateOutlet="
+                  icon;
+                  context: {
+                    $implicit:
+                      tool === 'model'
+                        ? 'agents'
+                        : tool === 'safety'
+                          ? 'shield'
+                          : 'folder',
+                  }
+                "
+              />
+              <span>{{
+                tool === "folder"
+                  ? project.name + (cwd ? "/" + cwd : "")
+                  : tool === "model"
+                    ? modelLabel
+                    : (project.safety_mode | titlecase)
+              }}</span>
+              <ng-container
+                *ngTemplateOutlet="icon; context: { $implicit: 'down' }"
+              />
+            </button>
+            @if (tool !== "safety") {
+              <i class="tsep"></i>
+            }
+          }
+          <div class="spacer"></div>
+          @if (folder.checkpoint && !review) {
+            <small class="fck">Checkpoint first</small>
+          }
+          <button
+            class="primary launch"
+            [disabled]="busy"
+            (click)="task.trim() ? start() : titleField.focus()"
+          >
+            {{ busy ? "Starting…" : review ? "Review" : "Start" }}
+          </button>
+          @if (menu) {
+            <div
+              class="picker"
+              [class]="menu"
+              (keydown.escape)="menu = ''; $event.stopPropagation()"
+            >
+              @if (menu === "folder") {
+                <h3>Start in</h3>
+                <button (click)="changeFolder('')" [class.on]="!cwd">
+                  {{ project.name }}
+                </button>
+                @if (cwd) {
+                  <button
+                    (click)="
+                      changeFolder(cwd.split('/').slice(0, -1).join('/'))
+                    "
+                  >
+                    ↑ Parent folder
+                  </button>
+                  <button class="on" (click)="menu = ''">{{ cwd }}</button>
+                }
+                @for (f of folder.folders; track f) {
+                  <button (click)="changeFolder(cwd ? cwd + '/' + f : f)">
+                    {{ f }}
+                  </button>
+                }
+                @if (!review && allowed.length) {
+                  <h3>Also available</h3>
+                  @for (f of allowed; track f.path) {
+                    <small
+                      >{{ f.mount }} ·
+                      {{ f.writable ? "Read and write" : "Read only" }}</small
+                    >
+                  }
+                }
+                <button (click)="menu = ''">Use this folder</button>
+              }
+              @if (menu === "model") {
+                <input
+                  type="search"
+                  aria-label="Find model"
+                  placeholder="Find a model or agent"
+                  [(ngModel)]="search"
+                />
+                @if (data.chatgpt) {
+                  <h3>ChatGPT · Connected</h3>
+                  @if (connecting) {
+                    <small>Loading models…</small>
+                  }
+                  @if (catalogError) {
+                    <small>{{ catalogError }}</small><button
+                      (click)="chat('models')"
+                    >
+                      Retry ChatGPT
+                    </button>
+                  }
+                  @for (m of chatChoices; track m.slug) {
+                    <button
+                      [class.on]="
+                        selected?.kind === 'chatgpt' &&
+                        selected.default_model === m.slug
+                      "
+                      (click)="chooseChat(m.slug)"
+                    >
+                      {{ m.display_name }}
+                    </button>
+                  }
+                }
+                @for (e of data.endpoints; track e.id) {
+                  @if (
+                    e.kind !== "chatgpt" &&
+                    matches(e.name + " " + e.default_model)
+                  ) {
+                    @if (isAgent(e)) {
+                      <button
+                        [class.on]="endpoint === e.id && !review"
+                        (click)="choose(e.id)"
+                      >
+                        {{ e.name }} · Code
+                      </button>
+                      <button
+                        [class.on]="endpoint === e.id && review"
+                        (click)="choose(e.id, 'review')"
+                      >
+                        {{ e.name }} · Review
+                      </button>
+                    } @else {
+                      <button
+                        [class.on]="endpoint === e.id"
+                        (click)="choose(e.id)"
+                      >
+                        {{ e.name }} · {{ e.default_model }}
+                      </button>
+                    }
+                  }
+                }
+                <button (click)="go('endpoints')">Manage providers →</button>
+              }
+              @if (menu === "safety") {
+                <h3>Host commands</h3>
+                @for (option of safetyOptions; track option[0]) {
+                  <button
+                    [class.on]="project.safety_mode === option[0]"
+                    (click)="
+                      policy(option[0], project.validator_endpoint_id);
+                      menu = ''
+                    "
+                  >
+                    {{ option[1] }}<small>{{ option[2] }}</small>
+                  </button>
+                }
+              }
+              @if (menu === "confirm") {
+                <h3>{{ selected?.name }}</h3>
+                <p>
+                  {{
+                    review
+                      ? "Send the task and up to 100 KB of tracked changes from the whole project for review."
+                      : "Run commands in the VM, edit writable folders and send tool output to this provider."
+                  }}
+                  The CLI runs on this Mac with its own login and billing.
+                </p>
+                <div class="row">
+                  <button (click)="menu = ''">Cancel</button>
+                  <button class="primary" (click)="confirmed = true; start()">
+                    {{ review ? "Run review" : "Start coding" }}
+                  </button>
+                </div>
+              }
+            </div>
+          }
+        </div>
+      </div>
     }
     @if (page === "session" && current; as s) {
       <header>
