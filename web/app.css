@@ -70,10 +70,6 @@ svg {
 .brand {
   font: 300 1.75rem/2.125rem var(--lato);
 }
-.brand svg {
-  width: 30px;
-  height: 30px;
-}
 aside button {
   font-weight: 400;
 }
