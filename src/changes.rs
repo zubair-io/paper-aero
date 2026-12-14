@@ -42,3 +42,51 @@ pub fn read(root: &Path) -> Result<(String, String)> {
     }
     Ok((status, patch))
 }
+
+// Inspect only explicit project roots. Never discover a repository above a grant
+// or recursively open unrelated repositories below a design folder.
+pub fn project(a: &App, key: &str) -> Result<V> {
+    let p = a.one("projects", key)?;
+    let root = PathBuf::from(field(&p, "root_path")?);
+    let main_name = field(&p, "name")?;
+    let mut repositories = Vec::new();
+    let mut report = json!({"status":"","diff":"","checkpoint":false});
+    let mut inspect = |mount: &str, name: &str, writable: bool, path: Result<PathBuf>| {
+        let mut group = json!({"mount":mount,"name":name,"writable":writable});
+        let result = path.and_then(|path| {
+            if !path.join(".git").try_exists()? {
+                return Ok(None);
+            }
+            Ok(Some(read(&path)?))
+        });
+        match result {
+            Ok(None) => return,
+            Ok(Some((status, diff))) => {
+                if mount == "/workspace" {
+                    report["checkpoint"] = json!(root.join(".git").is_dir());
+                    report["status"] = json!(status);
+                    report["diff"] = json!(diff);
+                }
+                group["status"] = json!(status);
+                group["diff"] = json!(diff);
+            }
+            Err(_) => group["error"] = json!("Cannot read this folder. Check folder access."),
+        }
+        repositories.push(group);
+    };
+    inspect("/workspace", main_name, true, scope(&root, ""));
+    for row in a.rows(
+        "select * from project_folders where project_id=? order by rowid",
+        &[key],
+    )? {
+        let mount = field(&row, "mount")?;
+        inspect(
+            mount,
+            mount.trim_start_matches("/folders/"),
+            row["writable"] == 1,
+            folders::granted(a, &row),
+        );
+    }
+    report["repositories"] = V::Array(repositories);
+    Ok(report)
+}

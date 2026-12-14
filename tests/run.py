@@ -187,7 +187,15 @@ with tempfile.TemporaryDirectory() as tmp:
                 {"path": str(reference)},
                 {"path": str(editable), "writable": True},
             ]
+            subprocess.run(["git", "init", "-q", str(editable)], check=True)
+            (editable / "file").write_text("editable-only")
             p = api("project", path=str(root), folders=extras)
+            report = api("folder", id=p)
+            repos = {row["mount"]: row for row in report["repositories"]}
+            assert set(repos) == {"/workspace", "/folders/Editable"}
+            assert "Modified  file" in repos["/workspace"]["status"]
+            assert "Untracked  file" in repos["/folders/Editable"]["status"]
+            assert report["checkpoint"]
 
             def reject(folders):
                 try:
@@ -284,6 +292,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert len(saved) == 1 and saved[0]["writable"] == 0
             api("saveFolders", id=p, folders=[])
             assert not api("state")["folders"]
+            assert len(api("folder", id=p)["repositories"]) == 1
             assert (
                 len(state["sessions"]) == 2 and state["audit"][-1]["exit_code"] == 126
             )
