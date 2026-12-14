@@ -24,6 +24,15 @@ else:
  reply(req,{"sessionId":"test"})
  req=json.loads(input())
 prompt=req["params"]["prompt"][0]["text"] if kind=="acp" else sys.stdin.read()
+if "--model" in args:
+ assert "original_task" in prompt and "conversation" in prompt
+ assert ("unverified completion" in prompt or "echo waiting" in prompt)
+ if "follow up here" in prompt:
+  assert "fixture complete" in prompt and "wc -l" in prompt
+if "plain reply" in prompt:
+ assert "follow up here" in prompt
+ print("chat received")
+ sys.exit(0)
 if "no tool fixture" in prompt and "--model" not in args:
  print("unverified completion")
  sys.exit(0)
@@ -194,5 +203,50 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert len([m for m in state["messages"] if m["role"] == "user"]) == 1
                 assert any(m["role"] == "system" for m in state["messages"])
                 print("same-session switch passed", task, flush=True)
+                assert (
+                    call(
+                        "chat",
+                        id=old,
+                        project=pid,
+                        currentModel=row["model"],
+                        endpoint=claude,
+                        text="follow up here",
+                    )
+                    == old
+                )
+                for _ in range(200):
+                    state = call("state", id=old)
+                    if state["sessions"][0]["status"] != "running":
+                        break
+                    time.sleep(0.1)
+                assert state["sessions"][0]["status"] == "completed", state["sessions"][
+                    0
+                ]
+                assert (
+                    sum(
+                        m["content"].strip() == "fixture complete"
+                        for m in state["messages"]
+                    )
+                    == 2
+                )
+            assert (
+                call(
+                    "chat",
+                    id=old,
+                    project=pid,
+                    currentModel=row["model"],
+                    endpoint=claude,
+                    text="plain reply",
+                )
+                == old
+            )
+            for _ in range(200):
+                state = call("state", id=old)
+                if state["sessions"][0]["status"] != "running":
+                    break
+                time.sleep(0.1)
+            assert state["sessions"][0]["status"] == "completed"
+            assert state["messages"][-2]["content"].strip() == "chat received"
+            assert "No project commands" in state["messages"][-1]["content"]
         finally:
             d.stdin.close()

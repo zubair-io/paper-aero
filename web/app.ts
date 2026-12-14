@@ -18,6 +18,74 @@ if (token) {
   history.replaceState(null, "", "/");
 }
 class Paper {
+  detailsId = "";
+  drafts: Record<string, string> = {};
+  fitChat(el) {
+    el.style.height = "auto";
+    el.style.height = el.scrollHeight + "px";
+  }
+  chatKey(event, box) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.sendChat(box);
+    }
+  }
+  sending = false;
+  get queued() {
+    return this.data.messages.some((m) => m.role === "queued");
+  }
+  get changedFiles() {
+    const patches = (this.folder.diff || "").split(/^diff --git /m).slice(1);
+    return (this.folder.status || "")
+      .split("\n")
+      .filter((label) => label.includes("  "))
+      .map((label) => {
+        const path = label.slice(label.indexOf("  ") + 2);
+        return {
+          label,
+          patch: patches.find((part) =>
+            part.split("\n")[0].endsWith(" b/" + path),
+          ),
+        };
+      });
+  }
+  sendChat(box) {
+    const s = this.current,
+      id = this.sid,
+      text = this.drafts[id]?.trim();
+    if (!s || !text || this.busy || this.sending || this.menu) return;
+    this.sending = true;
+    box.focus();
+    this.act(async () => {
+      try {
+        await this.api("chat", {
+          id,
+          text,
+          project: s.project_id,
+          endpoint: s.endpoint_id,
+          currentModel: s.model,
+        });
+        if (this.drafts[id]?.trim() === text) {
+          this.drafts[id] = "";
+          if (this.sid === id) box.style.height = "auto";
+        }
+        await this.refresh();
+        if (this.sid === id) this.bottom();
+      } finally {
+        this.sending = false;
+      }
+    });
+  }
+  bottom() {
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const log = document.querySelector(".thread");
+        if (log) log.scrollTop = log.scrollHeight;
+      }),
+    );
+  }
+
   desktop = !!native && !window.paperPhone;
   phone = !!window.paperPhone;
   cd = inject(ChangeDetectorRef);
@@ -449,7 +517,12 @@ class Paper {
   }
   get pending() {
     return this.audit.filter(
-      (l) => l.verdict === "ASK_HUMAN" && !l.human_decision,
+      (l) =>
+        l.verdict === "ASK_HUMAN" &&
+        !l.human_decision &&
+        (this.page !== "session" ||
+          l.session_id === this.sid ||
+          this.team.some((t) => t.id === l.session_id)),
     );
   }
   get team() {
@@ -465,9 +538,15 @@ class Paper {
       );
     const sum = (k) => group.reduce((n, m) => n + m[k], 0);
     const kind = this.data.endpoints.find((e) => e.id === s.endpoint_id)?.kind;
+    const elapsed =
+      (this.running(s)
+        ? Math.max(0, Date.now() / 1000 - (s.run_started || s.created_at))
+        : s.elapsed_ms / 1000
+      ).toFixed(1) + "s";
+    if (this.phone) return elapsed;
     if (this.cli.some(([k]) => k === kind))
-      return "External agent · CLI billing";
-    if (kind === "apple") return "Apple · On-device";
+      return "External agent · CLI billing · " + elapsed;
+    if (kind === "apple") return "Apple · On-device · " + elapsed;
     const cost =
       kind === "chatgpt"
         ? "ChatGPT plan"
@@ -481,11 +560,7 @@ class Paper {
       "% cached · " +
       cost +
       " · " +
-      (this.running(s)
-        ? Math.max(0, Date.now() / 1000 - s.created_at)
-        : s.elapsed_ms / 1000
-      ).toFixed(1) +
-      "s"
+      elapsed
     );
   }
   running(s) {
@@ -545,6 +620,13 @@ class Paper {
     const n = ++this.seq;
     const data = await this.api("state", { id: this.sid });
     if (n !== this.seq) return;
+    const log = document.querySelector(".thread");
+    if (
+      this.sid &&
+      log &&
+      log.scrollHeight - log.scrollTop - log.clientHeight < 48
+    )
+      this.bottom();
     this.data = data;
     if (!data.chatgpt) {
       this.pendingChat = "";
@@ -616,6 +698,8 @@ class Paper {
   }
   go(page, sid = "") {
     this.error = "";
+    this.detailsId = "";
+    if (sid !== this.sid) this.data.messages = [];
     this.page = page;
     this.menu = "";
     this.search = "";
@@ -645,7 +729,10 @@ class Paper {
     } else this.form = this.newForm();
     this.sid = sid;
     this.wide = false;
-    if (sid) this.act(() => this.refresh());
+    if (sid) {
+      this.act(() => this.refresh());
+      this.act(() => this.folders());
+    }
   }
   select(pid) {
     if (this.pid !== pid) {
@@ -761,6 +848,7 @@ class Paper {
   @HostListener("window:keydown", ["$event"]) key(e) {
     if (e.key === "Escape" && !this.busy) {
       if (this.menu) this.menu = "";
+      else if (this.detailsId) this.detailsId = "";
       else this.go("project");
     }
     if (e.altKey && e.key === "Enter") this.wide = !this.wide;

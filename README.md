@@ -8,7 +8,7 @@ Open [PaperAero.xcodeproj](apple/PaperAero.xcodeproj) and select **Paper Aero Ma
 
 For iPhone or iPad choose **Paper Aero iOS**. Select a signing team in Xcode for a physical device. Both targets use the same local WebView assets. On a new checkout install web dependencies and build the container image first. The Xcode build phase runs npm and bundles the helper on the Mac.
 
-To pair, open a project on the Mac, choose **View on iPhone** and **Copy pairing code**. Paste it into the phone app on the same Wi-Fi and tap **Connect**. Allow local network access if prompted. Anyone holding this temporary code can be the first device to join. Keep it private. The invitation expires in five minutes and closes after one connection. Choose **Stop sharing** to disconnect. A new code is required to reconnect.
+To pair, open a project on the Mac, choose **View on iPhone** and **Copy pairing code**. Paste it into the phone app on the same Wi-Fi and tap **Connect**. Allow local network access if prompted. Anyone holding this temporary code can be the first device to join. Keep it private. The invitation expires in five minutes and closes after one connection. Choose **Stop sharing** to disconnect. A new code is required to reconnect. Pairing is read-only by default. After pairing, choose **Allow chat** on the Mac to let that phone send follow-ups to existing project sessions. This can trigger edits and model charges. Provider changes and approvals stay on the Mac. Disabling chat blocks new messages. Use Stop to cancel work already requested.
 
 ## Start a session
 
@@ -22,7 +22,9 @@ To pair, open a project on the Mac, choose **View on iPhone** and **Copy pairing
 
 Expand a provider to fetch its models or search across providers. Saved models and agent defaults remain available when discovery fails. ACP uses its agent default. Apple uses its on-device model.
 
-On the Mac, open a project session and choose **Change model** or **Retry**. Confirming a switch stops any active run and its children before starting the original task at the project root with the current files. The transcript stays in the session. The new run does not receive the old transcript.
+Open a session and use the composer to continue the conversation. Enter sends and Shift+Enter inserts a line break. During a run, messages wait for the next model turn or the end of the current CLI invocation. The Mac can interrupt a run and continue immediately with queued messages. After completion, failure or Stop, a new message resumes the same session. A message queued before a failed or stopped turn is included on resume.
+
+Select the model name on the Mac to change providers or models. After confirmation the old run and its children stop. The replacement receives the original task, saved conversation, tool commands and results, and child transcripts as labelled history. This can share sensitive project data and increase provider costs. Review the history before switching. Private provider state is unavailable. Paper Aero does not trim saved messages to fit a smaller model. If a provider rejects the history, the local session remains available to retry with a larger model.
 
 ## Providers
 
@@ -44,7 +46,7 @@ Sign in to Codex, Claude Code or OpenCode in Terminal. In **Providers → Coding
 
 In **New session**, choose the agent and mode, then confirm that run.
 
-- **Code** gives the client a per-session MCP tool named `paper/bash`. It can inspect files, make edits and run tests in the project's Apple Container with the same folder permissions, Git checkpoint and host command policy as built-in sessions. Review commands and results in the transcript. The VM has no outbound network. Stopping a session closes the tool and removes the VM. Edits remain on disk. The time limit is one hour. A session that never uses the VM tool is marked failed.
+- **Code** gives the client a per-session MCP tool named `paper/bash`. It can inspect files, make edits and run tests in the project's Apple Container with the same folder permissions, Git checkpoint and host command policy as built-in sessions. Review commands and results in the transcript. The VM has no outbound network. Stopping a session closes the tool and removes the VM. Edits remain on disk. The time limit is one hour. A coding run that never uses the VM tool is marked failed. A conversational follow-up may return a text-only answer, which is labelled in the transcript.
 - **Review** sends the prompt and up to 100 KB of tracked changes to the CLI in a temporary directory without the VM tool. Review the diff for sensitive data first. This mode runs outside the VM with the CLI’s host privileges.
 
 For Claude Code, the profile allows the client and its subprocesses to read the login keychain database file so macOS can locate its login. Install only trusted clients. In Code mode the CLI runs on the Mac in a temporary folder under a macOS file access profile. It retains network access, its credentials and client state. Model requests can include command output and project content. Keep client settings, plugins and hooks trusted. If the profile, CLI or MCP connection fails, there is no fallback to running project commands directly on the Mac. External agents require explicit user selection and cannot be safety checkers or automatically launched as children.

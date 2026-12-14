@@ -77,7 +77,7 @@
     }
   </aside>
   <main [class.paper]="page === 'new'">
-    @if (error && page !== "new") {
+    @if (error && page !== "new" && page !== "session") {
       <p role="alert">⚠ {{ error }}</p>
     }
     @if (phone && !project) {
@@ -559,88 +559,229 @@
       </div>
     }
     @if (page === "session" && current; as s) {
-      <header>
-        <h1>{{ s.task.split("\n")[0].slice(0, 80) }}</h1>
-        @if (!phone && running(s)) {
-          <button (click)="stop()">■ Stop</button>
-        }
-      </header>
-      <div class="sessionControls">
-        <small>{{ sessionLabel(s) }} · {{ s.status | titlecase }}</small>
-        @if (!phone && !s.parent_session_id) {
-          <button [disabled]="busy" (click)="toggle('model')">
-            Change model
-          </button>
-          @if (!running(s)) {
-            <button [disabled]="busy" (click)="retry(s)">Retry</button>
-          }
-          @if (busy) {
-            <small>Switching…</small>
-          }
-          @if (menu === "model" || menu === "confirm") {
-            <button
-              class="dismissMenu"
-              aria-label="Dismiss"
-              (click)="menu = ''"
-            ></button>
-            <div class="picker sessionPicker" [class]="menu">
-              <ng-container
-                *ngTemplateOutlet="menu === 'model' ? modelPicker : confirmRun"
-              />
-            </div>
-          }
-        }
-      </div>
-      @if (s.error) {
-        <p role="alert">{{ s.error }}</p>
-      }
-      <div class="columns">
-        <article>
-          @if (s.task.slice(80).trim() || s.task.includes("\n")) {
-            <p class="brief">
-              {{
-                s.task.slice(s.task.split("\n")[0].slice(0, 80).length).trim()
-              }}
-            </p>
-          }
-          @for (m of data.messages; track m.id) {
-            @if (m.role === "tool") {
-              <details>
-                <summary>$ {{ parse(m.tool_calls_json) }}</summary>
-                <pre>{{ m.content }}</pre>
-              </details>
-            } @else if (m.role === "system") {
-              <small>{{ m.content }}</small>
-            } @else if (m.role === "user") {
-              @if (m.content !== s.task) {
-                <p class="brief">{{ m.content }}</p>
-              }
-            } @else {
-              <div class="md" [innerHTML]="markdown(m.content)"></div>
+      <div class="workView" [class.showDetails]="detailsId === s.id">
+        <section class="conversation">
+          <header>
+            <h1>{{ s.task.split("\n")[0] }}</h1>
+            @if (!phone && running(s)) {
+              <button (click)="stop()">Stop</button>
+            } @else if (
+              !phone &&
+              !s.parent_session_id &&
+              (s.status === "killed" || s.status === "failed")
+            ) {
+              <button [disabled]="busy || sending" (click)="retry(s)">
+                {{ s.status === "failed" ? "Retry" : "Resume" }}
+              </button>
             }
+          </header>
+          <div class="sessionControls">
+            @if (phone || s.parent_session_id) {
+              <small>{{ sessionLabel(s) }}</small>
+            } @else {
+              <button
+                [disabled]="busy || sending"
+                class="switchAgent"
+                aria-label="Change model"
+                (click)="toggle('model')"
+              >
+                {{ sessionLabel(s) }} <span aria-hidden="true">⌄</span>
+              </button>
+            }
+            <small role="status">{{
+              s.status === "killed" ? "Stopped" : (s.status | titlecase)
+            }}</small>
+            <span class="spacer"></span>
+            <button class="contextToggle" (click)="detailsId = s.id">
+              Details
+            </button>
+            @if (menu === "model" || menu === "confirm") {
+              <button
+                class="dismissMenu"
+                aria-label="Dismiss"
+                (click)="menu = ''"
+              ></button>
+              <div class="picker sessionPicker" [class]="menu">
+                <ng-container
+                  *ngTemplateOutlet="
+                    menu === 'model' ? modelPicker : confirmRun
+                  "
+                />
+              </div>
+            }
+          </div>
+          <article
+            class="thread"
+            role="log"
+            aria-label="Session messages"
+            tabindex="0"
+          >
+            @for (m of data.messages; track m.id) {
+              @if (m.role === "system") {
+                <small class="event">{{ m.content }}</small>
+              } @else if (m.role === "tool") {
+                <details class="command">
+                  <summary>$ {{ parse(m.tool_calls_json) }}</summary>
+                  <pre>{{ m.content }}</pre>
+                </details>
+              } @else if (m.role === "user" || m.role === "queued") {
+                <div class="turn mine">
+                  <strong>You</strong>
+                  @if (m.role === "queued") {
+                    <small>{{
+                      running(s)
+                        ? " · Queued for the next turn"
+                        : " · Waiting for resume"
+                    }}</small>
+                  }
+                  <p>
+                    {{
+                      $first && m.content === s.task && s.task.includes("\n")
+                        ? s.task.slice(s.task.indexOf("\n")).trim()
+                        : m.content
+                    }}
+                  </p>
+                </div>
+              } @else if (m.content) {
+                <div class="turn">
+                  <strong>{{ m.author || "Assistant" }}</strong>
+                  <div class="md" [innerHTML]="markdown(m.content)"></div>
+                </div>
+              }
+            }
+            @if (pending.length) {
+              <ng-container *ngTemplateOutlet="decisions" />
+            }
+            @if (s.error) {
+              <p role="alert">{{ s.error }}</p>
+            }
+            @if (running(s)) {
+              <small class="event">{{
+                s.status === "waiting_approval"
+                  ? "Waiting for approval"
+                  : "Working…"
+              }}</small>
+            }
+          </article>
+          @if (queued && running(s) && !phone && !s.parent_session_id) {
+            <button
+              class="interrupt"
+              (click)="retry(s)"
+              [disabled]="busy || sending"
+            >
+              Interrupt and continue with queued messages…
+            </button>
           }
-          @if (pending.length) {
-            <ng-container *ngTemplateOutlet="decisions" />
+          @if (error) {
+            <p class="chatError" role="alert">{{ error }}</p>
           }
-        </article>
-        <article>
-          @if (team.length || s.parent_session_id) {
-            <h2>Agents</h2>
-          }
-          @if (s.parent_session_id) {
+          @if (!s.parent_session_id && (!phone || data.canChat)) {
+            <div class="compose">
+              <textarea
+                #box
+                rows="1"
+                aria-label="Message agent"
+                [placeholder]="
+                  running(s) ? 'Guide the agent…' : 'Ask a follow-up…'
+                "
+                [(ngModel)]="drafts[s.id]"
+                (input)="fitChat(box)"
+                (keydown)="chatKey($event, box)"
+              ></textarea>
+              <button
+                aria-label="Send message"
+                [disabled]="busy || sending || !drafts[s.id]?.trim()"
+                (click)="sendChat(box)"
+              >
+                <svg
+                  width="24"
+                  height="24"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 20V4M5 11l7-7 7 7" />
+                </svg>
+              </button>
+            </div>
+          } @else if (s.parent_session_id) {
             <button (click)="go('session', s.parent_session_id)">
               Parent session ↑
             </button>
           }
-          @for (t of team; track t.id) {
-            <button class="entry" (click)="go('session', t.id)">
-              {{ t.task }}<small>{{ t.model }} · {{ t.status }}</small>
-            </button>
-          }
-
-          <button (click)="go('diff')">Changes →</button
-          ><button (click)="go('log')">Host commands →</button>
-        </article>
+        </section>
+        <div class="contextPanel">
+          <button class="closeContext" (click)="detailsId = ''">
+            Return to chat
+          </button>
+          <section>
+            <h2>Session</h2>
+            <p>
+              {{ project.name }}
+              @if (project.safety_mode) {
+                · {{ project.safety_mode | titlecase }}
+              }
+            </p>
+            @if (s.checkpoint) {
+              <small>Checkpoint · {{ s.checkpoint }}</small>
+            }
+            <details>
+              <summary>Original request</summary>
+              <p>{{ s.task }}</p>
+            </details>
+          </section>
+          <section>
+            <h2>Agents</h2>
+            <p>
+              {{ sessionLabel(s) }} ·
+              {{ s.status === "killed" ? "Stopped" : (s.status | titlecase) }}
+            </p>
+            @for (t of team; track t.id) {
+              <button class="entry" (click)="go('session', t.id)">
+                {{ t.task }}<small>{{ t.model }} · {{ t.status }}</small>
+              </button>
+            }
+          </section>
+          <section>
+            <h2>Project changes</h2>
+            @for (f of changedFiles; track $index) {
+              <details>
+                <summary>{{ f.label }}</summary>
+                <pre>{{ f.patch || "No patch available" }}</pre>
+              </details>
+            } @empty {
+              <small>{{ folder.status || "No changes reported." }}</small>
+            }
+            <details>
+              <summary>Host commands</summary>
+              @for (l of audit; track l.id) {
+                @if (l.session_id === sid) {
+                  <pre
+                    >{{ l.binary }} {{ l.args_json }} · {{
+                      l.human_decision || l.verdict
+                    }}</pre>
+                }
+              }
+              <button (click)="go('log')">All project commands →</button>
+            </details>
+          </section>
+          <section>
+            <h2>Usage</h2>
+            <p>{{ meter }}</p>
+            @if (s.tokens_in || s.tokens_out) {
+              <dl>
+                <dt>Input</dt>
+                <dd>{{ s.tokens_in }}</dd>
+                <dt>Output</dt>
+                <dd>{{ s.tokens_out }}</dd>
+              </dl>
+            }
+          </section>
+        </div>
       </div>
     }
     @if (page === "diff") {
@@ -824,9 +965,9 @@
   <h3>{{ modelLabel }}</h3>
   @if (page === "session") {
     <p>
-      {{ running(current) ? "Stop this run and its agents. " : "" }}Continue the
-      original task with the current files. Previous messages stay in this
-      session.
+      {{ running(current) ? "Stop this run and its agents. " : "" }}Send the
+      full saved conversation, tool commands and results, and sub-agent
+      transcripts to {{ selected?.name }}. Continue with the current files.
     </p>
     @if (external) {
       <div class="modeRow">
@@ -846,8 +987,8 @@
       }}
       The Mac CLI uses its own login and billing.
     </p>
-  } @else if (page === "session") {
-    <p>Send the task and tool output to {{ selected?.name }}.</p>
+  } @else if (page === "session" && selected?.kind === "apple") {
+    <p>The on-device model may reject longer histories.</p>
   }
   @if (choice && !external) {
     <small>Usage rates for this model are unconfigured.</small>
@@ -862,7 +1003,7 @@
       {{
         page === "session"
           ? running(current)
-            ? "Switch and continue"
+            ? "Stop and continue"
             : "Run again"
           : review
             ? "Run review"

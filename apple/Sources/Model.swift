@@ -6,6 +6,7 @@ final class Model: ObservableObject {
   @Published var issue = ""
   @Published var invitation = ""
   @Published var connected = false
+  @Published private(set) var canChat = false
   @Published var projectName = ""
   var event: ((String) -> Void)?
   var channel: Channel?
@@ -85,6 +86,11 @@ final class Model: ObservableObject {
         if let service, self?.listener === service { self?.disconnect() }
       }
     }
+    func allowChat(_ enabled: Bool) {
+      guard connected, let channel else { return }
+      canChat = enabled
+      channel.send(["event": "update"])
+    }
     func remote(_ body: Object, _ reply: @escaping (Object) -> Void) {
       let scope = project
       guard !scope.isEmpty else {
@@ -92,6 +98,15 @@ final class Model: ObservableObject {
         return
       }
       switch body["op"] as? String {
+      case "chat" where canChat && connected:
+        // Rebuild this request instead of accepting remote provider or project overrides.
+        host.request(
+          [
+            "op": "chat", "project": scope, "id": body["id"] as? String ?? "",
+            "endpoint": body["endpoint"] as? String ?? "",
+            "currentModel": body["currentModel"] as? String ?? "",
+            "text": body["text"] as? String ?? "",
+          ], completion: reply)
       case "state":
         host.request(["op": "state", "id": body["id"] as? String ?? ""]) { response in
           guard let data = response["data"] as? Object,
@@ -116,7 +131,7 @@ final class Model: ObservableObject {
                 "root_path": "Shared project",
               ]
             ], "endpoints": [], "sessions": sessions, "messages": rows("messages"),
-            "audit": rows("audit"),
+            "audit": rows("audit"), "canChat": self.canChat,
           ]
           reply(["data": output])
         }
@@ -161,6 +176,11 @@ final class Model: ObservableObject {
         if let e = msg["event"] as? String {
           self?.event?(e)
         } else if let id = msg["id"] as? String {
+          if let data = msg["data"] as? Object, let enabled = data["canChat"] as? Bool,
+            self?.canChat != enabled
+          {
+            self?.canChat = enabled
+          }
           self?.callbacks.removeValue(forKey: id)?(msg)
         }
       }
@@ -184,6 +204,7 @@ final class Model: ObservableObject {
     }
   #endif
   func disconnect() {
+    canChat = false
     #if os(macOS)
       listener?.cancel()
       listener = nil

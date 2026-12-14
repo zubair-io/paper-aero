@@ -14,6 +14,26 @@ const catalog = createServer((req, res) => {
         data: [{ id: "second" }, { id: "fixture" }, { id: "fixture" }],
       }),
     );
+  } else if (req.url === "/v1/chat/completions") {
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      const { messages, model } = JSON.parse(raw);
+      if (model === "second") return res.writeHead(404).end();
+      const prompt = messages[1].content;
+      const content =
+        prompt.includes("Check sandbox") && prompt.includes("Follow up")
+          ? "Follow-up confirmed"
+          : "Ready for chat";
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(
+        "data: " +
+          JSON.stringify({
+            choices: [{ delta: { content }, finish_reason: "stop" }],
+          }) +
+          "\n\ndata: [DONE]\n\n",
+      );
+    });
   } else {
     res.writeHead(404).end();
   }
@@ -177,7 +197,7 @@ try {
   await click("Safety");
   await page.getByText("Strict", { exact: true }).last().click();
   await click("Start");
-  await page.getByText("Host commands →").waitFor();
+  await page.getByLabel("Message agent").waitFor();
   const state = async () =>
     await (
       await fetch(link.split("#")[0] + "api", {
@@ -200,12 +220,24 @@ try {
   await click("Test");
   await click("fixture");
   await click("Run again");
-  await page.getByText(/Test · fixture · Failed/).waitFor();
+  await page.getByText("Ready for chat").waitFor({ timeout: 15000 });
+  await page.getByRole("status").filter({ hasText: "Completed" }).waitFor();
+  const composer = page.getByLabel("Message agent");
+  await composer.fill("Follow up");
+  await composer.press("Enter");
+  await page.getByText("Follow-up confirmed").waitFor({ timeout: 15000 });
+  await page.screenshot({ path: "../target/real-chat.png" });
   const resumed = (await state()).sessions;
   assert.equal(resumed.length, 1);
   assert.equal(resumed[0].id, run.id);
   vm = run.container_name;
   await page.setViewportSize({ width: 393, height: 852 });
+  await composer.fill("Draft");
+  await click("Details");
+  await page.getByText("Original request", { exact: true }).click();
+  await click("Return to chat");
+  await composer.waitFor();
+  assert.equal(await composer.inputValue(), "Draft");
   await page.screenshot({ path: "/tmp/aero-mobile.png" });
   await click("Navigation");
   await click("Settings");
