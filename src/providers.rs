@@ -367,6 +367,103 @@ pub async fn turn(a: &App, e: &V, history: &[V], mid: &str) -> Result<(String, V
     );
     Ok((stream.text, stream.calls, stream.usage))
 }
+// Resolve saved connection details here. API secrets never round-trip through the UI.
+pub async fn catalog(a: &App, id: &str) -> Result<V> {
+    let e = a.one("endpoints", id)?;
+    ensure!(e["disabled"] == 0, "Provider removed");
+    let kind = field(&e, "kind")?;
+    if external(kind) {
+        if kind == "acp" {
+            return Ok(json!([]));
+        }
+        let temp = tempfile::tempdir()?;
+        let mut cmd = Command::new(program(kind).context("Agent unavailable")?);
+        cmd.current_dir(temp.path())
+            .kill_on_drop(true)
+            .stderr(Stdio::null())
+            .stdout(Stdio::piped())
+            .stdin(Stdio::piped());
+        match kind {
+            "codex" => cmd.args(["debug", "models"]),
+            "claude" => cmd.args([
+                "-p",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--tools",
+                "",
+                "--strict-mcp-config",
+                "--setting-sources",
+                "",
+                "--no-session-persistence",
+            ]),
+            "opencode" => cmd.args(["--standalone", "models"]),
+            _ => bail!("Unsupported agent"),
+        };
+        let mut process = cmd.spawn()?;
+        if kind == "claude" {
+            let init = json!({"type":"control_request","request_id":"models","request":{"subtype":"initialize"}});
+            process
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(format!("{init}\n").as_bytes())
+                .await?;
+        }
+        let out = timeout(Duration::from_secs(15), process.wait_with_output()).await??;
+        ensure!(out.status.success(), "Cannot list models. Check CLI login.");
+        let raw = String::from_utf8(out.stdout)?;
+        let models: Vec<V> = match kind {
+            "codex" => return parse_catalog("chatgpt", &serde_json::from_str(&raw)?),
+            "claude" => raw
+                .lines()
+                .filter_map(|line| serde_json::from_str::<V>(line).ok())
+                .find_map(|msg| msg["response"]["response"]["models"].as_array().cloned())
+                .context("Claude did not return a model list")?
+                .iter()
+                .filter_map(|m| {
+                    let slug = field(m, "value").ok()?;
+                    Some(json!({"slug":slug,"display_name":field(m,"displayName").unwrap_or(slug)}))
+                })
+                .collect(),
+            _ => raw
+                .lines()
+                .map(str::trim)
+                .filter(|s| s.contains('/') && !s.contains(char::is_whitespace))
+                .map(|s| json!({"slug":s,"display_name":s}))
+                .collect(),
+        };
+        ensure!(!models.is_empty(), "No models returned");
+        return Ok(json!(models));
+    }
+    if kind == "apple" {
+        return Ok(json!([]));
+    }
+    let mut request = json!({"url":e["base_url"]});
+    if let Some(service) = e["keychain_service"].as_str() {
+        let key = security_framework::passwords::get_generic_password(service, "api")?;
+        request["secret"] = json!(String::from_utf8(key)?);
+    }
+    let list = models(
+        a,
+        if kind == "ollama" { "compatible" } else { kind },
+        &request,
+    )
+    .await?;
+    if kind == "chatgpt" {
+        return Ok(list);
+    }
+    Ok(V::Array(
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|m| json!({"slug":m,"display_name":m}))
+            .collect(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

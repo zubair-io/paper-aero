@@ -20,13 +20,17 @@ async fn child(a: &App, k: &str, project: &str, args: &[String]) -> Result<V> {
         );
         let key = agent::launch(
             a.clone(),
-            project,
-            ep,
-            flag("--cwd").unwrap_or(""),
-            flag("--task").context("Missing task")?,
-            Some(k),
-            agent::Mode::Direct,
-        )?;
+            agent::Launch {
+                project,
+                endpoint: ep,
+                task: flag("--task").context("Missing task")?,
+                parent: Some(k),
+                mode: agent::Mode::Direct,
+                model: None,
+                resume: None,
+            },
+        )
+        .await?;
         if args.iter().any(|s| s == "--async") {
             return Ok(json!([format!("{}\n", key.as_str().unwrap()), 0]));
         }

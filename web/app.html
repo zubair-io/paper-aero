@@ -44,26 +44,11 @@
     </button>
     <h3>Projects</h3>
     @for (p of data.projects; track p.id) {
-      <button [class.selected]="pid === p.id && !cwd" (click)="select(p.id)">
+      <button [class.selected]="pid === p.id" (click)="select(p.id)">
         <ng-container
           *ngTemplateOutlet="icon; context: { $implicit: 'folder' }"
         />{{ p.name }}
       </button>
-      @if (pid === p.id) {
-        @if (cwd) {
-          <button
-            class="indent selected"
-            (click)="select(pid, cwd.split('/').slice(0, -1).join('/'))"
-          >
-            ↑ {{ cwd }}
-          </button>
-        }
-        @for (f of folder.folders; track f) {
-          <button class="indent" (click)="select(pid, cwd ? cwd + '/' + f : f)">
-            {{ f }}
-          </button>
-        }
-      }
     }
     <button *ngIf="!phone" (click)="go('add')">
       <ng-container
@@ -398,78 +383,63 @@
       </section>
     }
     @if (page === "project" && project) {
-      <header>
-        <h1>{{ cwd || project.name }}</h1>
-        @if (desktop) {
-          <button (click)="share()">View on iPhone</button>
-        }
-        @if (!phone) {
-          <ng-container *ngTemplateOutlet="policyPicker" />
-        }
-      </header>
-      <small>{{ project.root_path }}{{ cwd ? "/" + cwd : "" }}</small>
-      @if (!phone) {
-        <button class="foldersLink" (click)="go('folders')">
-          <ng-container
-            *ngTemplateOutlet="icon; context: { $implicit: 'folder' }"
-          />Folder access · {{ allowed.length + 1 }}
-          {{ allowed.length ? "folders" : "folder" }} →
-        </button>
-        @for (f of allowed; track f.path) {
-          <small
-            >{{ f.mount }} ·
-            {{ f.writable ? "Read and write" : "Read only" }}</small
-          >
-        }
-      }
-      <div class="columns">
-        <article>
-          <div class="row between">
-            <h2>Sessions</h2>
+      <section class="projectHome">
+        <header>
+          <h1>{{ project.name }}</h1>
+          @if (!phone) {
             <button
-              *ngIf="!phone"
+              aria-label="Project options"
+              [attr.aria-expanded]="menu === 'project'"
+              (click)="toggle('project')"
+            >
+              <ng-container
+                *ngTemplateOutlet="icon; context: { $implicit: 'more' }"
+              />
+            </button>
+            <button
               class="primary"
               (click)="go(canCompose ? 'new' : 'endpoints')"
             >
               {{ canCompose ? "+ New session" : "Add endpoint" }}
             </button>
-          </div>
-          @if (!runs.length) {
-            <p>
-              {{
-                phone
-                  ? "No sessions in this folder."
-                  : canCompose
-                    ? "Start a session to work in this folder."
-                    : "Connect a model to start your first session."
-              }}
-            </p>
           }
-          @for (s of runs; track s.id) {
-            <button class="entry" (click)="go('session', s.id)">
-              {{ s.task.slice(0, 120)
-              }}<small
-                >{{ s.model }} · {{ s.status }} ·
-                {{ s.created_at * 1000 | date: "short" }}</small
-              >
+        </header>
+        @if (menu === "project") {
+          <div class="projectOptions">
+            <small>{{ project.root_path }}</small>
+            <button (click)="go('folders')">
+              Folder access · {{ allowed.length + 1 }}
+              {{ allowed.length ? "folders" : "folder" }} →
             </button>
-          }
-          <h2>Changes</h2>
-          <pre>{{ folder.status || "No changes reported." }}</pre>
-          @if (folder.diff) {
-            <button (click)="go('diff')">View diff →</button>
-          }
-        </article>
-        <article>
-          <h2>Needs you</h2>
+            @if (desktop) {
+              <button (click)="share()">View on iPhone</button>
+            }
+            <ng-container *ngTemplateOutlet="policyPicker" />
+          </div>
+        }
+        @if (pending.length) {
           <ng-container *ngTemplateOutlet="decisions" />
-          <button (click)="go('log')">
-            Host commands · {{ audit.length }} →
+        }
+        <div class="projectTabs">
+          <h2>Sessions</h2>
+          <button (click)="go('diff')">Changes</button>
+          <button (click)="go('log')">Host commands</button>
+        </div>
+        @for (s of runs; track s.id) {
+          <button class="sessionRow" (click)="go('session', s.id)">
+            <span>{{ s.task.split("\n")[0] }}</span>
+            <small [class.active]="s.status === 'failed'">{{
+              s.status === "failed"
+                ? "Failed"
+                : s.status === "waiting_approval"
+                  ? "Needs you"
+                  : (s.status | titlecase)
+            }}</small>
           </button>
-          <h2>Host</h2>
-          <ng-container *ngTemplateOutlet="hostList" />
-        </article>
-      </div>
+        } @empty {
+          <p>No sessions yet.</p>
+        }
+      </section>
     }
     @if (page === "new") {
       <div
@@ -519,7 +489,9 @@
           <p class="sessionError" role="alert">{{ error }}</p>
         }
         <div class="ftb">
-          @for (tool of ["folder", "model", "safety"]; track tool) {
+          <span class="rootName">{{ project.name }}</span>
+          @for (tool of ["model", "safety"]; track tool) {
+            <i class="tsep"></i>
             <button
               class="tbp"
               [class]="tool"
@@ -531,30 +503,18 @@
               <ng-container
                 *ngTemplateOutlet="
                   icon;
-                  context: {
-                    $implicit:
-                      tool === 'model'
-                        ? 'agents'
-                        : tool === 'safety'
-                          ? 'shield'
-                          : 'folder',
-                  }
+                  context: { $implicit: tool === 'model' ? 'agents' : 'shield' }
                 "
               />
               <span>{{
-                tool === "folder"
-                  ? project.name + (cwd ? "/" + cwd : "")
-                  : tool === "model"
-                    ? modelLabel
-                    : (project.safety_mode | titlecase)
+                tool === "model"
+                  ? modelLabel
+                  : (project.safety_mode | titlecase)
               }}</span>
               <ng-container
                 *ngTemplateOutlet="icon; context: { $implicit: 'down' }"
               />
             </button>
-            @if (tool !== "safety") {
-              <i class="tsep"></i>
-            }
           }
           <div class="spacer"></div>
           @if (folder.checkpoint && !review) {
@@ -573,97 +533,8 @@
               [class]="menu"
               (keydown.escape)="menu = ''; $event.stopPropagation()"
             >
-              @if (menu === "folder") {
-                <h3>Start in</h3>
-                <button (click)="changeFolder('')" [class.on]="!cwd">
-                  {{ project.name }}
-                </button>
-                @if (cwd) {
-                  <button
-                    (click)="
-                      changeFolder(cwd.split('/').slice(0, -1).join('/'))
-                    "
-                  >
-                    ↑ Parent folder
-                  </button>
-                  <button class="on" (click)="menu = ''">{{ cwd }}</button>
-                }
-                @for (f of folder.folders; track f) {
-                  <button (click)="changeFolder(cwd ? cwd + '/' + f : f)">
-                    {{ f }}
-                  </button>
-                }
-                @if (!review && allowed.length) {
-                  <h3>Also available</h3>
-                  @for (f of allowed; track f.path) {
-                    <small
-                      >{{ f.mount }} ·
-                      {{ f.writable ? "Read and write" : "Read only" }}</small
-                    >
-                  }
-                }
-                <button (click)="menu = ''">Use this folder</button>
-              }
               @if (menu === "model") {
-                <input
-                  type="search"
-                  aria-label="Find model"
-                  placeholder="Find a model or agent"
-                  [(ngModel)]="search"
-                />
-                @if (data.chatgpt) {
-                  <h3>ChatGPT · Connected</h3>
-                  @if (connecting) {
-                    <small>Loading models…</small>
-                  }
-                  @if (catalogError) {
-                    <small>{{ catalogError }}</small><button
-                      (click)="chat('models')"
-                    >
-                      Retry ChatGPT
-                    </button>
-                  }
-                  @for (m of chatChoices; track m.slug) {
-                    <button
-                      [class.on]="
-                        selected?.kind === 'chatgpt' &&
-                        selected.default_model === m.slug
-                      "
-                      (click)="chooseChat(m.slug)"
-                    >
-                      {{ m.display_name }}
-                    </button>
-                  }
-                }
-                @for (e of data.endpoints; track e.id) {
-                  @if (
-                    e.kind !== "chatgpt" &&
-                    matches(e.name + " " + e.default_model)
-                  ) {
-                    @if (isAgent(e)) {
-                      <button
-                        [class.on]="endpoint === e.id && !review"
-                        (click)="choose(e.id)"
-                      >
-                        {{ e.name }} · Code
-                      </button>
-                      <button
-                        [class.on]="endpoint === e.id && review"
-                        (click)="choose(e.id, 'review')"
-                      >
-                        {{ e.name }} · Review
-                      </button>
-                    } @else {
-                      <button
-                        [class.on]="endpoint === e.id"
-                        (click)="choose(e.id)"
-                      >
-                        {{ e.name }} · {{ e.default_model }}
-                      </button>
-                    }
-                  }
-                }
-                <button (click)="go('endpoints')">Manage providers →</button>
+                <ng-container *ngTemplateOutlet="modelPicker" />
               }
               @if (menu === "safety") {
                 <h3>Host commands</h3>
@@ -680,21 +551,7 @@
                 }
               }
               @if (menu === "confirm") {
-                <h3>{{ selected?.name }}</h3>
-                <p>
-                  {{
-                    review
-                      ? "Send the task and up to 100 KB of tracked changes from the whole project for review."
-                      : "Run commands in the VM, edit writable folders and send tool output to this provider."
-                  }}
-                  The CLI runs on this Mac with its own login and billing.
-                </p>
-                <div class="row">
-                  <button (click)="menu = ''">Cancel</button>
-                  <button class="primary" (click)="confirmed = true; start()">
-                    {{ review ? "Run review" : "Start coding" }}
-                  </button>
-                </div>
+                <ng-container *ngTemplateOutlet="confirmRun" />
               }
             </div>
           }
@@ -708,33 +565,68 @@
           <button (click)="stop()">■ Stop</button>
         }
       </header>
-      <small
-        >{{ s.model }} · {{ s.subfolder_cwd || project.name }} ·
-        {{ s.status }} · {{ s.checkpoint || "No checkpoint" }}</small
-      >
+      <div class="sessionControls">
+        <small>{{ sessionLabel(s) }} · {{ s.status | titlecase }}</small>
+        @if (!phone && !s.parent_session_id) {
+          <button [disabled]="busy" (click)="toggle('model')">
+            Change model
+          </button>
+          @if (!running(s)) {
+            <button [disabled]="busy" (click)="retry(s)">Retry</button>
+          }
+          @if (busy) {
+            <small>Switching…</small>
+          }
+          @if (menu === "model" || menu === "confirm") {
+            <button
+              class="dismissMenu"
+              aria-label="Dismiss"
+              (click)="menu = ''"
+            ></button>
+            <div class="picker sessionPicker" [class]="menu">
+              <ng-container
+                *ngTemplateOutlet="menu === 'model' ? modelPicker : confirmRun"
+              />
+            </div>
+          }
+        }
+      </div>
       @if (s.error) {
-        <p>⚠ {{ s.error }}</p>
+        <p role="alert">{{ s.error }}</p>
       }
       <div class="columns">
         <article>
+          @if (s.task.slice(80).trim() || s.task.includes("\n")) {
+            <p class="brief">
+              {{
+                s.task.slice(s.task.split("\n")[0].slice(0, 80).length).trim()
+              }}
+            </p>
+          }
           @for (m of data.messages; track m.id) {
             @if (m.role === "tool") {
               <details>
                 <summary>$ {{ parse(m.tool_calls_json) }}</summary>
                 <pre>{{ m.content }}</pre>
               </details>
+            } @else if (m.role === "system") {
+              <small>{{ m.content }}</small>
             } @else if (m.role === "user") {
-              <p class="brief">{{ m.content }}</p>
+              @if (m.content !== s.task) {
+                <p class="brief">{{ m.content }}</p>
+              }
             } @else {
               <div class="md" [innerHTML]="markdown(m.content)"></div>
             }
           }
-          <ng-container *ngTemplateOutlet="decisions" />
+          @if (pending.length) {
+            <ng-container *ngTemplateOutlet="decisions" />
+          }
         </article>
         <article>
-          <h3>Meter</h3>
-          <code>{{ meter }}</code>
-          <h2>Agents</h2>
+          @if (team.length || s.parent_session_id) {
+            <h2>Agents</h2>
+          }
           @if (s.parent_session_id) {
             <button (click)="go('session', s.parent_session_id)">
               Parent session ↑
@@ -745,7 +637,7 @@
               {{ t.task }}<small>{{ t.model }} · {{ t.status }}</small>
             </button>
           }
-          <p>{{ team.length }} children · depth {{ s.depth }} of 2</p>
+
           <button (click)="go('diff')">Changes →</button
           ><button (click)="go('log')">Host commands →</button>
         </article>
@@ -867,4 +759,115 @@
     >
   }
   <div class="accessSpace"></div>
+</ng-template>
+<ng-template #modelPicker>
+  <input
+    type="search"
+    aria-label="Find provider or model"
+    placeholder="Find a provider or model"
+    [ngModel]="search"
+    (ngModelChange)="searchModels($event)"
+  />
+  @for (g of groups; track g.id) {
+    @if (matches(g.name) || groupModels(g).length) {
+      <button
+        class="groupName"
+        [attr.aria-expanded]="expanded === g.id || !!search"
+        (click)="expand(g)"
+      >
+        <span>{{ g.name }}</span>
+        <ng-container
+          *ngTemplateOutlet="
+            icon;
+            context: { $implicit: expanded === g.id ? 'down' : 'forward' }
+          "
+        />
+      </button>
+      @if (expanded === g.id || search) {
+        @if (isAgent(g)) {
+          <div class="modeRow">
+            <button
+              [class.on]="agentMode === 'code'"
+              (click)="agentMode = 'code'"
+            >
+              Code
+            </button>
+            <button
+              [class.on]="agentMode === 'review'"
+              (click)="agentMode = 'review'"
+            >
+              Review
+            </button>
+          </div>
+        }
+        @if (g.kind === "chatgpt" ? connecting : catalogs[g.id]?.loading) {
+          <small>Loading models…</small>
+        }
+        @if (
+          g.kind === "chatgpt" ? catalogError : catalogs[g.id]?.error;
+          as reason
+        ) {
+          <small>{{ reason }}</small>
+          <button (click)="expand(g, true)">Retry</button>
+        }
+        @for (m of groupModels(g); track m.slug) {
+          <button class="modelItem" (click)="pickModel(g, m)">
+            {{ m.display_name }}
+          </button>
+        }
+      }
+    }
+  }
+  <button class="manage" (click)="go('endpoints')">Manage providers →</button>
+</ng-template>
+<ng-template #confirmRun>
+  <h3>{{ modelLabel }}</h3>
+  @if (page === "session") {
+    <p>
+      {{ running(current) ? "Stop this run and its agents. " : "" }}Continue the
+      original task with the current files. Previous messages stay in this
+      session.
+    </p>
+    @if (external) {
+      <div class="modeRow">
+        <button [class.on]="!review" (click)="agentMode = 'code'">Code</button>
+        <button [class.on]="review" (click)="agentMode = 'review'">
+          Review
+        </button>
+      </div>
+    }
+  }
+  @if (external) {
+    <p>
+      {{
+        review
+          ? "Send the task and up to 100 KB of tracked changes for review."
+          : "Allow commands in the VM, edits to writable folders and sharing tool output."
+      }}
+      The Mac CLI uses its own login and billing.
+    </p>
+  } @else if (page === "session") {
+    <p>Send the task and tool output to {{ selected?.name }}.</p>
+  }
+  @if (choice && !external) {
+    <small>Usage rates for this model are unconfigured.</small>
+  }
+  <div class="row">
+    <button (click)="menu = ''">Cancel</button>
+    <button
+      class="primary"
+      [disabled]="busy"
+      (click)="confirmed = true; start()"
+    >
+      {{
+        page === "session"
+          ? running(current)
+            ? "Switch and continue"
+            : "Run again"
+          : review
+            ? "Run review"
+            : "Start coding"
+      }}
+    </button>
+  </div>
 </ng-template>

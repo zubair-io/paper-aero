@@ -84,6 +84,7 @@ try {
     .selectOption({ label: "Read and write" });
   await page.screenshot({ path: "/tmp/aero-picked.png" });
   await click("Add project");
+  await click("Project options");
   await click("Folder access · 3 folders →");
   assert.equal(
     await page
@@ -94,6 +95,7 @@ try {
   );
   await click("Remove");
   await click("Save access");
+  await click("Project options");
   await page.getByText("Folder access · 2 folders").waitFor();
   await click("Add endpoint");
   await page.getByText("Continue with ChatGPT", { exact: true }).waitFor();
@@ -114,7 +116,10 @@ try {
   assert.equal(await page.locator("select[name=model] option").count(), 3);
   signedIn = true;
   await click("Add endpoint");
-  await click("api");
+  assert.equal(
+    await page.getByRole("button", { name: "api", exact: true }).count(),
+    0,
+  );
   await page.waitForTimeout(300);
   await page.screenshot({ path: "/tmp/aero-active.png" });
   await click("+ New session");
@@ -136,6 +141,7 @@ try {
   await page.getByLabel("Title", { exact: true }).fill("Test session");
   await page.getByLabel("Task", { exact: true }).fill("Check sandbox");
   await click("Model");
+  await click("ChatGPT");
   await click("Plan model");
   await page.getByText("ChatGPT · Plan model", { exact: true }).waitFor();
   await click("Model");
@@ -149,21 +155,25 @@ try {
   assert.equal(planRequest.confirmCode, false);
   assert.equal(planRequest.task, "Test session\n\nCheck sandbox");
   await click("Model");
-  await click("ACP agent · Code");
+  await click("ACP agent");
+  await click("Agent default");
   await click("Start");
   await page.getByText("Start coding", { exact: true }).waitFor();
   await click("Cancel");
   await click("Model");
-  await click("ACP agent · Review");
+  await click("ACP agent");
+  await click("Review");
+  await click("Agent default");
   await click("Review");
   await page.getByText("Run review", { exact: true }).waitFor();
   await click("Cancel");
   await click("Model");
-  await click("Test · fixture");
-  await click("Folder");
-  await click("↑ Parent folder");
-  await click("api");
-  await click("Use this folder");
+  await click("Test");
+  await click("second");
+  assert.equal(
+    await page.getByRole("button", { name: "Folder", exact: true }).count(),
+    0,
+  );
   await click("Safety");
   await page.getByText("Strict", { exact: true }).last().click();
   await click("Start");
@@ -181,7 +191,19 @@ try {
     ).json();
   const run = (await state()).sessions[0];
   assert.equal(run.task, "Test session\n\nCheck sandbox");
-  assert.equal(run.subfolder_cwd, "api");
+  assert.equal(run.subfolder_cwd, "");
+  assert.equal(run.model, "second");
+  await page.getByRole("button", { name: "Retry", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.locator(".sessionRow").filter({ hasText: "Test session" }).click();
+  await click("Change model");
+  await click("Test");
+  await click("fixture");
+  await click("Run again");
+  await page.getByText(/Test · fixture · Failed/).waitFor();
+  const resumed = (await state()).sessions;
+  assert.equal(resumed.length, 1);
+  assert.equal(resumed[0].id, run.id);
   vm = run.container_name;
   await page.setViewportSize({ width: 393, height: 852 });
   await page.screenshot({ path: "/tmp/aero-mobile.png" });

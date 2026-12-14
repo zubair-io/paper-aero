@@ -611,3 +611,137 @@ main.paper {
     left: 0;
   }
 }
+.projectHome {
+  max-width: 840px;
+  margin: 0 auto;
+}
+.projectHome h1 {
+  margin: 0 auto 0 0;
+}
+.projectTabs,
+.sessionControls,
+.modeRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.projectTabs {
+  margin-top: 48px;
+  border-bottom: 1px solid var(--line);
+}
+.projectTabs h2 {
+  margin: 0 auto 0 0;
+}
+.projectTabs button,
+.projectOptions button,
+.sessionControls button {
+  font-weight: 400;
+}
+.projectTabs button {
+  font-size: 14px;
+  color: var(--i3);
+}
+.projectOptions {
+  padding: 12px 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.projectOptions small {
+  width: 100%;
+}
+.sessionRow {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  padding: 16px 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  font: 400 17px/26px var(--lato);
+  text-align: left;
+}
+.sessionRow span,
+.rootName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sessionRow small {
+  flex: none;
+}
+.rootName {
+  font: 500 13px/18px var(--mono);
+  margin: 0 8px;
+  color: var(--i2);
+}
+.picker > button.groupName {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 700;
+}
+.groupName svg {
+  width: 16px;
+  color: var(--i3);
+}
+.picker > button.modelItem {
+  padding-left: 24px;
+}
+.modeRow {
+  padding: 4px 10px;
+}
+.modeRow button {
+  flex: 1;
+  justify-content: center;
+}
+.modeRow button.on {
+  background: var(--sel);
+}
+.picker > button.manage {
+  color: var(--i3);
+  margin-top: 6px;
+}
+.sessionControls .picker.sessionPicker {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  z-index: 12;
+  width: min(390px, calc(100vw - 32px));
+  max-height: 75dvh;
+}
+.dismissMenu {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.24);
+  z-index: 11;
+}
+.dismissMenu:hover {
+  background: rgba(0, 0, 0, 0.24);
+}
+@media (max-width: 600px) {
+  .projectHome h1 {
+    font-size: 32px;
+    line-height: 38px;
+  }
+  .projectTabs {
+    gap: 2px;
+    margin-top: 24px;
+  }
+  .projectTabs button {
+    padding: 0 6px;
+  }
+  .projectTabs h2 {
+    font-size: 17px;
+  }
+  .projectHome header {
+    gap: 4px;
+  }
+  .rootName {
+    margin: 0 4px;
+  }
+}

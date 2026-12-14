@@ -32,7 +32,7 @@ class Paper {
   page = "project";
   pid = "";
   sid = "";
-  cwd = "";
+
   endpoint = "";
   path = "";
   grants: { path: string; writable: boolean }[] = [];
@@ -90,6 +90,126 @@ class Paper {
   get canCompose() {
     return !!(this.endpoint || this.data.chatgpt);
   }
+  catalogs: Record<string, any> = {};
+  expanded = "";
+  choice = "";
+  choiceLabel = "";
+  get groups() {
+    const result: any[] = [];
+    if (this.data.chatgpt)
+      result.push({
+        id: "plan",
+        kind: "chatgpt",
+        name: "ChatGPT",
+        entries: [],
+      });
+    for (const e of this.data.endpoints) {
+      if (e.kind === "chatgpt") continue;
+      const key =
+        e.kind === "compatible"
+          ? e.kind + e.name + e.base_url
+          : e.kind + ":" + e.name;
+      let group = result.find((g) => g.key === key);
+      if (!group) {
+        group = { key, id: e.id, name: e.name, kind: e.kind, entries: [] };
+        result.push(group);
+      }
+      group.entries.push(e);
+    }
+    return result;
+  }
+  groupModels(g) {
+    if (g.kind === "chatgpt") return this.chatChoices;
+    const models = new Map<string, any>();
+    const external = this.isAgent(g);
+    if (external)
+      models.set("", {
+        slug: "",
+        display_name: "Agent default",
+        endpoint: g.id,
+      });
+    for (const m of this.catalogs[g.id]?.models || [])
+      if (g.kind !== "claude" || m.slug !== "default")
+        models.set(m.slug, { ...m, endpoint: g.id });
+    if (!external)
+      for (const e of g.entries)
+        models.set(e.default_model, {
+          slug: e.default_model,
+          display_name: e.default_model,
+          endpoint: e.id,
+          saved: true,
+        });
+    return [...models.values()].filter((m) =>
+      this.matches(g.name + " " + m.display_name + " " + m.slug),
+    );
+  }
+  searchTimer?: ReturnType<typeof setTimeout>;
+  searchModels(query: string) {
+    this.search = query;
+    clearTimeout(this.searchTimer);
+    this.searchTimer = setTimeout(() => {
+      if (!this.search.trim() || this.menu !== "model") return;
+      for (const g of this.groups)
+        if (!this.catalogs[g.id]) this.loadCatalog(g);
+    }, 350);
+  }
+  expand(g, refresh = false) {
+    this.expanded = this.expanded === g.id && !refresh ? "" : g.id;
+    if (this.expanded) this.loadCatalog(g, refresh);
+  }
+  loadCatalog(g, refresh = false) {
+    if (g.kind === "chatgpt") {
+      if (!this.chatModels.length || refresh) this.chat("models");
+      return;
+    }
+    if (["apple", "acp"].includes(g.kind) || this.catalogs[g.id]?.loading)
+      return;
+    const state = (this.catalogs[g.id] = {
+      loading: true,
+      models: this.catalogs[g.id]?.models || [],
+      error: "",
+    });
+    this.act(async () => {
+      try {
+        state.models = await this.api("catalog", { id: g.id });
+      } catch (e) {
+        state.error = e.message;
+      } finally {
+        state.loading = false;
+      }
+    });
+  }
+  pickModel(g, m) {
+    if (g.kind === "chatgpt") this.chooseChat(m.slug);
+    else {
+      this.choose(m.endpoint, this.agentMode);
+      this.choice = m.saved ? "" : m.slug;
+      this.choiceLabel = m.display_name;
+    }
+    if (this.page === "session") this.menu = "confirm";
+  }
+  sessionLabel(s) {
+    const e = this.data.endpoints.find((x) => x.id === s.endpoint_id);
+    return e && !this.isAgent(e)
+      ? e.name +
+          " · " +
+          (e.kind === "chatgpt" ? this.chatLabel(s.model) : s.model)
+      : s.model;
+  }
+  retry(s) {
+    const e = this.data.endpoints.find((x) => x.id === s.endpoint_id);
+    if (!e) {
+      this.toggle("model");
+      return;
+    }
+    this.choose(
+      e.id,
+      this.isAgent(e) && s.model.endsWith(" · Review") ? "review" : "code",
+    );
+    this.choice = s.model_choice || "";
+    this.choiceLabel = this.choice;
+    this.menu = "confirm";
+  }
   get chatChoices() {
     const choices = this.catalogError
       ? this.data.endpoints
@@ -112,6 +232,7 @@ class Paper {
   toggle(menu) {
     this.search = "";
     this.menu = this.menu === menu ? "" : menu;
+    this.expanded = "";
     if (
       this.menu === "model" &&
       this.data.chatgpt &&
@@ -122,6 +243,8 @@ class Paper {
       this.chat("models");
   }
   choose(id, mode = "code", model = "") {
+    this.choice = "";
+    this.choiceLabel = "";
     this.endpoint = id;
     this.pendingChat = model;
     this.agentMode = mode;
@@ -138,16 +261,16 @@ class Paper {
   get modelLabel() {
     const e = this.selected;
     if (!e) return this.data.chatgpt ? "ChatGPT" : "Model";
-    if (this.external) return e.name + (this.review ? " · Review" : "");
+    if (this.external)
+      return (
+        e.name +
+        (this.choice ? " · " + this.choiceLabel : "") +
+        (this.review ? " · Review" : "")
+      );
+    if (this.choiceLabel) return e.name + " · " + this.choiceLabel;
     return e.kind === "chatgpt"
       ? "ChatGPT · " + this.chatLabel(e.default_model)
-      : e.default_model;
-  }
-  changeFolder(path) {
-    this.cwd = path;
-    this.confirmed = false;
-    this.folder = { folders: [], diff: "", status: "" };
-    this.act(() => this.folders());
+      : e.name + " · " + e.default_model;
   }
   resize(el) {
     el.style.height = "auto";
@@ -193,7 +316,7 @@ class Paper {
   error = "";
   wide = false;
   busy = false;
-  folder: any = { folders: [], status: "", diff: "" };
+  folder: any = { status: "", diff: "" };
   host: any = {};
   available: any = { agents: [], ollama: [], apple: false };
   cli = [
@@ -281,6 +404,8 @@ class Paper {
   add(kind, name, model) {
     this.act(async () => {
       this.pendingChat = "";
+      this.choice = "";
+      this.choiceLabel = "";
       this.endpoint = await this.api("endpoint", {
         kind,
         name,
@@ -315,10 +440,7 @@ class Paper {
     return this.data.sessions.filter((s) => s.project_id === this.pid);
   }
   get runs() {
-    return this.sessions.filter(
-      (s) =>
-        !s.parent_session_id && (!this.cwd || s.subfolder_cwd === this.cwd),
-    );
+    return this.sessions.filter((s) => !s.parent_session_id);
   }
   get audit() {
     return this.data.audit.filter((l) =>
@@ -434,19 +556,19 @@ class Paper {
     this.pid ||= data.projects[0]?.id || "";
     if (
       !this.pendingChat &&
+      (this.endpoint || data.endpoints.length) &&
       !data.endpoints.some((x) => x.id === this.endpoint)
     ) {
       this.confirmed = false;
-      this.endpoint = data.endpoints[0]?.id || "";
+      this.choose(data.endpoints[0]?.id || "");
     }
     this.cd.markForCheck();
   }
   async folders() {
-    if (!this.pid) return;
-    let id = this.pid,
-      cwd = this.cwd;
-    let f = await this.api("folder", { id, cwd });
-    if (this.pid === id && this.cwd === cwd) this.folder = f;
+    const id = this.pid;
+    if (!id) return;
+    const result = await this.api("folder", { id });
+    if (this.pid === id) this.folder = result;
     this.cd.markForCheck();
   }
   connect() {
@@ -525,14 +647,14 @@ class Paper {
     this.wide = false;
     if (sid) this.act(() => this.refresh());
   }
-  select(pid, cwd = "") {
+  select(pid) {
     if (this.pid !== pid) {
       this.task = "";
       this.brief = "";
     }
     this.pid = pid;
-    this.cwd = cwd;
-    this.folder = { folders: [], status: "", diff: "" };
+
+    this.folder = { status: "", diff: "" };
     this.go("project");
     this.act(() => this.folders());
   }
@@ -550,6 +672,8 @@ class Paper {
   saveEndpoint() {
     this.act(async () => {
       this.pendingChat = "";
+      this.choice = "";
+      this.choiceLabel = "";
       this.endpoint = await this.api("endpoint", {
         ...this.form,
         kind: this.kind,
@@ -566,12 +690,18 @@ class Paper {
     });
   }
   start() {
-    if (this.busy || !this.task.trim()) return;
+    const resume = this.page === "session" ? this.sid : "";
+    if (this.busy || (!resume && !this.task.trim())) return;
+    const project = this.pid,
+      choice = this.choice;
+    const text = [this.task.trim(), this.brief.trim()]
+      .filter(Boolean)
+      .join("\n\n");
     if (!this.selected) {
       this.toggle("model");
       return;
     }
-    if (this.external && !this.confirmed) {
+    if ((resume || this.external) && !this.confirmed) {
       this.menu = "confirm";
       return;
     }
@@ -594,19 +724,24 @@ class Paper {
           this.pendingChat = "";
           await this.refresh();
         }
-        let id = await this.api("start", {
-          id: this.pid,
-          task: [this.task.trim(), this.brief.trim()]
-            .filter(Boolean)
-            .join("\n\n"),
+        const id = await this.api(resume ? "restart" : "start", {
+          id: resume || project,
+          task: text,
           endpoint,
+          model: choice || undefined,
           confirmReview,
           confirmCode,
-          cwd: this.cwd,
         });
-        this.task = "";
-        this.brief = "";
-        this.go("session", id);
+        if (
+          this.pid === project &&
+          (resume ? this.sid === resume : this.page === "new")
+        ) {
+          if (!resume) {
+            this.task = "";
+            this.brief = "";
+          }
+          this.go("session", id);
+        }
         await this.refresh();
       } finally {
         this.confirmed = false;
