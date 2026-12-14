@@ -1036,3 +1036,31 @@ main:has(.conversation) {
     max-width: 40%;
   }
 }
+
+.gitGroup > summary,
+.gitFile > summary {
+  cursor: pointer;
+  padding: 10px 0;
+  min-height: 44px;
+}
+.gitGroup > summary small {
+  float: right;
+  color: var(--i3);
+  margin-left: 8px;
+}
+.gitGroup > summary strong {
+  font-weight: 700;
+  color: var(--i1);
+}
+.gitGroup .gitFile {
+  width: auto;
+  margin-left: 14px;
+}
+.gitGroup .gitFile summary {
+  font: 400 13px/21px var(--mono);
+  overflow-wrap: anywhere;
+}
+.gitFile pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

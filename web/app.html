@@ -748,14 +748,7 @@
           </section>
           <section>
             <h2>Project changes</h2>
-            @for (f of changedFiles; track $index) {
-              <details>
-                <summary>{{ f.label }}</summary>
-                <pre>{{ f.patch || "No patch available" }}</pre>
-              </details>
-            } @empty {
-              <small>{{ folder.status || "No changes reported." }}</small>
-            }
+            <ng-container *ngTemplateOutlet="repoList" />
             <details>
               <summary>Host commands</summary>
               @for (l of audit; track l.id) {
@@ -786,10 +779,7 @@
     }
     @if (page === "diff") {
       <h1>Changes</h1>
-      <pre>{{ folder.status || "No changes reported." }}</pre>
-      @for (line of folder.diff.split("\n"); track $index) {
-        <pre [class.add]="line.startsWith('+')">{{ line }}</pre>
-      }
+      <ng-container *ngTemplateOutlet="repoList" />
     }
     @if (page === "needs") {
       <h1>Needs you</h1>
@@ -896,7 +886,8 @@
   }
   @if (grants.length) {
     <small
-      >Git checkpoints and the Changes view cover the main folder only.</small
+      >Changes includes Git repositories at each selected folder root.
+      Checkpoints cover only the main folder.</small
     >
   }
   <div class="accessSpace"></div>
@@ -1011,4 +1002,53 @@
       }}
     </button>
   </div>
+</ng-template>
+
+<ng-template #repoList>
+  @for (repo of folder.repositories; track repo.mount) {
+    <details
+      class="gitGroup"
+      [open]="
+        page === 'diff' ||
+        !!repo.error ||
+        (repo.files.length > 0 && repo.files.length <= 8)
+      "
+    >
+      <summary [title]="repo.mount">
+        <strong>{{ repo.name }}</strong>
+        <small>{{
+          repo.error
+            ? "Unavailable"
+            : repo.files.length
+              ? repo.files.length
+              : "Clean"
+        }}</small>
+      </summary>
+      @if (!repo.writable) {
+        <small>Read only</small>
+      }
+      @if (repo.error) {
+        <small>{{ repo.error }}</small>
+      }
+      @for (f of repo.files; track f.label) {
+        <details class="gitFile">
+          <summary>{{ f.label }}</summary>
+          @if (f.patch) {
+            <pre>{{ f.patch }}</pre>
+          } @else {
+            <small>No patch available</small>
+          }
+        </details>
+      }
+      @if (!repo.error && !repo.files.length) {
+        <small>No changes</small>
+      }
+    </details>
+  } @empty {
+    <small>{{
+      folder.repositories
+        ? "No Git repositories in selected folders."
+        : "Checking repositories…"
+    }}</small>
+  }
 </ng-template>

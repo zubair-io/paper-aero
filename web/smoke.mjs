@@ -1,6 +1,12 @@
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
-import { realpathSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import {
+  writeFileSync,
+  realpathSync,
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import assert from "node:assert";
@@ -71,6 +77,30 @@ try {
   let fill = (name, s) => page.locator('[name="' + name + '"]').fill(s);
   const refs = [home + "/Reference files", home + "/Editable"];
   refs.forEach((path) => mkdirSync(path));
+  // A design project can be outside Git while its attached app is a repository.
+  for (const path of refs) {
+    assert.equal(spawnSync("git", ["init", "-q", path]).status, 0);
+    writeFileSync(path + "/style.css", "original\n");
+    assert.equal(spawnSync("git", ["-C", path, "add", "style.css"]).status, 0);
+    assert.equal(
+      spawnSync("git", [
+        "-C",
+        path,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "commit",
+        "-qm",
+        "initial",
+      ]).status,
+      0,
+    );
+    writeFileSync(
+      path + "/style.css",
+      "updated " + path.split("/").pop() + "\n",
+    );
+  }
   let signedIn = false;
   let planRequest;
   await page.route("**/api", async (route) => {
@@ -104,6 +134,11 @@ try {
     .selectOption({ label: "Read and write" });
   await page.screenshot({ path: "/tmp/aero-picked.png" });
   await click("Add project");
+  await click("Changes");
+  await page.getByText("Editable", { exact: true }).waitFor();
+  await page.getByText("Reference files", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Not a Git repository.").count(), 0);
+  await page.keyboard.press("Escape");
   await click("Project options");
   await click("Folder access · 3 folders →");
   assert.equal(
@@ -113,7 +148,10 @@ try {
       .innerText(),
     "Read and write",
   );
-  await click("Remove");
+  await page
+    .getByRole("button", { name: "Remove", exact: true })
+    .first()
+    .click();
   await click("Save access");
   await click("Project options");
   await page.getByText("Folder access · 2 folders").waitFor();
@@ -226,6 +264,20 @@ try {
   await composer.fill("Follow up");
   await composer.press("Enter");
   await page.getByText("Follow-up confirmed").waitFor({ timeout: 15000 });
+  await page.getByText("Editable", { exact: true }).waitFor();
+  assert.equal(
+    await page.getByText("Reference files", { exact: true }).count(),
+    0,
+  );
+  await page.getByText(/Modified +style.css/).click();
+  await page.getByText(/\+updated Editable/).waitFor();
+  writeFileSync(refs[1] + "/style.css", "live edit\n");
+  await page.getByText(/\+live edit/).waitFor();
+  assert(
+    await page
+      .locator(".contextPanel")
+      .evaluate((panel) => panel.scrollWidth <= panel.clientWidth),
+  );
   await page.screenshot({ path: "../target/real-chat.png" });
   const resumed = (await state()).sessions;
   assert.equal(resumed.length, 1);

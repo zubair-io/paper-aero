@@ -99,13 +99,8 @@ pub fn save(a: &App, req: &V, new: bool) -> Result<V> {
         }
         tx.commit()?;
     }
-    if new {
-        let _ = a
-            .watcher
-            .lock()
-            .unwrap()
-            .watch(&root, notify::RecursiveMode::Recursive);
-    }
+    sync_watches(a)?;
+    a.signal("files");
     a.signal("update");
     Ok(json!(key))
 }
@@ -119,11 +114,7 @@ pub fn mounts(a: &App, project: &str, root: &Path) -> Result<(Vec<String>, Strin
         &[project],
     )? {
         let original = field(&row, "path")?;
-        let p = directory(a, original)?;
-        ensure!(
-            p == Path::new(original) && identity(&p)? == row["identity"],
-            "An additional folder changed. Review folder access and save again."
-        );
+        granted(a, &row)?;
         let mount = field(&row, "mount")?;
         let writable = row["writable"] == 1;
         let suffix = if writable { "" } else { ":ro" };
@@ -162,4 +153,49 @@ pub async fn pick(multiple: bool) -> Result<V> {
         "Could not open the Mac folder picker. Check your Xcode tools."
     );
     Ok(serde_json::from_slice(&out.stdout)?)
+}
+
+pub fn granted(a: &App, row: &V) -> Result<PathBuf> {
+    let original = field(row, "path")?;
+    let p = directory(a, original)?;
+    ensure!(
+        p == Path::new(original) && identity(&p)? == row["identity"],
+        "An additional folder changed. Review folder access and save again."
+    );
+
+    Ok(p)
+}
+
+pub fn sync_watches(a: &App) -> Result<()> {
+    let mut watcher = a.watcher.lock().unwrap();
+    let mut watched = a.watched.lock().unwrap();
+    let mut paths = std::collections::HashSet::new();
+    for p in a.rows("select root_path from projects", &[])? {
+        let root = PathBuf::from(field(&p, "root_path")?);
+        if let Ok(path) = scope(&root, "") {
+            paths.insert(path);
+        }
+    }
+    for row in a.rows("select path,identity from project_folders", &[])? {
+        if let Ok(p) = granted(a, &row) {
+            paths.insert(p);
+        }
+    }
+    watched.retain(|path| {
+        if paths.contains(path) {
+            return true;
+        }
+        let _ = watcher.unwatch(path);
+        false
+    });
+    for path in paths {
+        if !watched.contains(&path)
+            && watcher
+                .watch(&path, notify::RecursiveMode::Recursive)
+                .is_ok()
+        {
+            watched.insert(path);
+        }
+    }
+    Ok(())
 }

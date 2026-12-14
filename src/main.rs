@@ -36,6 +36,7 @@ struct Server {
     runners: tokio::sync::watch::Sender<()>,
     dir: PathBuf,
     watcher: Mutex<notify::RecommendedWatcher>,
+    watched: Mutex<std::collections::HashSet<PathBuf>>,
     db: Mutex<Connection>,
     token: String,
     origin: String,
@@ -283,17 +284,8 @@ async fn action(a: App, v: V) -> Result<V> {
             a.change("update projects set safety_mode=?,validator_endpoint_id=?,validator_model=(select default_model from endpoints where id=?) where id=?",params![mode,checker,checker,key])?;
         }
         "folder" => {
-            let p = a.one("projects", key)?;
-            let root = Path::new(field(&p, "root_path")?);
-            scope(root, "")?;
-            let checkpoint = root.join(".git").is_dir();
-            let root = root.to_owned();
-            let (status, diff) = tokio::task::spawn_blocking(move || changes::read(&root))
-                .await?
-                .unwrap_or_else(|_| ("Git changes unavailable".into(), String::new()));
-            return Ok(
-                json!({"checkpoint":checkpoint,"diff":diff.chars().take(100000).collect::<String>(),"status":status}),
-            );
+            let project = key.to_owned();
+            return tokio::task::spawn_blocking(move || changes::project(&a, &project)).await?;
         }
         "host" => {
             let mut o = json!({});
@@ -490,24 +482,18 @@ async fn main() -> Result<()> {
     };
     let updates = tokio::sync::broadcast::channel(128).0;
     let events = updates.clone();
-    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+    let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         if res.is_ok() {
             let _ = events.send("files".into());
         }
     })?;
-    for path in db
-        .prepare("select root_path from projects")?
-        .query_map([], |r| r.get::<_, String>(0))?
-        .flatten()
-    {
-        let _ = watcher.watch(Path::new(&path), notify::RecursiveMode::Recursive);
-    }
     let server = Arc::new(Server {
         jobs: Default::default(),
         switching: Default::default(),
         runners: tokio::sync::watch::channel(()).0,
         dir,
         watcher: Mutex::new(watcher),
+        watched: Default::default(),
         db: Mutex::new(db),
         token: id(),
         origin,
@@ -517,6 +503,7 @@ async fn main() -> Result<()> {
             .timeout(Duration::from_secs(300))
             .build()?,
     });
+    folders::sync_watches(&server)?;
     if let Some(listener) = listener {
         println!("{}/#{}", server.origin, server.token);
         if env::var_os("PAPER_OPEN").is_some() {

@@ -35,9 +35,9 @@ class Paper {
   get queued() {
     return this.data.messages.some((m) => m.role === "queued");
   }
-  get changedFiles() {
-    const patches = (this.folder.diff || "").split(/^diff --git /m).slice(1);
-    return (this.folder.status || "")
+  changedFiles(folder) {
+    const patches = (folder.diff || "").split(/^diff --git /m).slice(1);
+    return (folder.status || "")
       .split("\n")
       .filter((label) => label.includes("  "))
       .map((label) => {
@@ -137,7 +137,10 @@ class Paper {
     this.act(async () => {
       await this.api("saveFolders", { id: project, folders: this.grants });
       await this.refresh();
-      if (this.pid === project) this.go("project");
+      if (this.pid === project) {
+        this.go("project");
+        await this.folders();
+      }
     });
   }
   brief = "";
@@ -646,11 +649,30 @@ class Paper {
     }
     this.cd.markForCheck();
   }
+  folderSeq = 0;
   async folders() {
     const id = this.pid;
     if (!id) return;
+    const seq = ++this.folderSeq;
     const result = await this.api("folder", { id });
-    if (this.pid === id) this.folder = result;
+    if (this.pid !== id || seq !== this.folderSeq) return;
+    const repositories =
+      result.repositories ??
+      (result.status && result.status !== "Not a Git repository."
+        ? [
+            {
+              ...result,
+              name: this.project?.name,
+              mount: "/workspace",
+              writable: true,
+            },
+          ]
+        : []);
+    result.repositories = repositories.map((repo) => ({
+      ...repo,
+      files: this.changedFiles(repo),
+    }));
+    this.folder = result;
     this.cd.markForCheck();
   }
   connect() {
@@ -658,14 +680,22 @@ class Paper {
       ? {}
       : new WebSocket("ws://" + location.host + "/events", token);
     let timer;
-    let fileTimer;
+    let fileTimer,
+      dirty = false;
+    const updateFiles = async () => {
+      dirty = false;
+      try {
+        await this.folders();
+      } catch {
+        /* A manual refresh can retry after a disconnect. */
+      } finally {
+        fileTimer = dirty ? setTimeout(updateFiles, 300) : null;
+      }
+    };
     ws.onmessage = (event) => {
       if (event.data === "files") {
-        if (!fileTimer)
-          fileTimer = setTimeout(() => {
-            fileTimer = null;
-            this.folders().catch(() => {});
-          }, 180);
+        dirty = true;
+        if (!fileTimer) fileTimer = setTimeout(updateFiles, 180);
         return;
       }
       if (!timer)
@@ -729,6 +759,7 @@ class Paper {
     } else this.form = this.newForm();
     this.sid = sid;
     this.wide = false;
+    if (page === "diff") this.act(() => this.folders());
     if (sid) {
       this.act(() => this.refresh());
       this.act(() => this.folders());
