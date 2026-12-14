@@ -16,12 +16,4 @@ await build({
   loader: { ".html": "text" },
   define: { ngDevMode: "false" },
 });
-// Share the vector artwork with both native targets.
-const plane = readFileSync("../apple/AppIcon.icon/Assets/Plane.svg", "utf8");
-writeFileSync(
-  "dist/plane.svg",
-  plane.replace(
-    "<path",
-    '<rect width="1024" height="1024" rx="224" fill="#1c1917"/>\n  <path',
-  ),
-);
+cpSync("plane.svg", "dist/plane.svg");
