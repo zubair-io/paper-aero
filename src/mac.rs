@@ -315,7 +315,7 @@ fn only_fixed_operations() {
     ));
 }
 
-fn nonblank(path: &Path) -> Result<bool> {
+fn screenshot(path: &Path) -> Result<(usize, usize, usize, Vec<u8>)> {
     let mut reader =
         png::Decoder::new(std::io::BufReader::new(fs::File::open(path)?)).read_info()?;
     let mut bytes = vec![0; reader.output_buffer_size().context("Oversize PNG")?];
@@ -326,10 +326,80 @@ fn nonblank(path: &Path) -> Result<bool> {
         "Unexpected screenshot format"
     );
     let (w, h) = (info.width as usize, info.height as usize);
+    Ok((w, h, channels, bytes))
+}
+
+fn nonblank(path: &Path) -> Result<bool> {
+    let (w, h, channels, bytes) = screenshot(path)?;
     let middle = &bytes[(h / 8) * w * channels..(h * 7 / 8) * w * channels];
     let mut bins = [0usize; 4096];
     for p in middle.chunks_exact(channels) {
         bins[((p[0] as usize >> 4) << 8) | ((p[1] as usize >> 4) << 4) | (p[2] as usize >> 4)] += 1;
     }
     Ok(middle.len() / channels - bins.into_iter().max().unwrap() > 100)
+}
+
+// Ignore system banners and the home indicator. An unchanged demo rules out
+// new visible content, but a difference alone cannot establish correctness.
+fn content_id(path: &Path) -> Result<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+    let (w, h, c, bytes) = screenshot(path)?;
+    let mut hash = Sha256::new();
+    hash.update(w.to_le_bytes());
+    hash.update(h.to_le_bytes());
+    for row in bytes.chunks_exact(w * c).skip(h / 5).take(h * 7 / 10) {
+        hash.update(row);
+    }
+    Ok(hash.finalize().to_vec())
+}
+
+pub const DEMO_REPEAT: &str = "Simulator content matches the previous demo despite installed RAW files. Check the host entry point, linked symbols and default dispatch. Ensure the data view runs on launch, then rebuild.";
+
+pub fn repeated_demo(dir: &Path, rows: &[V], row: &V) -> Result<bool> {
+    let stage = row["stage"].as_i64().unwrap_or(0);
+    if stage == 0 || row["file_count"].as_u64().unwrap_or(0) == 0 {
+        return Ok(false);
+    }
+    let args: V = serde_json::from_str(field(row, "args_json")?)?;
+    let image = |r: &V| -> Result<_> { content_id(&dir.join(format!("{}.png", field(r, "id")?))) };
+    for prior in rows {
+        if prior["stage"] != stage - 1
+            || prior["status"] != "succeeded"
+            || !prior["file_count"].is_null()
+        {
+            continue;
+        }
+        let previous: V = serde_json::from_str(field(prior, "args_json")?)?;
+        if previous[0] == "ios-static" && previous[1] != args[1] {
+            return Ok(image(row)? == image(prior)?);
+        }
+    }
+    Ok(false)
+}
+
+#[test]
+fn distinguish_demo_from_data() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let save = |name: &str, banner: u8, center: u8| -> Result<()> {
+        let file = fs::File::create(tmp.path().join(format!("{name}.png")))?;
+        let mut encoder = png::Encoder::new(file, 10, 10);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut data = vec![0; 300];
+        data[0] = banner;
+        data[150] = center;
+        encoder.write_header()?.write_image_data(&data)?;
+        Ok(())
+    };
+    let demo = json!({"id":"demo","stage":0,"status":"succeeded","args_json":json!(["ios-static","demo","main.m"]).to_string()});
+    let app = json!({"id":"app","stage":1,"file_count":3,"args_json":json!(["ios-static","app","main.m","photos"]).to_string()});
+    save("demo", 1, 25)?;
+    save("app", 2, 25)?;
+    assert!(repeated_demo(
+        tmp.path(),
+        std::slice::from_ref(&demo),
+        &app
+    )?);
+    save("app", 2, 180)?;
+    assert!(!repeated_demo(tmp.path(), &[demo], &app)?);
+    Ok(())
 }

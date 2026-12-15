@@ -100,6 +100,40 @@ pub fn plan(a: &Server, k: &str) -> Result<Option<V>> {
 pub fn current(p: &V) -> &V {
     &p["stages"][p["stage"].as_u64().unwrap_or(0) as usize]
 }
+// Revalidate visual evidence when resuming an older run. Keep the original
+// checks as history and append an invalidation before resuming the data stage.
+pub fn recheck_launch(a: &App, k: &str) -> Result<()> {
+    let Some(p) = plan(a, k)? else { return Ok(()) };
+    let index = p["stage"].as_u64().unwrap_or(0) as usize;
+    if index == 0 {
+        return Ok(());
+    }
+    let rows = operations::history(a, k)?;
+    for i in 0..=index {
+        if op(&p["stages"][i]) != "ios-static" {
+            continue;
+        }
+        let Some(row) = rows.iter().find(|r| {
+            r["stage"] == i
+                && r["status"] == "succeeded"
+                && serde_json::from_str::<V>(r["args_json"].as_str().unwrap_or(""))
+                    .is_ok_and(|args| args[0] == "ios-static")
+        }) else {
+            continue;
+        };
+        if mac::repeated_demo(&a.dir, &rows, row).unwrap_or(false) {
+            if i < index {
+                let mut prior = p.clone();
+                prior["stage"] = json!(i);
+                record(a, k, &prior, "invalidated", mac::DEMO_REPEAT, "")?;
+                set(a, k, &p, i)?;
+            }
+            agent::message(a, k, "system", mac::DEMO_REPEAT, &V::Null, &V::Null)?;
+            break;
+        }
+    }
+    Ok(())
+}
 pub fn brief(a: &Server, k: &str) -> Result<String> {
     let Some(p) = plan(a, k)? else {
         return Ok(String::new());
@@ -264,6 +298,9 @@ pub fn stale_stage(a: &Server, k: &str, p: &V, include_current: bool) -> Result<
         }) else {
             return Ok(Some(idx));
         };
+        if required == "ios-static" && mac::repeated_demo(&a.dir, &rows, row).unwrap_or(true) {
+            return Ok(Some(idx));
+        }
         if required != "source" && !checked.insert((required, row["relative_cwd"].as_str())) {
             continue;
         }
