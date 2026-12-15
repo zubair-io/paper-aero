@@ -21,6 +21,7 @@ icon.last_known_file_type="folder.iconcomposer.icon"
  if platform==:ios
  s.merge!({"TARGETED_DEVICE_FAMILY"=>"1,2","INFOPLIST_KEY_UILaunchScreen_Generation"=>"YES","INFOPLIST_KEY_UIApplicationSceneManifest_Generation"=>"YES"})
  else
+ s["INFOPLIST_KEY_NSAppleEventsUsageDescription"]="Confirm that the approved project has opened in Xcode."
  s["ARCHS"]="arm64"
  end
  end

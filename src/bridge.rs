@@ -99,6 +99,21 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
             0
         ]));
     }
+    if bin == "paper-mac" && args.first().is_some_and(|op| op == "request") {
+        let need = args[1..].join(" ");
+        ensure!(
+            !need.is_empty() && need.len() <= 500,
+            "Specify a short missing capability"
+        );
+        let note = format!(
+            "Additional Mac capability requested: {need}. This request grants no command execution. Resolve the missing access and resume."
+        );
+        a.change("insert into bridge_audit_logs(id,session_id,binary,args_json,relative_cwd,tier,verdict,reason,created_at) values(?,?,?,?,?,'tier3_human','DENY',?,unixepoch())",params![id(),k,bin,json!(args).to_string(),cwd,note])?;
+        if goals::get(a, k)?.is_some() {
+            goals::blocked(a, k, &note)?;
+        }
+        return Ok(json!([note, 126]));
+    }
     let p = a.one("projects", project)?;
     let mode = field(&p, "safety_mode")?;
     let log = id();
@@ -121,12 +136,22 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
     } else {
         None
     };
+    let mut deployment = None;
     let mut fingerprint = String::new();
     if mac::allowed(bin, args)
         && let Ok(dir) = &path
     {
         mac::preflight(dir, args)?;
         fingerprint = operations::fingerprint(dir, args)?;
+        if args[0] == "ios-device" {
+            if let Some(goal) = goals::get(a, k)? {
+                ensure!(
+                    goal["required_mac"] == "ios-device",
+                    "First finish the Xcode milestone. Return a summary for verification before requesting deployment. Only a device milestone permits installation."
+                );
+            }
+            deployment = Some(device::prepare(a, k, &args[1], &fingerprint, cwd).await?);
+        }
         if let Some(r) = operations::prior(a, k, cwd, args, &fingerprint)? {
             return Ok(r);
         }
@@ -174,7 +199,15 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
         }
     }
     if bin == "paper-mac" && verdict == "ASK_HUMAN" {
-        if args[0] == "source" {
+        if let Some(plan) = &deployment {
+            reason = format!("{} Source {}.", plan.reason(), fingerprint);
+        } else if args[0] == "ios-devices" {
+            reason="List paired iPhone names and availability for this session. No signing or installation.".into();
+        } else if args[0] == "xcode-open" {
+            reason = format!(
+                "Build a Rust device library on this Mac, stage the selected entry and sample files, and open a generated project in Xcode. Cargo may execute project scripts with your account and network. No installation. Source {fingerprint}."
+            );
+        } else if args[0] == "source" {
             reason = format!(
                 "Download {} at {} from public GitHub into a read-only source mount. This grants no build access.",
                 args[1], args[2]
@@ -248,7 +281,9 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
             ensure!(a.change("update operations set status='executing',updated_at=unixepoch() where id=? and status='requested'",[&log])?==1,"Duplicate execution");
             match args[0].as_str(){
                 "source"=>return Ok((sources::fetch(a,k,&args[1],&args[2]).await?,0)),
-                "ios-static"|"ios-compile"=>return Ok((timeout(Duration::from_secs(480),recipe::build(a,k,&log,&dir,args,&fingerprint)).await.context("Recipe timeout")??,0)),
+                "ios-devices"=>return Ok((device::list(k).await?,0)),
+                "ios-device"=>return Ok((timeout(Duration::from_secs(480),device::install(a,&log,deployment.context("Missing device approval")?)).await.context("Device deployment timed out")??,0)),
+                "xcode-open"|"ios-static"|"ios-compile"=>return Ok((timeout(Duration::from_secs(480),recipe::build(a,k,&log,&dir,args,&fingerprint)).await.context("Recipe timeout")??,0)),
                 "ios-test" | "ios-run" => {
                     // Xcode writes workspace metadata even for a read-only build.
                     let tree = tempfile::tempdir_in(&a.dir)?;

@@ -22,7 +22,13 @@ pub fn stages(spec: &V) -> Result<Vec<V>> {
         ensure!(
             matches!(
                 op,
-                "" | "source" | "ios-test" | "ios-run" | "ios-static" | "cargo-ios"
+                "" | "source"
+                    | "ios-test"
+                    | "ios-run"
+                    | "ios-static"
+                    | "cargo-ios"
+                    | "ios-device"
+                    | "xcode-open"
             ),
             "Unknown Mac check"
         );
@@ -109,7 +115,7 @@ pub fn recheck_launch(a: &App, k: &str) -> Result<()> {
         return Ok(());
     }
     let rows = operations::history(a, k)?;
-    for i in 0..=index {
+    for i in followup::start(&p)..=index {
         if op(&p["stages"][i]) != "ios-static" {
             continue;
         }
@@ -279,7 +285,7 @@ pub fn stale_stage(a: &Server, k: &str, p: &V, include_current: bool) -> Result<
     let rows = operations::history(a, k)?;
     let count = p["stage"].as_u64().unwrap_or(0) as usize + usize::from(include_current);
     let mut checked = std::collections::HashSet::new();
-    for idx in (0..count).rev() {
+    for idx in (followup::start(p)..count).rev() {
         let required = op(&p["stages"][idx]);
         let routes = p["stages"][idx]["routes"].as_array();
         if required.is_empty() {
@@ -313,6 +319,9 @@ pub fn stale_stage(a: &Server, k: &str, p: &V, include_current: bool) -> Result<
 
 pub fn require_fresh(a: &Server, k: &str) -> Result<()> {
     if let Some(p) = plan(a, k)? {
+        if current(&p)["manual"] == true {
+            return Ok(());
+        }
         let last = a.rows(
             "select result,digest from goal_checks where session_id=? order by rowid desc limit 1",
             &[k],

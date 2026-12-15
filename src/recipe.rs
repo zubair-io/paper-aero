@@ -29,7 +29,7 @@ pub fn valid(args: &[String]) -> bool {
     }
 }
 
-async fn step(
+pub(crate) async fn step(
     dir: &Path,
     exe: &Path,
     args: &[&str],
@@ -75,7 +75,16 @@ pub async fn build(
     args: &[String],
     input: &str,
 ) -> Result<String> {
-    ensure!(valid(args), "Invalid static library recipe");
+    let physical = args[0] == "xcode-open";
+    ensure!(
+        valid(args) || (physical && device::valid(args)),
+        "Invalid static library recipe"
+    );
+    let target = if physical {
+        "aarch64-apple-ios"
+    } else {
+        "aarch64-apple-ios-sim"
+    };
     let package = &args[1];
     let diagnostic = args[0] == "ios-compile";
     let tmp = tempfile::tempdir_in(&a.dir)?;
@@ -123,15 +132,7 @@ pub async fn build(
         &tree,
         &tool,
         &[
-            "build",
-            "--locked",
-            "--lib",
-            "--target",
-            "aarch64-apple-ios-sim",
-            "-j",
-            "5",
-            "-p",
-            package,
+            "build", "--locked", "--lib", "--target", target, "-j", "5", "-p", package,
         ],
         "Cargo build",
         &logfile,
@@ -139,7 +140,8 @@ pub async fn build(
     )
     .await?;
     let lib = cache
-        .join("aarch64-apple-ios-sim/debug")
+        .join(target)
+        .join("debug")
         .join(format!("lib{}.a", package.replace('-', "_")));
     ensure!(
         lib.is_file(),
@@ -152,6 +154,9 @@ pub async fn build(
         ));
     }
     let entry = &args[2];
+    if physical {
+        return device::open(a, log, &tree.join(entry), &lib, fixture).await;
+    }
     let app = tmp.path().join("Probe.app");
     fs::create_dir(&app)?;
     let bundle = format!("local.paperaero.probe{log}");

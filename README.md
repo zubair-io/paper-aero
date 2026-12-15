@@ -69,6 +69,16 @@ Choose **Chat** in the new session toolbar for ordinary replies, or switch to **
 
 Use `paper-mac list` inside a project VM. The bridge provides `paper-mac cargo-fetch` (locked fetch), `paper-mac cargo-ios` (locked Rust check for aarch64-apple-ios-sim), `paper-mac ios-test SCHEME` and `paper-mac ios-run SCHEME`. Run Xcode operations from the project directory with an unambiguous scheme. They use a temporary Simulator and derived data. Launch expects one Debug app and checks the process and retries blank captures. Set a 600-second shell timeout for builds. Only approve trusted projects, including build scripts, dependencies and workspace configuration, because these operations run with your Mac account and network access.
 
+### Follow-ups and iPhone development builds
+
+A new message after a goal stops keeps the transcript and starts a fresh objective. The previous checks remain in history. Requests to open a project in Xcode require an observed workspace load. Requests to deploy to an iPhone require both that check and a signed launch. Other goal follow-ups use manual review. Messages received during a run steer the current objective. A missing Mac capability can be reported with `paper-mac request "description"`. This records a blocker for the operator and grants no additional command permissions.
+
+The supported device recipe uses a Rust static library and a standalone Objective-C iOS entry point. Install the Rust `aarch64-apple-ios` target, pair the phone in Xcode, and configure development signing in Xcode. On the Mac, put the ten-character Apple team identifier in `~/.paperaero/apple-team`. Keep signing credentials in the Mac keychain.
+
+1. From the Cargo workspace, `paper-mac xcode-open PACKAGE path/to/main.m [RAW_FOLDER]` requests a device build and opens a generated single-window Xcode host in `~/.paperaero/xcode`. The project contains the compiled library and a copy of the entry file. Rebuild from the workspace after source changes. Review Cargo scripts and sample data before approving. End the milestone for verification.
+2. `paper-mac ios-devices` requests the paired physical iPhone names and session-specific tokens. Check the device name in the approval prompt.
+3. From the same unchanged workspace, `paper-mac ios-device TOKEN` requests development signing, device registration and provisioning, then installs or replaces the session app. The signed project uses the fixed host template and reviewed inputs. Sample files ship inside the app and are copied to Documents on first launch. Keep the phone unlocked. Paper Aero checks the launched process after five seconds. Inspect the screen on the phone to confirm rendering.
+
 ## MCP servers
 
 Open **Settings → MCP servers** on the Mac. Choose **All projects** or a specific project. A same-name project entry takes precedence even when off. Removing the override restores the global entry.
