@@ -25,6 +25,7 @@ mod folders;
 mod login;
 mod mcp;
 mod native;
+mod progress;
 mod providers;
 use notify::Watcher;
 mod agent;

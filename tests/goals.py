@@ -20,7 +20,13 @@ class Model(http.server.BaseHTTPRequestHandler):
         task = messages[1]["content"]
         assert "persistent goal" in messages[0]["content"]
         delta = {"content": "Done. I wrote a prep document."}
-        if task == "budget":
+        if task == "inspect":
+            command = (
+                ""
+                if any("Build checkpoint." in str(m.get("content")) for m in messages)
+                else "pwd"
+            )
+        elif task == "budget":
             command = "true"
         elif "expire" in task and len(messages) == 2:
             command = "paper-mac ios-run Example"
@@ -244,6 +250,8 @@ int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,arg
                 "completed",
             )
             assert sequence["stage"] == 1 and len(api("checks", id=sequence["id"])) == 2
+            inspected = run("inspect", dict(mac="ios-run", commands=24), "blocked")
+            assert inspected["steps"] == 12, inspected
             budget = run("budget", dict(check="false", commands=1), "paused")
             assert budget["spent_ms"] > 0
             api("extendGoal", id=budget["id"])
