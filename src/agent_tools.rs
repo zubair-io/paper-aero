@@ -18,8 +18,37 @@ impl Guest<'_> {
         } else {
             sec
         };
-        let body = self.shell(command, sec).await?.0;
-        if goals::get(self.a, self.k)?.is_some() && (body.contains('\0') || body.len() > 12000) {
+        let goal = goals::get(self.a, self.k)?;
+        // Keep the original command in the transcript. A successful log filter
+        // must not hide a failed producer from the next model turn.
+        let script = if goal.is_some() {
+            format!("set -o pipefail\nexport CARGO_NET_OFFLINE=true\n{command}")
+        } else {
+            command.to_owned()
+        };
+        let (mut body, code) = self.shell(&script, sec).await?;
+        if code != 0
+            && command.contains("cargo")
+            && !command.contains("paper-mac")
+            && let Some(g) = goal.as_ref()
+            && [
+                "offline mode",
+                "--offline",
+                "Could not resolve host",
+                "failed to download",
+                "Unable to update",
+            ]
+            .iter()
+            .any(|s| body.contains(s))
+        {
+            body.push_str("\nRunner: The VM has no network. Missing dependencies here do not prove that the project cannot build. ");
+            body.push_str(match g["required_mac"].as_str(){
+                Some("ios-static")=>"From the Cargo workspace request paper-mac ios-static PACKAGE path/to/main.m [fixture-folder]. The reviewed Mac recipe resolves dependencies, builds and launches. Do not rewrite pinned dependencies solely for the VM.",
+                Some("cargo-ios")=>"From the locked Cargo workspace request paper-mac cargo-ios for a reviewed target check.",
+                _=>"Use paper-mac list to find an approved build path or request missing inputs."
+            });
+        }
+        if goal.is_some() && (body.contains('\0') || body.len() > 12000) {
             let dir = sources::base(self.a, self.k).join("logs");
             fs::create_dir_all(&dir)?;
             let key = id();
