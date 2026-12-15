@@ -530,6 +530,9 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
         } else {
             system
         };
+        if e["resume"] == true {
+            milestones::recheck_launch(a, k)?;
+        }
         let goal = goals::get(a, k)?;
         let base_system = system.clone();
         let system = if let Some(g) = &goal {

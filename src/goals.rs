@@ -76,6 +76,10 @@ fn mac_evidence(a: &Server, k: &str, goal: &V) -> Result<(bool, bool, String)> {
                 && row["exit_code"] == 0
                 && raw.is_none_or(|n| row["file_count"] == n)
                 && milestones::fresh(a, k, row)?;
+            if passed && op == "ios-static" && mac::repeated_demo(&a.dir, &rows, row)? {
+                passed = false;
+                summary.push(mac::DEMO_REPEAT.to_string());
+            }
         }
         denied |= row["status"] == "declined" && op == required;
         if summary.len() < 5 {
