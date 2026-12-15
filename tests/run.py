@@ -52,7 +52,13 @@ class Model(http.server.BaseHTTPRequestHandler):
             assert msgs[-2]["role"] == "assistant"
             delta = {"content": "steering received"}
         elif msgs[1]["content"] == "child":
-            delta = {"content": "child done"}
+            if msgs[-1]["role"] == "tool":
+                assert "fixture" in msgs[-1]["content"] and "managed" not in msgs[-1]["content"]
+                delta = {"content": "child done"}
+            else:
+                delta = {"tool_calls": [{"index": 0, "id": "child-list", "function": {
+                    "name": "bash", "arguments": json.dumps({"command": "mcp list"})
+                }}]}
         elif msgs[-1]["role"] == "tool":
             result = msgs[-1]["content"]
             print(result[:800], flush=True)
@@ -71,6 +77,7 @@ class Model(http.server.BaseHTTPRequestHandler):
                         "[meter:",
                         "git version",
                         "gh version",
+                        "inputSchema",
                         "fixture response",
                     ]
                 )
@@ -83,7 +90,7 @@ touch '/folders/Reference files/unwanted' || echo read-only-enforced
 echo editable > /folders/Editable/proof
 test ! -e /folders/Unshared && echo sibling-hidden
 """
-                + f"id; pwd; git --version; echo ok > proof; gh auth token; gh --version; mcp-call fixture echo '{{}}'; subagent spawn --model {ep}/test --task child"
+                + f"id; pwd; git --version; echo ok > proof; gh auth token; gh --version; mcp list; mcp tools managed; mcp call managed echo '{{}}'; mcp call managed restricted '{{}}'; mcp-call fixture echo '{{}}'; subagent spawn --model {ep}/test --task child"
             )
             send(
                 choices=[
@@ -226,6 +233,17 @@ with tempfile.TemporaryDirectory() as tmp:
             ]:
                 reject(extras + [{"path": str(invalid)}])
             assert len(api("state")["folders"]) == 2
+            def managed(scope):
+                args = dict(scope=scope, name="managed")
+                row = api("mcp", action="add", command=sys.executable,
+                          args=[str(pathlib.Path("tests/mcp.py").resolve())], **args)[0]
+                row = api("mcp", action="discover", revision=row["revision"], **args)[0]
+                assert row["tools"] == ["echo", "restricted"]
+                api("mcp", action="permissions", main=True, children=False,
+                    tools=["echo"] if scope else ["restricted"], revision=row["revision"], **args)
+
+            managed("")
+            managed(p)
             ep = api(
                 "endpoint",
                 name="fixture",
@@ -247,7 +265,7 @@ with tempfile.TemporaryDirectory() as tmp:
                         ) or (
                             log["binary"] == "mcp-call"
                             and json.loads(log["args_json"])
-                            == ["fixture", "echo", "{}"]
+                            in [["fixture", "echo", "{}"], ["managed", "echo", "{}"]]
                         )
                         api("decide", id=log["id"], allow=True)
                 if s["status"] not in ("running", "waiting_approval"):
@@ -257,6 +275,10 @@ with tempfile.TemporaryDirectory() as tmp:
             assert (
                 s["status"] == "completed" and s["checkpoint"] and s["tokens_in"] == 200
             )
+            decisions = {tuple(json.loads(log["args_json"])):log["verdict"]
+                         for log in state["audit"] if log["binary"]=="mcp-call"}
+            assert decisions[("managed","echo","{}")] == "ASK_HUMAN"
+            assert decisions[("managed","restricted","{}")] == "DENY"
             checkpoint = s["checkpoint"]
             assert (root / ".git/index").read_bytes() == index_before
             assert (root / nested / "file").read_text() == "nested edits"

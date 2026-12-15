@@ -81,3 +81,14 @@ CREATE TABLE IF NOT EXISTS project_folders (
     PRIMARY KEY (project_id,path),
     UNIQUE (project_id,mount)
 );
+
+-- Empty scope denotes all projects. Imported definitions stay in their source files.
+CREATE TABLE IF NOT EXISTS mcp_servers (
+    scope TEXT NOT NULL,
+    name TEXT NOT NULL,
+    definition TEXT NOT NULL,
+    catalog TEXT NOT NULL DEFAULT '[]',
+    permissions TEXT NOT NULL DEFAULT '{"main":true,"children":false,"tools":[]}',
+    revision TEXT NOT NULL,
+    PRIMARY KEY (scope, name)
+);

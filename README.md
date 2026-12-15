@@ -53,12 +53,21 @@ For Claude Code, the profile allows the client and its subprocesses to read the 
 
 For **ACP**, set `PAPER_ACP_BIN` to the absolute path of an executable that starts an ACP v1 stdio client without arguments. Code mode requires support for stdio MCP servers supplied at session creation. The default profile allows client state in `~/.config/acp` and `~/.local/share/acp`. For a trusted wrapper around a supported client, set `PAPER_ACP_PROFILE` to `opencode`, `codex` or `claude` to use that client's state directories instead. ACP requests for additional client permissions are denied.
 
+## MCP servers
+
+Open **Settings → MCP servers** on the Mac. Choose **All projects** or a specific project. A same-name project entry takes precedence even when off. Removing the override restores the global entry.
+
+- **Add server** accepts a local executable with a JSON array of arguments or a Streamable HTTP URL. Use environment variable names available to the Mac app for credentials. Manual arguments are saved locally in plain text.
+- **Import from Codex or Claude** previews Codex config.toml (including CODEX_HOME), Claude Code ~/.claude.json and Claude Desktop settings. Project scope also checks .codex/config.toml, .mcp.json and the matching Claude Code project. Imported definitions stay in the source files. Changes require a fresh import and tool selection. OAuth sessions and legacy SSE endpoints are unsupported.
+- Review the source file, executable and arguments first. **Discover tools** runs the command with your Mac account or contacts the remote server. Choose tools, grant main agent or sub-agent access and **Save access**. Refresh to discover changes. Each call starts a fresh connection and requires approval. Treat tool results as untrusted and review any data sent to a server.
+- Agents can inspect the permitted catalog with `mcp list` and `mcp tools docs`, then request `mcp call docs search '{"query":"example"}'`. The existing mcp-call shim remains compatible. The Mac settings screen manages new entries. File-based legacy servers remain in mcp.json.
+
 ## Boundaries
 
 - Each session uses a separate offline Linux VM at UID 501 and GID 20. Children share the project files. The maximum child depth is two and each project permits four concurrent children. The model gets one bash tool, a 120-second default command timeout, and up to 600 seconds per command. No spending cap is enforced. Stop sessions from the UI.
 - The guest socket connects to the daemon through a dedicated container exec stream. The guest does not mount a host socket. Commands return buffered output. The checker can veto a command. Strict asks before all eligible host calls. Balanced and Trusted skip review only for exact version queries. Custom flags, arbitrary forge operations and force pushes are disabled. Git push accepts no arguments and targets the current feature branch on origin.
 - Approved commands can run project-controlled code with your Mac account and network access. Verify the code, branch and remote first. Only register trusted tools and endpoints. Model requests may include file contents, host command results and child summaries. The optional checker receives command metadata and changed file names. A child can select any registered provider. The local database contains unencrypted transcripts and audit records.
-- To register a local stdio MCP server, create `~/.paperaero/mcp.json` outside all projects. Use a map such as `{"docs":{"command":"/absolute/path/to/server","args":[],"tools":["search"]}}`. The guest calls `mcp-call docs search '{"query":"example"}'`. Each invocation starts a new server after review.
+- For legacy registration of a local stdio MCP server, create `~/.paperaero/mcp.json` outside all projects. Use a map such as `{"docs":{"command":"/absolute/path/to/server","args":[],"tools":["search"]}}`. The guest calls `mcp-call docs search '{"query":"example"}'`. Each invocation starts a new server after review.
 - This is a proof of concept. Pairing was tested on an iPhone simulator. Physical device pairing, a production security assessment, a live paid provider call and a real push remain unverified.
 
 ## Build and test

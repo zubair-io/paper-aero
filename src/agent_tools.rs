@@ -15,6 +15,10 @@ impl Guest<'_> {
         let cwd = self.cwd;
         ensure!(agent::active(self.a, self.k), "Stopped");
         let sec = params["timeout_sec"].as_u64().unwrap_or(120).clamp(1, 600);
+        // Existing runtime images have only the original mcp-call shim.
+        let command = format!(
+            "mcp() {{ if [ \"$1\" = call ]; then shift; fi; mcp-call \"$@\"; }}\n{command}"
+        );
         let cmd = Command::new("container")
             .args([
                 "exec",
@@ -29,7 +33,7 @@ impl Guest<'_> {
                 &sec.to_string(),
                 "bash",
                 "-lc",
-                command,
+                &command,
             ])
             .kill_on_drop(true)
             .output();

@@ -355,9 +355,211 @@
         </form>
       </section>
     }
+    @if (page === "mcp" && !phone) {
+      <section class="mcp">
+        <button (click)="go('settings')">Settings</button>
+        <h1>MCP servers</h1>
+        <fieldset [disabled]="!!mcpBusy">
+          <label
+            >Available to
+            <select [ngModel]="mcpScope" (ngModelChange)="mcpLoad($event)">
+              <option value="">All projects</option>
+              @for (p of data.projects; track p.id) {
+                <option [value]="p.id">{{ p.name }} only</option>
+              }
+            </select>
+          </label>
+          @if (mcpScope) {
+            <small
+              >Project servers override global servers with the same
+              name.</small
+            >
+          }
+          <div class="row">
+            <button class="primary" (click)="mcpOpen = 'add'">
+              Add server
+            </button>
+            <button (click)="mcpRun('preview')">
+              Import from Codex or Claude
+            </button>
+          </div>
+          @if (mcpNotice) {<p role="status">{{mcpNotice}}</p>}
+          @if (mcpOpen === "add") {
+            <h2>Add server</h2>
+            <label
+              >Server name<input [(ngModel)]="mcpDraft.name" placeholder="docs"
+            /></label>
+            <label
+              >Connection<select [(ngModel)]="mcpDraft.transport">
+                <option value="stdio">Local command · stdio</option>
+                <option value="http">Streamable HTTP</option>
+              </select></label
+            >
+            @if (mcpDraft.transport === "stdio") {
+              <label
+                >Command<input
+                  [(ngModel)]="mcpDraft.command"
+                  placeholder="/opt/homebrew/bin/uvx"
+              /></label>
+              <label
+                >Arguments · JSON list<input
+                  [(ngModel)]="mcpDraft.args"
+                  placeholder='["my-server", "--stdio"]'
+              /></label>
+              <label
+                >Environment variable names · optional<input
+                  [(ngModel)]="mcpDraft.vars"
+                  placeholder="API_TOKEN, ORG_ID"
+              /></label>
+            } @else {
+              <label
+                >Server URL<input
+                  [(ngModel)]="mcpDraft.url"
+                  placeholder="https://example.org/mcp"
+              /></label>
+              <label
+                >Bearer token variable name · optional<input
+                  [(ngModel)]="mcpDraft.tokenEnv"
+                  placeholder="API_TOKEN"
+              /></label>
+            }
+            <small
+              >Use variable names from the Mac environment. Keep secrets out of
+              these fields.</small
+            >
+            <div class="row">
+              <button class="primary" (click)="mcpRun('add')">
+                Save server</button
+              ><button (click)="mcpOpen = ''">Cancel</button>
+            </div>
+          } @else if (mcpOpen === "import") {
+            <h2>Import</h2>
+            <p>
+              Settings stay in their source files. Review each file before
+              connecting. Changed definitions need a new import.
+            </p>
+            @for (source of mcpPreview.errors; track source) {
+              <p>Couldn’t read {{ source }} settings.</p>
+            }
+            @for (item of mcpPreview.items; track $index) {
+              <div class="row mcpItem">
+                <div>
+                  <strong>{{ item.name }}</strong> · {{ item.source }}
+                  <small
+                    >{{ item.target }}
+                    {{ item.disabled ? "· Disabled at source" : "" }}</small
+                  >
+                  <small>{{ item.file }}</small>
+                  @if (item.problem) {
+                    <small>{{ item.problem }}</small>
+                  }
+                  @if (mcpExisting(item.name)) {
+                    <small>Replacing resets all tool access.</small>
+                  }
+                </div>
+                <button
+                  [disabled]="!!item.problem"
+                  (click)="mcpRun('import', item)"
+                >
+                  {{ mcpExisting(item.name) ? "Replace" : "Import" }}
+                </button>
+              </div>
+            } @empty {
+              <p>No server definitions found for this scope.</p>
+            }
+            <button (click)="mcpOpen = ''">Close</button>
+          } @else {
+            @for (r of mcpRows; track r.revision) {
+              <button
+                class="mcpItem"
+                [attr.aria-expanded]="mcpOpen === 'server:' + r.name"
+                (click)="
+                  mcpOpen =
+                    mcpOpen === 'server:' + r.name ? '' : 'server:' + r.name;
+                  mcpRemove = ''
+                "
+              >
+                <span
+                  >{{ r.name
+                  }}<small
+                    >{{ r.source || "Manual" }} · {{ r.target }}</small
+                  ></span
+                >
+                <small>{{
+                  r.count ? r.count + " enabled"
+                    : "Off"
+                }}</small>
+              </button>
+              @if (mcpOpen === "server:" + r.name) {
+                <p>
+                  Discovery starts the command on your Mac or contacts the
+                  server. Only connect servers you trust.
+                </p>
+                <div class="row">
+                  <button class="primary" (click)="mcpRun('discover', r)">
+                    {{ r.tools.length ? "Refresh tools" : "Discover tools" }}
+                  </button>
+                  <button (click)="mcpRemove = r.name">Remove</button>
+                </div>
+                @if (mcpRemove === r.name) {
+                  <div class="row">
+                    Remove {{ r.name }} from this scope?<button
+                      (click)="mcpRun('remove', r)"
+                    >
+                      Confirm removal</button
+                    ><button (click)="mcpRemove = ''">Cancel</button>
+                  </div>
+                }
+                @if (r.tools.length) {
+                  <h2>Agent access</h2>
+                  <label
+                    ><input type="checkbox" [(ngModel)]="r.access.main" />Main
+                    agent</label
+                  >
+                  <label
+                    ><input
+                      type="checkbox"
+                      [(ngModel)]="r.access.children"
+                    />Sub-agents</label
+                  >
+                  <h2>Allowed tools</h2>
+                  <small>Each call still needs your approval.</small>
+                  @for (tool of r.tools; track $index) {
+                    <label
+                      ><input
+                        type="checkbox"
+                        [ngModel]="r.access.tools?.includes(tool)"
+                        (ngModelChange)="mcpTool(r, tool, $event)"
+                      />{{ tool }}</label
+                    >
+                  }
+                  <button class="primary" (click)="mcpRun('permissions', r)">
+                    Save access
+                  </button>
+                }
+              }
+            } @empty {
+              @if (!mcpBusy) {
+                <p>No servers added to this scope yet.</p>
+              }
+            }
+          }
+        </fieldset>
+        @if (mcpBusy) {
+          <p role="status">
+            {{ mcpBusy === "discover" ? "Discovering tools…" : "Loading…" }}
+          </p>
+        }
+      </section>
+    }
     @if (page === "settings") {
       <section>
         <h1>Settings</h1>
+        @if (!phone) {
+          <button [disabled]="!!mcpBusy" (click)="go('mcp'); mcpLoad(pid)">
+            MCP servers →
+          </button>
+        }
         <button (click)="theme()">Switch light and dark</button>
         @if (project && !phone) {
           <h2>{{ project.name }}</h2>
