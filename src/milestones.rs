@@ -217,7 +217,7 @@ pub async fn draft(a: &App, v: &V) -> Result<V> {
         .as_str()
         .filter(|s| !s.is_empty())
         .unwrap_or(field(&e, "default_model")?);
-    let body = json!({"model":model,"response_format":{"type":"json_object"},"messages":[{"role":"system","content":"Propose 1 to 5 small ordered milestones for the user's original task. Return only JSON { stages: [{title,check,mac}] }. title is the objective. check is an optional read-only Bash command inside an offline Linux project that exits zero only on evidence. No changes, downloads, secrets, broad searches, privileged commands or placeholders. mac is empty or one of source (approved public GitHub repository), ios-static (Rust static library and main.m on simulator), ios-run (Xcode scheme launch), ios-test, cargo-ios. Each intermediate stage requires check or mac. Final stage may instead require manual review. Never omit user boundaries or alternative outcomes."},{"role":"user","content":field(v,"task")?}]});
+    let body = json!({"model":model,"response_format":{"type":"json_object"},"messages":[{"role":"system","content":"Propose 1 to 5 small ordered milestones for the user's original task. Return only JSON { stages: [{title,check,mac}] }. title is the objective. check is an optional read-only Bash command inside an offline Linux project that exits zero only on evidence. No changes, downloads, secrets, broad searches, privileged commands or placeholders. mac is empty or one of source (approved public GitHub repository), ios-static (Rust static library and main.m on simulator), ios-run (Xcode scheme launch), ios-test, cargo-ios. Only for ios-static with known alternative package names, include an optional routes array of 2 to 6 distinct package names. Do not guess names. Each intermediate stage requires check or mac. Final stage may instead require manual review. Never omit user boundaries or alternative outcomes."},{"role":"user","content":field(v,"task")?}]});
     let answer: V = agent::request(a, &e, body).await?.json().await?;
     let mut spec: V = serde_json::from_str(field(&answer["choices"][0]["message"], "content")?)
         .context("Provider did not return a usable plan")?;
@@ -225,7 +225,7 @@ pub async fn draft(a: &App, v: &V) -> Result<V> {
     spec["review"] = json!(true);
     let clean: Vec<_> = stages(&spec)?
         .iter()
-        .map(|s| json!({"title":s["title"],"check":check(s),"mac":op(s)}))
+        .map(|s| json!({"title":s["title"],"check":check(s),"mac":op(s),"routes":s["routes"]}))
         .collect();
     Ok(json!(clean))
 }

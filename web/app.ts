@@ -924,7 +924,10 @@ class Paper {
           endpoint: this.endpoint,
           model: this.choice || undefined,
         });
-        this.milestones = rows.map((row) => ({ ...row, routes: "" }));
+        this.milestones = rows.map((row) => ({
+          ...row,
+          routes: (row.routes || []).join(", "),
+        }));
         this.goalReview = true;
       } finally {
         this.drafting = false;

@@ -56,12 +56,16 @@ fn mac_evidence(a: &Server, k: &str, goal: &V) -> Result<(bool, bool, String)> {
     let routes = plan
         .as_ref()
         .and_then(|p| milestones::current(p)["routes"].as_array());
+    let mut remaining = routes.cloned().unwrap_or_default();
     let mut seen = false;
     for row in rows.iter().filter(|r| r["stage"] == stage) {
         let args: V = serde_json::from_str(field(row, "args_json")?)?;
         let op = args[0].as_str().unwrap_or("");
         if op == "ios-static" && routes.is_some_and(|names| !names.contains(&args[1])) {
             continue;
+        }
+        if op == "ios-static" {
+            remaining.retain(|pkg| pkg != &args[1]);
         }
         if !seen && op == required && !required.is_empty() {
             seen = true;
@@ -72,10 +76,23 @@ fn mac_evidence(a: &Server, k: &str, goal: &V) -> Result<(bool, bool, String)> {
         denied |= row["status"] == "declined" && op == required;
         if summary.len() < 5 {
             summary.push(format!("{} {}", row["args_json"], row["status"]));
+            if row["status"] == "failed" {
+                summary.push(
+                    row["output"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(500)
+                        .collect(),
+                );
+            }
         }
     }
     if !passed {
-        summary.push(format!("Missing successful Mac operation {required}"))
+        summary.push(format!("Missing successful Mac operation {required}"));
+        if let Some(next) = remaining.first() {
+            summary.push(format!("Try the untested package {next} now. Inspect its Cargo.toml and launcher before requesting ios-static."));
+        }
     }
     Ok((passed, denied, summary.join(". ")))
 }
@@ -233,7 +250,7 @@ pub async fn verify(guest: &agent_tools::Guest<'_>) -> Result<Option<String>> {
     }
     if (denied && goal["required_mac"] != "ios-static")
         || attempt >= 3
-        || (attempt >= 2 && goal["evidence"] == evidence)
+        || (attempt >= 2 && goal["evidence"] == evidence && goal["required_mac"] != "ios-static")
     {
         let reason = if denied {
             "Host approval declined."

@@ -177,16 +177,34 @@ async fn device(log: &str, legacy: bool) -> Result<Device> {
         })
         .collect::<Vec<_>>();
     // Static app-delegate launchers may predate UIScene. Prefer a non-Duo runtime.
+    let regular_phone = |d: &V| {
+        d["name"]
+            .as_str()
+            .is_some_and(|n| n.starts_with("iPhone") && !n.contains("Duo"))
+    };
     let runtime = runtimes
         .iter()
-        .find(|r| !legacy || r["version"].as_str().is_some_and(|s| s.starts_with("26.")))
+        .find(|r| legacy && r["version"].as_str().is_some_and(|s| s.starts_with("26.")))
+        .or_else(|| {
+            runtimes.iter().find(|r| {
+                r["supportedDeviceTypes"]
+                    .as_array()
+                    .is_some_and(|ds| ds.iter().any(regular_phone))
+            })
+        })
         .or_else(|| runtimes.first())
         .context("Install an iOS Simulator runtime.")?;
-    let device = runtime["supportedDeviceTypes"]
+    let devices = runtime["supportedDeviceTypes"]
         .as_array()
-        .context("No supported device types")?
+        .context("No supported device types")?;
+    let device = devices
         .iter()
-        .find(|d| d["name"].as_str().is_some_and(|n| n.starts_with("iPhone")))
+        .find(|d| regular_phone(d))
+        .or_else(|| {
+            devices
+                .iter()
+                .find(|d| d["name"].as_str().is_some_and(|n| n.starts_with("iPhone")))
+        })
         .context("No iPhone runtime")?;
     let uuid = sim(&[
         "create",
