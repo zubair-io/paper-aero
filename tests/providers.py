@@ -70,6 +70,16 @@ with tempfile.TemporaryDirectory() as tmp:
         try:
             assert call("state")["endpoints"][0]["kind"] == "compatible"
             pid = call("project", path=str(project))
+            lan = call(
+                "endpoint",
+                kind="compatible",
+                name="LAN",
+                url="http://192.168.0.180:11434/v1",
+                model="test",
+                prices=[0, 0, 0],
+            )
+            assert any(e["id"] == lan for e in call("state")["endpoints"])
+            call("remove", id=lan)
 
             def add(k, reject=False):
                 return call(

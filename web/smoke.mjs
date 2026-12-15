@@ -167,8 +167,17 @@ try {
   assert.equal(await page.locator('[name="url"]').count(), 0);
   await page.getByLabel("API provider").selectOption("compatible");
   await fill("name", "Test");
-  await fill("url", "http://127.0.0.1:1/v1");
-  await page.getByText(/Enter a model ID manually/).waitFor();
+  await fill("url", "http://example.org/v1");
+  await page.getByText(/private LAN IP address/).waitFor();
+  assert.equal(
+    await page
+      .getByRole("status")
+      .filter({ hasText: /model ID manually/ })
+      .count(),
+    0,
+  );
+  await fill("url", "http://127.0.0.1:" + catalog.address().port + "/missing");
+  await page.getByText(/enter a model ID manually/i).waitFor();
   await fill("url", "http://127.0.0.1:" + catalog.address().port + "/v1");
   await page.locator("select[name=model]").selectOption("fixture");
   assert.equal(await page.locator("select[name=model] option").count(), 3);

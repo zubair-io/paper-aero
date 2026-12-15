@@ -376,8 +376,7 @@ class Paper {
         this.apiStatus = "";
         this.manual = !!this.form.model && !models.includes(this.form.model);
       } catch (e) {
-        if (n === this.lookup)
-          this.apiStatus = e.message + " Enter a model ID manually.";
+        if (n === this.lookup) this.apiStatus = e.message;
       } finally {
         this.cd.markForCheck();
       }
