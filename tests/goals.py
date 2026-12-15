@@ -45,8 +45,8 @@ class Model(http.server.BaseHTTPRequestHandler):
             )
         elif task == "budget":
             command = "true"
-        elif "expire" in task and len(messages) == 2:
-            command = "paper-mac ios-run Example"
+        elif ("expire" in task or task == "deny") and len(messages) == 2:
+            command = "paper-mac ios-run Example 2>&1 | grep error; echo DONE"
         elif task == "diagnostic" and "Milestone 2 of 2" in messages[0]["content"]:
             command = (
                 ""
@@ -255,6 +255,11 @@ int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,arg
                                 flush=True,
                             )
                         assert row["status"] == expected, row
+                        if task in ("expire", "deny"):
+                            result = next(m["content"] for m in state["messages"] if m["role"] == "tool")
+                            assert "DONE" in result and "exit 0" in result, result
+                            assert "Runner: Mac operation" in result, result
+                            assert ("expired." if task == "expire" else "declined.") in result, result
                         print(task, row["status"], row["attempts"], flush=True)
                         return row
                     time.sleep(0.15)
