@@ -70,8 +70,8 @@
         <ng-container
           *ngTemplateOutlet="icon; context: { $implicit: item[1] }"
         />{{ item[2] }}
-        @if (item[0] === "needs" && pending.length) {
-          <b class="active">● {{ pending.length }}</b>
+        @if (item[0] === "needs" && (pending.length || openGoals().length)) {
+          <b class="active">● {{ pending.length + openGoals().length }}</b>
         }
       </button>
     }
@@ -383,7 +383,9 @@
               Import from Codex or Claude
             </button>
           </div>
-          @if (mcpNotice) {<p role="status">{{mcpNotice}}</p>}
+          @if (mcpNotice) {
+            <p role="status">{{ mcpNotice }}</p>
+          }
           @if (mcpOpen === "add") {
             <h2>Add server</h2>
             <label
@@ -485,10 +487,7 @@
                     >{{ r.source || "Manual" }} · {{ r.target }}</small
                   ></span
                 >
-                <small>{{
-                  r.count ? r.count + " enabled"
-                    : "Off"
-                }}</small>
+                <small>{{ r.count ? r.count + " enabled" : "Off" }}</small>
               </button>
               @if (mcpOpen === "server:" + r.name) {
                 <p>
@@ -644,7 +643,9 @@
                 ? "Failed"
                 : s.status === "waiting_approval"
                   ? "Needs you"
-                  : (s.status | titlecase)
+                  : s.status === "completed" && s.check_cmd == null
+                    ? "Replied"
+                    : (s.status | titlecase)
             }}</small>
           </button>
         } @empty {
@@ -700,6 +701,16 @@
           <p class="sessionError" role="alert">{{ error }}</p>
         }
         <div class="ftb">
+          @if (!review) {
+            <button
+              class="tbp"
+              aria-label="Completion rules"
+              [attr.aria-expanded]="menu === 'goal'"
+              (click)="toggle('goal')"
+            >
+              {{ goalMode ? "Goal" : "Chat" }} ⌄
+            </button>
+          }
           <span class="rootName">{{ project.name }}</span>
           @for (tool of ["model", "safety"]; track tool) {
             <i class="tsep"></i>
@@ -761,6 +772,53 @@
                   </button>
                 }
               }
+              @if (menu === "goal") {
+                <div class="goalRules">
+                  <label
+                    >Finish when
+                    <select [(ngModel)]="goalMode" aria-label="Finish when">
+                      <option [ngValue]="false">Chat · agent replies</option>
+                      <option [ngValue]="true">Goal · checks pass</option>
+                    </select>
+                  </label>
+                  @if (goalMode) {
+                    <label
+                      >Sandbox check · optional
+                      <input
+                        [(ngModel)]="goalCheck"
+                        placeholder="cargo test --offline"
+                      />
+                    </label>
+                    <label
+                      >Required Mac operation
+                      <select [(ngModel)]="goalMac">
+                        <option value="">None</option>
+                        <option value="cargo-ios">
+                          Rust check for iOS Simulator
+                        </option>
+                        <option value="ios-test">iOS Simulator tests</option>
+                        <option value="ios-run">
+                          Launch app and capture screenshot
+                        </option>
+                      </select>
+                    </label>
+                    <label class="goalReview"
+                      ><input
+                        type="checkbox"
+                        [disabled]="goalMac === 'ios-run'"
+                        [ngModel]="goalReview || goalMac === 'ios-run'"
+                        (ngModelChange)="goalReview = $event"
+                      />Require my review</label
+                    >
+                    <small
+                      >Checks run after replies. Mac operations require
+                      approval. Each run allows 3 checks, 60 agent commands and
+                      1 hour.</small
+                    >
+                  }
+                  <button (click)="menu = ''">Done</button>
+                </div>
+              }
               @if (menu === "confirm") {
                 <ng-container *ngTemplateOutlet="confirmRun" />
               }
@@ -779,7 +837,7 @@
             } @else if (
               !phone &&
               !s.parent_session_id &&
-              (s.status === "killed" || s.status === "failed")
+              ["killed", "failed", "paused", "blocked"].includes(s.status)
             ) {
               <button [disabled]="busy || sending" (click)="retry(s)">
                 {{ s.status === "failed" ? "Retry" : "Resume" }}
@@ -800,7 +858,11 @@
               </button>
             }
             <small role="status">{{
-              s.status === "killed" ? "Stopped" : (s.status | titlecase)
+              s.status === "killed"
+                ? "Stopped"
+                : s.status === "completed" && s.check_cmd == null
+                  ? "Replied"
+                  : (s.status | titlecase)
             }}</small>
             <span class="spacer"></span>
             <button class="contextToggle" (click)="detailsId = s.id">
@@ -827,6 +889,22 @@
             aria-label="Session messages"
             tabindex="0"
           >
+            @if (s.check_cmd != null) {
+              <details class="command">
+                <summary>
+                  Goal · {{ s.attempts }} checks · {{ s.steps }} commands
+                </summary>
+                @if (s.check_cmd) {
+                  <code>{{ s.check_cmd }}</code>
+                }
+                @if (s.required_mac) {
+                  <small>Mac · {{ s.required_mac }}</small>
+                }
+                @if (s.goal_review) {
+                  <small>Your review is required</small>
+                }
+              </details>
+            }
             @for (m of data.messages; track m.id) {
               @if (m.role === "system") {
                 <small class="event">{{ m.content }}</small>
@@ -862,6 +940,11 @@
             }
             @if (pending.length) {
               <ng-container *ngTemplateOutlet="decisions" />
+            }
+            @if (s.status === "review" && !phone) {
+              <button class="primary" (click)="acceptGoal(s.id)">
+                Accept completed goal
+              </button>
             }
             @if (s.error) {
               <p role="alert">{{ s.error }}</p>
@@ -949,7 +1032,13 @@
             <h2>Agents</h2>
             <p>
               {{ sessionLabel(s) }} ·
-              {{ s.status === "killed" ? "Stopped" : (s.status | titlecase) }}
+              {{
+                s.status === "killed"
+                  ? "Stopped"
+                  : s.status === "completed" && s.check_cmd == null
+                    ? "Replied"
+                    : (s.status | titlecase)
+              }}
             </p>
             @for (t of team; track t.id) {
               <button class="entry" (click)="go('session', t.id)">
@@ -994,6 +1083,11 @@
     }
     @if (page === "needs") {
       <h1>Needs you</h1>
+      @for (s of openGoals(); track s.id) {
+        <button class="sessionRow" (click)="go('session', s.id)">
+          {{ s.task.split("\n")[0] }}<small>{{ s.status | titlecase }}</small>
+        </button>
+      }
       <ng-container *ngTemplateOutlet="decisions" />
     }
     @if (page === "log") {
@@ -1006,6 +1100,21 @@
             {{ l.human_decision || l.verdict }} · exit
             {{ l.exit_code ?? "…" }} · {{ l.duration_ms }} ms</small
           >{{ l.reason }}
+          @if (
+            !phone &&
+            l.binary === "paper-mac" &&
+            l.exit_code === 0 &&
+            parse(l.args_json)[0] === "ios-run"
+          ) {
+            <button (click)="viewShot(l.id)">View screenshot</button>
+            @if (shots[l.id]) {
+              <img
+                class="goalShot"
+                alt="Simulator at launch"
+                [src]="shots[l.id]"
+              />
+            }
+          }
         </div>
       } @empty {
         <p>No host commands yet.</p>

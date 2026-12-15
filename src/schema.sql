@@ -92,3 +92,16 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
     revision TEXT NOT NULL,
     PRIMARY KEY (scope, name)
 );
+
+-- Only operators can define acceptance checks. No model-controlled completion API.
+CREATE TABLE IF NOT EXISTS goals (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+    check_cmd TEXT NOT NULL,
+    required_mac TEXT NOT NULL,
+    review INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    steps INTEGER NOT NULL DEFAULT 0,
+    since_log INTEGER NOT NULL DEFAULT 0,
+    result TEXT NOT NULL DEFAULT 'running',
+    evidence TEXT NOT NULL DEFAULT ''
+);

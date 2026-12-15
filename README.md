@@ -53,6 +53,17 @@ For Claude Code, the profile allows the client and its subprocesses to read the 
 
 For **ACP**, set `PAPER_ACP_BIN` to the absolute path of an executable that starts an ACP v1 stdio client without arguments. Code mode requires support for stdio MCP servers supplied at session creation. The default profile allows client state in `~/.config/acp` and `~/.local/share/acp`. For a trusted wrapper around a supported client, set `PAPER_ACP_PROFILE` to `opencode`, `codex` or `claude` to use that client's state directories instead. ACP requests for additional client permissions are denied.
 
+## Chat and goals
+
+Choose **Chat** in the new session toolbar for ordinary replies, or switch to **Goal** to keep working toward a checked outcome. Existing chats and API calls without a goal keep the ordinary turn loop. Checking a goal requires Code mode or a direct model. A review-only provider session cannot run checks.
+
+- Set a project-root shell command to run in the offline VM after the agent replies. Checks enable errexit and pipefail so a successful output filter cannot hide a failing command. Use a test specific to the deliverable. Keep secrets out of the command and output, which are visible in the session and sent back to the model.
+- Optionally require an approved Mac operation. Paper Aero checks the current run’s host audit records. A successful command alone does not prove the right feature was built. Leave **Require my review** on for visual, qualitative, or multi-step work. A screenshot always requires review.
+- After a failed check, the runner sends the evidence back to the agent. Repeated identical failures, denied permissions on an incomplete goal, or three unsuccessful checks block the run. The parent has a 60-command budget and one hour per run. Resume or switch models to start a fresh allowance, keeping the original task and history. Checks are run again. Stop cancels work. A daemon interruption marks the session failed for explicit resumption.
+- **Needs you** lists pending approvals, blocked or paused goals, and goals awaiting acceptance. Use **Host commands** to inspect a launch screenshot. A goal with only manual review cannot be marked complete by the agent.
+
+Use `paper-mac list` inside a project VM. The bridge provides `paper-mac cargo-fetch` (locked fetch), `paper-mac cargo-ios` (locked Rust check for aarch64-apple-ios-sim), `paper-mac ios-test SCHEME` and `paper-mac ios-run SCHEME`. Run Xcode operations from the project directory with an unambiguous scheme. They use a temporary Simulator and derived data. Launch expects one Debug app and takes a screenshot after three seconds. Set a 600-second shell timeout for builds. Only approve trusted projects, including build scripts, dependencies and workspace configuration, because these operations run with your Mac account and network access.
+
 ## MCP servers
 
 Open **Settings → MCP servers** on the Mac. Choose **All projects** or a specific project. A same-name project entry takes precedence even when off. Removing the override restores the global entry.
@@ -86,6 +97,7 @@ python3 tests/providers.py
 python3 tests/coding.py  # fixture CLIs, real Apple Container, no model billing
 cargo clippy --all-targets -- -D warnings
 python3 tests/run.py
+python3 tests/goals.py  # add --simulator for a generated SwiftUI launch fixture (requires Xcode and Ruby xcodeproj)
 (cd web && node smoke.mjs)
 ./target/debug/paperaerod
 ```

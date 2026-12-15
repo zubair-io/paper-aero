@@ -20,6 +20,7 @@ pub struct Launch<'a> {
     pub endpoint: &'a str,
     pub task: &'a str,
     pub parent: Option<&'a str>,
+    pub goal: Option<&'a V>,
     pub mode: Mode,
     pub model: Option<&'a str>,
     pub resume: Option<&'a str>,
@@ -32,11 +33,25 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
         endpoint,
         task,
         parent,
+        goal,
         mode,
         model: choice,
         resume,
         follow_up,
     } = req;
+    if let Some(spec) = goal {
+        ensure!(
+            parent.is_none() && resume.is_none() && mode != Mode::Review,
+            "Only new coding sessions can set checks"
+        );
+        goals::validate(spec)?;
+    }
+    if let Some(key) = resume {
+        ensure!(
+            mode != Mode::Review || goals::get(&a, key)?.is_none(),
+            "Resume a goal in Code mode"
+        );
+    }
     let p = a.one("projects", project)?;
     let mut e = a.one("endpoints", endpoint)?;
     ensure!(e["disabled"] == 0, "Provider removed");
@@ -143,14 +158,37 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
         // Reserve the writer before the new session becomes visible to switch requests.
         let mut jobs = a.jobs.lock().unwrap();
         ensure!(a.change("insert into sessions(id,project_id,parent_session_id,depth,endpoint_id,model,container_name,status,task,created_at,model_choice) select ?1,?2,?3,?4,?5,?6,?7,'running',?8,unixepoch(),?9 where ?3 is null or (exists(select 1 from sessions where id=?3 and status='running') and (select count(*) from sessions where project_id=?2 and depth>0 and status in ('running','waiting_approval'))<4)",params![k,project,parent,depth,endpoint,model,name,task,choice])?==1,"Child limit or inactive parent");
+        if let Some(spec) = goal {
+            a.change(
+                "insert into goals(session_id,check_cmd,required_mac,review) values(?,?,?,?)",
+                params![
+                    k,
+                    spec["check"].as_str().unwrap_or("").trim(),
+                    spec["mac"].as_str().unwrap_or(""),
+                    spec["review"] == true || spec["mac"] == "ios-run"
+                ],
+            )?;
+        }
         message(&a, &k, "user", task, &V::Null, &V::Null)?;
         jobs.insert(k.clone());
     }
 
-    spawn_runner(a, k, name, root, e, mode)
+    let is_goal = goals::get(&a, &k)?.is_some();
+    if is_goal {
+        goals::reset(&a, &k)?;
+    }
+    spawn_runner(a, k, name, root, e, mode, is_goal)
 }
 
-fn spawn_runner(a: App, k: String, name: String, root: PathBuf, e: V, mode: Mode) -> Result<V> {
+fn spawn_runner(
+    a: App,
+    k: String,
+    name: String,
+    root: PathBuf,
+    e: V,
+    mode: Mode,
+    is_goal: bool,
+) -> Result<V> {
     let result = json!(k);
     let runner = a.runners.subscribe();
     tokio::spawn(async move {
@@ -164,6 +202,8 @@ fn spawn_runner(a: App, k: String, name: String, root: PathBuf, e: V, mode: Mode
         let _job = Job(a.clone(), k.clone());
         let start = Instant::now();
         let mut e = e;
+
+        let limit = tokio::time::Instant::now() + Duration::from_secs(3600);
         loop {
             let work = async {
                 match mode {
@@ -180,7 +220,37 @@ fn spawn_runner(a: App, k: String, name: String, root: PathBuf, e: V, mode: Mode
                     Mode::Direct => run(&a, &k, &root, &name, &e).await,
                 }
             };
+            let work = async {
+                if !is_goal {
+                    return work.await;
+                }
+                match tokio::time::timeout_at(limit, work).await {
+                    Err(_) => {
+                        goals::pause(&a, &k, "One-hour goal budget reached. Resume to continue.")
+                    }
+                    Ok(Err(err)) if err.to_string() == "Goal command budget reached" => {
+                        goals::pause(
+                            &a,
+                            &k,
+                            "60-command goal budget reached. Resume to continue.",
+                        )
+                    }
+                    Ok(result) => result,
+                }
+            };
             let outcome = tokio::select! {r=work=>r,_=async{while active(&a,&k){sleep(Duration::from_millis(250)).await;}}=>Err(anyhow::anyhow!("Stopped"))};
+            if is_goal {
+                // A child must not keep editing once the parent pauses or exits.
+                if let Ok(children) =
+                    a.rows("select id from sessions where parent_session_id=?", &[&k])
+                {
+                    for child in children {
+                        if let Some(id) = child["id"].as_str() {
+                            let _ = stop(&a, id);
+                        }
+                    }
+                }
+            }
             for delay in [0, 500, 1500] {
                 if mode == Mode::Review {
                     break;
@@ -198,7 +268,7 @@ fn spawn_runner(a: App, k: String, name: String, root: PathBuf, e: V, mode: Mode
             let elapsed = start.elapsed().as_millis() as i64;
             match outcome {
                 Ok(()) => {
-                    let finished=a.change("update sessions set status='completed',error=null,elapsed_ms=? where id=? and status!='killed' and not exists(select 1 from messages where session_id=? and role='queued')",params![elapsed,k,k]);
+                    let finished=a.change("update sessions set status=coalesce((select case when result in ('review','blocked','paused','completed') then result else 'blocked' end from goals where session_id=sessions.id),'completed'),error=null,elapsed_ms=? where id=? and status!='killed' and not exists(select 1 from messages where session_id=? and role='queued')",params![elapsed,k,k]);
                     if matches!(finished, Ok(0)) && active(&a, &k) {
                         e["resume"] = json!(true);
                         continue;
@@ -318,6 +388,10 @@ async fn stream(a: &App, k: &str, e: &V, history: &[V]) -> Result<(String, Vec<V
                 usage = x["usage"].clone()
             }
             let ch = &x["choices"][0];
+            ensure!(
+                ch["finish_reason"] != "length" && ch["finish_reason"] != "content_filter",
+                "Provider cut the response short. Resume with a larger context or another model."
+            );
             finished |= ch["finish_reason"].is_string();
             let d = &ch["delta"];
             if let Some(t) = d["content"].as_str() {
@@ -440,7 +514,14 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
         } else {
             system
         };
+        let goal = goals::get(a, k)?;
+        let system = if let Some(g) = &goal {
+            format!("{system} {} {}", goals::instructions(g), mac::HELP)
+        } else {
+            system
+        };
         let (prompt, is_follow_up) = conversation(a, k, e)?;
+        let guest = agent_tools::Guest { a, k, name, cwd };
         let mut history = vec![
             json!({"role":"system","content":system}),
             json!({"role":"user","content":prompt}),
@@ -449,8 +530,16 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             history[0]["folder_access"] = json!(access);
         }
         if providers::external(field(e, "kind")?) {
-            let tools = agent_tools::Guest { a, k, name, cwd };
-            return external::code(&tools, e, &system, &s, &prompt, is_follow_up).await;
+            let mut input = prompt;
+            let mut follow = is_follow_up;
+            loop {
+                external::code(&guest, e, &system, &s, &input, follow).await?;
+                let Some(next) = goals::verify(&guest).await? else {
+                    return Ok(());
+                };
+                input = format!("{}\n{next}", conversation(a, k, &json!({"resume":true}))?.0);
+                follow = true;
+            }
         }
         let prices: Vec<f64> = serde_json::from_str(field(e, "models_json")?)?;
         loop {
@@ -468,6 +557,11 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             if calls.is_empty() {
                 let pending = steering(a, k)?;
                 if pending.is_empty() {
+                    if let Some(next) = goals::verify(&guest).await? {
+                        history.push(json!({"role":"assistant","content":text}));
+                        history.push(json!({"role":"user","content":next}));
+                        continue;
+                    }
                     return Ok(());
                 }
                 history.push(json!({"role":"assistant","content":text}));

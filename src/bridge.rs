@@ -25,6 +25,7 @@ async fn child(a: &App, k: &str, project: &str, args: &[String]) -> Result<V> {
                 endpoint: ep,
                 task: flag("--task").context("Missing task")?,
                 parent: Some(k),
+                goal: None,
                 mode: agent::Mode::Direct,
                 model: None,
                 resume: None,
@@ -80,6 +81,10 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
     if bin == "subagent" {
         return child(a, k, project, args).await;
     }
+    if bin == "paper-mac" && (args.is_empty() || args == ["list"] || args == ["--help"]) {
+        scope(root, cwd)?;
+        return Ok(json!([mac::HELP, 0]));
+    }
     let p = a.one("projects", project)?;
     let mode = field(&p, "safety_mode")?;
     let log = id();
@@ -102,11 +107,22 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
     } else {
         None
     };
+    if bin=="paper-mac" && !a.rows("select 1 from bridge_audit_logs b join goals g on g.session_id=b.session_id where b.session_id=? and b.rowid>g.since_log and b.binary='paper-mac' and b.human_decision='REJECTED' and b.args_json=? and b.relative_cwd=?",&[k,&json!(args).to_string(),cwd])?.is_empty(){
+        bail!("Already denied. Ask the operator before resuming.");
+    }
+    if mac::allowed(bin, args)
+        && let Ok(dir) = &path
+    {
+        mac::preflight(dir, args)?;
+    }
     let can_push = bin != "git-push"
         || git(root, &["symbolic-ref", "--short", "HEAD"])
             .await
             .is_ok_and(|s| !matches!(s.trim(), "main" | "master" | ""));
-    if (allowed(bin, args) || mcp_config.is_some()) && path.is_ok() && can_push {
+    if (allowed(bin, args) || mac::allowed(bin, args) || mcp_config.is_some())
+        && path.is_ok()
+        && can_push
+    {
         let version = args.len() == 1 && matches!(args[0].as_str(), "--version" | "-version");
         verdict = "ASK_HUMAN";
         reason="Runs on your Mac with your account and access to host files. Review project code first.".into();
@@ -140,6 +156,9 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
                 }
             }
         }
+    }
+    if bin == "paper-mac" && verdict == "ASK_HUMAN" {
+        reason.push_str(" Mac builds may execute project scripts with your account and network. Simulator runs create a temporary device and capture its screen.");
     }
     if verdict == "ASK_HUMAN" {
         tier = "tier3_human"
@@ -176,6 +195,9 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
         ensure!(permit && agent::active(a, k), "Host command denied");
         let dir = scope(root, cwd)?;
         ensure!(dir == path?, "Folder changed");
+        if bin == "paper-mac" {
+            return mac::execute(a, &log, &dir, args).await;
+        }
         if let Some(cfg) = mcp_config {
             ensure!(
                 mcp::lookup(a, &session, args)? == cfg,

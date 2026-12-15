@@ -29,6 +29,8 @@ mod providers;
 use notify::Watcher;
 mod agent;
 mod bridge;
+mod goals;
+mod mac;
 type App = Arc<Server>;
 struct Server {
     jobs: Mutex<std::collections::HashSet<String>>,
@@ -155,7 +157,7 @@ async fn action(a: App, v: V) -> Result<V> {
         "mcp" => return mcp::settings(&a, &v).await,
         "state" => {
             return Ok(
-                json!({"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select * from sessions order by rowid desc",&[])?,"audit":a.rows("select * from bridge_audit_logs order by rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
+                json!({"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select s.*,g.check_cmd,g.required_mac,g.review as goal_review,g.steps,g.attempts,g.evidence from sessions s left join goals g on g.session_id=s.id order by s.rowid desc",&[])?,"audit":a.rows("select * from bridge_audit_logs order by rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
             );
         }
         "project" => return folders::save(&a, &v, true),
@@ -338,6 +340,7 @@ async fn action(a: App, v: V) -> Result<V> {
                     endpoint,
                     task: field(&s, "task")?,
                     parent: None,
+                    goal: v.get("goal").filter(|g| !g.is_null()),
                     mode,
                     model: s["model_choice"].as_str(),
                     resume: Some(key),
@@ -374,6 +377,7 @@ async fn action(a: App, v: V) -> Result<V> {
                     endpoint: field(&v, "endpoint")?,
                     task,
                     parent: None,
+                    goal: v.get("goal").filter(|g| !g.is_null()),
                     mode,
                     model: v["model"].as_str(),
                     resume: previous.as_ref().map(|_| key),
@@ -381,6 +385,33 @@ async fn action(a: App, v: V) -> Result<V> {
                 },
             )
             .await;
+        }
+        "simulatorShot" => {
+            use base64::Engine;
+            let log = a.one("bridge_audit_logs", key)?;
+            ensure!(
+                log["binary"] == "paper-mac"
+                    && log["exit_code"] == 0
+                    && key.len() == 32
+                    && key.bytes().all(|b| b.is_ascii_hexdigit()),
+                "No simulator evidence"
+            );
+            let bytes = fs::read(a.dir.join(format!("{key}.png")))?;
+            return Ok(json!(format!(
+                "data:image/png;base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            )));
+        }
+        "acceptGoal" => {
+            ensure!(a.change("update sessions set status='completed' where id=? and status='review' and exists(select 1 from goals where session_id=sessions.id and result='review')",[key])?==1,"Goal is not awaiting review");
+            agent::message(
+                &a,
+                key,
+                "system",
+                "Accepted by the operator.",
+                &V::Null,
+                &V::Null,
+            )?;
         }
         "stop" => agent::stop(&a, key)?,
         "decide" => {

@@ -11,13 +11,18 @@ pub struct Guest<'a> {
 }
 impl Guest<'_> {
     pub async fn execute(&self, command: &str, params: &V) -> Result<String> {
+        goals::charge(self.a, self.k)?;
+        let sec = params["timeout_sec"].as_u64().unwrap_or(120).clamp(1, 600);
+        Ok(self.shell(command, sec).await?.0)
+    }
+    pub async fn shell(&self, command: &str, sec: u64) -> Result<(String, i32)> {
         let name = self.name;
         let cwd = self.cwd;
         ensure!(agent::active(self.a, self.k), "Stopped");
-        let sec = params["timeout_sec"].as_u64().unwrap_or(120).clamp(1, 600);
+
         // Existing runtime images have only the original mcp-call shim.
         let command = format!(
-            "mcp() {{ if [ \"$1\" = call ]; then shift; fi; mcp-call \"$@\"; }}\n{command}"
+            "mcp() {{ if [ \"$1\" = call ]; then shift; fi; mcp-call \"$@\"; }}\npaper-mac() {{ (exec -a paper-mac /usr/local/bin/host-shim \"$@\"); }}\n{command}"
         );
         let cmd = Command::new("container")
             .args([
@@ -44,7 +49,7 @@ impl Guest<'_> {
             String::from_utf8_lossy(&out.stderr[..out.stderr.len().min(16000)]),
             out.status.code().unwrap_or(1)
         );
-        Ok(body)
+        Ok((body, out.status.code().unwrap_or(1)))
     }
 }
 
