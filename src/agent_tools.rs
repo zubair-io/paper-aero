@@ -26,7 +26,40 @@ impl Guest<'_> {
         } else {
             command.to_owned()
         };
+        // Shell filters or a trailing echo can erase the result of a reviewed build.
+        // Scope receipts to this command, including paper-mac invoked via scripts.
+        let since = if goal.is_some() {
+            Some(
+                self.a.rows(
+                    "select coalesce(max(rowid),0) as mark from operations where session_id=?",
+                    &[self.k],
+                )?[0]["mark"]
+                    .to_string(),
+            )
+        } else {
+            None
+        };
         let (mut body, code) = self.shell(&script, sec).await?;
+        let mut receipts = String::new();
+        if let Some(mark) = since {
+            for op in self.a.rows(
+                "select id,status from operations where session_id=? and rowid>? order by rowid",
+                &[self.k, &mark],
+            )? {
+                let status = field(&op, "status")?;
+                let note = match status {
+                    "expired" => "Approval expired. No build ran. Request fresh approval.",
+                    "declined" => "Permission denied. Do not retry this operation.",
+                    "succeeded" => "Check milestone evidence before claiming completion.",
+                    _ => "No verified success. Check the operation log.",
+                };
+                receipts.push_str(&format!(
+                    "\nRunner: Mac operation {} {status}. {note}",
+                    field(&op, "id")?
+                ));
+            }
+            body.push_str(&receipts);
+        }
         if code != 0
             && command.contains("cargo")
             && !command.contains("paper-mac")
@@ -55,7 +88,7 @@ impl Guest<'_> {
             fs::write(dir.join(&key), &body)?;
             if body.contains('\0') {
                 return Ok(format!(
-                    "Binary output omitted. Full output in /sources/logs/{key}"
+                    "Binary output omitted. Full output in /sources/logs/{key}{receipts}"
                 ));
             }
             let end: String = body
