@@ -180,6 +180,11 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
                 args[1], args[2]
             );
         } else {
+            if args[0] == "ios-static"
+                && let Some(folder) = args.get(3)
+            {
+                reason.push_str(&format!(" Copy up to 200 RAW files from {folder} into the disposable app's Documents directory. Only approve data you trust this app to read."));
+            }
             reason.push_str(&format!(" Input {}.", fingerprint));
             reason.push_str(" Mac builds may execute project scripts with your account and network. Simulator runs create a temporary device and capture its screen.");
         }

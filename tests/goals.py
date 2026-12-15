@@ -22,8 +22,8 @@ class Model(http.server.BaseHTTPRequestHandler):
         delta = {"content": "Done. I wrote a prep document."}
         if "expire" in task and len(messages) == 2:
             command = "paper-mac ios-run Example"
-        elif task == "static" and len(messages) == 2:
-            command = "paper-mac ios-static sample main.m"
+        elif task in ("static", "short") and len(messages) == 2:
+            command = "paper-mac ios-static sample main.m photos"
         elif task == "public" and len(messages) == 2:
             command = "paper-mac source Glass-HQ/gpui 650aab59d54f4f6f85d42c965831935568ac1162"
         elif task in ("deny", "simulator", "expire", "cancel") and len(messages) == 2:
@@ -91,6 +91,9 @@ with tempfile.TemporaryDirectory() as folder:
     else:
         (root / "Example.xcodeproj").mkdir()
     if "--static" in sys.argv:
+        (root / "photos").mkdir()
+        (root / "photos" / "probe.dng").write_bytes(b"fixture-marker")
+        (root / "photos" / "private.txt").write_bytes(b"excluded")
         (root / "Cargo.toml").write_text(
             '[package]\nname="sample"\nversion="0.1.0"\nedition="2021"\n[lib]\npath="lib.rs"\ncrate-type=["staticlib"]\n'
         )
@@ -107,7 +110,11 @@ extern int value(void);
  self.window=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
  UIViewController *vc=[UIViewController new];
  UILabel *label=[[UILabel alloc] initWithFrame:self.window.bounds];
- label.text=[NSString stringWithFormat:@"Rust result %d",value()];
+ NSString *docs=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+ NSData *probe=[NSData dataWithContentsOfFile:[docs stringByAppendingPathComponent:@"probe.dng"]];
+ if (![probe isEqualToData:[@"fixture-marker" dataUsingEncoding:NSUTF8StringEncoding]] ||
+     [[NSFileManager defaultManager] fileExistsAtPath:[docs stringByAppendingPathComponent:@"private.txt"]]) abort();
+ label.text=[NSString stringWithFormat:@"Rust result %d, fixture verified",value()];
  label.textAlignment=NSTextAlignmentCenter;
  vc.view.backgroundColor=UIColor.whiteColor;
  [vc.view addSubview:label];self.window.rootViewController=vc;
@@ -152,7 +159,9 @@ int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,arg
             def run(task, goal, expected):
                 sid = api("start", id=project, endpoint=endpoint, task=task, goal=goal)
                 for _ in range(
-                    3600 if task in ("simulator", "static", "public", "expire") else 300
+                    3600
+                    if task in ("simulator", "static", "short", "public", "expire")
+                    else 300
                 ):
                     state = api("state", id=sid)
                     row = state["sessions"][0]
@@ -168,19 +177,22 @@ int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,arg
                             continue
                         if not log["human_decision"]:
                             expected_args = {
-                                "static": ["ios-static", "sample", "main.m"],
+                                "static": ["ios-static", "sample", "main.m", "photos"],
                                 "public": [
                                     "source",
                                     "Glass-HQ/gpui",
                                     "650aab59d54f4f6f85d42c965831935568ac1162",
                                 ],
-                            }.get(task, ["ios-run", "Example"])
+                            }.get(
+                                "static" if task == "short" else task,
+                                ["ios-run", "Example"],
+                            )
                             assert json.loads(log["args_json"]) == expected_args
                             assert log["relative_cwd"] == ""
                             api(
                                 "decide",
                                 id=log["id"],
-                                allow=task in ("static", "public")
+                                allow=task in ("static", "short", "public")
                                 or (simulator and task == "simulator"),
                             )
                     elif row["status"] != "running":
@@ -277,12 +289,37 @@ int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,arg
                     "completed",
                 )
             if "--static" in sys.argv:
-                row = run("static", dict(mac="ios-static"), "review")
+                row = run(
+                    "static",
+                    dict(
+                        stages=[
+                            dict(title="Verify delivery", mac="ios-static", rawFiles=1)
+                        ]
+                    ),
+                    "review",
+                )
+                receipt = api("operations", id=row["id"])[0]
+                assert (
+                    receipt["file_count"] == 1
+                    and receipt["byte_count"] == 14
+                    and len(receipt["fixture_digest"]) == 64
+                )
                 item = api("state")["audit"][0]
                 data = api("simulatorShot", id=item["id"])
                 pathlib.Path("target/rust-sim.png").write_bytes(
                     base64.b64decode(data.split(",")[1])
                 )
+                short = run(
+                    "short",
+                    dict(
+                        stages=[
+                            dict(title="Wrong workload", mac="ios-static", rawFiles=200)
+                        ]
+                    ),
+                    "blocked",
+                )
+                assert "exactly 200" in short["evidence"]
+                assert api("operations", id=short["id"])[0]["status"] == "succeeded"
             if simulator:
                 run("simulator", {"mac": "ios-run"}, "review")
                 item = api("state")["audit"][0]

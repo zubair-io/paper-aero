@@ -1,6 +1,6 @@
 // Fixed operations only. Every invocation passes through the normal approval and audit path.
 use super::*;
-pub const HELP: &str = "paper-mac source OWNER/REPO HEAD (or 40-char SHA) fetches public GitHub sources into /sources/SHA. Copy to a new directory under /workspace with cp -R, then cd into that copy. paper-mac ios-static PACKAGE path/to/main.m builds a Rust staticlib and an Objective-C entry from the current Cargo workspace, generating a missing lock, linking and launching on iOS Simulator with screenshot. Paths relative to workspace root of the crate. No xcodegen required. paper-mac list: approved Mac operations from a project directory are paper-mac cargo-fetch (locked dependencies, cd to the Cargo.toml directory first), paper-mac cargo-ios (locked simulator check), paper-mac ios-test SCHEME and paper-mac ios-run SCHEME (build, launch and screenshot a single app in a disposable iPhone Simulator). Use timeout_sec 600 for builds. No arbitrary host shell.";
+pub const HELP: &str = "paper-mac source OWNER/REPO HEAD (or 40-char SHA) fetches public GitHub sources into /sources/SHA. Copy to a new directory under /workspace with cp -R, then cd into that copy. paper-mac ios-static PACKAGE path/to/main.m builds a Rust staticlib and an Objective-C entry from the current Cargo workspace, generating a missing lock, linking and launching on iOS Simulator with screenshot. Paths relative to workspace root of the crate. Optional fourth argument after main.m: a relative folder in that workspace with 1 to 200 RAW files. Only these files are copied into the app Documents directory before launch. No xcodegen required. paper-mac list: approved Mac operations from a project directory are paper-mac cargo-fetch (locked dependencies, cd to the Cargo.toml directory first), paper-mac cargo-ios (locked simulator check), paper-mac ios-test SCHEME and paper-mac ios-run SCHEME (build, launch and screenshot a single app in a disposable iPhone Simulator). Use timeout_sec 600 for builds. No arbitrary host shell.";
 pub fn allowed(bin: &str, args: &[String]) -> bool {
     bin == "paper-mac"
         && match args {
@@ -160,7 +160,7 @@ async fn build_on_device(
                 .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b)),
         "Invalid bundle"
     );
-    capture(a, log, &app, &bundle, dev).await
+    capture(a, log, &app, &bundle, dev, None).await
 }
 async fn device(log: &str, legacy: bool) -> Result<Device> {
     let available: V = serde_json::from_str(&sim(&["list", "runtimes", "-j"]).await?)?;
@@ -217,16 +217,39 @@ async fn device(log: &str, legacy: bool) -> Result<Device> {
     Ok(Device(uuid))
 }
 
-pub async fn launch(a: &Server, log: &str, app: &Path, bundle: &str) -> Result<String> {
+pub async fn launch(
+    a: &Server,
+    log: &str,
+    app: &Path,
+    bundle: &str,
+    fixture: Option<fixture::Fixture>,
+) -> Result<String> {
     let mut dev = device(log, true).await?;
-    let result = capture(a, log, app, bundle, &dev).await;
+    let result = capture(a, log, app, bundle, &dev, fixture).await;
     sim(&["delete", &dev.0]).await?;
     dev.0.clear();
     result
 }
-async fn capture(a: &Server, log: &str, app: &Path, bundle: &str, dev: &Device) -> Result<String> {
+async fn capture(
+    a: &Server,
+    log: &str,
+    app: &Path,
+    bundle: &str,
+    dev: &Device,
+    fixture: Option<fixture::Fixture>,
+) -> Result<String> {
     sim(&["bootstatus", &dev.0, "-b"]).await?;
     sim(&["install", &dev.0, app.to_str().context("Invalid app path")?]).await?;
+    let receipt = if let Some(f) = fixture {
+        let dir = sim(&["get_app_container", &dev.0, bundle, "data"]).await?;
+        let (count, bytes, digest) = f.metadata();
+        let digest = digest.to_owned();
+        let proof = tokio::task::spawn_blocking(move || f.install(Path::new(&dir))).await??;
+        a.change("insert into fixture_receipts(operation_id,file_count,byte_count,digest) values(?,?,?,?)",params![log,count,bytes,digest])?;
+        proof
+    } else {
+        String::new()
+    };
     let launched = sim(&["launch", &dev.0, bundle]).await?;
     let shot = a.dir.join(format!("{log}.png"));
     let mut rendered = false;
@@ -258,7 +281,7 @@ async fn capture(a: &Server, log: &str, app: &Path, bundle: &str, dev: &Device) 
         "App did not remain running after launch."
     );
     Ok(format!(
-        "{launched}\nSimulator screenshot saved. Review it before accepting the result."
+        "{launched}\n{receipt}\nSimulator screenshot saved. Review it before accepting the result."
     ))
 }
 pub async fn execute(a: &Server, log: &str, dir: &Path, args: &[String]) -> Result<(String, i32)> {

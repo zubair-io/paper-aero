@@ -56,6 +56,9 @@ fn mac_evidence(a: &Server, k: &str, goal: &V) -> Result<(bool, bool, String)> {
     let routes = plan
         .as_ref()
         .and_then(|p| milestones::current(p)["routes"].as_array());
+    let raw = plan
+        .as_ref()
+        .and_then(|p| milestones::current(p)["rawFiles"].as_u64());
     let mut remaining = routes.cloned().unwrap_or_default();
     let mut seen = false;
     for row in rows.iter().filter(|r| r["stage"] == stage) {
@@ -71,6 +74,7 @@ fn mac_evidence(a: &Server, k: &str, goal: &V) -> Result<(bool, bool, String)> {
             seen = true;
             passed = row["status"] == "succeeded"
                 && row["exit_code"] == 0
+                && raw.is_none_or(|n| row["file_count"] == n)
                 && milestones::fresh(a, k, row)?;
         }
         denied |= row["status"] == "declined" && op == required;
@@ -89,6 +93,9 @@ fn mac_evidence(a: &Server, k: &str, goal: &V) -> Result<(bool, bool, String)> {
         }
     }
     if !passed {
+        if let Some(n) = raw {
+            summary.push(format!("Require delivery of exactly {n} RAW files. Supply the relative fixture folder to ios-static or identify the missing data."));
+        }
         summary.push(format!("Missing successful Mac operation {required}"));
         if let Some(next) = remaining.first() {
             summary.push(format!("Try the untested package {next} now. Inspect its Cargo.toml and launcher before requesting ios-static."));

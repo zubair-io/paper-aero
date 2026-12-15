@@ -29,6 +29,7 @@ mod providers;
 use notify::Watcher;
 mod agent;
 mod bridge;
+mod fixture;
 mod goals;
 mod mac;
 mod milestones;

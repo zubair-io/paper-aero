@@ -128,3 +128,9 @@ CREATE TABLE IF NOT EXISTS operations (
  updated_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 CREATE INDEX IF NOT EXISTS operations_session ON operations(session_id,stage);
+CREATE TABLE IF NOT EXISTS fixture_receipts (
+ operation_id TEXT PRIMARY KEY REFERENCES operations(id),
+ file_count INTEGER NOT NULL CHECK(file_count BETWEEN 1 AND 200),
+ byte_count INTEGER NOT NULL,
+ digest TEXT NOT NULL
+);
