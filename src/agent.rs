@@ -579,6 +579,12 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                 history.push(json!({"role":"user","content":hint}));
             }
             if goal.is_some() && progress::build_due(a, k)? {
+                if let Some(note) = progress::diagnose(a, k, root).await? {
+                    history.push(json!({"role":"user","content":note}));
+                    if goals::expired(a, k)? || !active(a, k) {
+                        return Ok(());
+                    }
+                }
                 let hint = progress::build_hint(a, k)?;
                 message(a, k, "system", &hint, &V::Null, &V::Null)?;
                 history.push(json!({"role":"user","content":hint}));

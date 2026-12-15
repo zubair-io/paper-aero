@@ -186,7 +186,14 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
                 reason.push_str(&format!(" Copy up to 200 RAW files from {folder} into the disposable app's Documents directory. Only approve data you trust this app to read."));
             }
             reason.push_str(&format!(" Input {}.", fingerprint));
-            reason.push_str(" Mac builds may execute project scripts with your account and network. Simulator runs create a temporary device and capture its screen.");
+            reason
+                .push_str(" Mac builds may execute project scripts with your account and network.");
+            if args[0] == "ios-compile" {
+                reason.push_str(" Compile the Rust library only to collect diagnostics. No Simulator launch or workload access.");
+            } else {
+                reason
+                    .push_str(" Simulator runs create a temporary device and capture its screen.");
+            }
         }
     }
     if verdict == "ASK_HUMAN" {
@@ -241,7 +248,7 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
             ensure!(a.change("update operations set status='executing',updated_at=unixepoch() where id=? and status='requested'",[&log])?==1,"Duplicate execution");
             match args[0].as_str(){
                 "source"=>return Ok((sources::fetch(a,k,&args[1],&args[2]).await?,0)),
-                "ios-static"=>return Ok((timeout(Duration::from_secs(480),recipe::build(a,k,&log,&dir,args,&fingerprint)).await.context("Recipe timeout")??,0)),
+                "ios-static"|"ios-compile"=>return Ok((timeout(Duration::from_secs(480),recipe::build(a,k,&log,&dir,args,&fingerprint)).await.context("Recipe timeout")??,0)),
                 "ios-test" | "ios-run" => {
                     // Xcode writes workspace metadata even for a read-only build.
                     let tree = tempfile::tempdir_in(&a.dir)?;
