@@ -98,6 +98,102 @@ class Paper {
     audit: [],
   };
   page = "project";
+  mcpScope = "";
+  mcpRows: any[] = [];
+  mcpPreview: any;
+  mcpBusy = "";
+  mcpNotice = "";
+  mcpOpen = "";
+  mcpRemove = "";
+  mcpDraft = {
+    name: "",
+    transport: "stdio",
+    command: "",
+    args: "",
+    vars: "",
+    url: "",
+    tokenEnv: "",
+  };
+  mcpLoad(scope: string) {
+    this.mcpScope = scope;
+    this.mcpRows = [];
+    this.mcpPreview = null;
+    this.mcpOpen = "";
+    this.mcpRemove = "";
+    this.mcpRun("list");
+  }
+  mcpExisting(name: string) {
+    return this.mcpRows.find((r) => r.name === name);
+  }
+  mcpRun(action: string, row: any = {}) {
+    if (this.mcpBusy) return;
+    const scope = this.mcpScope;
+    this.mcpBusy = action;
+    this.mcpNotice = "";
+    this.act(async () => {
+      try {
+        let body: any = { name: row.name, revision: row.revision };
+        if (action === "add") {
+          const d = this.mcpDraft;
+          let args;
+          try {
+            args =
+              d.transport === "http" ? [] : JSON.parse(d.args.trim() || "[]");
+          } catch {
+            throw Error(
+              'Use a JSON list of arguments, for example ["--stdio"].',
+            );
+          }
+          body = { ...d, args, envVars: d.vars.split(/[ ,]+/).filter(Boolean) };
+        } else if (action === "import") {
+          body = {
+            ...body,
+            source: row.source,
+            hash: row.hash,
+            revision: this.mcpExisting(row.name)?.revision,
+          };
+        } else if (action === "permissions") {
+          Object.assign(body, row.access);
+        }
+        const data = await this.api("mcp", { action, scope, ...body });
+        if (action === "preview") {
+          this.mcpPreview = data;
+          this.mcpOpen = "import";
+          return;
+        }
+        this.mcpRows = data.map((r) => ({
+          ...r,
+          count: r.access.main || r.access.children ? r.access.tools.length : 0,
+        }));
+        if (action === "permissions")
+          this.mcpNotice = "Access saved for " + row.name + ".";
+        if (action === "discover" && !this.mcpExisting(row.name).tools.length)
+          this.mcpNotice =
+            "No available tools were returned by " + row.name + ".";
+        this.mcpRemove = "";
+        if (action === "add" || action === "import" || action === "discover")
+          this.mcpOpen = "server:" + body.name.trim();
+        if (action === "add")
+          this.mcpDraft = {
+            name: "",
+            transport: "stdio",
+            command: "",
+            args: "",
+            vars: "",
+            url: "",
+            tokenEnv: "",
+          };
+      } finally {
+        this.mcpBusy = "";
+      }
+    });
+  }
+  mcpTool(row: any, name: string, enabled: boolean) {
+    const selected = new Set(row.access.tools || []);
+    if (enabled) selected.add(name);
+    else selected.delete(name);
+    row.access.tools = [...selected];
+  }
   pid = "";
   sid = "";
 

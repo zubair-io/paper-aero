@@ -152,6 +152,7 @@ async fn action(a: App, v: V) -> Result<V> {
     let key = v["id"].as_str().unwrap_or("");
 
     match field(&v, "op")? {
+        "mcp" => return mcp::settings(&a, &v).await,
         "state" => {
             return Ok(
                 json!({"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select * from sessions order by rowid desc",&[])?,"audit":a.rows("select * from bridge_audit_logs order by rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),

@@ -88,8 +88,17 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
     let mut reason = "Command or arguments outside the host allowlist".to_string();
     let mut verdict = "DENY";
     let mut tier = "tier1_fast";
-    let mcp_config = if bin == "mcp-call" {
-        mcp::config(a, args).ok()
+    let args = match (bin.as_str(), args) {
+        ("mcp", [op, tail @ ..]) if op == "call" && tail.len() == 3 => tail,
+        _ => args,
+    };
+    let mcp_config = if bin == "mcp-call" || bin == "mcp" {
+        if args.len() < 3 {
+            path?;
+            ensure!(agent::active(a, k), "Stopped");
+            return Ok(json!([format!("{}\n", mcp::lookup(a, &session, args)?), 0]));
+        }
+        mcp::lookup(a, &session, args).ok()
     } else {
         None
     };
@@ -168,6 +177,10 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
         let dir = scope(root, cwd)?;
         ensure!(dir == path?, "Folder changed");
         if let Some(cfg) = mcp_config {
+            ensure!(
+                mcp::lookup(a, &session, args)? == cfg,
+                "MCP configuration changed"
+            );
             return timeout(Duration::from_secs(60), mcp::call(cfg, args, &dir)).await?;
         }
         let mut cmd = if bin == "git-push" {
