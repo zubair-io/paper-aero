@@ -2,6 +2,11 @@
 use super::*;
 use sha2::{Digest, Sha256};
 pub fn valid(args: &[String]) -> bool {
+    if let [op, package] = args
+        && op == "ios-compile"
+    {
+        return valid(&["ios-static".into(), package.clone(), "main.m".into()]);
+    }
     match args {
         [op, package, entry, rest @ ..]
             if op == "ios-static"
@@ -72,7 +77,7 @@ pub async fn build(
 ) -> Result<String> {
     ensure!(valid(args), "Invalid static library recipe");
     let package = &args[1];
-    let entry = &args[2];
+    let diagnostic = args[0] == "ios-compile";
     let tmp = tempfile::tempdir_in(&a.dir)?;
     let tree = tmp.path().join("project");
     fs::create_dir(&tree)?;
@@ -80,7 +85,12 @@ pub async fn build(
         sources::snapshot(dir, Some(&tree))? == input,
         "Source changed. Review a fresh request."
     );
-    ensure!(tree.join(entry).is_file(), "Missing Objective-C entry file");
+    if !diagnostic {
+        ensure!(
+            tree.join(&args[2]).is_file(),
+            "Missing Objective-C entry file"
+        );
+    }
     let fixture = args
         .get(3)
         .map(|folder| fixture::Fixture::open(&tree.canonicalize()?, folder))
@@ -135,6 +145,13 @@ pub async fn build(
         lib.is_file(),
         "Missing staticlib for package {package}. Check the lib name and crate-type."
     );
+    if diagnostic {
+        return Ok(format!(
+            "Compiled {package} for iOS Simulator. Library {} bytes, input {input}, lock {lock_hash}. No link, launch or rendering verified.",
+            lib.metadata()?.len()
+        ));
+    }
+    let entry = &args[2];
     let app = tmp.path().join("Probe.app");
     fs::create_dir(&app)?;
     let bundle = format!("local.paperaero.probe{log}");

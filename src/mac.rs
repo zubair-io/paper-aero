@@ -1,6 +1,6 @@
 // Fixed operations only. Every invocation passes through the normal approval and audit path.
 use super::*;
-pub const HELP: &str = "paper-mac source OWNER/REPO HEAD (or 40-char SHA) fetches public GitHub sources into /sources/SHA. Copy to a new directory under /workspace with cp -R, then cd into that copy. paper-mac ios-static PACKAGE path/to/main.m builds a Rust staticlib and an Objective-C entry from the current Cargo workspace, generating a missing lock, linking and launching on iOS Simulator with screenshot. Paths relative to workspace root of the crate. Optional fourth argument after main.m: a relative folder in that workspace with 1 to 200 RAW files. Only these files are copied into the app Documents directory before launch. No xcodegen required. paper-mac list: approved Mac operations from a project directory are paper-mac cargo-fetch (locked dependencies, cd to the Cargo.toml directory first), paper-mac cargo-ios (locked simulator check), paper-mac ios-test SCHEME and paper-mac ios-run SCHEME (build, launch and screenshot a single app in a disposable iPhone Simulator). Use timeout_sec 600 for builds. No arbitrary host shell.";
+pub const HELP: &str = "paper-mac source OWNER/REPO HEAD (or 40-char SHA) fetches public GitHub sources into /sources/SHA. Copy to a new directory under /workspace with cp -R, then cd into that copy. paper-mac ios-static PACKAGE path/to/main.m builds a Rust staticlib and an Objective-C entry from the current Cargo workspace, generating a missing lock, linking and launching on iOS Simulator with screenshot. Paths relative to workspace root of the crate. Optional fourth argument after main.m: a relative folder in that workspace with 1 to 200 RAW files. Only these files are copied into the app Documents directory before launch. paper-mac ios-compile PACKAGE compiles only the Rust static library for diagnostic feedback and cannot satisfy a launch goal. No xcodegen required. paper-mac list: approved Mac operations from a project directory are paper-mac cargo-fetch (locked dependencies, cd to the Cargo.toml directory first), paper-mac cargo-ios (locked simulator check), paper-mac ios-test SCHEME and paper-mac ios-run SCHEME (build, launch and screenshot a single app in a disposable iPhone Simulator). Use timeout_sec 600 for builds. No arbitrary host shell.";
 pub fn allowed(bin: &str, args: &[String]) -> bool {
     bin == "paper-mac"
         && match args {
@@ -29,7 +29,7 @@ pub fn preflight(dir: &Path, args: &[String]) -> Result<()> {
             "Specify a relative Objective-C main.m path inside this Cargo workspace."
         );
     }
-    if args[0].starts_with("cargo-") || args[0] == "ios-static" {
+    if args[0].starts_with("cargo-") || matches!(args[0].as_str(), "ios-static" | "ios-compile") {
         let manifest = dir.join("Cargo.toml");
         ensure!(
             manifest.is_file() && !manifest.is_symlink(),

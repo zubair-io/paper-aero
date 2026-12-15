@@ -47,7 +47,13 @@ class Model(http.server.BaseHTTPRequestHandler):
             command = "true"
         elif "expire" in task and len(messages) == 2:
             command = "paper-mac ios-run Example"
-        elif task in ("static", "short") and len(messages) == 2:
+        elif task == "diagnostic" and "Milestone 2 of 2" in messages[0]["content"]:
+            command = (
+                ""
+                if any("Runner diagnostic" in str(m.get("content")) for m in messages)
+                else "pwd"
+            )
+        elif task in ("static", "short", "diagnostic") and len(messages) == 2:
             command = "paper-mac ios-static sample main.m photos"
         elif task == "public" and len(messages) == 2:
             command = "paper-mac source Glass-HQ/gpui 650aab59d54f4f6f85d42c965831935568ac1162"
@@ -116,11 +122,16 @@ with tempfile.TemporaryDirectory() as folder:
     else:
         (root / "Example.xcodeproj").mkdir()
     if "--static" in sys.argv:
+        (root / "derived").mkdir()
+        (root / "derived/Cargo.toml").write_text(
+            '[package]\nname="derived"\nversion="0.1.0"\nedition="2021"\n[lib]\npath="lib.rs"\ncrate-type=["staticlib"]\n[dependencies]\nsample={path=".."}\n'
+        )
+        (root / "derived/lib.rs").write_text("pub fn answer()->i32{sample::value()}")
         (root / "photos").mkdir()
         (root / "photos" / "probe.dng").write_bytes(b"fixture-marker")
         (root / "photos" / "private.txt").write_bytes(b"excluded")
         (root / "Cargo.toml").write_text(
-            '[package]\nname="sample"\nversion="0.1.0"\nedition="2021"\n[lib]\npath="lib.rs"\ncrate-type=["staticlib"]\n'
+            '[package]\nname="sample"\nversion="0.1.0"\nedition="2021"\n[lib]\npath="lib.rs"\ncrate-type=["staticlib","rlib"]\n[workspace]\nmembers=["derived"]\n'
         )
         (root / "lib.rs").write_text(
             '#[no_mangle] pub extern "C" fn value()->i32 { 42 }'
@@ -185,7 +196,15 @@ int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,arg
                 sid = api("start", id=project, endpoint=endpoint, task=task, goal=goal)
                 for _ in range(
                     3600
-                    if task in ("simulator", "static", "short", "public", "expire")
+                    if task
+                    in (
+                        "simulator",
+                        "static",
+                        "short",
+                        "diagnostic",
+                        "public",
+                        "expire",
+                    )
                     else 300
                 ):
                     state = api("state", id=sid)
@@ -202,6 +221,9 @@ int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,arg
                             continue
                         if not log["human_decision"]:
                             expected_args = {
+                                "diagnostic": ["ios-compile", "derived"]
+                                if row["stage"] == 1
+                                else ["ios-static", "sample", "main.m", "photos"],
                                 "static": ["ios-static", "sample", "main.m", "photos"],
                                 "build-turn": ["ios-static", "sample", "main.m"],
                                 "public": [
@@ -218,7 +240,8 @@ int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,arg
                             api(
                                 "decide",
                                 id=log["id"],
-                                allow=task in ("static", "short", "public")
+                                allow=task
+                                in ("static", "short", "diagnostic", "public")
                                 or (simulator and task == "simulator"),
                             )
                     elif row["status"] != "running":
@@ -362,6 +385,21 @@ int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,arg
                 pathlib.Path("target/rust-sim.png").write_bytes(
                     base64.b64decode(data.split(",")[1])
                 )
+                diagnostic = run(
+                    "diagnostic",
+                    dict(
+                        stages=[
+                            dict(title="Launch sample", mac="ios-static"),
+                            dict(title="Launch derived", mac="ios-static"),
+                        ]
+                    ),
+                    "blocked",
+                )
+                op = api("operations", id=diagnostic["id"])[0]
+                assert op["status"] == "succeeded" and json.loads(op["args_json"]) == [
+                    "ios-compile",
+                    "derived",
+                ], op
                 short = run(
                     "short",
                     dict(
