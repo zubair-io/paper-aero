@@ -135,3 +135,9 @@ CREATE TABLE IF NOT EXISTS fixture_receipts (
  byte_count INTEGER NOT NULL,
  digest TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS goal_progress (
+ session_id TEXT NOT NULL REFERENCES goal_plans(session_id),
+ stage INTEGER NOT NULL, steps INTEGER NOT NULL,
+ digest TEXT NOT NULL, operation_id TEXT NOT NULL,
+ PRIMARY KEY(session_id,stage)
+);
