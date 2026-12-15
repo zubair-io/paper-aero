@@ -903,14 +903,57 @@ class Paper {
     });
   }
   goalMode = false;
-  goalCheck = "";
-  goalMac = "";
+  milestones = [{ title: "", check: "", mac: "", routes: "" }];
+  goalHistory = {};
+  drafting = false;
+  get needsReview() {
+    return this.milestones.some(
+      (s) => s.mac === "ios-run" || s.mac === "ios-static",
+    );
+  }
+  draftGoal() {
+    const task = [this.task.trim(), this.brief.trim()]
+      .filter(Boolean)
+      .join("\n\n");
+    if (!task || !this.endpoint || this.drafting) return;
+    this.drafting = true;
+    this.act(async () => {
+      try {
+        const rows = await this.api("draftGoal", {
+          task,
+          endpoint: this.endpoint,
+          model: this.choice || undefined,
+        });
+        this.milestones = rows.map((row) => ({ ...row, routes: "" }));
+        this.goalReview = true;
+      } finally {
+        this.drafting = false;
+      }
+    });
+  }
+  goalDetails(id) {
+    this.act(async () => {
+      this.goalHistory[id] = await this.api("checks", { id });
+    });
+  }
+  extendGoal(id) {
+    this.act(async () => {
+      await this.api("extendGoal", { id });
+      await this.refresh();
+    });
+  }
   goalReview = true;
   shots = {};
   openGoals() {
     return this.sessions.filter((s) =>
       ["blocked", "review", "paused"].includes(s.status),
     );
+  }
+  acknowledgeInterruption(id) {
+    this.act(async () => {
+      await this.api("acknowledgeInterruption", { id });
+      await this.refresh();
+    });
   }
   acceptGoal(id) {
     this.act(async () => {
@@ -925,7 +968,7 @@ class Paper {
   }
   start() {
     const resume = this.page === "session" ? this.sid : "";
-    if (this.busy || (!resume && !this.task.trim())) return;
+    if (this.busy || this.drafting || (!resume && !this.task.trim())) return;
     const project = this.pid,
       choice = this.choice;
     const text = [this.task.trim(), this.brief.trim()]
@@ -964,8 +1007,17 @@ class Paper {
           goal:
             !resume && !this.review && this.goalMode
               ? {
-                  check: this.goalCheck,
-                  mac: this.goalMac,
+                  stages: this.milestones.map((row, i) => ({
+                    title:
+                      row.title.trim() ||
+                      (i === 0 ? "Complete the original objective" : "Milestone " + (i + 1)),
+                    check: row.check,
+                    mac: row.mac,
+                    routes:
+                      row.mac === "ios-static" && row.routes.trim()
+                        ? row.routes.split(",").map((a) => a.trim())
+                        : undefined,
+                  })),
                   review: this.goalReview,
                 }
               : undefined,
@@ -980,7 +1032,7 @@ class Paper {
         ) {
           if (!resume) {
             this.goalMode = false;
-            this.goalCheck = this.goalMac = "";
+            this.milestones = [{ title: "", check: "", mac: "", routes: "" }];
             this.goalReview = true;
             this.task = "";
             this.brief = "";

@@ -1,9 +1,11 @@
 // Fixed operations only. Every invocation passes through the normal approval and audit path.
 use super::*;
-pub const HELP: &str = "paper-mac list: approved Mac operations from a project directory are paper-mac cargo-fetch (locked dependencies, cd to the Cargo.toml directory first), paper-mac cargo-ios (locked simulator check), paper-mac ios-test SCHEME and paper-mac ios-run SCHEME (build, launch and screenshot a single app in a disposable iPhone Simulator). Use timeout_sec 600 for builds. No arbitrary host shell.";
+pub const HELP: &str = "paper-mac source OWNER/REPO HEAD (or 40-char SHA) fetches public GitHub sources into /sources/SHA. Copy to a new directory under /workspace with cp -R, then cd into that copy. paper-mac ios-static PACKAGE path/to/main.m builds a Rust staticlib and an Objective-C entry from the current Cargo workspace, generating a missing lock, linking and launching on iOS Simulator with screenshot. Paths relative to workspace root of the crate. No xcodegen required. paper-mac list: approved Mac operations from a project directory are paper-mac cargo-fetch (locked dependencies, cd to the Cargo.toml directory first), paper-mac cargo-ios (locked simulator check), paper-mac ios-test SCHEME and paper-mac ios-run SCHEME (build, launch and screenshot a single app in a disposable iPhone Simulator). Use timeout_sec 600 for builds. No arbitrary host shell.";
 pub fn allowed(bin: &str, args: &[String]) -> bool {
     bin == "paper-mac"
         && match args {
+            [op, repo, rev] if op == "source" => sources::valid(repo, rev),
+            _ if recipe::valid(args) => true,
             [op] => matches!(op.as_str(), "cargo-fetch" | "cargo-ios"),
             [op, scheme] => {
                 matches!(op.as_str(), "ios-run" | "ios-test")
@@ -18,7 +20,16 @@ pub fn allowed(bin: &str, args: &[String]) -> bool {
         }
 }
 pub fn preflight(dir: &Path, args: &[String]) -> Result<()> {
-    if args[0].starts_with("cargo-") {
+    if args[0] == "source" {
+        return Ok(());
+    }
+    if args[0] == "ios-static" {
+        ensure!(
+            dir.join(&args[2]).is_file(),
+            "Specify a relative Objective-C main.m path inside this Cargo workspace."
+        );
+    }
+    if args[0].starts_with("cargo-") || args[0] == "ios-static" {
         let manifest = dir.join("Cargo.toml");
         ensure!(
             manifest.is_file() && !manifest.is_symlink(),
@@ -85,34 +96,7 @@ async fn build(a: &Server, log: &str, dir: &Path, args: &[String]) -> Result<Str
         };
         return run(dir, &cargo, &flags).await;
     }
-    let available: V = serde_json::from_str(&sim(&["list", "runtimes", "-j"]).await?)?;
-    let runtime = available["runtimes"]
-        .as_array()
-        .context("No runtimes")?
-        .iter()
-        .rev()
-        .find(|r| {
-            r["isAvailable"] == true
-                && r["identifier"]
-                    .as_str()
-                    .is_some_and(|n| n.contains(".iOS-"))
-        })
-        .context("Install an iOS Simulator runtime.")?;
-    let device = runtime["supportedDeviceTypes"]
-        .as_array()
-        .context("No supported device types")?
-        .iter()
-        .find(|d| d["name"].as_str().is_some_and(|n| n.starts_with("iPhone")))
-        .context("No iPhone runtime")?;
-    let uuid = sim(&[
-        "create",
-        &format!("Paper-{log}"),
-        field(device, "identifier")?,
-        field(runtime, "identifier")?,
-    ])
-    .await?;
-    uuid::Uuid::parse_str(&uuid)?;
-    let mut dev = Device(uuid);
+    let mut dev = device(log, false).await?;
     let result = build_on_device(a, log, dir, args, &dev).await;
     sim(&["delete", &dev.0])
         .await
@@ -176,19 +160,85 @@ async fn build_on_device(
                 .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b)),
         "Invalid bundle"
     );
-    sim(&["bootstatus", &dev.0, "-b"]).await?;
-    sim(&["install", &dev.0, app.to_str().context("Invalid app path")?]).await?;
-    let launched = sim(&["launch", &dev.0, &bundle]).await?;
-    sleep(Duration::from_secs(3)).await;
-    let shot = a.dir.join(format!("{log}.png"));
-    sim(&[
-        "io",
-        &dev.0,
-        "screenshot",
-        shot.to_str().context("Invalid screenshot path")?,
+    capture(a, log, &app, &bundle, dev).await
+}
+async fn device(log: &str, legacy: bool) -> Result<Device> {
+    let available: V = serde_json::from_str(&sim(&["list", "runtimes", "-j"]).await?)?;
+    let runtimes = available["runtimes"]
+        .as_array()
+        .context("No runtimes")?
+        .iter()
+        .rev()
+        .filter(|r| {
+            r["isAvailable"] == true
+                && r["identifier"]
+                    .as_str()
+                    .is_some_and(|n| n.contains(".iOS-"))
+        })
+        .collect::<Vec<_>>();
+    // Static app-delegate launchers may predate UIScene. Prefer a non-Duo runtime.
+    let runtime = runtimes
+        .iter()
+        .find(|r| !legacy || r["version"].as_str().is_some_and(|s| s.starts_with("26.")))
+        .or_else(|| runtimes.first())
+        .context("Install an iOS Simulator runtime.")?;
+    let device = runtime["supportedDeviceTypes"]
+        .as_array()
+        .context("No supported device types")?
+        .iter()
+        .find(|d| d["name"].as_str().is_some_and(|n| n.starts_with("iPhone")))
+        .context("No iPhone runtime")?;
+    let uuid = sim(&[
+        "create",
+        &format!("Paper-{log}"),
+        field(device, "identifier")?,
+        field(runtime, "identifier")?,
     ])
     .await?;
-    ensure!(shot.metadata()?.len() > 0, "Screenshot missing");
+    uuid::Uuid::parse_str(&uuid)?;
+    Ok(Device(uuid))
+}
+
+pub async fn launch(a: &Server, log: &str, app: &Path, bundle: &str) -> Result<String> {
+    let mut dev = device(log, true).await?;
+    let result = capture(a, log, app, bundle, &dev).await;
+    sim(&["delete", &dev.0]).await?;
+    dev.0.clear();
+    result
+}
+async fn capture(a: &Server, log: &str, app: &Path, bundle: &str, dev: &Device) -> Result<String> {
+    sim(&["bootstatus", &dev.0, "-b"]).await?;
+    sim(&["install", &dev.0, app.to_str().context("Invalid app path")?]).await?;
+    let launched = sim(&["launch", &dev.0, bundle]).await?;
+    let shot = a.dir.join(format!("{log}.png"));
+    let mut rendered = false;
+    for delay in [4, 4, 6] {
+        sleep(Duration::from_secs(delay)).await;
+        sim(&[
+            "io",
+            &dev.0,
+            "screenshot",
+            shot.to_str().context("Invalid screenshot path")?,
+        ])
+        .await?;
+        if nonblank(&shot)? {
+            rendered = true;
+            break;
+        }
+    }
+    ensure!(
+        rendered,
+        "The Simulator launch produced a blank screen. Check the app entry point and lifecycle."
+    );
+    let processes = sim(&["spawn", &dev.0, "launchctl", "list"]).await?;
+    ensure!(
+        processes.lines().any(|line| line.contains(bundle)
+            && line
+                .split_whitespace()
+                .next()
+                .is_some_and(|pid| pid.parse::<u32>().is_ok())),
+        "App did not remain running after launch."
+    );
     Ok(format!(
         "{launched}\nSimulator screenshot saved. Review it before accepting the result."
     ))
@@ -222,4 +272,23 @@ fn only_fixed_operations() {
         "paper-mac",
         &["ios-run".into(), "Example App".into()]
     ));
+}
+
+fn nonblank(path: &Path) -> Result<bool> {
+    let mut reader =
+        png::Decoder::new(std::io::BufReader::new(fs::File::open(path)?)).read_info()?;
+    let mut bytes = vec![0; reader.output_buffer_size().context("Oversize PNG")?];
+    let info = reader.next_frame(&mut bytes)?;
+    let channels = info.color_type.samples();
+    ensure!(
+        channels >= 3 && info.bit_depth == png::BitDepth::Eight,
+        "Unexpected screenshot format"
+    );
+    let (w, h) = (info.width as usize, info.height as usize);
+    let middle = &bytes[(h / 8) * w * channels..(h * 7 / 8) * w * channels];
+    let mut bins = [0usize; 4096];
+    for p in middle.chunks_exact(channels) {
+        bins[((p[0] as usize >> 4) << 8) | ((p[1] as usize >> 4) << 4) | (p[2] as usize >> 4)] += 1;
+    }
+    Ok(middle.len() / channels - bins.into_iter().max().unwrap() > 100)
 }

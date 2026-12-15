@@ -13,7 +13,36 @@ impl Guest<'_> {
     pub async fn execute(&self, command: &str, params: &V) -> Result<String> {
         goals::charge(self.a, self.k)?;
         let sec = params["timeout_sec"].as_u64().unwrap_or(120).clamp(1, 600);
-        Ok(self.shell(command, sec).await?.0)
+        let sec = if command.contains("paper-mac ") {
+            600
+        } else {
+            sec
+        };
+        let body = self.shell(command, sec).await?.0;
+        if goals::get(self.a, self.k)?.is_some() && (body.contains('\0') || body.len() > 12000) {
+            let dir = sources::base(self.a, self.k).join("logs");
+            fs::create_dir_all(&dir)?;
+            let key = id();
+            fs::write(dir.join(&key), &body)?;
+            if body.contains('\0') {
+                return Ok(format!(
+                    "Binary output omitted. Full output in /sources/logs/{key}"
+                ));
+            }
+            let end: String = body
+                .chars()
+                .rev()
+                .take(4200)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
+            return Ok(format!(
+                "{}\nFull output in /sources/logs/{key}\n{end}",
+                body.chars().take(3000).collect::<String>()
+            ));
+        }
+        Ok(body)
     }
     pub async fn shell(&self, command: &str, sec: u64) -> Result<(String, i32)> {
         let name = self.name;

@@ -7,7 +7,7 @@ pub fn active(a: &App, k: &str) -> bool {
 }
 pub fn stop(a: &App, k: &str) -> Result<()> {
     a.change("with recursive tree(id) as (select ? union all select s.id from sessions s join tree on s.parent_session_id=tree.id) update sessions set status='killed' where id in tree and status in ('running','waiting_approval')",[k])?;
-    Ok(())
+    operations::finish(a, k, "CANCELLED")
 }
 #[derive(PartialEq, Eq, Clone, Copy)]
 pub enum Mode {
@@ -44,7 +44,7 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
             parent.is_none() && resume.is_none() && mode != Mode::Review,
             "Only new coding sessions can set checks"
         );
-        goals::validate(spec)?;
+        milestones::stages(spec)?;
     }
     if let Some(key) = resume {
         ensure!(
@@ -159,15 +159,7 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
         let mut jobs = a.jobs.lock().unwrap();
         ensure!(a.change("insert into sessions(id,project_id,parent_session_id,depth,endpoint_id,model,container_name,status,task,created_at,model_choice) select ?1,?2,?3,?4,?5,?6,?7,'running',?8,unixepoch(),?9 where ?3 is null or (exists(select 1 from sessions where id=?3 and status='running') and (select count(*) from sessions where project_id=?2 and depth>0 and status in ('running','waiting_approval'))<4)",params![k,project,parent,depth,endpoint,model,name,task,choice])?==1,"Child limit or inactive parent");
         if let Some(spec) = goal {
-            a.change(
-                "insert into goals(session_id,check_cmd,required_mac,review) values(?,?,?,?)",
-                params![
-                    k,
-                    spec["check"].as_str().unwrap_or("").trim(),
-                    spec["mac"].as_str().unwrap_or(""),
-                    spec["review"] == true || spec["mac"] == "ios-run"
-                ],
-            )?;
+            milestones::create(&a, &k, spec)?;
         }
         message(&a, &k, "user", task, &V::Null, &V::Null)?;
         jobs.insert(k.clone());
@@ -176,6 +168,10 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
     let is_goal = goals::get(&a, &k)?.is_some();
     if is_goal {
         goals::reset(&a, &k)?;
+        a.change(
+            "update sessions set run_started=unixepoch() where id=?",
+            [&k],
+        )?;
     }
     spawn_runner(a, k, name, root, e, mode, is_goal)
 }
@@ -203,7 +199,13 @@ fn spawn_runner(
         let start = Instant::now();
         let mut e = e;
 
-        let limit = tokio::time::Instant::now() + Duration::from_secs(3600);
+        let spent = milestones::plan(&a, &k)
+            .ok()
+            .flatten()
+            .and_then(|p| p["spent_ms"].as_u64())
+            .unwrap_or(0);
+        let limit =
+            tokio::time::Instant::now() + Duration::from_millis(3_600_000u64.saturating_sub(spent));
         loop {
             let work = async {
                 match mode {
@@ -225,14 +227,16 @@ fn spawn_runner(
                     return work.await;
                 }
                 match tokio::time::timeout_at(limit, work).await {
-                    Err(_) => {
-                        goals::pause(&a, &k, "One-hour goal budget reached. Resume to continue.")
-                    }
+                    Err(_) => goals::pause(
+                        &a,
+                        &k,
+                        "One-hour job budget reached. Review progress before extending.",
+                    ),
                     Ok(Err(err)) if err.to_string() == "Goal command budget reached" => {
                         goals::pause(
                             &a,
                             &k,
-                            "60-command goal budget reached. Resume to continue.",
+                            "Goal command budget reached. Increase the allowance to resume.",
                         )
                     }
                     Ok(result) => result,
@@ -280,7 +284,13 @@ fn spawn_runner(
             }
             break;
         }
-        let _=a.change("update bridge_audit_logs set human_decision='REJECTED' where session_id=? and verdict='ASK_HUMAN' and human_decision is null",[&k]);
+        if is_goal {
+            let _ = a.change(
+                "update goal_plans set spent_ms=spent_ms+? where session_id=?",
+                params![start.elapsed().as_millis() as i64, k],
+            );
+        }
+        let _ = operations::finish(&a, &k, "CANCELLED");
     });
     Ok(result)
 }
@@ -459,6 +469,7 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             "-v",
             &format!("{}:/workspace", root.display()),
         ])
+        .args(["-v", &sources::mount(a, k)?])
         .args(extra)
         .args(["paperaero:local", "sleep", "infinity"])
         .output()
@@ -515,8 +526,14 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             system
         };
         let goal = goals::get(a, k)?;
+        let base_system = system.clone();
         let system = if let Some(g) = &goal {
-            format!("{system} {} {}", goals::instructions(g), mac::HELP)
+            format!(
+                "{system} {} {} {}",
+                goals::instructions(g),
+                mac::HELP,
+                milestones::brief(a, k)?
+            )
         } else {
             system
         };
@@ -534,6 +551,9 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             let mut follow = is_follow_up;
             loop {
                 external::code(&guest, e, &system, &s, &input, follow).await?;
+                if goals::expired(a, k)? {
+                    return Ok(());
+                }
                 let Some(next) = goals::verify(&guest).await? else {
                     return Ok(());
                 };
@@ -543,6 +563,10 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
         }
         let prices: Vec<f64> = serde_json::from_str(field(e, "models_json")?)?;
         loop {
+            ensure!(active(a, k), "Stopped");
+            if goals::expired(a, k)? {
+                return Ok(());
+            }
             history.extend(steering(a, k)?);
             let (text, calls, u) = stream(a, k, e, &history).await?;
             let count = |v: &V| v.as_u64().unwrap_or(0).min(1_000_000_000);
@@ -558,7 +582,18 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                 let pending = steering(a, k)?;
                 if pending.is_empty() {
                     if let Some(next) = goals::verify(&guest).await? {
-                        history.push(json!({"role":"assistant","content":text}));
+                        if next.starts_with("Milestone ") {
+                            let current = goals::get(a, k)?.context("Goal unavailable")?;
+                            history.push(json!({"role":"assistant","content":text}));
+                            history[0]["content"] = json!(format!(
+                                "{base_system} {} {} {}",
+                                goals::instructions(&current),
+                                mac::HELP,
+                                next
+                            ));
+                        } else {
+                            history.push(json!({"role":"assistant","content":text}));
+                        }
                         history.push(json!({"role":"user","content":next}));
                         continue;
                     }
@@ -570,6 +605,9 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             }
             history.push(json!({"role":"assistant","content":text,"tool_calls":calls}));
             for call in calls {
+                if goals::expired(a, k)? {
+                    return Ok(());
+                }
                 ensure!(call["function"]["name"] == "bash", "Unsupported tool");
                 let params: V = serde_json::from_str(field(&call["function"], "arguments")?)?;
                 let command = field(&params, "command")?;

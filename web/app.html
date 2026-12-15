@@ -782,38 +782,90 @@
                     </select>
                   </label>
                   @if (goalMode) {
-                    <label
-                      >Sandbox check · optional
-                      <input
-                        [(ngModel)]="goalCheck"
-                        placeholder="cargo test --offline"
-                      />
-                    </label>
-                    <label
-                      >Required Mac operation
-                      <select [(ngModel)]="goalMac">
-                        <option value="">None</option>
-                        <option value="cargo-ios">
-                          Rust check for iOS Simulator
-                        </option>
-                        <option value="ios-test">iOS Simulator tests</option>
-                        <option value="ios-run">
-                          Launch app and capture screenshot
-                        </option>
-                      </select>
-                    </label>
+                    @if (
+                      milestones.length === 1 &&
+                      !milestones[0].title &&
+                      !milestones[0].check &&
+                      !milestones[0].mac
+                    ) {
+                      <button
+                        [disabled]="!task.trim() || !endpoint || drafting"
+                        (click)="draftGoal()"
+                      >
+                        {{
+                          drafting ? "Drafting…" : "Draft with selected model"
+                        }}
+                      </button>
+                    }
+                    @for (row of milestones; track row; let n = $index) {
+                      <label
+                        >Milestone {{ n + 1
+                        }}<input
+                          [(ngModel)]="row.title"
+                          [placeholder]="task || 'Original objective'"
+                      /></label>
+                      <label
+                        >Sandbox check · optional
+                        <input
+                          [(ngModel)]="row.check"
+                          placeholder="cargo test --offline"
+                        />
+                      </label>
+                      <label
+                        >Required Mac operation
+                        <select [(ngModel)]="row.mac">
+                          <option value="">None</option>
+                          <option value="source">Pin public source</option>
+                          <option value="ios-static">
+                            Rust app in Simulator
+                          </option>
+                          <option value="cargo-ios">
+                            Rust check for iOS Simulator
+                          </option>
+                          <option value="ios-test">iOS Simulator tests</option>
+                          <option value="ios-run">
+                            Launch app and capture screenshot
+                          </option>
+                        </select>
+                      </label>
+                      @if (row.mac === "ios-static") {
+                        <label
+                          >Alternative packages · optional<input
+                            [(ngModel)]="row.routes"
+                            placeholder="first, second"
+                        /></label>
+                      }
+                      @if (milestones.length > 1) {
+                        <button (click)="milestones.splice(n, 1)">
+                          Remove milestone {{ n + 1 }}
+                        </button>
+                      }
+                    }
+                    <button
+                      [disabled]="milestones.length >= 12"
+                      (click)="
+                        milestones.push({
+                          title: '',
+                          check: '',
+                          mac: '',
+                          routes: '',
+                        })
+                      "
+                    >
+                      Add milestone
+                    </button>
                     <label class="goalReview"
                       ><input
                         type="checkbox"
-                        [disabled]="goalMac === 'ios-run'"
-                        [ngModel]="goalReview || goalMac === 'ios-run'"
+                        [disabled]="needsReview"
+                        [ngModel]="goalReview || needsReview"
                         (ngModelChange)="goalReview = $event"
                       />Require my review</label
                     >
                     <small
-                      >Checks run after replies. Mac operations require
-                      approval. Each run allows 3 checks, 60 agent commands and
-                      1 hour.</small
+                      >Review all commands before starting. Checks run in the
+                      VM. Mac operations require approval. Up to 3 checks per
+                      milestone, 60 agent commands and 1 hour per job.</small
                     >
                   }
                   <button (click)="menu = ''">Done</button>
@@ -892,8 +944,28 @@
             @if (s.check_cmd != null) {
               <details class="command">
                 <summary>
-                  Goal · {{ s.attempts }} checks · {{ s.steps }} commands
+                  Goal · {{ (s.stage || 0) + 1 }} of
+                  {{ s.stages ? parse(s.stages).length : 1 }} · {{ s.steps }}/{{
+                    s.allowance || 60
+                  }}
+                  commands
                 </summary>
+                @if (s.stages) {
+                  @for (step of parse(s.stages); track $index) {
+                    <p [class.active]="s.stage === $index">
+                      {{ $index + 1 }} · {{ step.title }}
+                    </p>
+                  }
+                }
+                @if (!phone) {
+                  <button (click)="goalDetails(s.id)">Check history</button>
+                  @for (item of goalHistory[s.id] || []; track item.id) {
+                    <small
+                      >Milestone {{ item.stage + 1 }} · {{ item.result }}</small
+                    >
+                    <pre>{{ item.evidence }}</pre>
+                  }
+                }
                 @if (s.check_cmd) {
                   <code>{{ s.check_cmd }}</code>
                 }
@@ -941,9 +1013,16 @@
             @if (pending.length) {
               <ng-container *ngTemplateOutlet="decisions" />
             }
+            @if (
+              !phone &&
+              s.status === "paused" &&
+              (s.steps >= s.allowance || s.spent_ms >= 3600000)
+            ) {
+              <button (click)="extendGoal(s.id)">Extend budget</button>
+            }
             @if (s.status === "review" && !phone) {
               <button class="primary" (click)="acceptGoal(s.id)">
-                Accept completed goal
+                {{ s.verification === "finding" ? "Accept negative finding" : "Accept completed goal" }}
               </button>
             }
             @if (s.error) {
@@ -1053,6 +1132,10 @@
               <summary>Host commands</summary>
               @for (l of audit; track l.id) {
                 @if (l.session_id === sid) {
+                  @if (l.operation_status === 'interrupted') {
+                    <p>Execution was interrupted. Check for side effects before retrying. A new request still needs approval.</p>
+                    <button (click)="acknowledgeInterruption(l.id)">I reviewed this interruption</button>
+                  }
                   <pre
                     >{{ l.binary }} {{ l.args_json }} · {{
                       l.human_decision || l.verdict
@@ -1104,7 +1187,7 @@
             !phone &&
             l.binary === "paper-mac" &&
             l.exit_code === 0 &&
-            parse(l.args_json)[0] === "ios-run"
+            ["ios-run", "ios-static"].includes(parse(l.args_json)[0])
           ) {
             <button (click)="viewShot(l.id)">View screenshot</button>
             @if (shots[l.id]) {

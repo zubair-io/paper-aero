@@ -85,6 +85,20 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
         scope(root, cwd)?;
         return Ok(json!([mac::HELP, 0]));
     }
+    if bin == "paper-mac" && args == ["status"] {
+        return Ok(json!([
+            format!(
+                "{}\n",
+                json!(
+                    operations::history(a, k)?
+                        .into_iter()
+                        .take(6)
+                        .collect::<Vec<_>>()
+                )
+            ),
+            0
+        ]));
+    }
     let p = a.one("projects", project)?;
     let mode = field(&p, "safety_mode")?;
     let log = id();
@@ -107,13 +121,15 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
     } else {
         None
     };
-    if bin=="paper-mac" && !a.rows("select 1 from bridge_audit_logs b join goals g on g.session_id=b.session_id where b.session_id=? and b.rowid>g.since_log and b.binary='paper-mac' and b.human_decision='REJECTED' and b.args_json=? and b.relative_cwd=?",&[k,&json!(args).to_string(),cwd])?.is_empty(){
-        bail!("Already denied. Ask the operator before resuming.");
-    }
+    let mut fingerprint = String::new();
     if mac::allowed(bin, args)
         && let Ok(dir) = &path
     {
         mac::preflight(dir, args)?;
+        fingerprint = operations::fingerprint(dir, args)?;
+        if let Some(r) = operations::prior(a, k, cwd, args, &fingerprint)? {
+            return Ok(r);
+        }
     }
     let can_push = bin != "git-push"
         || git(root, &["symbolic-ref", "--short", "HEAD"])
@@ -158,18 +174,34 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
         }
     }
     if bin == "paper-mac" && verdict == "ASK_HUMAN" {
-        reason.push_str(" Mac builds may execute project scripts with your account and network. Simulator runs create a temporary device and capture its screen.");
+        if args[0] == "source" {
+            reason = format!(
+                "Download {} at {} from public GitHub into a read-only source mount. This grants no build access.",
+                args[1], args[2]
+            );
+        } else {
+            reason.push_str(&format!(" Input {}.", fingerprint));
+            reason.push_str(" Mac builds may execute project scripts with your account and network. Simulator runs create a temporary device and capture its screen.");
+        }
     }
     if verdict == "ASK_HUMAN" {
         tier = "tier3_human"
     }
     a.change("insert into bridge_audit_logs(id,session_id,binary,args_json,relative_cwd,tier,validator_model,verdict,reason,created_at)values(?,?,?,?,?,?,?,?,?,unixepoch())",params![log,k,bin,json!(args).to_string(),cwd,tier,p["validator_model"].as_str(),verdict,reason])?;
+    if bin == "paper-mac" && verdict == "ASK_HUMAN" {
+        a.change(
+            "insert into operations(id,session_id,stage,input,status) values(?,?,?,?,'requested')",
+            params![log, k, operations::stage(a, k)?, fingerprint],
+        )?;
+    }
     let mut permit = verdict == "ALLOW";
+    let mut expired = false;
     if verdict == "ASK_HUMAN" {
         a.change(
             "update sessions set status='waiting_approval' where id=? and status='running'",
             [k],
         )?;
+        let waiting = Instant::now();
         a.signal("approval_required");
         loop {
             let entry = a.one("bridge_audit_logs", &log)?;
@@ -177,26 +209,42 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
                 permit = entry["human_decision"] == "APPROVED";
                 break;
             }
-            if start.elapsed().as_secs() > 90 {
-                a.change(
-                    "update bridge_audit_logs set human_decision='REJECTED' where id=?",
-                    [&log],
-                )?;
-                break;
+            if waiting.elapsed().as_secs() >= 90 {
+                if a.change("update bridge_audit_logs set human_decision='EXPIRED' where id=? and human_decision is null",[&log])?==1 {
+                    expired=true;break
+                }
+                continue;
             }
             sleep(Duration::from_millis(200)).await;
         }
+        a.change(
+            "update goal_plans set wait_ms=wait_ms+? where session_id=?",
+            params![waiting.elapsed().as_millis() as i64, k],
+        )?;
         a.change(
             "update sessions set status='running' where id=? and status='waiting_approval'",
             [k],
         )?;
     }
     let result: Result<(String, i32)> = async {
+        ensure!(!expired,"Permission expired without a decision. Pause for the operator, do not treat as a denial.");
         ensure!(permit && agent::active(a, k), "Host command denied");
         let dir = scope(root, cwd)?;
         ensure!(dir == path?, "Folder changed");
         if bin == "paper-mac" {
-            return mac::execute(a, &log, &dir, args).await;
+            ensure!(operations::fingerprint(&dir,args)?==fingerprint,"Source changed after approval. Request new approval.");
+            ensure!(a.change("update operations set status='executing',updated_at=unixepoch() where id=? and status='requested'",[&log])?==1,"Duplicate execution");
+            match args[0].as_str(){
+                "source"=>return Ok((sources::fetch(a,k,&args[1],&args[2]).await?,0)),
+                "ios-static"=>return Ok((timeout(Duration::from_secs(480),recipe::build(a,k,&log,&dir,args,&fingerprint)).await.context("Recipe timeout")??,0)),
+                "ios-test" | "ios-run" => {
+                    // Xcode writes workspace metadata even for a read-only build.
+                    let tree = tempfile::tempdir_in(&a.dir)?;
+                    ensure!(sources::snapshot(&dir,Some(tree.path()))? == fingerprint, "Project changed while copying build inputs");
+                    return mac::execute(a, &log, tree.path(), args).await
+                }
+                _=>return mac::execute(a, &log, &dir, args).await
+            }
         }
         if let Some(cfg) = mcp_config {
             ensure!(
@@ -252,6 +300,18 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
         "update bridge_audit_logs set exit_code=?,duration_ms=? where id=?",
         params![code, start.elapsed().as_millis() as i64, log],
     )?;
+    if bin == "paper-mac" && verdict == "ASK_HUMAN" {
+        let status = if expired {
+            "expired"
+        } else if !permit {
+            "declined"
+        } else if code == 0 {
+            "succeeded"
+        } else {
+            "failed"
+        };
+        operations::mark(a, &log, status, &text)?;
+    }
     Ok(json!([text.chars().take(64000).collect::<String>(), code]))
 }
 #[test]
