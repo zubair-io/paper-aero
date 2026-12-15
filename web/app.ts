@@ -902,6 +902,27 @@ class Paper {
       await this.refresh();
     });
   }
+  goalMode = false;
+  goalCheck = "";
+  goalMac = "";
+  goalReview = true;
+  shots = {};
+  openGoals() {
+    return this.sessions.filter((s) =>
+      ["blocked", "review", "paused"].includes(s.status),
+    );
+  }
+  acceptGoal(id) {
+    this.act(async () => {
+      await this.api("acceptGoal", { id });
+      await this.refresh();
+    });
+  }
+  viewShot(id) {
+    this.act(async () => {
+      this.shots[id] = await this.api("simulatorShot", { id });
+    });
+  }
   start() {
     const resume = this.page === "session" ? this.sid : "";
     if (this.busy || (!resume && !this.task.trim())) return;
@@ -940,6 +961,14 @@ class Paper {
         const id = await this.api(resume ? "restart" : "start", {
           id: resume || project,
           task: text,
+          goal:
+            !resume && !this.review && this.goalMode
+              ? {
+                  check: this.goalCheck,
+                  mac: this.goalMac,
+                  review: this.goalReview,
+                }
+              : undefined,
           endpoint,
           model: choice || undefined,
           confirmReview,
@@ -950,6 +979,9 @@ class Paper {
           (resume ? this.sid === resume : this.page === "new")
         ) {
           if (!resume) {
+            this.goalMode = false;
+            this.goalCheck = this.goalMac = "";
+            this.goalReview = true;
             this.task = "";
             this.brief = "";
           }

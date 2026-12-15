@@ -1100,3 +1100,21 @@ main:has(.conversation) {
   margin: 0;
   accent-color: var(--mk);
 }
+.goalRules {
+  padding: 0 12px;
+}
+.goalRules .goalReview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+.goalReview input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--mk);
+}
+.goalShot {
+  max-width: 100%;
+  max-height: 65vh;
+}

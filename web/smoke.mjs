@@ -241,6 +241,10 @@ try {
     await page.getByRole("button", { name: "Folder", exact: true }).count(),
     0,
   );
+  await click("Completion rules");
+  await page.getByLabel("Finish when").selectOption({label:"Goal · checks pass"});
+  await page.getByLabel("Sandbox check").fill("test -d /workspace");
+  await click("Done");
   await click("Safety");
   await page.getByText("Strict", { exact: true }).last().click();
   await click("Start");
@@ -268,6 +272,7 @@ try {
   await click("fixture");
   await click("Run again");
   await page.getByText("Ready for chat").waitFor({ timeout: 15000 });
+  await click("Accept completed goal");
   await page.getByRole("status").filter({ hasText: "Completed" }).waitFor();
   const composer = page.getByLabel("Message agent");
   await composer.fill("Follow up");
