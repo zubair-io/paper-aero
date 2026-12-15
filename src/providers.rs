@@ -63,17 +63,29 @@ pub async fn discover(a: &App) -> V {
     result
 }
 pub fn endpoint_url(address: &str, local: bool) -> Result<reqwest::Url> {
-    let url = reqwest::Url::parse(address)?;
+    use std::net::IpAddr;
+    let url = reqwest::Url::parse(address).context("Enter a valid base URL.")?;
     ensure!(
         url.username().is_empty()
             && url.password().is_none()
             && url.query().is_none()
-            && url.fragment().is_none()
-            && ((local && url.scheme() == "local")
-                || url.scheme() == "https"
-                || (url.scheme() == "http"
-                    && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))),
-        "Use HTTPS or local HTTP without credentials"
+            && url.fragment().is_none(),
+        "Remove credentials, query parameters and fragments from the base URL. Use the API key field for authentication."
+    );
+    let host = url.host_str().context("Enter a server address.")?;
+    let lan = host == "localhost"
+        || host
+            .trim_matches(['[', ']'])
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| match ip.to_canonical() {
+                IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
+                IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
+            });
+    ensure!(
+        url.scheme() == "https"
+            || (local && url.scheme() == "local")
+            || (url.scheme() == "http" && lan),
+        "Use HTTPS or enter localhost or a private LAN IP address for HTTP."
     );
     Ok(url)
 }
@@ -113,6 +125,11 @@ pub async fn models(a: &App, kind: &str, v: &V) -> Result<V> {
         .await
         .context("Could not reach the model catalog")?;
     let status = response.status();
+    if matches!(status.as_u16(), 404 | 405 | 501) && kind == "compatible" {
+        bail!(
+            "This server has no model catalog at this URL. Check the API prefix or enter a model ID manually."
+        )
+    }
     ensure!(
         status.is_success(),
         "Model catalog unavailable (HTTP {}).",
@@ -495,6 +512,30 @@ mod tests {
             "local://agent",
         ] {
             assert!(endpoint_url(bad, false).is_err());
+        }
+    }
+    #[test]
+    fn lan_endpoint_addresses() {
+        for address in [
+            "http://192.168.0.180:11434/v1",
+            "http://10.1.2.3/v1",
+            "http://172.31.0.1",
+            "http://localhost:11434/v1",
+            "http://[fd12::123]:8080/v1",
+            "http://[::1]/v1",
+            "https://example.org/v1",
+        ] {
+            assert!(endpoint_url(address, false).is_ok(), "{address}");
+        }
+        for address in [
+            "http://172.32.0.1",
+            "http://8.8.8.8",
+            "http://192.168.1.2.example.org",
+            "http://[2001:db8::1]",
+            "http://user:password@10.0.0.1",
+            "http://10.0.0.1/?key=secret",
+        ] {
+            assert!(endpoint_url(address, false).is_err(), "{address}");
         }
     }
     #[test]

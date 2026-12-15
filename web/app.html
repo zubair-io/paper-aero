@@ -285,6 +285,15 @@
               [(ngModel)]="form.secret"
               (ngModelChange)="lookupModels()"
           /></label>
+          @if (
+            kind === "compatible" &&
+            form.url.trim().toLowerCase().startsWith("http://")
+          ) {
+            <small
+              >HTTP sends prompts and API keys unencrypted. Use only on a
+              trusted network.</small
+            >
+          }
           @if (apiStatus) {
             <small role="status">{{ apiStatus }}</small>
           }
