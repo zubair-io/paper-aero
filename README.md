@@ -57,12 +57,15 @@ For **ACP**, set `PAPER_ACP_BIN` to the absolute path of an executable that star
 
 Choose **Chat** in the new session toolbar for ordinary replies, or switch to **Goal** to keep working toward a checked outcome. Existing chats and API calls without a goal keep the ordinary turn loop. Checking a goal requires Code mode or a direct model. A review-only provider session cannot run checks.
 
-- Set a project-root shell command to run in the offline VM after the agent replies. Checks enable errexit and pipefail so a successful output filter cannot hide a failing command. Use a test specific to the deliverable. Keep secrets out of the command and output, which are visible in the session and sent back to the model.
-- Optionally require an approved Mac operation. Paper Aero checks the current run’s host audit records. A successful command alone does not prove the right feature was built. Leave **Require my review** on for visual, qualitative, or multi-step work. A screenshot always requires review.
-- After a failed check, the runner sends the evidence back to the agent. Repeated identical failures, denied permissions on an incomplete goal, or three unsuccessful checks block the run. The parent has a 60-command budget and one hour per run. Resume or switch models to start a fresh allowance, keeping the original task and history. Checks are run again. Stop cancels work. A daemon interruption marks the session failed for explicit resumption.
+- Write up to 12 ordered milestones or draft them with a compatible model. Review the proposed commands before starting. Use small, read-only tests specific to the deliverable. They run with errexit and pipefail in the offline VM after the agent replies. Earlier checks run again as work advances. Check output is visible to the model.
+- Each stage can require a Mac operation. The host records its inputs, approval, exit status and evidence. A launch requires human review even if the process survived and the screenshot passed the blank-image check. Confirm the actual content and scope yourself. Review is invalidated if the tracked input tree changes.
+- A failed check returns evidence to the agent. Repeated identical failures or three unsuccessful checks block progress. A goal starts with 60 commands and an hour by default. The allowance carries across model switches and resumes. Extend a paused goal explicitly if needed.
+- An unanswered request expires after 90 seconds. Resume to request permission again. A refusal prevents automatic retries of that operation with identical inputs. After a daemon interruption, review unknown host outcomes before authorizing a retry. Acknowledging an interruption grants no permission.
+- With approval, `paper-mac source owner/repo HEAD` or a full commit SHA fetches a public GitHub tree under `/sources/<sha>` read-only. Links and submodules are omitted. Copy the files you need into a separate directory in the project before editing.
+- From a Cargo workspace, `paper-mac ios-static package path/to/main.m` requests a reviewed build of a Rust static library with an Objective-C launcher. It copies regular files, pins the lockfile, builds for Apple Silicon Simulator, links a fixed framework set and launches in a disposable device. **Cargo and Xcode can execute third-party code on your Mac with your account and network access.** Inspect dependencies and build scripts before approving. The VM never gets a general Mac shell. Missing tools, missing source and denied access cannot establish a negative technical finding.
 - **Needs you** lists pending approvals, blocked or paused goals, and goals awaiting acceptance. Use **Host commands** to inspect a launch screenshot. A goal with only manual review cannot be marked complete by the agent.
 
-Use `paper-mac list` inside a project VM. The bridge provides `paper-mac cargo-fetch` (locked fetch), `paper-mac cargo-ios` (locked Rust check for aarch64-apple-ios-sim), `paper-mac ios-test SCHEME` and `paper-mac ios-run SCHEME`. Run Xcode operations from the project directory with an unambiguous scheme. They use a temporary Simulator and derived data. Launch expects one Debug app and takes a screenshot after three seconds. Set a 600-second shell timeout for builds. Only approve trusted projects, including build scripts, dependencies and workspace configuration, because these operations run with your Mac account and network access.
+Use `paper-mac list` inside a project VM. The bridge provides `paper-mac cargo-fetch` (locked fetch), `paper-mac cargo-ios` (locked Rust check for aarch64-apple-ios-sim), `paper-mac ios-test SCHEME` and `paper-mac ios-run SCHEME`. Run Xcode operations from the project directory with an unambiguous scheme. They use a temporary Simulator and derived data. Launch expects one Debug app and checks the process and retries blank captures. Set a 600-second shell timeout for builds. Only approve trusted projects, including build scripts, dependencies and workspace configuration, because these operations run with your Mac account and network access.
 
 ## MCP servers
 
@@ -97,7 +100,7 @@ python3 tests/providers.py
 python3 tests/coding.py  # fixture CLIs, real Apple Container, no model billing
 cargo clippy --all-targets -- -D warnings
 python3 tests/run.py
-python3 tests/goals.py  # add --simulator for a generated SwiftUI launch fixture (requires Xcode and Ruby xcodeproj)
+python3 tests/goals.py  # optionally add --expiry (90 seconds), --public (public GitHub fetch), --static (Rust Simulator fixture) or --simulator for a generated SwiftUI launch fixture (requires Xcode and Ruby xcodeproj)
 (cd web && node smoke.mjs)
 ./target/debug/paperaerod
 ```

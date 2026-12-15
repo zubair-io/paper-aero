@@ -31,6 +31,10 @@ mod agent;
 mod bridge;
 mod goals;
 mod mac;
+mod milestones;
+mod operations;
+mod recipe;
+mod sources;
 type App = Arc<Server>;
 struct Server {
     jobs: Mutex<std::collections::HashSet<String>>,
@@ -157,7 +161,7 @@ async fn action(a: App, v: V) -> Result<V> {
         "mcp" => return mcp::settings(&a, &v).await,
         "state" => {
             return Ok(
-                json!({"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select s.*,g.check_cmd,g.required_mac,g.review as goal_review,g.steps,g.attempts,g.evidence from sessions s left join goals g on g.session_id=s.id order by s.rowid desc",&[])?,"audit":a.rows("select * from bridge_audit_logs order by rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
+                json!({"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select s.*,g.check_cmd,g.required_mac,g.review as goal_review,g.steps,g.attempts,g.evidence,p.stages,p.stage,p.spent_ms,p.wait_ms,p.allowance,(select result from goal_checks where session_id=s.id order by rowid desc limit 1) as verification from sessions s left join goals g on g.session_id=s.id left join goal_plans p on p.session_id=s.id order by s.rowid desc",&[])?,"audit":a.rows("select b.*,o.status as operation_status from bridge_audit_logs b left join operations o on b.id=o.id order by b.rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
             );
         }
         "project" => return folders::save(&a, &v, true),
@@ -386,6 +390,25 @@ async fn action(a: App, v: V) -> Result<V> {
             )
             .await;
         }
+        "draftGoal" => return milestones::draft(&a, &v).await,
+        "extendGoal" => {
+            ensure!(a.change("update goal_plans set allowance=allowance+60, spent_ms=max(0,spent_ms-3600000) where session_id=? and exists(select 1 from sessions where id=? and status='paused')",[key,key])?==1,"Only paused goals can be extended.");
+            agent::message(
+                &a,
+                key,
+                "system",
+                "Operator extended the goal budget.",
+                &V::Null,
+                &V::Null,
+            )?;
+        }
+        "checks" => {
+            return Ok(json!(a.rows(
+                "select * from goal_checks where session_id=? order by rowid",
+                &[key]
+            )?));
+        }
+        "operations" => return Ok(json!(operations::history(&a, key)?)),
         "simulatorShot" => {
             use base64::Engine;
             let log = a.one("bridge_audit_logs", key)?;
@@ -402,8 +425,12 @@ async fn action(a: App, v: V) -> Result<V> {
                 base64::engine::general_purpose::STANDARD.encode(bytes)
             )));
         }
+        "acknowledgeInterruption" => {
+            ensure!(a.change("update operations set status='reviewed',updated_at=unixepoch() where id=? and status='interrupted' and exists(select 1 from sessions where id=operations.session_id and status not in ('running','waiting_approval'))",[key])?==1,"Review interrupted operations while the session is inactive");
+        }
         "acceptGoal" => {
-            ensure!(a.change("update sessions set status='completed' where id=? and status='review' and exists(select 1 from goals where session_id=sessions.id and result='review')",[key])?==1,"Goal is not awaiting review");
+            milestones::require_fresh(&a, key)?;
+            ensure!(a.change("update sessions set status=case when (select result from goal_checks where session_id=sessions.id order by rowid desc limit 1)='finding' then 'finding' else 'completed' end where id=? and status='review' and exists(select 1 from goals where session_id=sessions.id and result='review')",[key])?==1,"Goal is not awaiting review");
             agent::message(
                 &a,
                 key,
@@ -415,7 +442,7 @@ async fn action(a: App, v: V) -> Result<V> {
         }
         "stop" => agent::stop(&a, key)?,
         "decide" => {
-            ensure!(a.change("update bridge_audit_logs set human_decision=? where id=? and verdict='ASK_HUMAN' and human_decision is null",params![if v["allow"]==true{"APPROVED"}else{"REJECTED"},key])?==1,"Already resolved");
+            operations::decide(&a, key, v["allow"] == true)?;
         }
         _ => bail!("Unknown operation"),
     }
@@ -492,7 +519,16 @@ async fn main() -> Result<()> {
         "insert or ignore into chatgpt(slot,host) values(1,?)",
         [format!("urn:uuid:{}", uuid::Uuid::new_v4())],
     )?;
-    db.execute_batch("update sessions set status='failed',error='Daemon restarted' where status in ('running','waiting_approval'); update bridge_audit_logs set human_decision='REJECTED' where verdict='ASK_HUMAN' and human_decision is null;")?;
+    // Upgrade earlier single-check goals without trusting unversioned evidence.
+    // Charge the last recorded elapsed time on a crash, excluding offline time.
+    db.execute_batch("begin immediate;
+        insert or ignore into goal_plans(session_id, stages)
+        select session_id,json_array(json_object('title','Complete the original objective','mac',required_mac,'check',check_cmd)) from goals;
+        update goal_plans set spent_ms=spent_ms+(select max(0,elapsed_ms) from sessions where id=goal_plans.session_id)
+        where session_id in (select id from sessions where status in ('running','waiting_approval'));
+    ")?;
+    operations::recover(&db)?;
+    db.execute_batch("commit")?;
     let pipe = env::args().nth(1).as_deref() == Some("--stdio");
     let listener = if pipe {
         None

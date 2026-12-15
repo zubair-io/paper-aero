@@ -244,6 +244,9 @@ try {
   await click("Completion rules");
   await page.getByLabel("Finish when").selectOption({label:"Goal · checks pass"});
   await page.getByLabel("Sandbox check").fill("test -d /workspace");
+  await click("Add milestone");
+  await page.getByLabel("Milestone 2").fill("Check workspace access");
+  await page.getByLabel("Sandbox check").last().fill("test -r /workspace");
   await click("Done");
   await click("Safety");
   await page.getByText("Strict", { exact: true }).last().click();
@@ -264,6 +267,7 @@ try {
   assert.equal(run.task, "Test session\n\nCheck sandbox");
   assert.equal(run.subfolder_cwd, "");
   assert.equal(run.model, "second");
+  assert.equal(JSON.parse(run.stages)[1].title, "Check workspace access");
   await page.getByRole("button", { name: "Retry", exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await page.locator(".sessionRow").filter({ hasText: "Test session" }).click();
@@ -271,7 +275,7 @@ try {
   await click("Test");
   await click("fixture");
   await click("Run again");
-  await page.getByText("Ready for chat").waitFor({ timeout: 15000 });
+  await page.getByText("Ready for chat").nth(1).waitFor({ timeout: 15000 });
   await click("Accept completed goal");
   await page.getByRole("status").filter({ hasText: "Completed" }).waitFor();
   const composer = page.getByLabel("Message agent");

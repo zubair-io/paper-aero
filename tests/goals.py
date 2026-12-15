@@ -1,4 +1,5 @@
 """Exercise the real offline VM with a scripted model and a private database."""
+
 import base64
 import http.server
 import sys
@@ -13,23 +14,49 @@ import time
 
 class Model(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
-        messages = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"]
+        messages = json.loads(self.rfile.read(int(self.headers["Content-Length"])))[
+            "messages"
+        ]
         task = messages[1]["content"]
         assert "persistent goal" in messages[0]["content"]
         delta = {"content": "Done. I wrote a prep document."}
-        if task in ("deny","simulator") and len(messages) == 2:
+        if "expire" in task and len(messages) == 2:
+            command = "paper-mac ios-run Example"
+        elif task == "static" and len(messages) == 2:
+            command = "paper-mac ios-static sample main.m"
+        elif task == "public" and len(messages) == 2:
+            command = "paper-mac source Glass-HQ/gpui 650aab59d54f4f6f85d42c965831935568ac1162"
+        elif task in ("deny", "simulator", "expire", "cancel") and len(messages) == 2:
             command = "paper-mac ios-run Example"
         elif "recover" in task and "Verification attempt" in messages[-1]["content"]:
             command = "paper-mac list && echo verified > result"
         else:
             command = ""
         if command:
-            delta = {"tool_calls": [{"index": 0, "id": "a", "function": {
-                "name": "bash", "arguments": json.dumps({"command": command, "timeout_sec":600})}}]}
+            delta = {
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "id": "a",
+                        "function": {
+                            "name": "bash",
+                            "arguments": json.dumps(
+                                {"command": command, "timeout_sec": 600}
+                            ),
+                        },
+                    }
+                ]
+            }
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        self.wfile.write(("data: " + json.dumps({"choices": [{"delta": delta}]}) + "\n\ndata: [DONE]\n\n").encode())
+        self.wfile.write(
+            (
+                "data: "
+                + json.dumps({"choices": [{"delta": delta}]})
+                + "\n\ndata: [DONE]\n\n"
+            ).encode()
+        )
 
 
 with tempfile.TemporaryDirectory() as folder:
@@ -37,10 +64,15 @@ with tempfile.TemporaryDirectory() as folder:
     root.mkdir()
     simulator = "--simulator" in sys.argv
     if simulator:
-        (root/'App.swift').write_text("""import SwiftUI
+        (root / "App.swift").write_text("""import SwiftUI
     @main struct Example: App { var body: some Scene { WindowGroup { Text("Paper Aero Simulator test").font(.title) } } }
     """)
-        subprocess.run(['ruby','-rxcodeproj','-e',"""
+        subprocess.run(
+            [
+                "ruby",
+                "-rxcodeproj",
+                "-e",
+                """
     p=Xcodeproj::Project.new('Example.xcodeproj')
     t=p.new_target(:application,'Example',:ios,'17.0')
     t.add_file_references([p.main_group.new_file('App.swift')])
@@ -51,16 +83,55 @@ with tempfile.TemporaryDirectory() as folder:
     scheme=Xcodeproj::XCScheme.new
     scheme.configure_with_targets(t,t)
     scheme.save_as(p.path,'Example',true)
-    """],cwd=root,check=True)
+    """,
+            ],
+            cwd=root,
+            check=True,
+        )
     else:
         (root / "Example.xcodeproj").mkdir()
+    if "--static" in sys.argv:
+        (root / "Cargo.toml").write_text(
+            '[package]\nname="sample"\nversion="0.1.0"\nedition="2021"\n[lib]\npath="lib.rs"\ncrate-type=["staticlib"]\n'
+        )
+        (root / "lib.rs").write_text(
+            '#[no_mangle] pub extern "C" fn value()->i32 { 42 }'
+        )
+        (root / "main.m").write_text("""#import <UIKit/UIKit.h>
+extern int value(void);
+@interface Delegate : UIResponder <UIApplicationDelegate>
+@property (strong,nonatomic) UIWindow* window;
+@end
+@implementation Delegate
+- (BOOL)application:(UIApplication*)app didFinishLaunchingWithOptions:(NSDictionary*)opts {
+ self.window=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+ UIViewController *vc=[UIViewController new];
+ UILabel *label=[[UILabel alloc] initWithFrame:self.window.bounds];
+ label.text=[NSString stringWithFormat:@"Rust result %d",value()];
+ label.textAlignment=NSTextAlignmentCenter;
+ vc.view.backgroundColor=UIColor.whiteColor;
+ [vc.view addSubview:label];self.window.rootViewController=vc;
+ [self.window makeKeyAndVisible];return YES;
+}
+@end
+int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,argv,nil,@"Delegate");}}
+""")
     model = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=model.serve_forever, daemon=True).start()
-    with subprocess.Popen(["target/debug/paperaerod", "--stdio"],
-                          env=dict(os.environ, PAPER_HOME=folder+"/db"),
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as daemon:
+    with subprocess.Popen(
+        ["target/debug/paperaerod", "--stdio"],
+        env=dict(os.environ, PAPER_HOME=folder + "/db"),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as daemon:
+
         def api(op, **body):
-            print(json.dumps({"id": 1, "body": dict(op=op, **body)}), file=daemon.stdin, flush=True)
+            print(
+                json.dumps({"id": 1, "body": dict(op=op, **body)}),
+                file=daemon.stdin,
+                flush=True,
+            )
             for line in daemon.stdout:
                 reply = json.loads(line)
                 if "id" in reply:
@@ -70,37 +141,150 @@ with tempfile.TemporaryDirectory() as folder:
 
         try:
             project = api("project", path=str(root), folders=[])
-            endpoint = api("endpoint", name="Goal model", url=f"http://127.0.0.1:{model.server_port}/v1",
-                           model="fixture", prices=[0, 0, 0])
+            endpoint = api(
+                "endpoint",
+                name="Goal model",
+                url=f"http://127.0.0.1:{model.server_port}/v1",
+                model="fixture",
+                prices=[0, 0, 0],
+            )
+
             def run(task, goal, expected):
                 sid = api("start", id=project, endpoint=endpoint, task=task, goal=goal)
-                for _ in range(3600 if task=="simulator" else 300):
+                for _ in range(
+                    3600 if task in ("simulator", "static", "public", "expire") else 300
+                ):
                     state = api("state", id=sid)
                     row = state["sessions"][0]
                     if row["status"] == "waiting_approval":
                         log = state["audit"][0]
                         assert log["binary"] == "paper-mac"
+                        if task == "expire":
+                            time.sleep(0.25)
+                            continue
+                        if task == "cancel":
+                            api("stop", id=sid)
+                            time.sleep(0.25)
+                            continue
                         if not log["human_decision"]:
-                            assert json.loads(log["args_json"]) == ["ios-run", "Example"]
-                            assert log['relative_cwd'] == ""
-                            api("decide", id=log["id"], allow=simulator and task=="simulator")
+                            expected_args = {
+                                "static": ["ios-static", "sample", "main.m"],
+                                "public": [
+                                    "source",
+                                    "Glass-HQ/gpui",
+                                    "650aab59d54f4f6f85d42c965831935568ac1162",
+                                ],
+                            }.get(task, ["ios-run", "Example"])
+                            assert json.loads(log["args_json"]) == expected_args
+                            assert log["relative_cwd"] == ""
+                            api(
+                                "decide",
+                                id=log["id"],
+                                allow=task in ("static", "public")
+                                or (simulator and task == "simulator"),
+                            )
                     elif row["status"] != "running":
+                        if row["status"] != expected:
+                            print(
+                                [
+                                    m["content"][-1000:]
+                                    for m in state["messages"]
+                                    if m["role"] == "tool"
+                                ],
+                                flush=True,
+                            )
                         assert row["status"] == expected, row
                         print(task, row["status"], row["attempts"], flush=True)
                         return row
-                    time.sleep(.15)
+                    time.sleep(0.15)
                 raise AssertionError("goal timed out")
 
-            assert run("pipeline", {"check":"false | tail -1"}, "blocked")["attempts"] == 2
+            assert (
+                run("pipeline", {"check": "false | tail -1"}, "blocked")["attempts"]
+                == 2
+            )
             assert run("premature", {"mac": "ios-run"}, "blocked")["attempts"] == 2
             assert run("deny", {"mac": "ios-run"}, "blocked")["attempts"] == 1
             check = {"check": "grep -qx verified result"}
             assert run("recover", check, "completed")["attempts"] == 2
             review = run("manual", dict(check, review=True), "review")
+            changed = root / "changed"
+            changed.write_text("changed after verification")
+            try:
+                api("acceptGoal", id=review["id"])
+            except AssertionError as error:
+                assert "Project changed" in str(error), error
+            else:
+                raise AssertionError("Accepted stale evidence")
+            changed.unlink()
             api("acceptGoal", id=review["id"])
             assert api("state")["sessions"][0]["status"] == "completed"
+            sequence = run(
+                "sequence",
+                dict(
+                    stages=[
+                        dict(title="first", check="true"),
+                        dict(title="next", check="test -f result"),
+                    ]
+                ),
+                "completed",
+            )
+            assert sequence["stage"] == 1 and len(api("checks", id=sequence["id"])) == 2
+            cancelled = run("cancel", dict(mac="ios-run"), "killed")
+            assert api("operations", id=cancelled["id"])[0]["status"] == "cancelled"
+            if "--expiry" in sys.argv:
+                paused = run("expire", dict(mac="ios-run"), "paused")
+                assert api("operations", id=paused["id"])[0]["status"] == "expired"
+                assert paused["attempts"] == 0
+                old = api("operations", id=paused["id"])[0]["id"]
+                api("restart", id=paused["id"], endpoint=endpoint)
+                for _ in range(120):
+                    now = api("state", id=paused["id"])
+                    if now["sessions"][0]["status"] == "waiting_approval":
+                        fresh = now["audit"][0]
+                        assert fresh["id"] != old and not fresh["human_decision"]
+                        api("decide", id=fresh["id"], allow=False)
+                        try:
+                            api("decide", id=fresh["id"], allow=True)
+                        except AssertionError as error:
+                            assert "Already resolved" in str(error)
+                        else:
+                            raise AssertionError("Accepted duplicate decision")
+                        break
+                    time.sleep(0.2)
+                else:
+                    raise AssertionError("No fresh approval on resume")
+                for _ in range(120):
+                    if (
+                        api("state", id=paused["id"])["sessions"][0]["status"]
+                        == "blocked"
+                    ):
+                        break
+                    time.sleep(0.2)
+                else:
+                    raise AssertionError("Refusal did not block")
+                print(
+                    "Resume requested fresh permission and rejected duplicate decision",
+                    flush=True,
+                )
+            if "--public" in sys.argv:
+                run(
+                    "public",
+                    dict(
+                        mac="source",
+                        check="test -f /sources/650aab59d54f4f6f85d42c965831935568ac1162/Cargo.toml && ! touch /sources/forbidden",
+                    ),
+                    "completed",
+                )
+            if "--static" in sys.argv:
+                row = run("static", dict(mac="ios-static"), "review")
+                item = api("state")["audit"][0]
+                data = api("simulatorShot", id=item["id"])
+                pathlib.Path("target/rust-sim.png").write_bytes(
+                    base64.b64decode(data.split(",")[1])
+                )
             if simulator:
-                run("simulator", {"mac":"ios-run"}, "review")
+                run("simulator", {"mac": "ios-run"}, "review")
                 item = api("state")["audit"][0]
                 data = api("simulatorShot", id=item["id"])
                 png = base64.b64decode(data.split(",")[1])

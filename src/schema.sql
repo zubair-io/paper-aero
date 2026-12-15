@@ -105,3 +105,26 @@ CREATE TABLE IF NOT EXISTS goals (
     result TEXT NOT NULL DEFAULT 'running',
     evidence TEXT NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS goal_plans (
+ session_id TEXT PRIMARY KEY REFERENCES goals(session_id),
+ version INTEGER NOT NULL DEFAULT 1,
+ stages TEXT NOT NULL,
+ stage INTEGER NOT NULL DEFAULT 0,
+ spent_ms INTEGER NOT NULL DEFAULT 0,
+ wait_ms INTEGER NOT NULL DEFAULT 0,
+ allowance INTEGER NOT NULL DEFAULT 60,
+ updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE TABLE IF NOT EXISTS goal_checks (
+ id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES goals(session_id),
+ version INTEGER NOT NULL, stage INTEGER NOT NULL, result TEXT NOT NULL,
+ digest TEXT NOT NULL, evidence TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE TABLE IF NOT EXISTS operations (
+ id TEXT PRIMARY KEY REFERENCES bridge_audit_logs(id),
+ session_id TEXT NOT NULL, stage INTEGER NOT NULL,
+ input TEXT NOT NULL, status TEXT NOT NULL, output TEXT NOT NULL DEFAULT '',
+ updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS operations_session ON operations(session_id,stage);
