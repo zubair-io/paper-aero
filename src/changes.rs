@@ -90,3 +90,65 @@ pub fn project(a: &App, key: &str) -> Result<V> {
     report["repositories"] = V::Array(repositories);
     Ok(report)
 }
+
+// Build a stash-compatible snapshot without running project-controlled Git
+// commands on the host. Only the private in-memory index is updated.
+pub fn checkpoint(root: &Path, reference: &str) -> Result<bool> {
+    let repo = Repository::open(root)?;
+    ensure!(
+        repo.workdir().context("Bare repository")?.canonicalize()? == root
+            && repo.path().canonicalize()? == root.join(".git"),
+        "Unexpected Git worktree"
+    );
+    let head = match repo.head() {
+        Ok(head) => head.peel_to_commit()?,
+        Err(e) if e.code() == git2::ErrorCode::UnbornBranch => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    let mut index = repo.index()?;
+    ensure!(
+        !index.has_conflicts(),
+        "Resolve Git conflicts before starting a session"
+    );
+    let staged = index.write_tree()?;
+    let mut opts = DiffOptions::new();
+    opts.ignore_submodules(true).include_typechange(true);
+    let diff = repo.diff_index_to_workdir(Some(&index), Some(&mut opts))?;
+    for delta in diff.deltas() {
+        // Gitlinks are commits in another checkout. Keep the recorded index
+        // entry even when that checkout has its own uncommitted files.
+        if delta.old_file().mode() == git2::FileMode::Commit {
+            continue;
+        }
+        let file = delta.old_file();
+        let path = file.path().context("Missing tracked path")?;
+        match delta.status() {
+            git2::Delta::Deleted => index.remove_path(path)?,
+            git2::Delta::Modified | git2::Delta::Typechange => index.add_path(path)?,
+            status => bail!("Cannot snapshot {} ({status:?})", path.display()),
+        }
+    }
+    let working = index.write_tree()?;
+    if staged == head.tree_id() && working == staged {
+        return Ok(false);
+    }
+    let sig = git2::Signature::now("Paper Aero", "checkpoint@paper.local")?;
+    let staged_commit = repo.commit(
+        None,
+        &sig,
+        &sig,
+        "Paper Aero index",
+        &repo.find_tree(staged)?,
+        &[&head],
+    )?;
+    let snapshot = repo.commit(
+        None,
+        &sig,
+        &sig,
+        "Paper Aero checkpoint",
+        &repo.find_tree(working)?,
+        &[&head, &repo.find_commit(staged_commit)?],
+    )?;
+    repo.reference(reference, snapshot, false, "Paper Aero session checkpoint")?;
+    Ok(true)
+}
