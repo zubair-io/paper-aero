@@ -830,6 +830,10 @@
                       </label>
                       @if (row.mac === "ios-static") {
                         <label
+                          >Required RAW file count · optional<input
+                            type="number" min="1" max="200" [(ngModel)]="row.rawFiles"
+                        /></label>
+                        <label
                           >Alternative packages · optional<input
                             [(ngModel)]="row.routes"
                             placeholder="first, second"
@@ -849,6 +853,7 @@
                           check: '',
                           mac: '',
                           routes: '',
+                          rawFiles: null,
                         })
                       "
                     >

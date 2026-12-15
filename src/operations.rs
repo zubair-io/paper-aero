@@ -9,7 +9,7 @@ pub fn stage(a: &Server, k: &str) -> Result<i64> {
     )
 }
 pub fn history(a: &Server, k: &str) -> Result<Vec<V>> {
-    a.rows("select o.id,o.stage,o.status,o.input,b.relative_cwd,b.args_json,b.exit_code,substr(o.output,1,1200) as output from operations o join bridge_audit_logs b on b.id=o.id where o.session_id=? order by o.rowid desc limit 100",&[k])
+    a.rows("select o.id,o.stage,o.status,o.input,f.file_count,f.byte_count,f.digest as fixture_digest,b.relative_cwd,b.args_json,b.exit_code,substr(o.output,1,1200) as output from operations o join bridge_audit_logs b on b.id=o.id left join fixture_receipts f on f.operation_id=o.id where o.session_id=? order by o.rowid desc limit 100",&[k])
 }
 pub fn mark(a: &Server, log: &str, status: &str, output: &str) -> Result<()> {
     a.change(

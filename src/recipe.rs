@@ -3,7 +3,10 @@ use super::*;
 use sha2::{Digest, Sha256};
 pub fn valid(args: &[String]) -> bool {
     match args {
-        [op, package, entry] if op == "ios-static" => {
+        [op, package, entry, rest @ ..]
+            if op == "ios-static"
+                && (rest.is_empty() || matches!(rest,[folder] if fixture::valid(folder))) =>
+        {
             !package.is_empty()
                 && !package.starts_with('-')
                 && package.len() < 96
@@ -78,6 +81,10 @@ pub async fn build(
         "Source changed. Review a fresh request."
     );
     ensure!(tree.join(entry).is_file(), "Missing Objective-C entry file");
+    let fixture = args
+        .get(3)
+        .map(|folder| fixture::Fixture::open(&tree.canonicalize()?, folder))
+        .transpose()?;
     let tool = PathBuf::from(env::var("HOME")?).join(".cargo/bin/cargo");
     let logfile = a.dir.join(format!("{log}.log"));
     let cache = a.dir.join("builds").join(k).join(input);
@@ -193,7 +200,7 @@ pub async fn build(
         &cache,
     )
     .await?;
-    let result = mac::launch(a, log, &app, &bundle).await?;
+    let result = mac::launch(a, log, &app, &bundle, fixture).await?;
     Ok(format!(
         "{result}\nPackage {package}, input {input}, lock {lock_hash}, library {} bytes, executable {} bytes",
         lib.metadata()?.len(),

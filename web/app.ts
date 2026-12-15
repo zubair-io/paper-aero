@@ -903,7 +903,7 @@ class Paper {
     });
   }
   goalMode = false;
-  milestones = [{ title: "", check: "", mac: "", routes: "" }];
+  milestones = [{ title: "", check: "", mac: "", routes: "", rawFiles: null }];
   goalHistory = {};
   drafting = false;
   get needsReview() {
@@ -1016,6 +1016,7 @@ class Paper {
                       (i === 0 ? "Complete the original objective" : "Milestone " + (i + 1)),
                     check: row.check,
                     mac: row.mac,
+                    rawFiles: row.mac === "ios-static" ? row.rawFiles : undefined,
                     routes:
                       row.mac === "ios-static" && row.routes.trim()
                         ? row.routes.split(",").map((a) => a.trim())
@@ -1035,7 +1036,7 @@ class Paper {
         ) {
           if (!resume) {
             this.goalMode = false;
-            this.milestones = [{ title: "", check: "", mac: "", routes: "" }];
+            this.milestones = [{ title: "", check: "", mac: "", routes: "", rawFiles: null }];
             this.goalReview = true;
             this.task = "";
             this.brief = "";
