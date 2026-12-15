@@ -359,6 +359,19 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
     let cwd = s["subfolder_cwd"].as_str().unwrap();
     let start = Instant::now();
     let (extra, access) = folders::mounts(a, field(&s, "project_id")?, root)?;
+    if s["depth"] == 0 && s["checkpoint"].is_null() && root.join(".git").is_dir() {
+        let reference = format!("refs/paperaero/pre-{k}");
+        // Stop/switch must not detach a writer between saving the ref and recording it.
+        let recorded = tokio::task::block_in_place(|| changes::checkpoint(root, &reference))
+            .map_err(|err| anyhow::anyhow!("Git checkpoint failed: {err}"))?;
+        if recorded {
+            a.change(
+                "update sessions set checkpoint=? where id=?",
+                params![reference, k],
+            )?;
+        }
+        ensure!(active(a, k), "Stopped");
+    }
     let out = Command::new("container")
         .args([
             "run",
@@ -382,39 +395,6 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
         "Sandbox startup failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    if s["depth"] == 0 && s["checkpoint"].is_null() && root.join(".git").is_dir() {
-        let r = format!("refs/paperaero/pre-{k}");
-        let cp = Command::new("container")
-            .args([
-                "exec",
-                "--user",
-                "501:20",
-                name,
-                "bash",
-                "-ec",
-                r#"
-            cd /workspace
-            export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/workspace
-            git rev-parse --git-dir >/dev/null
-            git rev-parse --verify HEAD >/dev/null 2>&1 || exit 0
-            hash=$(git -c user.email=checkpoint@paper.local -c user.name=Paper stash create)
-            if test -n "$hash"; then git update-ref "$1" "$hash"; echo recorded; fi
-        "#,
-                "checkpoint",
-                &r,
-            ])
-            .kill_on_drop(true)
-            .output()
-            .await?;
-        ensure!(
-            cp.status.success(),
-            "Git checkpoint failed: {}",
-            String::from_utf8_lossy(&cp.stderr)
-        );
-        if cp.stdout.ends_with(b"recorded\n") {
-            a.change("update sessions set checkpoint=? where id=?", params![r, k])?;
-        }
-    }
     let mut relay = Command::new("container")
         .args([
             "exec",

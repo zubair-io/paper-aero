@@ -147,9 +147,21 @@ with tempfile.TemporaryDirectory() as tmp:
 
     git("init", "-q")
     (root / "file").write_text("initial")
-    git("add", "file")
+    (root / "removed").write_text("old")
+    git("add", "file", "removed")
     git("commit", "-qm", "test")
+    # A nested linked worktree has an absolute host-only .git pointer.
+    nested = ".worktrees/nested"
+    git("worktree", "add", "-q", "--detach", nested, "HEAD")
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root).decode().strip()
+    git("update-index", "--add", "--cacheinfo", f"160000,{head},{nested}")
+    (root / nested / "file").write_text("nested edits")
+    (root / "file").write_text("staged")
+    git("add", "file")
     (root / "file").write_text("dirty")
+    (root / "removed").unlink()
+    (root / "untracked").write_text("private")
+    index_before = (root / ".git/index").read_bytes()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     with subprocess.Popen(
@@ -245,6 +257,18 @@ with tempfile.TemporaryDirectory() as tmp:
             assert (
                 s["status"] == "completed" and s["checkpoint"] and s["tokens_in"] == 200
             )
+            checkpoint = s["checkpoint"]
+            assert (root / ".git/index").read_bytes() == index_before
+            assert (root / nested / "file").read_text() == "nested edits"
+
+            def snapshot(*args):
+                return subprocess.check_output(["git", *args], cwd=root).decode().strip()
+
+            assert snapshot("show", checkpoint + ":file") == "dirty"
+            assert snapshot("show", checkpoint + "^2:file") == "staged"
+            assert snapshot("rev-parse", checkpoint + "^1") == head
+            assert snapshot("rev-parse", checkpoint + ":" + nested) == head
+            assert not snapshot("ls-tree", checkpoint, "removed", "untracked")
             assert (root / "proof").read_text() == "ok\n" and (
                 root / "file"
             ).read_text() == "dirty"
