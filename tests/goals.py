@@ -20,7 +20,15 @@ class Model(http.server.BaseHTTPRequestHandler):
         task = messages[1]["content"]
         assert "persistent goal" in messages[0]["content"]
         delta = {"content": "Done. I wrote a prep document."}
-        if task == "inspect":
+        if task == "feedback" and len(messages) == 2:
+            command = 'test "$CARGO_NET_OFFLINE" = true && (echo "cargo offline mode"; exit 17) | tail -1'
+        elif (
+            task == "feedback"
+            and "exit 17" in messages[-1]["content"]
+            and "paper-mac list" in messages[-1]["content"]
+        ):
+            command = "touch feedback-received"
+        elif task == "inspect":
             command = (
                 ""
                 if any("Build checkpoint." in str(m.get("content")) for m in messages)
@@ -250,6 +258,12 @@ int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,arg
                 "completed",
             )
             assert sequence["stage"] == 1 and len(api("checks", id=sequence["id"])) == 2
+            assert (
+                run("feedback", dict(check="test -f feedback-received"), "completed")[
+                    "steps"
+                ]
+                == 2
+            )
             inspected = run("inspect", dict(mac="ios-run", commands=24), "blocked")
             assert inspected["steps"] == 12, inspected
             budget = run("budget", dict(check="false", commands=1), "paused")
