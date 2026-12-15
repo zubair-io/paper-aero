@@ -141,3 +141,8 @@ CREATE TABLE IF NOT EXISTS goal_progress (
  digest TEXT NOT NULL, operation_id TEXT NOT NULL,
  PRIMARY KEY(session_id,stage)
 );
+CREATE TABLE IF NOT EXISTS build_prompts (
+ session_id TEXT NOT NULL REFERENCES goal_plans(session_id),
+ stage INTEGER NOT NULL, steps INTEGER NOT NULL,
+ PRIMARY KEY(session_id,stage)
+);

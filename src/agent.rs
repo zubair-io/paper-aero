@@ -578,6 +578,11 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             {
                 history.push(json!({"role":"user","content":hint}));
             }
+            if goal.is_some() && progress::build_due(a, k)? {
+                let hint = progress::build_hint(a, k)?;
+                message(a, k, "system", &hint, &V::Null, &V::Null)?;
+                history.push(json!({"role":"user","content":hint}));
+            }
             first = false;
             history.extend(steering(a, k)?);
             let (text, calls, u) = stream(a, k, e, &history).await?;

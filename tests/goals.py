@@ -20,7 +20,16 @@ class Model(http.server.BaseHTTPRequestHandler):
         task = messages[1]["content"]
         assert "persistent goal" in messages[0]["content"]
         delta = {"content": "Done. I wrote a prep document."}
-        if task == "feedback" and len(messages) == 2:
+        if task == "build-turn":
+            if "Build attempt overdue" in str(messages[-1].get("content")):
+                command = "paper-mac ios-static sample main.m"
+            elif any(
+                "Build attempt overdue" in str(m.get("content")) for m in messages
+            ):
+                command = ""
+            else:
+                command = "pwd"
+        elif task == "feedback" and len(messages) == 2:
             command = 'test "$CARGO_NET_OFFLINE" = true && (echo "cargo offline mode"; exit 17) | tail -1'
         elif (
             task == "feedback"
@@ -194,6 +203,7 @@ int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,arg
                         if not log["human_decision"]:
                             expected_args = {
                                 "static": ["ios-static", "sample", "main.m", "photos"],
+                                "build-turn": ["ios-static", "sample", "main.m"],
                                 "public": [
                                     "source",
                                     "Glass-HQ/gpui",
@@ -325,6 +335,13 @@ int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,arg
                     "completed",
                 )
             if "--static" in sys.argv:
+                denied = run(
+                    "build-turn", dict(mac="ios-static", commands=35), "blocked"
+                )
+                assert (
+                    denied["steps"] == 25
+                    and api("operations", id=denied["id"])[0]["status"] == "declined"
+                )
                 row = run(
                     "static",
                     dict(
