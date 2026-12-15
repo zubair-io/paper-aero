@@ -134,6 +134,7 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
             let tx = db.transaction()?;
             ensure!(tx.execute("update sessions set endpoint_id=?,model=?,model_choice=?,subfolder_cwd='',error=null,status='running',run_started=unixepoch(),elapsed_ms=0 where id=? and status not in ('running','waiting_approval') and exists(select 1 from endpoints where id=? and disabled=0)",params![endpoint,model,choice,key,endpoint])?==1,"Provider unavailable or session already running");
             if let Some((text, _)) = follow_up {
+                followup::begin(&tx, key, text)?;
                 tx.execute("insert into messages(id,session_id,role,content,created_at) values(?,?,'queued',?,unixepoch())",params![id(),key,text])?;
             } else {
                 let notice = format!("{} → {}", field(&old, "model")?, model);
@@ -559,7 +560,9 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             let mut follow = is_follow_up;
             loop {
                 external::code(&guest, e, &system, &s, &input, follow).await?;
-                if goals::expired(a, k)? {
+                if goals::expired(a, k)?
+                    || goals::get(a, k)?.is_some_and(|g| g["result"] == "blocked")
+                {
                     return Ok(());
                 }
                 let Some(next) = goals::verify(&guest).await? else {
@@ -573,7 +576,8 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
         let mut first = true;
         loop {
             ensure!(active(a, k), "Stopped");
-            if goals::expired(a, k)? {
+            if goals::expired(a, k)? || goals::get(a, k)?.is_some_and(|g| g["result"] == "blocked")
+            {
                 return Ok(());
             }
             if goal.is_some()
@@ -632,7 +636,9 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             }
             history.push(json!({"role":"assistant","content":text,"tool_calls":calls}));
             for call in calls {
-                if goals::expired(a, k)? {
+                if goals::expired(a, k)?
+                    || goals::get(a, k)?.is_some_and(|g| g["result"] == "blocked")
+                {
                     return Ok(());
                 }
                 ensure!(call["function"]["name"] == "bash", "Unsupported tool");

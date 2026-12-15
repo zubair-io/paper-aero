@@ -1,10 +1,11 @@
 // Fixed operations only. Every invocation passes through the normal approval and audit path.
 use super::*;
-pub const HELP: &str = "paper-mac source OWNER/REPO HEAD (or 40-char SHA) fetches public GitHub sources into /sources/SHA. Copy to a new directory under /workspace with cp -R, then cd into that copy. paper-mac ios-static PACKAGE path/to/main.m builds a Rust staticlib and an Objective-C entry from the current Cargo workspace, generating a missing lock, linking and launching on iOS Simulator with screenshot. Paths relative to workspace root of the crate. Optional fourth argument after main.m: a relative folder in that workspace with 1 to 200 RAW files. Only these files are copied into the app Documents directory before launch. paper-mac ios-compile PACKAGE compiles only the Rust static library for diagnostic feedback and cannot satisfy a launch goal. No xcodegen required. paper-mac list: approved Mac operations from a project directory are paper-mac cargo-fetch (locked dependencies, cd to the Cargo.toml directory first), paper-mac cargo-ios (locked simulator check), paper-mac ios-test SCHEME and paper-mac ios-run SCHEME (build, launch and screenshot a single app in a disposable iPhone Simulator). Use timeout_sec 600 for builds. No arbitrary host shell.";
+pub const HELP: &str = "paper-mac source OWNER/REPO HEAD (or 40-char SHA) fetches public GitHub sources into /sources/SHA. Copy to a new directory under /workspace with cp -R, then cd into that copy. paper-mac ios-static PACKAGE path/to/main.m builds a Rust staticlib and an Objective-C entry from the current Cargo workspace, generating a missing lock, linking and launching on iOS Simulator with screenshot. Paths relative to workspace root of the crate. Optional fourth argument after main.m: a relative folder in that workspace with 1 to 200 RAW files. Only these files are copied into the app Documents directory before launch. paper-mac ios-compile PACKAGE compiles only the Rust static library for diagnostic feedback and cannot satisfy a launch goal. No xcodegen required. paper-mac list: approved Mac operations from a project directory are paper-mac cargo-fetch (locked dependencies, cd to the Cargo.toml directory first), paper-mac cargo-ios (locked simulator check), paper-mac ios-test SCHEME and paper-mac ios-run SCHEME (build, launch and screenshot a single app in a disposable iPhone Simulator). Use timeout_sec 600 for builds. For physical iPhone deployment from the Rust workspace: paper-mac xcode-open PACKAGE path/to/main.m [fixture-folder] builds a device staticlib and opens a generated Xcode project. Reuse the last working ios-static arguments. Then paper-mac ios-devices lists paired iPhone names and tokens. Run paper-mac ios-device TOKEN from that same workspace to request approval to sign, install and launch the opened project. Each requires human approval. A new user request supersedes historical scope. For any missing operation use paper-mac request CAPABILITY to report the blocker. No arbitrary host shell.";
 pub fn allowed(bin: &str, args: &[String]) -> bool {
     bin == "paper-mac"
         && match args {
             [op, repo, rev] if op == "source" => sources::valid(repo, rev),
+            _ if device::valid(args) => true,
             _ if recipe::valid(args) => true,
             [op] => matches!(op.as_str(), "cargo-fetch" | "cargo-ios"),
             [op, scheme] => {
@@ -20,16 +21,21 @@ pub fn allowed(bin: &str, args: &[String]) -> bool {
         }
 }
 pub fn preflight(dir: &Path, args: &[String]) -> Result<()> {
-    if args[0] == "source" {
+    if matches!(args[0].as_str(), "source" | "ios-devices" | "ios-device") {
         return Ok(());
     }
-    if args[0] == "ios-static" {
+    if matches!(args[0].as_str(), "ios-static" | "xcode-open") {
         ensure!(
             dir.join(&args[2]).is_file(),
             "Specify a relative Objective-C main.m path inside this Cargo workspace."
         );
     }
-    if args[0].starts_with("cargo-") || matches!(args[0].as_str(), "ios-static" | "ios-compile") {
+    if args[0].starts_with("cargo-")
+        || matches!(
+            args[0].as_str(),
+            "ios-static" | "ios-compile" | "xcode-open"
+        )
+    {
         let manifest = dir.join("Cargo.toml");
         ensure!(
             manifest.is_file() && !manifest.is_symlink(),

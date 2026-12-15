@@ -20,7 +20,9 @@ class Model(http.server.BaseHTTPRequestHandler):
         task = messages[1]["content"]
         assert "persistent goal" in messages[0]["content"]
         delta = {"content": "Done. I wrote a prep document."}
-        if task == "build-turn":
+        if task == "missing-capability" and len(messages) == 2:
+            command = "paper-mac request fixture-capability"
+        elif task == "build-turn":
             if "Build attempt overdue" in str(messages[-1].get("content")):
                 command = "paper-mac ios-static sample main.m"
             elif any(
@@ -285,6 +287,19 @@ int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,arg
             changed.unlink()
             api("acceptGoal", id=review["id"])
             assert api("state")["sessions"][0]["status"] == "completed"
+            # A previous passing file check cannot prove a follow-up deployment.
+            api("chat", id=review["id"], text="deploy to my phone", project=project,
+                endpoint=endpoint, currentModel=review["model"])
+            for _ in range(200):
+                next_turn = api("state", id=review["id"])["sessions"][0]
+                if next_turn["status"] != "running":
+                    break
+                time.sleep(0.1)
+            assert next_turn["status"] == "blocked", next_turn
+            assert next_turn["required_mac"] == "xcode-open" and not next_turn["check_cmd"]
+            assert "Sandbox check exited 0" not in next_turn["evidence"]
+            missing = run("missing-capability", dict(check="true"), "blocked")
+            assert "fixture-capability" in missing["evidence"]
             sequence = run(
                 "sequence",
                 dict(

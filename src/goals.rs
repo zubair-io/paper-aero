@@ -82,6 +82,10 @@ fn mac_evidence(a: &Server, k: &str, goal: &V) -> Result<(bool, bool, String)> {
             }
         }
         denied |= row["status"] == "declined" && op == required;
+        if passed && op == required && matches!(op, "xcode-open" | "ios-device") {
+            summary.push(field(row, "output")?.chars().take(450).collect());
+            break;
+        }
         if summary.len() < 5 {
             summary.push(format!("{} {}", row["args_json"], row["status"]));
             if row["status"] == "failed" {
@@ -114,11 +118,25 @@ pub async fn verify(guest: &agent_tools::Guest<'_>) -> Result<Option<String>> {
     let Some(goal) = get(a, k)? else {
         return Ok(None);
     };
+    if goal["result"] == "blocked" {
+        return Ok(None);
+    }
     if goal["attempts"].as_i64().unwrap_or(0) >= 3 {
         pause(
             a,
             k,
             "Verification budget reached. Resume to run fresh checks.",
+        )?;
+        return Ok(None);
+    }
+    if let Some(p) = milestones::plan(a, k)?
+        && milestones::current(&p)["manual"] == true
+    {
+        record(
+            a,
+            k,
+            "review",
+            "Follow-up response ready for manual review. No automated acceptance check was set for this request.",
         )?;
         return Ok(None);
     }
@@ -170,7 +188,7 @@ pub async fn verify(guest: &agent_tools::Guest<'_>) -> Result<Option<String>> {
         // acceptance tests before advancing, in the same isolated guest.
         let mut invalid = None;
         if ok {
-            for i in 0..index {
+            for i in followup::start(&p)..index {
                 let prior = milestones::check(&p["stages"][i]);
                 if prior.is_empty() {
                     continue;
