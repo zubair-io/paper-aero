@@ -162,7 +162,7 @@ async fn action(a: App, v: V) -> Result<V> {
         "mcp" => return mcp::settings(&a, &v).await,
         "state" => {
             return Ok(
-                json!({"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select s.*,g.check_cmd,g.required_mac,g.review as goal_review,g.steps,g.attempts,g.evidence,p.stages,p.stage,p.spent_ms,p.wait_ms,p.allowance,(select result from goal_checks where session_id=s.id order by rowid desc limit 1) as verification from sessions s left join goals g on g.session_id=s.id left join goal_plans p on p.session_id=s.id order by s.rowid desc",&[])?,"audit":a.rows("select b.*,o.status as operation_status from bridge_audit_logs b left join operations o on b.id=o.id order by b.rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
+                json!({"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select s.*,g.check_cmd,g.required_mac,g.review as goal_review,g.steps,g.attempts,g.evidence,p.stages,p.stage,p.spent_ms,p.time_limit_ms,p.wait_ms,p.allowance,(select result from goal_checks where session_id=s.id order by rowid desc limit 1) as verification from sessions s left join goals g on g.session_id=s.id left join goal_plans p on p.session_id=s.id order by s.rowid desc",&[])?,"audit":a.rows("select b.*,o.status as operation_status from bridge_audit_logs b left join operations o on b.id=o.id order by b.rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
             );
         }
         "project" => return folders::save(&a, &v, true),
@@ -393,7 +393,11 @@ async fn action(a: App, v: V) -> Result<V> {
         }
         "draftGoal" => return milestones::draft(&a, &v).await,
         "extendGoal" => {
-            ensure!(a.change("update goal_plans set allowance=allowance+60, spent_ms=max(0,spent_ms-3600000) where session_id=? and exists(select 1 from sessions where id=? and status='paused')",[key,key])?==1,"Only paused goals can be extended.");
+            ensure!(a.change("update goal_plans set
+                 allowance=allowance+case when (select steps from goals where session_id=?1)>=allowance then 60 else 0 end,
+                 time_limit_ms=time_limit_ms+case when spent_ms>=time_limit_ms then 3600000 else 0 end
+                 where session_id=?1 and exists(select 1 from sessions where id=?1 and status='paused')
+                 and (spent_ms>=time_limit_ms or (select steps from goals where session_id=?1)>=allowance)",[key])?==1,"Only exhausted budgets on paused goals can be extended.");
             agent::message(
                 &a,
                 key,
@@ -520,6 +524,15 @@ async fn main() -> Result<()> {
         "insert or ignore into chatgpt(slot,host) values(1,?)",
         [format!("urn:uuid:{}", uuid::Uuid::new_v4())],
     )?;
+    if !db
+        .prepare("select * from goal_plans")?
+        .column_names()
+        .contains(&"time_limit_ms")
+    {
+        db.execute_batch(
+            "alter table goal_plans add column time_limit_ms integer not null default 3600000",
+        )?;
+    }
     // Upgrade earlier single-check goals without trusting unversioned evidence.
     // Charge the last recorded elapsed time on a crash, excluding offline time.
     db.execute_batch("begin immediate;

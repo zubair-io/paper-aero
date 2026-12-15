@@ -199,13 +199,17 @@ fn spawn_runner(
         let start = Instant::now();
         let mut e = e;
 
-        let spent = milestones::plan(&a, &k)
+        let remaining = milestones::plan(&a, &k)
             .ok()
             .flatten()
-            .and_then(|p| p["spent_ms"].as_u64())
-            .unwrap_or(0);
-        let limit =
-            tokio::time::Instant::now() + Duration::from_millis(3_600_000u64.saturating_sub(spent));
+            .map(|p| {
+                p["time_limit_ms"]
+                    .as_u64()
+                    .unwrap_or(3_600_000)
+                    .saturating_sub(p["spent_ms"].as_u64().unwrap_or(0))
+            })
+            .unwrap_or(3_600_000);
+        let limit = tokio::time::Instant::now() + Duration::from_millis(remaining);
         loop {
             let work = async {
                 match mode {

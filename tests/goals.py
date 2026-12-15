@@ -20,7 +20,9 @@ class Model(http.server.BaseHTTPRequestHandler):
         task = messages[1]["content"]
         assert "persistent goal" in messages[0]["content"]
         delta = {"content": "Done. I wrote a prep document."}
-        if "expire" in task and len(messages) == 2:
+        if task == "budget":
+            command = "true"
+        elif "expire" in task and len(messages) == 2:
             command = "paper-mac ios-run Example"
         elif task in ("static", "short") and len(messages) == 2:
             command = "paper-mac ios-static sample main.m photos"
@@ -242,6 +244,18 @@ int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,arg
                 "completed",
             )
             assert sequence["stage"] == 1 and len(api("checks", id=sequence["id"])) == 2
+            budget = run("budget", dict(check="false", commands=1), "paused")
+            assert budget["spent_ms"] > 0
+            api("extendGoal", id=budget["id"])
+            after = api("state")["sessions"][0]
+            assert after["allowance"] == 61 and after["spent_ms"] == budget["spent_ms"]
+            assert after["time_limit_ms"] == budget["time_limit_ms"] == 3600000
+            try:
+                api("extendGoal", id=budget["id"])
+            except AssertionError as error:
+                assert "exhausted budgets" in str(error)
+            else:
+                raise AssertionError("Duplicate budget grant")
             cancelled = run("cancel", dict(mac="ios-run"), "killed")
             assert api("operations", id=cancelled["id"])[0]["status"] == "cancelled"
             if "--expiry" in sys.argv:

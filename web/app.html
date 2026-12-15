@@ -1021,7 +1021,7 @@
             @if (
               !phone &&
               s.status === "paused" &&
-              (s.steps >= s.allowance || s.spent_ms >= 3600000)
+              (s.steps >= s.allowance || s.spent_ms >= (s.time_limit_ms || 3600000))
             ) {
               <button (click)="extendGoal(s.id)">Extend budget</button>
             }
