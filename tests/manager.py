@@ -1,0 +1,260 @@
+"""Project Manager end to end: real SQLite, daemon and offline guests, local model fixture."""
+
+import http.server
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import time
+
+
+class Model(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        # Always claim success. The operator checks have to establish the truth.
+        delta = {"content": "Done."}
+        if req["model"] == "lead" and work:
+            command = work.pop(0)
+            delta = {
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "id": "work" + str(len(work)),
+                        "function": {
+                            "name": "bash",
+                            "arguments": json.dumps({"command": command}),
+                        },
+                    }
+                ]
+            }
+        elif req["model"] in ("coder", "reviewer") and not any(
+            m["role"] == "tool" for m in req["messages"]
+        ):
+            delta = {
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "id": "inspect",
+                        "function": {
+                            "name": "bash",
+                            "arguments": json.dumps({"command": "cat view.txt"}),
+                        },
+                    }
+                ]
+            }
+        event = {
+            "choices": [{"delta": delta, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 50, "completion_tokens": 10},
+        }
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.wfile.write(
+            ("data: " + json.dumps(event) + "\n\ndata: [DONE]\n\n").encode()
+        )
+
+
+def launch():
+    return subprocess.Popen(
+        [os.environ.get("PAPER_TEST_BIN", "target/debug/paperaerod"), "--stdio"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env=dict(os.environ, PAPER_HOME=str(base / "data")),
+    )
+
+
+def api(op, reject=False, **params):
+    request = {"id": 123, "body": dict(op=op, **params)}
+    print(json.dumps(request), file=daemon.stdin, flush=True)
+    for line in daemon.stdout:
+        answer = json.loads(line)
+        if answer.get("id") == 123:
+            if reject:
+                assert answer.get("error"), (op, answer)
+                return
+            assert not answer.get("error"), (op, answer)
+            return answer.get("data")
+    raise AssertionError("helper exited")
+
+
+def wait(sid):
+    for _ in range(300):
+        row = next(s for s in api("state")["sessions"] if s["id"] == sid)
+        if row["status"] not in ("running", "waiting_approval"):
+            return row
+        time.sleep(0.2)
+    raise AssertionError("session timed out")
+
+
+def stop():
+    daemon.stdin.close()
+    daemon.wait(timeout=10)
+
+
+with (
+    tempfile.TemporaryDirectory() as tmp,
+    http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model) as server,
+):
+    base = Path(tmp).resolve()
+    root = base / "source"
+    other = base / "other"
+    root.mkdir()
+    other.mkdir()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    daemon = launch()
+    try:
+        assets = base / "assets"
+        assets.mkdir()
+        pid = api("project", path=str(root), folders=[{"path": str(assets)}])
+        peer = api("project", path=str(other))
+        endpoint = api(
+            "endpoint",
+            name="Fixture",
+            model="alpha",
+            prices=[1, 1, 1],
+            url=f"http://127.0.0.1:{server.server_port}/v1",
+        )
+
+        def board():
+            return api("manager", id=pid)
+
+        stages = [
+            {"title": "Render a grid", "check": "grep -qx grid view.txt"},
+            {"title": "Open a tile", "check": "grep -qx detail tap.txt"},
+        ]
+        objective = "Display the gallery"
+        assert board()["version"] == 0
+        saved = api(
+            "saveManager", id=pid, version=0, objective=objective, stages=stages
+        )
+        assert saved["version"] == 1 and not saved["verified"]
+        api(
+            "saveManager",
+            id=pid,
+            version=0,
+            objective="stale",
+            stages=stages,
+            reject=True,
+        )
+        goal = dict(managerVersion=1, stages=stages, review=True)
+        args = dict(id=pid, endpoint=endpoint, task=objective)
+        api("start", **args, goal=dict(goal, stages=stages[:1]), reject=True)
+        api(
+            "start",
+            id=pid,
+            endpoint=endpoint,
+            task="Unrelated task",
+            goal=goal,
+            reject=True,
+        )
+        api("start", **args, goal=dict(goal, review=False), reject=True)
+        api("start", **args, goal=dict(goal, coder="unapproved/model"), reject=True)
+        assert not api("state")["sessions"], "rejected launch left an orphan"
+        (root / "view.txt").write_text("grid\n")
+        (root / "tap.txt").write_text("detail\n")
+        sid = api("start", **args, goal=goal)
+        assert wait(sid)["status"] == "review"
+        before = board()
+        assert before["verified"] and len(before["evidence"]) >= 2, before
+        assert not api("manager", id=peer)["evidence"]
+        stop()
+        daemon = launch()
+        assert board()["verified"]
+        api("restart", id=sid, endpoint=endpoint, model="beta")
+        assert wait(sid)["status"] == "review"
+        current = board()
+        assert current["verified"] and {r["model"] for r in current["evidence"]} == {
+            "alpha",
+            "beta",
+        }, current
+        (assets / "design").write_text("changed")
+        assert not board()["verified"]
+        api("acceptGoal", id=sid, reject=True)
+        (assets / "design").unlink()
+        assert board()["verified"]
+        (root / "view.txt").write_text("stock demo\n")
+        assert not board()["verified"]
+        api("acceptGoal", id=sid, reject=True)
+        (root / "view.txt").write_text("grid\n")
+        new = api(
+            "saveManager",
+            id=pid,
+            version=1,
+            objective="Display a real RAW gallery",
+            stages=stages,
+        )
+        assert new["version"] == 2 and new["evidence"] and not new["verified"]
+        assert all(not row["current"] for row in new["evidence"])
+        api("acceptGoal", id=sid, reject=True)
+        api("start", **args, goal=goal, reject=True)
+        assert len(api("state")["sessions"]) == 1
+        stop()
+        daemon = launch()
+        assert board()["version"] == 2 and not board()["verified"]
+        fresh = api(
+            "start",
+            id=pid,
+            endpoint=endpoint,
+            task=new["objective"],
+            goal=dict(goal, managerVersion=2),
+        )
+        assert wait(fresh)["status"] == "review" and board()["verified"]
+        api("acceptGoal", id=fresh)
+        api(
+            "chat",
+            id=fresh,
+            project=pid,
+            endpoint=endpoint,
+            currentModel="alpha",
+            text="Explain the check",
+        )
+        assert wait(fresh)["status"] == "review" and not board()["verified"]
+        api("acceptGoal", id=fresh, reject=True)
+        roles = {}
+        work = []
+        for model in ("coder", "reviewer"):
+            eid = api(
+                "endpoint",
+                name=model,
+                model=model,
+                prices=[1, 1, 1],
+                url=f"http://127.0.0.1:{server.server_port}/v1",
+            )
+            api("delegate", id=pid, endpoint=eid, model=model, allow=True)
+            roles[model] = eid + "/" + model
+        assigned = dict(goal, managerVersion=2, **roles)
+        skipped = api(
+            "start", id=pid, endpoint=endpoint, task=new["objective"], goal=assigned
+        )
+        assert wait(skipped)["status"] == "blocked" and not board()["verified"]
+        work = [
+            f"subagent spawn --model {key} --task 'Inspect view.txt'"
+            for key in roles.values()
+        ]
+        lead = api(
+            "start",
+            id=pid,
+            endpoint=endpoint,
+            task=new["objective"],
+            model="lead",
+            goal=assigned,
+        )
+        done = wait(lead)
+        assert done["status"] == "review" and done["steps"] == 4, done
+        assert (
+            board()["verified"] and board()["runs"][0]["reviewer"] == roles["reviewer"]
+        )
+        assert (
+            len([r for r in api("state")["sessions"] if r["parent_session_id"] == lead])
+            == 2
+        )
+        print("PASS assigned workers, skipped delegation, shared budget")
+        print(
+            "PASS restart, model switch, scoped history, stale input, revision and acceptance"
+        )
+    finally:
+        stop()
+        server.shutdown()

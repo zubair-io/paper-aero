@@ -658,7 +658,9 @@
                   g.kind === "chatgpt" ? catalogError : catalogs[g.id]?.error;
                   as reason
                 ) {
-                  <small>{{ reason }}</small><button (click)="loadCatalog(g, true)">
+                  <small>{{ reason }}</small><button
+                    (click)="loadCatalog(g, true)"
+                  >
                     Retry
                   </button>
                 }
@@ -705,6 +707,9 @@
         }
         <div class="projectTabs">
           <h2>Sessions</h2>
+          @if (!phone) {
+            <button (click)="go('manager')">Project manager</button>
+          }
           <button (click)="go('spend')">Usage &amp; spend</button>
           <button (click)="go('diff')">Changes</button>
           <button (click)="go('log')">Host commands</button>
@@ -731,6 +736,268 @@
           </button>
         } @empty {
           <p>No sessions yet.</p>
+        }
+      </section>
+    }
+    @if (page === "manager" && project) {
+      <section class="projectHome manager">
+        <small>{{ project.name }}</small>
+        <header>
+          <h1>Project manager</h1>
+          <button [disabled]="managerBusy" (click)="loadManager()">
+            Refresh
+          </button>
+        </header>
+        @if (!manager) {
+          <p>Loading project manager…</p>
+        } @else {
+          <div class="measure">
+            <div><small>Version</small>{{ manager.version || "None" }}</div>
+            <div>
+              <small>Status</small
+              ><span [class.ready]="manager.verified">{{
+                managerDirty && manager.version
+                  ? "Unsaved changes"
+                  : manager.verified
+                    ? "Checks passed"
+                    : "Not verified"
+              }}</span>
+            </div>
+            <div>
+              <small>Source digest</small
+              >{{ manager.digest ? manager.digest.slice(0, 12) : "None" }}
+            </div>
+          </div>
+          <label
+            >Objective
+            <textarea
+              class="managerObjective"
+              rows="4"
+              aria-label="Manager objective"
+              placeholder="What this project must achieve."
+              [disabled]="managerBusy"
+              [(ngModel)]="managerObjective"
+            ></textarea>
+          </label>
+          <h2>Criteria</h2>
+          <small
+            >Each command runs in order in the isolated workspace. Exit 0
+            passes.</small
+          >
+          @for (row of managerRows; track row; let n = $index) {
+            <div class="managerCriterion">
+              <label
+                >Criterion {{ n + 1
+                }}<input
+                  aria-label="Criterion title"
+                  placeholder="Title"
+                  [disabled]="managerBusy"
+                  [(ngModel)]="row.title"
+              /></label>
+              <label
+                >Sandbox check<input
+                  aria-label="Sandbox check command"
+                  placeholder="cargo test --offline"
+                  [disabled]="managerBusy"
+                  [(ngModel)]="row.check"
+              /></label>
+              <button
+                [disabled]="managerBusy || managerRows.length === 1"
+                (click)="managerRows.splice(n, 1)"
+              >
+                Remove criterion {{ n + 1 }}
+              </button>
+            </div>
+          }
+          <div class="managerActions">
+            <button
+              [disabled]="managerBusy || managerRows.length >= 12"
+              (click)="addCriterion()"
+            >
+              Add criterion
+            </button>
+            <button
+              class="primary"
+              [disabled]="managerBusy"
+              (click)="saveManager()"
+            >
+              {{ managerBusy ? "Saving…" : "Save version" }}
+            </button>
+            @if (managerSaved && !managerDirty) {
+              <p role="status">{{ managerSaved }}</p>
+            }
+          </div>
+          <h2>Run team</h2>
+          <p>Manager · {{ modelLabel }}</p>
+          @if (delegates.length) {
+            <div class="assignmentGrid">
+              @for (role of roles; track role) {
+                <label
+                  >{{ role === "coder" ? "Coder" : "Reviewer" }}
+                  <select
+                    [attr.aria-label]="role === 'coder' ? 'Coder' : 'Reviewer'"
+                    [(ngModel)]="assignments[role]"
+                  >
+                    <option value="">Unassigned</option>
+                    @for (d of delegates; track d.endpoint_id + "/" + d.model) {
+                      <option [value]="d.endpoint_id + '/' + d.model">
+                        {{ d.name }} · {{ d.model }}
+                      </option>
+                    }
+                  </select>
+                </label>
+              }
+            </div>
+          }
+          <div class="managerActions">
+            <button
+              class="primary"
+              [disabled]="managerDirty || managerBusy"
+              (click)="startManagerGoal()"
+            >
+              Start goal
+            </button>
+            <small
+              >Review the brief before starting. Assigned agents must finish
+              before checks can pass.</small
+            >
+          </div>
+          <details class="projectTeam">
+            <summary>
+              Agent team · {{ delegates.length }}
+              {{ delegates.length === 1 ? "grant" : "grants" }}
+            </summary>
+            <p>
+              Child agents can take parts of a goal. Allow extra models for
+              project work.
+            </p>
+            @for (d of delegates; track d.endpoint_id + "/" + d.model) {
+              <div>
+                {{ d.name }} · {{ d.model }}
+                <button (click)="delegate(false, d)">Remove access</button>
+              </div>
+            }
+            @if (canDelegate) {
+              <button (click)="delegate(true)">
+                Allow {{ modelLabel }} for delegation
+              </button>
+            }
+          </details>
+          <h2>Runs</h2>
+          @for (r of managerRuns; track r.session_id) {
+            <div class="managerRun">
+              <div>
+                <button
+                  class="managerLink"
+                  [disabled]="!managerSession(r.session_id)"
+                  (click)="go('session', r.session_id)"
+                >
+                  {{ managerTask(r.session_id) }}
+                </button>
+                <small
+                  >Version {{ r.version }} ·
+                  {{
+                    managerSession(r.session_id)
+                      ? sessionLabel(managerSession(r.session_id))
+                      : ""
+                  }}
+                  · Team total · {{ managerRunStatus(r.session_id) }} ·
+                  {{ managerRunCost(r.session_id) }}</small
+                >
+              </div>
+              <small [class.ready]="r.current">{{
+                r.current
+                  ? "Checks passed"
+                  : r.version === manager.version
+                    ? "Unverified"
+                    : "Earlier version"
+              }}</small>
+            </div>
+            @for (c of managerChildren(r.session_id); track c.id) {
+              <div class="managerRun child">
+                <div>
+                  <button class="managerLink" (click)="go('session', c.id)">
+                    {{ c.task.split("\n")[0] }}
+                  </button>
+                  <small
+                    >{{ roleFor(r, c) }} · {{ sessionLabel(c) }} ·
+                    {{ managerRunStatus(c.id) }} ·
+                    {{ managerRunCost(c.id) }}</small
+                  >
+                </div>
+              </div>
+            }
+          } @empty {
+            <p>No managed runs yet. Start a goal to link one.</p>
+          }
+          <h2>Current evidence</h2>
+          @for (e of managerCurrent; track e) {
+            <article class="managerEvidence">
+              <header>
+                <b>{{ e.title }}</b>
+                <small class="ready">Passed</small>
+              </header>
+              <code>{{ e.check || "No sandbox check" }}</code>
+              <div class="measure">
+                <div><small>Result</small>{{ e.result || "—" }}</div>
+                <div><small>Version</small>{{ e.version }}</div>
+                <div><small>Model</small>{{ e.model || "—" }}</div>
+                <div><small>Provider</small>{{ e.provider || "—" }}</div>
+                <div>
+                  <small>Source digest</small
+                  >{{ e.digest ? e.digest.slice(0, 12) : "None" }}
+                </div>
+                <div>
+                  <small>Recorded</small>{{ managerStamp(e.created_at) }}
+                </div>
+              </div>
+              @if (e.evidence) {
+                <pre>{{ e.evidence }}</pre>
+              }
+              <button
+                [disabled]="!managerSession(e.session_id)"
+                (click)="go('session', e.session_id)"
+              >
+                Open session
+              </button>
+            </article>
+          } @empty {
+            <p>No verified evidence for this version and source yet.</p>
+          }
+          <h2>Historical evidence</h2>
+          @for (e of managerHistory; track e) {
+            <article class="managerEvidence stale">
+              <header>
+                <b>{{ e.title }}</b>
+                <small>Stale · {{ managerStale(e) }}</small>
+              </header>
+              <code>{{ e.check || "No sandbox check" }}</code>
+              <div class="measure">
+                <div><small>Result</small>{{ e.result || "—" }}</div>
+                <div><small>Version</small>{{ e.version }}</div>
+                <div><small>Model</small>{{ e.model || "—" }}</div>
+                <div><small>Provider</small>{{ e.provider || "—" }}</div>
+                <div>
+                  <small>Source digest</small
+                  >{{ e.digest ? e.digest.slice(0, 12) : "None" }}
+                </div>
+                <div>
+                  <small>Recorded</small>{{ managerStamp(e.created_at) }}
+                </div>
+              </div>
+              @if (e.evidence) {
+                <pre>{{ e.evidence }}</pre>
+              }
+              <button
+                [disabled]="!managerSession(e.session_id)"
+                (click)="go('session', e.session_id)"
+              >
+                Open session
+              </button>
+            </article>
+          } @empty {
+            <p>No earlier evidence.</p>
+          }
         }
       </section>
     }
@@ -891,7 +1158,7 @@
               placeholder="Title"
               spellcheck="false"
               [(ngModel)]="task"
-              [disabled]="busy"
+              [disabled]="busy || managerDraft"
               (keydown.enter)="body.focus()"
             />
             <textarea
@@ -984,102 +1251,118 @@
               }
               @if (menu === "goal") {
                 <div class="goalRules">
-                  <label
-                    >Finish when
-                    <select [(ngModel)]="goalMode" aria-label="Finish when">
-                      <option [ngValue]="false">Chat · agent replies</option>
-                      <option [ngValue]="true">Goal · checks pass</option>
-                    </select>
-                  </label>
-                  @if (goalMode) {
-                    @if (
-                      milestones.length === 1 &&
-                      !milestones[0].title &&
-                      !milestones[0].check &&
-                      !milestones[0].mac
-                    ) {
-                      <button
-                        [disabled]="!task.trim() || !endpoint || drafting"
-                        (click)="draftGoal()"
-                      >
-                        {{
-                          drafting ? "Drafting…" : "Draft with selected model"
-                        }}
-                      </button>
+                  @if (managerDraft) {
+                    <strong
+                      >Project goal · version {{ manager.version }}</strong
+                    >
+                    <p>
+                      Requires your review. The team shares 60 commands, with up
+                      to 15 per delegated agent.
+                    </p>
+                    @for (row of milestones; track row) {
+                      <p>{{ row.title }}</p>
+                      <code>{{ row.check }}</code>
                     }
-                    @for (row of milestones; track row; let n = $index) {
-                      <label
-                        >Milestone {{ n + 1
-                        }}<input
-                          [(ngModel)]="row.title"
-                          [placeholder]="task || 'Original objective'"
-                      /></label>
-                      <label
-                        >Sandbox check · optional
-                        <input
-                          [(ngModel)]="row.check"
-                          placeholder="cargo test --offline"
-                        />
-                      </label>
-                      <label
-                        >Required Mac operation
-                        <select [(ngModel)]="row.mac">
-                          <option value="">None</option>
-                          <option value="source">Pin public source</option>
-                          <option value="ios-static">
-                            Rust app in Simulator
-                          </option>
-                          <option value="cargo-ios">
-                            Rust check for iOS Simulator
-                          </option>
-                          <option value="ios-test">iOS Simulator tests</option>
-                          <option value="ios-run">
-                            Launch app and capture screenshot
-                          </option>
-                        </select>
-                      </label>
-                      @if (row.mac === "ios-static") {
-                        <label
-                          >Required RAW file count · optional<input
-                            type="number"
-                            min="1"
-                            max="200"
-                            [(ngModel)]="row.rawFiles"
-                        /></label>
-                        <label
-                          >Alternative packages · optional<input
-                            [(ngModel)]="row.routes"
-                            placeholder="first, second"
-                        /></label>
-                      }
-                      @if (milestones.length > 1) {
-                        <button (click)="milestones.splice(n, 1)">
-                          Remove milestone {{ n + 1 }}
+                  } @else {
+                    <label
+                      >Finish when
+                      <select [(ngModel)]="goalMode" aria-label="Finish when">
+                        <option [ngValue]="false">Chat · agent replies</option>
+                        <option [ngValue]="true">Goal · checks pass</option>
+                      </select>
+                    </label>
+                    @if (goalMode) {
+                      @if (
+                        milestones.length === 1 &&
+                        !milestones[0].title &&
+                        !milestones[0].check &&
+                        !milestones[0].mac
+                      ) {
+                        <button
+                          [disabled]="!task.trim() || !endpoint || drafting"
+                          (click)="draftGoal()"
+                        >
+                          {{
+                            drafting ? "Drafting…" : "Draft with selected model"
+                          }}
                         </button>
                       }
+                      @for (row of milestones; track row; let n = $index) {
+                        <label
+                          >Milestone {{ n + 1
+                          }}<input
+                            [(ngModel)]="row.title"
+                            [placeholder]="task || 'Original objective'"
+                        /></label>
+                        <label
+                          >Sandbox check · optional
+                          <input
+                            [(ngModel)]="row.check"
+                            placeholder="cargo test --offline"
+                          />
+                        </label>
+                        <label
+                          >Required Mac operation
+                          <select [(ngModel)]="row.mac">
+                            <option value="">None</option>
+                            <option value="source">Pin public source</option>
+                            <option value="ios-static">
+                              Rust app in Simulator
+                            </option>
+                            <option value="cargo-ios">
+                              Rust check for iOS Simulator
+                            </option>
+                            <option value="ios-test">
+                              iOS Simulator tests
+                            </option>
+                            <option value="ios-run">
+                              Launch app and capture screenshot
+                            </option>
+                          </select>
+                        </label>
+                        @if (row.mac === "ios-static") {
+                          <label
+                            >Required RAW file count · optional<input
+                              type="number"
+                              min="1"
+                              max="200"
+                              [(ngModel)]="row.rawFiles"
+                          /></label>
+                          <label
+                            >Alternative packages · optional<input
+                              [(ngModel)]="row.routes"
+                              placeholder="first, second"
+                          /></label>
+                        }
+                        @if (milestones.length > 1) {
+                          <button (click)="milestones.splice(n, 1)">
+                            Remove milestone {{ n + 1 }}
+                          </button>
+                        }
+                      }
+                      <button
+                        [disabled]="milestones.length >= 12"
+                        (click)="
+                          milestones.push({
+                            title: '',
+                            check: '',
+                            mac: '',
+                            routes: '',
+                            rawFiles: null,
+                          })
+                        "
+                      >
+                        Add milestone
+                      </button>
+                      <label class="goalReview"
+                        ><input
+                          type="checkbox"
+                          [disabled]="needsReview"
+                          [ngModel]="goalReview || needsReview"
+                          (ngModelChange)="goalReview = $event"
+                        />Require my review</label
+                      >
                     }
-                    <button
-                      [disabled]="milestones.length >= 12"
-                      (click)="
-                        milestones.push({
-                          title: '',
-                          check: '',
-                          mac: '',
-                          routes: '',
-                          rawFiles: null,
-                        })
-                      "
-                    >
-                      Add milestone
-                    </button>
-                    <label class="goalReview"
-                      ><input
-                        type="checkbox"
-                        [disabled]="needsReview"
-                        [ngModel]="goalReview || needsReview"
-                        (ngModelChange)="goalReview = $event"
-                      />Require my review</label
-                    >
                     <small
                       >Review all commands before starting. Checks run in the
                       VM. Mac operations require approval. Up to 3 checks per
@@ -1574,7 +1857,13 @@
           <small>{{ reason }}</small>
           <button (click)="expand(g, true)">Retry</button>
         }
-        @if (!search && !["acp", "apple"].includes(g.kind) && (g.kind === "chatgpt" ? chatModels.length : catalogs[g.id]?.models.length)) {
+        @if (
+          !search &&
+          !["acp", "apple"].includes(g.kind) &&
+          (g.kind === "chatgpt"
+            ? chatModels.length
+            : catalogs[g.id]?.models.length)
+        ) {
           <button (click)="loadCatalog(g, true)">Refresh models</button>
         }
         @for (m of groupModels(g); track m.slug) {

@@ -516,8 +516,7 @@ class Paper {
     this.search = "";
     this.menu = this.menu === menu ? "" : menu;
     this.expanded = "";
-    if (this.menu === "library")
-      this.modelProvider = "";
+    if (this.menu === "library") this.modelProvider = "";
   }
   choose(id, mode = "code", model = "") {
     this.choice = "";
@@ -919,7 +918,28 @@ class Paper {
         fileTimer = dirty ? setTimeout(updateFiles, 300) : null;
       }
     };
+    let managerTimer;
     ws.onmessage = (event) => {
+      if (this.page === "manager" && !managerTimer) {
+        managerTimer = setTimeout(() => {
+          managerTimer = null;
+          if (this.page !== "manager" || this.managerDirty || this.managerBusy)
+            return;
+          const seq = this.managerSeq,
+            id = this.pid;
+          this.act(async () => {
+            const update = await this.api("manager", { id });
+            if (
+              this.page === "manager" &&
+              seq === this.managerSeq &&
+              id === this.pid &&
+              !this.managerDirty &&
+              !this.managerBusy
+            )
+              this.applyManager(update);
+          });
+        }, 1800);
+      }
       if (event.data === "files") {
         dirty = true;
         if (!fileTimer) fileTimer = setTimeout(updateFiles, 180);
@@ -962,6 +982,11 @@ class Paper {
     this.error = "";
     this.detailsId = "";
     if (sid !== this.sid) this.data.messages = [];
+    if (this.managerDraft && page !== "new") {
+      Object.assign(this, this.previousDraft);
+      this.previousDraft = undefined;
+      this.managerDraft = false;
+    }
     this.page = page;
     this.menu = "";
     this.search = "";
@@ -970,6 +995,11 @@ class Paper {
       this.report = null;
       this.pricingModel = this.reportNote = "";
       this.loadSpend();
+    }
+    if (page === "manager") this.loadManager();
+    else if (page !== "new") {
+      this.managerDraft = false;
+      this.manager = null;
     }
     if (page === "new") {
       requestAnimationFrame(() => {
@@ -1004,6 +1034,7 @@ class Paper {
   }
   select(pid) {
     if (this.pid !== pid) {
+      if (this.managerDraft) this.go("project");
       this.task = "";
       this.brief = "";
     }
@@ -1046,6 +1077,211 @@ class Paper {
       await this.api("policy", { id: this.pid, mode, checker });
       await this.refresh();
     });
+  }
+  manager: any = null;
+  managerRows: any[] = [{ title: "", check: "" }];
+  managerObjective = "";
+  managerSaved = "";
+
+  managerBusy = false;
+  managerDraft = false;
+  assignments = { coder: "", reviewer: "" };
+  readonly roles = ["coder", "reviewer"];
+  roleFor(run, child) {
+    const key = child.endpoint_id + "/" + child.model;
+    return key === run.coder
+      ? "Coder"
+      : key === run.reviewer
+        ? "Reviewer"
+        : "Agent";
+  }
+  previousDraft: any;
+  get managerDirty() {
+    return (
+      !this.manager?.version ||
+      this.managerObjective !== this.manager.objective ||
+      JSON.stringify(this.managerRows) !==
+        JSON.stringify(
+          this.manager.stages.map(({ title, check }) => ({ title, check })),
+        )
+    );
+  }
+  managerSeq = 0;
+  loadManager() {
+    const id = this.pid;
+    if (!id) return;
+    this.assignments = { coder: "", reviewer: "" };
+    const seq = ++this.managerSeq;
+    this.manager = null;
+    this.managerRows = [{ title: "", check: "" }];
+    this.managerObjective = "";
+    this.managerSaved = "";
+
+    this.act(async () => {
+      const data = await this.api("manager", { id });
+      if (seq !== this.managerSeq || id !== this.pid) return;
+      this.applyManager(data);
+    });
+  }
+  applyManager(data) {
+    this.manager = data;
+    this.managerObjective = data.objective || "";
+    this.managerRows =
+      data.stages && data.stages.length
+        ? data.stages.map((row) => ({
+            title: row.title || "",
+            check: row.check || "",
+          }))
+        : [{ title: "", check: "" }];
+  }
+  addCriterion() {
+    if (this.managerRows.length < 12)
+      this.managerRows.push({ title: "", check: "" });
+  }
+  saveManager() {
+    const id = this.pid;
+    if (!id || this.managerBusy) return;
+    const objective = this.managerObjective.trim();
+    const stages = this.managerRows
+      .map((row) => ({ title: row.title.trim(), check: row.check.trim() }))
+      .filter((row) => row.title || row.check);
+    if (
+      !objective ||
+      !stages.length ||
+      stages.some((row) => !row.title || !row.check)
+    ) {
+      this.error =
+        "Add an objective and a title and check for each criterion before saving.";
+      this.cd.markForCheck();
+      return;
+    }
+    this.managerBusy = true;
+    this.managerSaved = "";
+    this.act(async () => {
+      try {
+        const data = await this.api("saveManager", {
+          id,
+          version: this.manager?.version || 0,
+          objective,
+          stages,
+        });
+        if (id !== this.pid) return;
+        this.applyManager(data);
+        this.managerSaved = "Saved version " + data.version + ".";
+        await this.refresh();
+      } finally {
+        this.managerBusy = false;
+      }
+    });
+  }
+  startManagerGoal() {
+    const data = this.manager;
+    if (!data || this.managerDirty || this.managerBusy) return;
+    const { coder, reviewer } = this.assignments;
+    if (coder && coder === reviewer) {
+      this.error = "Choose a different reviewer.";
+      return;
+    }
+    this.previousDraft = {
+      task: this.task,
+      brief: this.brief,
+      goalMode: this.goalMode,
+      goalReview: this.goalReview,
+      milestones: this.milestones,
+    };
+    const plan = data.stages
+      .map(
+        (row, i) =>
+          i +
+          1 +
+          ". " +
+          row.title +
+          (row.check ? " — sandbox check: " + row.check : ""),
+      )
+      .join("\n");
+    this.task = data.objective;
+    this.brief =
+      "Follow project manager version " + data.version + ".\n\n" + plan;
+    if (coder)
+      this.brief +=
+        "\n\nDelegate implementation to " +
+        coder +
+        " using subagent spawn --async. Wait for completion.";
+    if (reviewer)
+      this.brief +=
+        "\n\nAfter implementation delegate an independent review to " +
+        reviewer +
+        " using subagent spawn --async. Wait for the review. Resolve blocking correctness findings only. Re-review any new implementation.";
+    this.milestones = data.stages.map((row) => ({
+      title: row.title,
+      check: row.check || "",
+      mac: "",
+      routes: "",
+      rawFiles: null,
+    }));
+    this.goalMode = true;
+    this.goalReview = true;
+    this.managerDraft = true;
+    this.go("new");
+  }
+  get managerRuns() {
+    return this.manager?.runs || [];
+  }
+  get managerEvidence() {
+    return this.manager?.evidence || [];
+  }
+  get managerCurrent() {
+    return this.managerEvidence.filter((e) => e.current);
+  }
+  get managerHistory() {
+    return this.managerEvidence.filter((e) => !e.current);
+  }
+  managerSession(id) {
+    return this.sessions.find((s) => s.id === id);
+  }
+  managerTask(id) {
+    return this.managerSession(id)?.task.split("\n")[0] || id;
+  }
+  managerChildren(id) {
+    return this.sessions.filter((s) => s.parent_session_id === id);
+  }
+  managerRunCost(id) {
+    const s = this.managerSession(id);
+    if (!s) return "—";
+    return (
+      this.sessionSpend(s).replace(/^ · /, "") ||
+      (this.isAgent(this.data.endpoints.find((e) => e.id === s.endpoint_id))
+        ? "External agent · CLI billing"
+        : "No metered cost")
+    );
+  }
+  managerRunStatus(id) {
+    const s = this.managerSession(id);
+    if (!s) return "Not in project";
+    return s.status === "failed"
+      ? "Failed"
+      : s.status === "waiting_approval"
+        ? "Needs you"
+        : s.status === "completed" && s.check_cmd == null
+          ? "Replied"
+          : (s.status || "").replace(/_/g, " ");
+  }
+  managerStale(e) {
+    const reasons = [];
+    if (e.version !== (this.manager?.version || 0))
+      reasons.push(
+        "version " +
+          e.version +
+          " is not current version " +
+          (this.manager?.version || 0),
+      );
+    if ((e.digest || "") !== (this.manager?.digest || ""))
+      reasons.push("source digest changed");
+    if (e.result !== "passed") reasons.push("check " + (e.result || "failed"));
+    return reasons.join(" · ") || "not valid for the current plan";
+  }
+  managerStamp(seconds) {
+    return seconds ? new Date(seconds * 1000).toLocaleString() : "—";
   }
   goalMode = false;
   milestones = [{ title: "", check: "", mac: "", routes: "", rawFiles: null }];
@@ -1126,6 +1362,10 @@ class Paper {
       this.toggle("model");
       return;
     }
+    if (this.managerDraft && this.external) {
+      this.error = "Choose a model that supports goal checks.";
+      return;
+    }
     if ((resume || this.external) && !this.confirmed) {
       this.menu = "confirm";
       return;
@@ -1171,6 +1411,11 @@ class Paper {
                         : undefined,
                   })),
                   review: this.goalReview,
+                  ...(this.managerDraft ? this.assignments : {}),
+                  managerVersion:
+                    this.managerDraft && this.manager?.version
+                      ? this.manager.version
+                      : undefined,
                 }
               : undefined,
           endpoint,
@@ -1185,6 +1430,8 @@ class Paper {
         ) {
           if (!resume) {
             this.goalMode = false;
+            this.managerDraft = false;
+            this.previousDraft = undefined;
             this.milestones = [
               { title: "", check: "", mac: "", routes: "", rawFiles: null },
             ];

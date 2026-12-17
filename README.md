@@ -61,6 +61,14 @@ For Claude Code, the profile allows the client and its subprocesses to read the 
 
 For **ACP**, set `PAPER_ACP_BIN` to the absolute path of an executable that starts an ACP v1 stdio client without arguments. Code mode requires support for stdio MCP servers supplied at session creation. The default profile allows client state in `~/.config/acp` and `~/.local/share/acp`. For a trusted wrapper around a supported client, set `PAPER_ACP_PROFILE` to `opencode`, `codex` or `claude` to use that client's state directories instead. ACP requests for additional client permissions are denied.
 
+## Project manager
+
+On Mac, choose a project and a direct model, then open **Project manager**. Enter an objective and up to twelve ordered criteria. Give each criterion a read-only command that exits zero on success in the offline Linux workspace. Save a version. Editing the objective or criteria creates a new version. Refresh reloads the saved version.
+
+**Start goal** opens the brief for inspection. Optionally assign a coder and an independent reviewer from the project's allowed models. Assignments apply to this run. The manager delegates, and the runner requires completed child sessions for assigned roles, with the reviewer started after the latest coder started. Review the actual findings before accepting. Each worker has up to 15 commands within the team's shared 60-command allowance. Team cost includes children. Unpriced requests stay separate.
+
+**Checks passed** means the newest managed run reached review or completion and the checks passed together against the current version and source snapshot. Acceptance remains your decision. Paper Aero fingerprints the project and granted folders, excluding `.git`, `target`, `DerivedData` and `.DS_Store`. It checks again on acceptance. Checks only establish what their commands test. A new request after a run changes the goal, so start the saved project goal again to produce fresh evidence.
+
 ## Chat and goals
 
 Choose **Chat** in the new session toolbar for ordinary replies, or switch to **Goal** to keep working toward a checked outcome. Existing chats and API calls without a goal keep the ordinary turn loop. Checking a goal requires Code mode or a direct model. A review-only provider session cannot run checks.
@@ -121,7 +129,8 @@ python3 tests/coding.py  # fixture CLIs, real Apple Container, no model billing
 cargo clippy --all-targets -- -D warnings
 python3 tests/run.py
 python3 tests/goals.py  # optionally add --expiry (90 seconds), --public (public GitHub fetch), --static (Rust Simulator fixture) or --simulator for a generated SwiftUI launch fixture (requires Xcode and Ruby xcodeproj)
-(cd web && node smoke.mjs)
+python3 tests/manager.py
+(cd web && node smoke.mjs && node manager-test.mjs)
 ./target/debug/paperaerod
 ```
 

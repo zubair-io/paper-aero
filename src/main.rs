@@ -37,6 +37,7 @@ mod fixture;
 mod followup;
 mod goals;
 mod mac;
+mod manager;
 mod milestones;
 mod operations;
 mod recipe;
@@ -80,31 +81,31 @@ fn scope(root: &Path, cwd: &str) -> Result<PathBuf> {
     ensure!(p.starts_with(root) && p.is_dir(), "Folder outside project");
     Ok(p)
 }
+fn query(db: &Connection, sql: &str, args: &[&str]) -> Result<Vec<V>> {
+    let mut st = db.prepare(sql)?;
+    let cols: Vec<String> = st.column_names().into_iter().map(String::from).collect();
+    let mut result = vec![];
+    let mut r = st.query(rusqlite::params_from_iter(args))?;
+    while let Some(row) = r.next()? {
+        let mut o = json!({});
+        for (i, k) in cols.iter().enumerate() {
+            use rusqlite::types::ValueRef::*;
+            o[k] = match row.get_ref(i)? {
+                Text(t) => json!(String::from_utf8_lossy(t)),
+                Integer(n) => json!(n),
+                Real(x) => json!(x),
+                _ => V::Null,
+            };
+        }
+        result.push(o);
+    }
+    Ok(result)
+}
+
 impl Server {
     fn rows(&self, sql: &str, args: &[&str]) -> Result<Vec<V>> {
         let db = self.db.lock().unwrap();
-        let mut st = db.prepare(sql)?;
-        let cols = st
-            .column_names()
-            .into_iter()
-            .map(String::from)
-            .collect::<Vec<_>>();
-        let mut result = vec![];
-        let mut r = st.query(rusqlite::params_from_iter(args))?;
-        while let Some(row) = r.next()? {
-            let mut o = json!({});
-            for (i, k) in cols.iter().enumerate() {
-                use rusqlite::types::ValueRef::*;
-                o[k] = match row.get_ref(i)? {
-                    Text(t) => json!(String::from_utf8_lossy(t)),
-                    Integer(n) => json!(n),
-                    Real(x) => json!(x),
-                    _ => V::Null,
-                };
-            }
-            result.push(o)
-        }
-        Ok(result)
+        query(&db, sql, args)
     }
     fn one(&self, table: &str, key: &str) -> Result<V> {
         self.rows(&format!("select * from {table} where id=?"), &[key])?
@@ -466,9 +467,33 @@ async fn action(a: App, v: V) -> Result<V> {
         "acknowledgeInterruption" => {
             ensure!(a.change("update operations set status='reviewed',updated_at=unixepoch() where id=? and status='interrupted' and exists(select 1 from sessions where id=operations.session_id and status not in ('running','waiting_approval'))",[key])?==1,"Review interrupted operations while the session is inactive");
         }
+        "manager" | "saveManager" => {
+            let digest = manager::project_digest(&a, key).await?;
+            if v["op"] == "saveManager" {
+                manager::save(&a, key, &v)?;
+            }
+            return manager::view(&a, key, &digest);
+        }
         "acceptGoal" => {
-            milestones::require_fresh(&a, key)?;
-            ensure!(a.change("update sessions set status=case when (select result from goal_checks where session_id=sessions.id order by rowid desc limit 1)='finding' then 'finding' else 'completed' end where id=? and status='review' and exists(select 1 from goals where session_id=sessions.id and result='review')",[key])?==1,"Goal is not awaiting review");
+            let revision = if manager::linked(&a, key)? {
+                let session = a.one("sessions", key)?;
+                let project = field(&session, "project_id")?;
+                let hash = manager::project_digest(&a, project).await?;
+                let board = manager::view(&a, project, &hash)?;
+                ensure!(
+                    board["runs"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|r| r["session_id"] == key && r["current"] == true),
+                    "Project or goal changed. Run the current project goal before accepting."
+                );
+                board["version"].as_i64()
+            } else {
+                milestones::require_fresh(&a, key)?;
+                None
+            };
+            ensure!(a.change("update sessions set status=case when (select result from goal_checks where session_id=sessions.id order by rowid desc limit 1)='finding' then 'finding' else 'completed' end where id=?1 and status='review' and exists(select 1 from goals where session_id=sessions.id and result='review') and (?2 is null or ?2=(select max(version) from manager_versions where project_id=sessions.project_id))",params![key,revision])?==1,"Goal is not awaiting review");
             agent::message(
                 &a,
                 key,

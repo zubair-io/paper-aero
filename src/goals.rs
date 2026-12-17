@@ -32,7 +32,13 @@ pub fn blocked(a: &App, k: &str, reason: &str) -> Result<()> {
     record(a, k, "blocked", reason)
 }
 pub fn charge(a: &App, k: &str) -> Result<()> {
-    if get(a, k)?.is_some() {
+    let owner = if get(a, k)?.is_some() {
+        Some(k.to_owned())
+    } else {
+        manager::owner(a, k)?
+    };
+    if let Some(owner) = owner {
+        let k = owner.as_str();
         ensure!(
             a.change(
                 "update goals set steps=steps+1 where session_id=? and steps<coalesce((select allowance from goal_plans where session_id=goals.session_id),60)",
@@ -141,11 +147,30 @@ pub async fn verify(guest: &agent_tools::Guest<'_>) -> Result<Option<String>> {
         return Ok(None);
     }
     let check = goal["check_cmd"].as_str().unwrap_or("");
+    // A check that modifies its own inputs cannot certify the resulting project.
+    let managed = manager::linked(a, k)?;
+    let before = if managed {
+        Some(manager::digest(a, k).await?)
+    } else {
+        None
+    };
     let mut checks = vec![];
     let mut ok = true;
     let active_children=!a.rows("with recursive tree(id) as (select id from sessions where parent_session_id=? union all select s.id from sessions s join tree on s.parent_session_id=tree.id) select id from sessions where id in tree and status in ('running','waiting_approval')",&[k])?.is_empty();
+    let missing = if managed
+        && let Some(plan) = milestones::plan(a, k)?
+        && plan["stage"].as_u64().unwrap_or(0) + 1
+            == plan["stages"].as_array().unwrap().len() as u64
+    {
+        manager::missing_role(&a.db.lock().unwrap(), k)?
+    } else {
+        None
+    };
     if active_children {
         checks.push("Wait for all active sub-agents before verification.".to_string());
+        ok = false;
+    } else if let Some(reason) = missing {
+        checks.push(reason);
         ok = false;
     } else if !check.is_empty() {
         let (output, code) = guest
@@ -176,7 +201,7 @@ pub async fn verify(guest: &agent_tools::Guest<'_>) -> Result<Option<String>> {
         "update goals set attempts=attempts+1 where session_id=?",
         [k],
     )?;
-    let evidence = checks.join("\n");
+    let mut evidence = checks.join("\n");
     if let Some(p) = milestones::plan(a, k)? {
         let index = p["stage"].as_u64().unwrap_or(0) as usize;
         let rows: Vec<_> = operations::history(a, k)?
@@ -223,12 +248,38 @@ pub async fn verify(guest: &agent_tools::Guest<'_>) -> Result<Option<String>> {
             agent::message(a, k, "system", &reason, &V::Null, &V::Null)?;
             return Ok(Some(milestones::brief(a, k)?));
         }
-        let digest = if ok || negative {
+        let digest = if let Some(before) = before {
+            let after = manager::digest(a, k).await?;
+            if after != before {
+                ok = false;
+                evidence.push_str(
+                    "\nSource changed during verification. Use read-only checks and retry.",
+                );
+            }
+            after
+        } else if ok || negative {
             let root = milestones::root(a, k)?;
             tokio::task::spawn_blocking(move || sources::snapshot(&root, None)).await??
         } else {
             String::new()
         };
+        // These commands just ran again on the same inputs as the final check.
+        if managed && ok {
+            for i in followup::start(&p)..index {
+                if !milestones::check(&p["stages"][i]).is_empty() {
+                    let mut prior = p.clone();
+                    prior["stage"] = json!(i);
+                    milestones::record(
+                        a,
+                        k,
+                        &prior,
+                        "passed",
+                        "Rechecked with later criteria. Exit 0.",
+                        &digest,
+                    )?;
+                }
+            }
+        }
         milestones::record(
             a,
             k,
