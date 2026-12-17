@@ -332,3 +332,18 @@ fn rejects_unattributed_different_checks_manual_and_followup_changes() -> Result
 fn db_clean() -> Result<Connection> {
     Ok(db())
 }
+
+#[test]
+fn review_requires_explicit_verdict() {
+    assert_eq!(verdict("PASS\nTested the use case."), "passed");
+    assert_eq!(verdict("BLOCK\nLost draft."), "blocked");
+    assert_eq!(verdict("PASS\nBLOCK: lost draft"), "blocked");
+    for invalid in [
+        "",
+        "Done.",
+        "PASS with reservations",
+        "The manager said PASS",
+    ] {
+        assert_eq!(verdict(invalid), "inconclusive");
+    }
+}
