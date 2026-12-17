@@ -24,3 +24,4 @@ design/src/*
 *.p12
 *.mobileprovision
 *.xcuserstate
+/apple/Signing.local.xcconfig

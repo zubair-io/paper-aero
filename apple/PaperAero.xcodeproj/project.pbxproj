@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 46;
+	objectVersion = 54;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -23,10 +23,11 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		01307634D5E1D7332B046643 /* Paper Aero Mac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Paper Aero Mac.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		ED2B8B83B1C37F716105F314 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		01307634D5E1D7332B046643 /* Paper Aero.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Paper Aero.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		2A9818C729D01BEF0B5287A9 /* Channel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Channel.swift; sourceTree = "<group>"; };
 		51482B8E51EBB5B102B3109C /* FolderPicker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FolderPicker.swift; sourceTree = "<group>"; };
-		6EF9F0B46D9A7B9EF67BE2FC /* Paper Aero iOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Paper Aero iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		6EF9F0B46D9A7B9EF67BE2FC /* Paper Aero.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Paper Aero.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		9A5995DBC6A611BF10FBAED1 /* App.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		E29C5E78E97310D19FB756E2 /* Host.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Host.swift; sourceTree = "<group>"; };
 		EAE93B112D47ABF29AEC90C2 /* Model.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Model.swift; sourceTree = "<group>"; };
@@ -66,8 +67,8 @@
 		4B0B0839800006E392D1C38F /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				01307634D5E1D7332B046643 /* Paper Aero Mac.app */,
-				6EF9F0B46D9A7B9EF67BE2FC /* Paper Aero iOS.app */,
+				01307634D5E1D7332B046643 /* Paper Aero.app */,
+				6EF9F0B46D9A7B9EF67BE2FC /* Paper Aero.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -90,7 +91,6 @@
 				EAE93B112D47ABF29AEC90C2 /* Model.swift */,
 				51482B8E51EBB5B102B3109C /* FolderPicker.swift */,
 			);
-			name = Sources;
 			path = Sources;
 			sourceTree = "<group>";
 		};
@@ -105,6 +105,7 @@
 		D92DC1C01B6C72446C640E27 = {
 			isa = PBXGroup;
 			children = (
+				ED2B8B83B1C37F716105F314 /* Signing.xcconfig */,
 				4B0B0839800006E392D1C38F /* Products */,
 				54F600E34436EA79A434E185 /* Frameworks */,
 				79EEDC0414A95516B2C682A4 /* Sources */,
@@ -130,7 +131,7 @@
 			);
 			name = "Paper Aero Mac";
 			productName = "Paper Aero Mac";
-			productReference = 01307634D5E1D7332B046643 /* Paper Aero Mac.app */;
+			productReference = 01307634D5E1D7332B046643 /* Paper Aero.app */;
 			productType = "com.apple.product-type.application";
 		};
 		3DF0B0AD26EB7BFE35A64F8F /* Paper Aero iOS */ = {
@@ -148,7 +149,7 @@
 			);
 			name = "Paper Aero iOS";
 			productName = "Paper Aero iOS";
-			productReference = 6EF9F0B46D9A7B9EF67BE2FC /* Paper Aero iOS.app */;
+			productReference = 6EF9F0B46D9A7B9EF67BE2FC /* Paper Aero.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -169,8 +170,6 @@
 				Base,
 			);
 			mainGroup = D92DC1C01B6C72446C640E27;
-			minimizedProjectReferenceProxies = 0;
-			preferredProjectObjectVersion = 77;
 			productRefGroup = 4B0B0839800006E392D1C38F /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -274,6 +273,7 @@
 /* Begin XCBuildConfiguration section */
 		2EA68CC98999555557AE86F9 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = ED2B8B83B1C37F716105F314 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_WEAK = NO;
@@ -285,7 +285,10 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
 				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = aero.paper.app;
 				PRODUCT_NAME = "Paper Aero";
@@ -298,6 +301,7 @@
 		};
 		4F41972BA5C425E646CE9808 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = ED2B8B83B1C37F716105F314 /* Signing.xcconfig */;
 			buildSettings = {
 				ARCHS = arm64;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -306,9 +310,13 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Confirm that the approved project has opened in Xcode.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect Paper Aero to one phone on your local network when you choose to share a project.";
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = aero.paper.app;
@@ -320,6 +328,7 @@
 		};
 		5EC4D93F16CE58A50ED12664 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = ED2B8B83B1C37F716105F314 /* Signing.xcconfig */;
 			buildSettings = {
 				ARCHS = arm64;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
@@ -328,9 +337,13 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Confirm that the approved project has opened in Xcode.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Connect Paper Aero to one phone on your local network when you choose to share a project.";
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = aero.paper.app;
@@ -403,6 +416,7 @@
 		};
 		90783DE7E0952E6C6D835AF2 /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = ED2B8B83B1C37F716105F314 /* Signing.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_OBJC_WEAK = NO;
@@ -414,7 +428,10 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
 				MARKETING_VERSION = 0.1;
 				PRODUCT_BUNDLE_IDENTIFIER = aero.paper.app;
 				PRODUCT_NAME = "Paper Aero";
