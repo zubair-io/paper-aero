@@ -35,6 +35,11 @@ const catalog = createServer((req, res) => {
       res.end(
         "data: " +
           JSON.stringify({
+            usage: {
+              prompt_tokens: 100,
+              completion_tokens: 20,
+              prompt_tokens_details: { cached_tokens: 50 },
+            },
             choices: [{ delta: { content }, finish_reason: "stop" }],
           }) +
           "\n\ndata: [DONE]\n\n",
@@ -188,6 +193,29 @@ try {
     0,
   );
   await page.waitForTimeout(300);
+  await page.locator(".defaultModel").click();
+  await page.getByLabel("Project provider").selectOption({ label: "Test" });
+  await page
+    .getByLabel("Project model", { exact: true })
+    .selectOption({ label: "second" });
+  await page.locator(".defaultModel").filter({ hasText: "second" }).waitFor();
+  await page.locator(".projectTeam summary").click();
+  await page
+    .getByRole("button", { name: /Allow Test .*second for delegation/ })
+    .click();
+  await click("Remove access");
+  await page
+    .locator(".projectTeam summary")
+    .filter({ hasText: "0 grants" })
+    .waitFor();
+  await page.reload();
+  await page.locator(".defaultModel").filter({ hasText: "second" }).waitFor();
+  await click("Usage & spend");
+  await page.getByText("Set rates for second").click();
+  await page.locator(".editRates input").first().fill("1.5");
+  await click("Save rates");
+  await page.getByText(/Rates saved/).waitFor();
+  await page.keyboard.press("Escape");
   await page.screenshot({ path: "/tmp/aero-active.png" });
   await click("+ New session");
   await page.getByLabel("Title", { exact: true }).waitFor();
@@ -242,7 +270,9 @@ try {
     0,
   );
   await click("Completion rules");
-  await page.getByLabel("Finish when").selectOption({label:"Goal · checks pass"});
+  await page
+    .getByLabel("Finish when")
+    .selectOption({ label: "Goal · checks pass" });
   await page.getByLabel("Sandbox check").fill("test -d /workspace");
   await click("Add milestone");
   await page.getByLabel("Milestone 2").fill("Check workspace access");
@@ -309,6 +339,17 @@ try {
   await composer.waitFor();
   assert.equal(await composer.inputValue(), "Draft");
   await page.screenshot({ path: "/tmp/aero-mobile.png" });
+  await page.keyboard.press("Escape");
+  await click("Usage & spend");
+  await page.locator(".measure").first().waitFor();
+  assert.match(await page.locator(".measure").first().innerText(), /Unpriced/);
+  assert.equal(
+    await page
+      .locator("main")
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    true,
+  );
+  await page.screenshot({ path: "../target/spend-phone.png" });
   await click("Navigation");
   await click("Settings");
   await click("Switch light and dark");

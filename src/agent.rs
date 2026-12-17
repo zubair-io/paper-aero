@@ -572,7 +572,7 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                 follow = true;
             }
         }
-        let prices: Vec<f64> = serde_json::from_str(field(e, "models_json")?)?;
+
         let mut first = true;
         loop {
             ensure!(active(a, k), "Stopped");
@@ -598,16 +598,21 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             }
             first = false;
             history.extend(steering(a, k)?);
+            let prices = meter::price(a, e)?;
+            let request_start = Instant::now();
             let (text, calls, u) = stream(a, k, e, &history).await?;
-            let count = |v: &V| v.as_u64().unwrap_or(0).min(1_000_000_000);
-            let tin = count(&u["prompt_tokens"]);
-            let tout = count(&u["completion_tokens"]);
-            let cache = count(&u["prompt_tokens_details"]["cached_tokens"]).min(tin);
-            let cost = ((tin - cache) as f64 * prices[0]
-                + cache as f64 * prices[1]
-                + tout as f64 * prices[2])
-                / 1e6;
-            a.change("update sessions set tokens_in=tokens_in+?,tokens_out=tokens_out+?,tokens_cached=tokens_cached+?,cost_usd=cost_usd+?,context=?,elapsed_ms=? where id=?",params![tin,tout,cache,cost,tin+tout,start.elapsed().as_millis() as i64,k])?;
+            let (tin, tout, cache, cost) = meter::record(
+                a,
+                k,
+                e,
+                &u,
+                prices,
+                request_start.elapsed().as_millis() as i64,
+                start.elapsed().as_millis() as i64,
+            )?;
+            let cost = cost
+                .map(|c| format!("USD {c:.6}"))
+                .unwrap_or_else(|| "unpriced".to_string());
             if calls.is_empty() {
                 let pending = steering(a, k)?;
                 if pending.is_empty() {
@@ -647,9 +652,11 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                 let body = agent_tools::Guest { a, k, name, cwd }
                     .execute(command, &params)
                     .await?;
-                let total=a.rows("with recursive tree(id) as (select ? union all select s.id from sessions s join tree on s.parent_session_id=tree.id) select sum(cost_usd) as cost from sessions where id in tree",&[k])?[0]["cost"].as_f64().unwrap_or(0.);
+                let totals=a.rows("with recursive tree(id) as (select ? union all select s.id from sessions s join tree on s.parent_session_id=tree.id) select sum(cost_usd) as cost,(select count(*) from model_usage where session_id in tree and usd is null) as unpriced from sessions where id in tree",&[k])?;
+                let total = totals[0]["cost"].as_f64().unwrap_or_default();
+                let unpriced = &totals[0]["unpriced"];
                 let meter = format!(
-                    "[meter: ctx={} | cached={}% | step=${cost:.5} | total=${total:.5} | elapsed={:.1}s]",
+                    "[meter: ctx={} | cached={}% | step={cost} | priced total=${total:.5} | unpriced requests={unpriced} | elapsed={:.1}s]",
                     tin + tout,
                     cache * 100 / tin.max(1),
                     start.elapsed().as_secs_f64()

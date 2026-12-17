@@ -1,3 +1,5 @@
+import { remember, recall, forget } from "./project-models";
+import { summarize } from "./usage";
 import "@angular/compiler";
 import {
   Component,
@@ -254,6 +256,125 @@ class Paper {
     ["balanced", "Balanced", "Skip prompts for version checks only."],
     ["trusted", "Trusted", "Currently the same rules as Balanced."],
   ];
+  spendTimer;
+  reportDays = 30;
+  reportSeq = 0;
+  report: any = null;
+  pricingModel = "";
+  pricingEndpoint = "";
+  rates = [0, 0, 0];
+  reportNote = "";
+  loadSpend() {
+    const seq = ++this.reportSeq,
+      id = this.pid;
+    this.act(async () => {
+      const data = await this.api("spend", { id, days: this.reportDays });
+      if (seq !== this.reportSeq || id !== this.pid || this.page !== "spend")
+        return;
+      const models = summarize(data.rows).map((m) => ({
+        ...m,
+        name: data.rows.find((r) => r.endpoint_id === m.endpoint_id)?.name,
+      }));
+      this.report = {
+        models,
+        rates: data.rates,
+        total: models.reduce((n, m) => n + m.known_usd, 0),
+        unknown: data.rows.filter((r) => r.usd == null).length,
+        calls: data.rows.length,
+      };
+    });
+  }
+  editRate(id, model) {
+    this.reportNote = "";
+    this.pricingEndpoint = id;
+    this.pricingModel = model;
+    const ep = this.data.endpoints.find((e) => e.id === id);
+    const saved = this.report?.rates.find(
+      (r) => r.endpoint_id === id && r.model === model,
+    );
+    this.rates = JSON.parse(
+      saved?.rates ||
+        (ep?.default_model === model && ep.models_json) ||
+        "[0,0,0]",
+    );
+  }
+  canPrice(id) {
+    return this.data.endpoints.some(
+      (e) =>
+        e.id === id &&
+        ["compatible", "ollama", "openai", "anthropic"].includes(e.kind),
+    );
+  }
+  saveRate() {
+    this.act(async () => {
+      await this.api("setRates", {
+        id: this.pricingEndpoint,
+        model: this.pricingModel,
+        prices: this.rates,
+      });
+      this.pricingModel = "";
+      this.reportNote = "Rates saved for future requests across projects.";
+      this.loadSpend();
+    });
+  }
+  restoreChoice() {
+    const pref = recall(this.pid);
+    if (pref?.endpoint === "plan" && this.data.chatgpt) {
+      this.chooseChat(pref.slug);
+      return;
+    }
+    const ep = this.data.endpoints.find((e) => e.id === pref?.endpoint);
+    if (pref && !ep) forget(this.pid);
+    this.choose(ep?.id || this.data.endpoints[0]?.id || "");
+    if (ep && pref?.slug) this.choice = this.choiceLabel = pref.slug;
+  }
+  get projectGroup() {
+    return this.groups.find(
+      (g) =>
+        g.entries.some((e) => e.id === this.endpoint) ||
+        (g.kind === "chatgpt" && this.selected?.kind === "chatgpt"),
+    );
+  }
+  openGroup(id) {
+    this.modelProvider = id;
+    const group = this.groups.find((g) => g.id === id);
+    if (group) this.loadCatalog(group, true);
+  }
+  modelProvider = "";
+  get delegates() {
+    return (this.data.delegates || []).filter((d) => d.project_id === this.pid);
+  }
+  get canDelegate() {
+    return (
+      (this.canPrice(this.endpoint) || this.selected?.kind === "apple") &&
+      !this.delegates.some(
+        (d) =>
+          d.endpoint_id === this.endpoint &&
+          d.model === (this.choice || this.selected?.default_model),
+      )
+    );
+  }
+  delegate(allow, row?) {
+    this.act(async () => {
+      await this.api("delegate", {
+        id: this.pid,
+        endpoint: row?.endpoint_id || this.endpoint,
+        model: row?.model || this.choice || this.selected.default_model,
+        allow,
+      });
+      await this.refresh();
+    });
+  }
+  get providerGroup() {
+    return this.groups.find((g) => g.id === this.modelProvider);
+  }
+  projectPick(g, slug) {
+    const m = this.groupModels(g).find((m) => m.slug === slug);
+    if (!m) return;
+    this.pickModel(g, m);
+    if (this.endpoint) remember(this.pid, this.endpoint, this.choice);
+    else if (this.pendingChat) remember(this.pid, "plan", this.pendingChat);
+  }
   get canCompose() {
     return !!(this.endpoint || this.data.chatgpt);
   }
@@ -400,6 +521,8 @@ class Paper {
     this.search = "";
     this.menu = this.menu === menu ? "" : menu;
     this.expanded = "";
+    if (this.menu === "library")
+      this.openGroup(this.projectGroup?.id || this.groups[0]?.id);
     if (
       this.menu === "model" &&
       this.data.chatgpt &&
@@ -626,6 +749,19 @@ class Paper {
   get team() {
     return this.sessions.filter((s) => s.parent_session_id === this.sid);
   }
+  sessionSpend(s) {
+    const group = [s];
+    for (const member of group)
+      group.push(
+        ...this.sessions.filter((t) => t.parent_session_id === member.id),
+      );
+    const known = group.reduce((n, m) => n + m.cost_usd, 0);
+    const missing = group.reduce((n, m) => n + (m.unpriced || 0), 0);
+    return (
+      (known > 0 ? " · ~$" + known.toFixed(5) : "") +
+      (missing ? " · " + missing + " unpriced" : "")
+    );
+  }
   get meter() {
     let s = this.current;
     if (!s) return "";
@@ -642,15 +778,22 @@ class Paper {
         : s.elapsed_ms / 1000
       ).toFixed(1) + "s";
     if (this.phone) return elapsed;
-    if (this.cli.some(([k]) => k === kind))
-      return "External agent · CLI billing · " + elapsed;
-    if (kind === "apple") return "Apple · On-device · " + elapsed;
+    const paid = sum("cost_usd");
+    const partial = sum("unpriced");
     const cost =
-      kind === "chatgpt"
-        ? "ChatGPT plan"
-        : kind === "ollama"
-          ? "Ollama · Local"
-          : "$" + sum("cost_usd").toFixed(5);
+      paid > 0
+        ? "~$" +
+          paid.toFixed(5) +
+          (partial ? " + " + partial + " unpriced" : "")
+        : this.cli.some(([k]) => k === kind)
+          ? "External agent · CLI billing"
+          : kind === "apple"
+            ? "Apple · On-device"
+            : kind === "chatgpt"
+              ? "ChatGPT plan"
+              : kind === "ollama"
+                ? "Ollama · Local"
+                : "Unpriced";
     return (
       s.context +
       " ctx · " +
@@ -725,6 +868,7 @@ class Paper {
       log.scrollHeight - log.scrollTop - log.clientHeight < 48
     )
       this.bottom();
+    const initial = !this.pid;
     this.data = data;
     if (!data.chatgpt) {
       this.pendingChat = "";
@@ -734,6 +878,7 @@ class Paper {
     if (this.phone && !data.projects.some((p) => p.id === this.pid))
       this.pid = "";
     this.pid ||= data.projects[0]?.id || "";
+    if (initial && this.pid && !this.phone) this.restoreChoice();
     if (
       !this.pendingChat &&
       (this.endpoint || data.endpoints.length) &&
@@ -796,6 +941,11 @@ class Paper {
       if (!timer)
         timer = setTimeout(() => {
           timer = null;
+          if (this.page === "spend" && !this.spendTimer)
+            this.spendTimer = setTimeout(() => {
+              this.spendTimer = null;
+              if (this.page === "spend") this.loadSpend();
+            }, 1500);
           this.act(() => this.refresh());
         }, 80);
     };
@@ -829,6 +979,11 @@ class Paper {
     this.menu = "";
     this.search = "";
     this.resetLookup();
+    if (page === "spend") {
+      this.report = null;
+      this.pricingModel = this.reportNote = "";
+      this.loadSpend();
+    }
     if (page === "new") {
       requestAnimationFrame(() => {
         document.getElementById("sessionTitle")?.focus();
@@ -852,6 +1007,12 @@ class Paper {
       this.discover();
       this.preset("compatible");
     } else this.form = this.newForm();
+    if (
+      page === "project" &&
+      !this.phone &&
+      (this.sid || this.selected == null)
+    )
+      this.restoreChoice();
     this.sid = sid;
     this.wide = false;
     if (page === "diff") this.act(() => this.folders());
@@ -866,6 +1027,7 @@ class Paper {
       this.brief = "";
     }
     this.pid = pid;
+    this.restoreChoice();
 
     this.folder = { status: "", diff: "" };
     this.go("project");
@@ -889,9 +1051,11 @@ class Paper {
       this.choiceLabel = "";
       this.endpoint = await this.api("endpoint", {
         ...this.form,
+        model: this.form.model || (!this.manual && this.apiModels[0]),
         kind: this.kind,
       });
       this.form = this.newForm();
+      if (this.pid) remember(this.pid, this.endpoint, "");
       await this.refresh();
       this.go(this.pid ? "project" : "endpoints");
     });
@@ -1013,10 +1177,13 @@ class Paper {
                   stages: this.milestones.map((row, i) => ({
                     title:
                       row.title.trim() ||
-                      (i === 0 ? "Complete the original objective" : "Milestone " + (i + 1)),
+                      (i === 0
+                        ? "Complete the original objective"
+                        : "Milestone " + (i + 1)),
                     check: row.check,
                     mac: row.mac,
-                    rawFiles: row.mac === "ios-static" ? row.rawFiles : undefined,
+                    rawFiles:
+                      row.mac === "ios-static" ? row.rawFiles : undefined,
                     routes:
                       row.mac === "ios-static" && row.routes.trim()
                         ? row.routes.split(",").map((a) => a.trim())
@@ -1030,13 +1197,16 @@ class Paper {
           confirmReview,
           confirmCode,
         });
+        remember(project, endpoint, choice);
         if (
           this.pid === project &&
           (resume ? this.sid === resume : this.page === "new")
         ) {
           if (!resume) {
             this.goalMode = false;
-            this.milestones = [{ title: "", check: "", mac: "", routes: "", rawFiles: null }];
+            this.milestones = [
+              { title: "", check: "", mac: "", routes: "", rawFiles: null },
+            ];
             this.goalReview = true;
             this.task = "";
             this.brief = "";

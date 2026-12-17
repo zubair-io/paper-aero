@@ -135,6 +135,15 @@ final class Model: ObservableObject {
           ]
           reply(["data": output])
         }
+      case "spend" where body["id"] as? String == scope:
+        host.request(["op": "spend", "id": scope, "days": body["days"] as? Int ?? 30]) { response in
+          guard let data = response["data"] as? Object else {
+            reply(["error": "Usage unavailable"])
+            return
+          }
+          // Only this project's measured responses. Never share the account rate table.
+          reply(["data": ["rows": data["rows"] as? [Object] ?? [], "rates": []]])
+        }
       case "folder" where body["id"] as? String == scope:
         host.request(
           ["op": "folder", "id": scope, "cwd": body["cwd"] as? String ?? ""], completion: reply)

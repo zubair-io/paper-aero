@@ -175,6 +175,8 @@ pub fn brief(a: &Server, k: &str) -> Result<String> {
 }
 
 pub fn record(a: &Server, k: &str, p: &V, state: &str, evidence: &str, digest: &str) -> Result<()> {
+    // Attribute only a check triggered by a direct model response.
+    a.change("update model_usage set outcome=? where id=(select m.id from model_usage m join sessions s on m.session_id=s.id where m.session_id=? and m.model=s.model and m.endpoint_id=s.endpoint_id order by m.id desc limit 1) and outcome='unknown'",params![state,k])?;
     a.change("insert into goal_checks(id,session_id,version,stage,result,digest,evidence) values(?,?,?,?,?,?,?)",params![id(),k,p["version"].as_i64(),p["stage"].as_i64(),state,digest,evidence])?;
     Ok(())
 }

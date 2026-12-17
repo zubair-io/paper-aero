@@ -147,12 +147,12 @@
           <button (click)="discover()">Refresh</button>
         </header>
         @if (data.endpoints.length) {
-          <h3>Session choices</h3>
+          <h3>Connections</h3>
         }
         @for (e of data.endpoints; track e.id) {
           <div class="entry">
             <div class="row between">
-              <b>{{ e.name }} · {{ isAgent(e) ? "CLI" : e.default_model }}</b>
+              <b>{{ e.name }}{{ isAgent(e) ? " · CLI" : "" }}</b>
               @if (removing === e.id) {
                 <button (click)="remove(e.id)">Confirm removal</button
                 ><button (click)="removing = ''">Cancel</button>
@@ -299,9 +299,9 @@
           }
           @if (apiModels.length && !manual) {
             <label
-              >Model
-              <select name="model" required [(ngModel)]="form.model">
-                <option value="" disabled>Choose a model</option>
+              >Starting model · optional
+              <select name="model" [(ngModel)]="form.model">
+                <option value="">First available · {{ apiModels[0] }}</option>
                 @for (m of apiModels; track m) {
                   <option [value]="m">{{ m }}</option>
                 }
@@ -347,7 +347,7 @@
             [disabled]="
               (kind === 'compatible' ? !form.url : !form.secret) ||
               !form.name ||
-              !form.model
+              (!form.model && (manual || !apiModels.length))
             "
           >
             Add endpoint
@@ -577,9 +577,7 @@
             >
               <option [ngValue]="null">Human review only</option>
               @for (e of checkers; track e.id) {
-                <option [value]="e.id">
-                  {{ e.name }} · {{ isAgent(e) ? "CLI" : e.default_model }}
-                </option>
+                <option [value]="e.id">{{ e.name }}</option>
               }
             </select></label
           >
@@ -627,17 +625,99 @@
             <ng-container *ngTemplateOutlet="policyPicker" />
           </div>
         }
+        @if (!phone && groups.length) {
+          <div class="library">
+            <button
+              class="defaultModel"
+              (click)="toggle('library')"
+              [attr.aria-expanded]="menu === 'library'"
+            >
+              <small>Project model</small> {{ modelLabel }} ⌄
+            </button>
+            @if (menu === "library") {
+              <label
+                >Provider<select
+                  aria-label="Project provider"
+                  [ngModel]="modelProvider"
+                  (ngModelChange)="openGroup($event)"
+                >
+                  @for (g of groups; track g.id) {
+                    <option [value]="g.id">{{ g.name }}</option>
+                  }
+                </select></label
+              >
+              @if (providerGroup; as g) {
+                @if (
+                  catalogs[g.id]?.loading ||
+                  (g.kind === "chatgpt" && connecting)
+                ) {
+                  <small>Loading models…</small>
+                }
+                @if (
+                  g.kind === "chatgpt" ? catalogError : catalogs[g.id]?.error;
+                  as reason
+                ) {
+                  <small>{{ reason }}</small><button (click)="openGroup(g.id)">
+                    Retry
+                  </button>
+                }
+                <label
+                  >Model<select
+                    aria-label="Project model"
+                    [ngModel]="null"
+                    (ngModelChange)="projectPick(g, $event)"
+                  >
+                    <option [ngValue]="null" disabled>Choose a model</option>
+                    @for (m of groupModels(g); track m.slug) {
+                      <option [ngValue]="m.slug">{{ m.display_name }}</option>
+                    }
+                  </select></label
+                >
+              }
+            }
+          </div>
+          <details class="projectTeam">
+            <summary>
+              Agent team · {{ delegates.length }}
+              {{ delegates.length === 1 ? "grant" : "grants" }}
+            </summary>
+            <p>
+              Agents can use their own model. Allow extra models to receive
+              project work, edit files and incur charges. Removing access stops
+              future delegation.
+            </p>
+            @for (d of delegates; track d.endpoint_id + "/" + d.model) {
+              <div>
+                {{ d.name }} · {{ d.model }}
+                <button (click)="delegate(false, d)">Remove access</button>
+              </div>
+            }
+            @if (canDelegate) {
+              <button (click)="delegate(true)">
+                Allow {{ modelLabel }} for delegation
+              </button>
+            }
+          </details>
+        }
         @if (pending.length) {
           <ng-container *ngTemplateOutlet="decisions" />
         }
         <div class="projectTabs">
           <h2>Sessions</h2>
+          <button (click)="go('spend')">Usage &amp; spend</button>
           <button (click)="go('diff')">Changes</button>
           <button (click)="go('log')">Host commands</button>
         </div>
         @for (s of runs; track s.id) {
           <button class="sessionRow" (click)="go('session', s.id)">
-            <span>{{ s.task.split("\n")[0] }}</span>
+            <span
+              >{{ s.task.split("\n")[0]
+              }}<small class="runModel"
+                >{{ s.model }} · {{ (s.elapsed_ms / 1000).toFixed(1) }} s{{
+                  sessionSpend(s)
+                }}</small
+              ></span
+            >
             <small [class.active]="s.status === 'failed'">{{
               s.status === "failed"
                 ? "Failed"
@@ -650,6 +730,135 @@
           </button>
         } @empty {
           <p>No sessions yet.</p>
+        }
+      </section>
+    }
+    @if (page === "spend" && project) {
+      <section class="projectHome spending">
+        <small>{{ project.name }}</small>
+        <header>
+          <h1>Usage &amp; spend</h1>
+          <select
+            aria-label="Time range"
+            [(ngModel)]="reportDays"
+            (ngModelChange)="report = null; loadSpend()"
+          >
+            <option [ngValue]="7">Last 7 days</option>
+            <option [ngValue]="30">Last 30 days</option>
+            <option [ngValue]="0">All time</option>
+          </select>
+          <button (click)="loadSpend()">Refresh</button>
+        </header>
+        @if (report; as r) {
+          <h2>
+            {{ r.calls > r.unknown ? "$" + r.total.toFixed(5) : "—" }}
+            <small
+              >estimated USD · {{ r.calls }}
+              {{ r.calls === 1 ? "response" : "responses" }} ·
+              {{ r.unknown }} unpriced</small
+            >
+          </h2>
+          <p>
+            Successful direct model responses since tracking began. Unpriced
+            usage, plan charges, external agents, checkers and planning calls
+            are excluded from spend.
+          </p>
+          @if (reportNote) {
+            <p role="status">{{ reportNote }}</p>
+          }
+          @if (!phone && selected && canPrice(endpoint)) {
+            <button
+              (click)="editRate(endpoint, choice || selected.default_model)"
+            >
+              Set rates for {{ choice || selected.default_model }}
+            </button>
+          }
+          @if (pricingModel) {
+            <div class="editRates">
+              <b>{{ pricingModel }}</b><small
+                >USD per million tokens · all zeros means unpriced. Applies to
+                future requests across projects.</small
+              >
+              @for (
+                label of ["Input", "Cached input", "Output"];
+                track label;
+                let i = $index
+              ) {
+                <label
+                  >{{ label
+                  }}<input
+                    type="number"
+                    min="0"
+                    step="any"
+                    [(ngModel)]="rates[i]"
+                /></label>
+              }
+              <button class="primary" (click)="saveRate()">Save rates</button
+              ><button (click)="pricingModel = ''">Cancel</button>
+            </div>
+          }
+          @for (m of r.models; track m.endpoint_id + "|" + m.model) {
+            <article>
+              <small
+                >{{ m.name }} · {{ m.sessions }}
+                {{ m.sessions === 1 ? "session" : "sessions" }} ·
+                {{ m.requests }}
+                {{ m.requests === 1 ? "response" : "responses" }}</small
+              >
+              <h3>{{ m.model }}</h3>
+              <div class="measure">
+                <div>
+                  <small>Estimated USD</small
+                  >{{
+                    m.unknown_price_count === m.requests
+                      ? "Unpriced"
+                      : "$" + m.known_usd.toFixed(5)
+                  }}{{
+                    m.unknown_price_count &&
+                    m.unknown_price_count !== m.requests
+                      ? " + unpriced"
+                      : ""
+                  }}
+                </div>
+                <div>
+                  <small>Output tokens/s</small
+                  >{{
+                    m.total_ms && m.output_tokens
+                      ? m.output_tokens_per_sec.toFixed(1)
+                      : "—"
+                  }}
+                </div>
+                <div>
+                  <small>Mean response</small
+                  >{{ (m.mean_latency_ms / 1000).toFixed(2) }}
+                  s
+                </div>
+                <div>
+                  <small>Checks passed</small
+                  >{{
+                    m.verified_sessions
+                      ? m.passed_sessions + " / " + m.verified_sessions
+                      : "Unchecked"
+                  }}
+                </div>
+              </div>
+              <small
+                >{{ m.input_tokens }} input · {{ m.cached_tokens }} cached ·
+                {{ m.output_tokens }} output</small
+              >
+              @if (!phone && canPrice(m.endpoint_id)) {
+                <button (click)="editRate(m.endpoint_id, m.model)">
+                  Edit rates
+                </button>
+              }
+            </article>
+          } @empty {
+            <p>No measured responses yet. Start a session to compare models.</p>
+          }
+          <p>
+            Checks show the last pass or failure per model and session. Compare
+            similar tasks. A passing check can still need design review.
+          </p>
         }
       </section>
     }
@@ -831,7 +1040,10 @@
                       @if (row.mac === "ios-static") {
                         <label
                           >Required RAW file count · optional<input
-                            type="number" min="1" max="200" [(ngModel)]="row.rawFiles"
+                            type="number"
+                            min="1"
+                            max="200"
+                            [(ngModel)]="row.rawFiles"
                         /></label>
                         <label
                           >Alternative packages · optional<input
@@ -997,7 +1209,8 @@
                     <small>{{
                       running(s)
                         ? " · Queued for the next turn"
-                        : " · Waiting for resume"
+                        : " · Waiting for
+              resume"
                     }}</small>
                   }
                   <p>
@@ -1021,13 +1234,18 @@
             @if (
               !phone &&
               s.status === "paused" &&
-              (s.steps >= s.allowance || s.spent_ms >= (s.time_limit_ms || 3600000))
+              (s.steps >= s.allowance ||
+                s.spent_ms >= (s.time_limit_ms || 3600000))
             ) {
               <button (click)="extendGoal(s.id)">Extend budget</button>
             }
             @if (s.status === "review" && !phone) {
               <button class="primary" (click)="acceptGoal(s.id)">
-                {{ s.verification === "finding" ? "Accept negative finding" : "Accept completed goal" }}
+                {{
+                  s.verification === "finding"
+                    ? "Accept negative finding"
+                    : "Accept completed goal"
+                }}
               </button>
             }
             @if (s.error) {
@@ -1137,9 +1355,14 @@
               <summary>Host commands</summary>
               @for (l of audit; track l.id) {
                 @if (l.session_id === sid) {
-                  @if (l.operation_status === 'interrupted') {
-                    <p>Execution was interrupted. Check for side effects before retrying. A new request still needs approval.</p>
-                    <button (click)="acknowledgeInterruption(l.id)">I reviewed this interruption</button>
+                  @if (l.operation_status === "interrupted") {
+                    <p>
+                      Execution was interrupted. Check for side effects before
+                      retrying. A new request still needs approval.
+                    </p>
+                    <button (click)="acknowledgeInterruption(l.id)">
+                      I reviewed this interruption
+                    </button>
                   }
                   <pre
                     >{{ l.binary }} {{ l.args_json }} · {{
@@ -1382,7 +1605,8 @@
       {{
         review
           ? "Send the task and up to 100 KB of tracked changes for review."
-          : "Allow commands in the VM, edits to writable folders and sharing tool output."
+          : "Allow commands in the VM, edits to writable folders and sharing tool
+    output."
       }}
       The Mac CLI uses its own login and billing.
     </p>
@@ -1403,7 +1627,8 @@
         page === "session"
           ? running(current)
             ? "Stop and continue"
-            : "Run again"
+            : "Run
+      again"
           : review
             ? "Run review"
             : "Start coding"
