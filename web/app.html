@@ -641,6 +641,7 @@
                   [ngModel]="modelProvider"
                   (ngModelChange)="openGroup($event)"
                 >
+                  <option value="" disabled>Choose a provider</option>
                   @for (g of groups; track g.id) {
                     <option [value]="g.id">{{ g.name }}</option>
                   }
@@ -657,7 +658,7 @@
                   g.kind === "chatgpt" ? catalogError : catalogs[g.id]?.error;
                   as reason
                 ) {
-                  <small>{{ reason }}</small><button (click)="openGroup(g.id)">
+                  <small>{{ reason }}</small><button (click)="loadCatalog(g, true)">
                     Retry
                   </button>
                 }
@@ -1527,7 +1528,7 @@
   <input
     type="search"
     aria-label="Find provider or model"
-    placeholder="Find a provider or model"
+    placeholder="Search providers and loaded models"
     [ngModel]="search"
     (ngModelChange)="searchModels($event)"
   />
@@ -1572,6 +1573,9 @@
         ) {
           <small>{{ reason }}</small>
           <button (click)="expand(g, true)">Retry</button>
+        }
+        @if (!search && !["acp", "apple"].includes(g.kind) && (g.kind === "chatgpt" ? chatModels.length : catalogs[g.id]?.models.length)) {
+          <button (click)="loadCatalog(g, true)">Refresh models</button>
         }
         @for (m of groupModels(g); track m.slug) {
           <button class="modelItem" (click)="pickModel(g, m)">

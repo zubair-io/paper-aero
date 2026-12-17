@@ -107,9 +107,11 @@ try {
     );
   }
   let signedIn = false;
+  const lookups = [];
   let planRequest;
   await page.route("**/api", async (route) => {
     const req = route.request().postDataJSON();
+    if(["models","catalog"].includes(req.op)) lookups.push(req.op);
     if (req.op === "endpoint" && req.kind === "chatgpt") {
       assert.equal(req.model, "test-chat-model");
       return route.fulfill({ json: "plan-fixture-id" });
@@ -194,6 +196,7 @@ try {
   );
   await page.waitForTimeout(300);
   await page.locator(".defaultModel").click();
+  assert.deepEqual(lookups, []);
   await page.getByLabel("Project provider").selectOption({ label: "Test" });
   await page
     .getByLabel("Project model", { exact: true })
@@ -208,6 +211,7 @@ try {
     .locator(".projectTeam summary")
     .filter({ hasText: "0 grants" })
     .waitFor();
+  lookups.length=0;
   await page.reload();
   await page.locator(".defaultModel").filter({ hasText: "second" }).waitFor();
   await click("Usage & spend");
@@ -236,8 +240,14 @@ try {
   await page.getByLabel("Title", { exact: true }).fill("Test session");
   await page.getByLabel("Task", { exact: true }).fill("Check sandbox");
   await click("Model");
+  const search = page.getByLabel("Find provider or model");
+  await search.fill("ChatGPT");
+  await page.waitForTimeout(500);
+  await search.fill("");
+  assert.deepEqual(lookups, []);
   await click("ChatGPT");
   await click("Plan model");
+  assert.deepEqual(lookups, ["models"]);
   await page.getByText("ChatGPT · Plan model", { exact: true }).waitFor();
   await click("Model");
   await page.keyboard.press("Escape");
