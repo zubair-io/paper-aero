@@ -1118,3 +1118,95 @@ main:has(.conversation) {
   max-width: 100%;
   max-height: 65vh;
 }
+.library,
+.editRates,
+.spending header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.library label,
+.editRates label {
+  flex: 1 1 184px;
+  min-width: 0;
+}
+.library select,
+.editRates input {
+  width: 100%;
+  display: block;
+  min-height: 44px;
+}
+.library .defaultModel {
+  width: 100%;
+  text-align: left;
+  white-space: normal;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+.defaultModel small {
+  margin-right: 12px;
+}
+.spending article,
+.editRates {
+  border-top: 1px solid var(--line);
+  padding: 24px 0;
+}
+.spending p,
+.spending small {
+  color: var(--i2);
+  font: 400 15px/21px var(--lato);
+}
+.spending h3 {
+  margin: 4px 0 16px;
+  overflow-wrap: anywhere;
+}
+.spending button,
+.spending select,
+.library button {
+  min-height: 44px;
+}
+.editRates b,
+.editRates small {
+  width: 100%;
+}
+.measure {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(144px, 100%), 1fr));
+  gap: 16px;
+  margin-bottom: 12px;
+  font: 400 14px/22px var(--mono);
+}
+.measure small {
+  display: block;
+}
+.library :focus-visible,
+.spending :focus-visible {
+  outline: 2px solid var(--mk);
+}
+.sessionRow .runModel {
+  display: block;
+  margin-top: 4px;
+  font: 400 13px/20px var(--lato);
+  color: var(--i3);
+  white-space: normal;
+}
+.projectTeam {
+  font-size: 15px;
+  color: var(--i2);
+}
+.projectTeam summary {
+  cursor: pointer;
+  line-height: 44px;
+}
+.projectTeam button {
+  min-height: 44px;
+  white-space: normal;
+  text-align: left;
+}
+.spending h3 {
+  font: 700 17px/22px var(--lato);
+  text-transform: none;
+  letter-spacing: normal;
+  color: var(--i1);
+}

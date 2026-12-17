@@ -146,3 +146,22 @@ CREATE TABLE IF NOT EXISTS build_prompts (
  stage INTEGER NOT NULL, steps INTEGER NOT NULL,
  PRIMARY KEY(session_id,stage)
 );
+
+CREATE TABLE IF NOT EXISTS model_rates (
+ endpoint_id TEXT NOT NULL REFERENCES endpoints(id), model TEXT NOT NULL,
+ rates TEXT NOT NULL, PRIMARY KEY(endpoint_id,model)
+);
+CREATE TABLE IF NOT EXISTS model_usage (
+ id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id),
+ endpoint_id TEXT NOT NULL REFERENCES endpoints(id), model TEXT NOT NULL,
+ input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL,
+ ms INTEGER NOT NULL, usd REAL, outcome TEXT NOT NULL DEFAULT 'unknown',
+ created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS usage_by_session ON model_usage(session_id,id);
+
+CREATE TABLE IF NOT EXISTS project_models (
+ project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ endpoint_id TEXT NOT NULL REFERENCES endpoints(id), model TEXT NOT NULL,
+ PRIMARY KEY(project_id,endpoint_id,model)
+);

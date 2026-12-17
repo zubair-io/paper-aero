@@ -330,8 +330,15 @@ with tempfile.TemporaryDirectory() as tmp:
                 time.sleep(0.05)
             assert api("chat", text="steer now", **args) == k
             await_answer("steering received")
+            previous=api("spend",id=p,days=7)["rows"]
+            assert previous and all(r["model"]=="test" and abs(r["usd"]-0.00025)<1e-10 for r in previous)
+            api("setRates",id=ep,model="other",prices=[4,2,10])
             assert api("restart", id=k, endpoint=ep, model="other") == k
             await_answer("model switched")
+            measured=api("spend",id=p,days=7)["rows"]
+            assert measured[:len(previous)]==previous
+            assert measured[-1]["model"]=="other" and abs(measured[-1]["usd"]-0.0005)<1e-10
+            assert api("spend",id="missing",days=7)["rows"]==[]
             print("Active steering, follow-up and model history passed")
             api("saveFolders", id=p, folders=[{"path": str(editable)}])
             saved = api("state")["folders"]

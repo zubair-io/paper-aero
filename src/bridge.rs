@@ -2,11 +2,23 @@ use super::*;
 async fn child(a: &App, k: &str, project: &str, args: &[String]) -> Result<V> {
     let cmd = args.first().context("Missing subagent action")?.as_str();
     let mut ids = args[1..].to_vec();
+    let available = || -> Result<Vec<String>> {
+        let mut names = team::choices(&a.db.lock().unwrap(), project)?;
+        let parent = a.one("sessions", k)?;
+        let ep = a.one("endpoints", field(&parent, "endpoint_id")?)?;
+        if ep["disabled"] == 0 && team::DELEGATABLE_KINDS.contains(&field(&ep, "kind")?) {
+            let current = format!("{}/{}", field(&ep, "id")?, field(&parent, "model")?);
+            if !names.contains(&current) {
+                names.push(current);
+            }
+        }
+        Ok(names)
+    };
     if cmd == "list-models" {
-        let names = a.rows(
-            "select id || '/' || default_model as model from endpoints where disabled=0 and kind not in ('claude','codex','opencode','acp') and (kind!='chatgpt' or (select active from chatgpt)=1)",
-            &[],
-        )?;
+        let names = available()?
+            .into_iter()
+            .map(|model| json!({"model":model}))
+            .collect::<Vec<_>>();
         return Ok(json!([format!("{}\n", json!(names)), 0]));
     }
     if cmd == "spawn" {
@@ -15,8 +27,8 @@ async fn child(a: &App, k: &str, project: &str, args: &[String]) -> Result<V> {
             .and_then(|m| m.split_once('/'))
             .context("Specify endpoint/model")?;
         ensure!(
-            a.one("endpoints", ep)?["default_model"] == model,
-            "Unknown model"
+            available()?.contains(&format!("{ep}/{model}")),
+            "Model is not enabled for delegation in this project"
         );
         let key = agent::launch(
             a.clone(),
@@ -27,7 +39,7 @@ async fn child(a: &App, k: &str, project: &str, args: &[String]) -> Result<V> {
                 parent: Some(k),
                 goal: None,
                 mode: agent::Mode::Direct,
-                model: None,
+                model: Some(model),
                 resume: None,
                 follow_up: None,
             },
@@ -54,7 +66,7 @@ async fn child(a: &App, k: &str, project: &str, args: &[String]) -> Result<V> {
         while matches!(cmd, "wait" | "spawn") && agent::active(a, &key) {
             sleep(Duration::from_millis(250)).await
         }
-        results.push(a.rows("select id,status,error,tokens_in,tokens_out,cost_usd,(select content from messages where session_id=s.id and role='assistant' order by rowid desc limit 1) as summary from sessions s where id=?",&[&key])?.remove(0))
+        results.push(a.rows("select id,status,error,tokens_in,tokens_out,cost_usd as priced_usd,(select count(*) from model_usage where session_id=s.id and usd is null) as unpriced_requests,(select content from messages where session_id=s.id and role='assistant' order by rowid desc limit 1) as summary from sessions s where id=?",&[&key])?.remove(0))
     }
     Ok(json!([format!("{}\n", json!(results)), 0]))
 }

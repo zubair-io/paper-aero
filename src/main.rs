@@ -24,7 +24,9 @@ mod external;
 mod folders;
 mod login;
 mod mcp;
+mod meter;
 mod native;
+mod pricing;
 mod progress;
 mod providers;
 use notify::Watcher;
@@ -39,6 +41,7 @@ mod milestones;
 mod operations;
 mod recipe;
 mod sources;
+mod team;
 type App = Arc<Server>;
 struct Server {
     jobs: Mutex<std::collections::HashSet<String>>,
@@ -163,10 +166,37 @@ async fn action(a: App, v: V) -> Result<V> {
 
     match field(&v, "op")? {
         "mcp" => return mcp::settings(&a, &v).await,
+        "spend" => return meter::report(&a, key, &v["days"]),
+        "setRates" => meter::save(&a, &v)?,
         "state" => {
             return Ok(
-                json!({"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select s.*,g.check_cmd,g.required_mac,g.review as goal_review,g.steps,g.attempts,g.evidence,p.stages,p.stage,p.spent_ms,p.time_limit_ms,p.wait_ms,p.allowance,(select result from goal_checks where session_id=s.id order by rowid desc limit 1) as verification from sessions s left join goals g on g.session_id=s.id left join goal_plans p on p.session_id=s.id order by s.rowid desc",&[])?,"audit":a.rows("select b.*,o.status as operation_status from bridge_audit_logs b left join operations o on b.id=o.id order by b.rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
+                json!({"delegates":a.rows("select project_id,endpoint_id,model,name from project_models join endpoints on endpoints.id=endpoint_id where disabled=0",&[])?,"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select s.*,(select count(*) from model_usage where session_id=s.id and usd is null) as unpriced,g.check_cmd,g.required_mac,g.review as goal_review,g.steps,g.attempts,g.evidence,p.stages,p.stage,p.spent_ms,p.time_limit_ms,p.wait_ms,p.allowance,(select result from goal_checks where session_id=s.id order by rowid desc limit 1) as verification from sessions s left join goals g on g.session_id=s.id left join goal_plans p on p.session_id=s.id order by s.rowid desc",&[])?,"audit":a.rows("select b.*,o.status as operation_status from bridge_audit_logs b left join operations o on b.id=o.id order by b.rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
             );
+        }
+        "delegate" => {
+            let endpoint = field(&v, "endpoint")?;
+            let model = field(&v, "model")?;
+            if v["allow"] == true {
+                let e = a.one("endpoints", endpoint)?;
+                ensure!(
+                    e["disabled"] == 0 && team::DELEGATABLE_KINDS.contains(&field(&e, "kind")?),
+                    "Select a connected direct provider"
+                );
+                ensure!(
+                    model == field(&e, "default_model")?
+                        || providers::catalog(&a, endpoint)
+                            .await?
+                            .as_array()
+                            .is_some_and(|list| list.iter().any(|m| m["slug"] == model)),
+                    "Refresh the provider catalog and select a listed model"
+                );
+                a.change("insert or ignore into project_models(project_id,endpoint_id,model) values(?,?,?)",params![key,endpoint,model])?;
+            } else {
+                a.change(
+                    "delete from project_models where project_id=? and endpoint_id=? and model=?",
+                    params![key, endpoint, model],
+                )?;
+            }
         }
         "project" => return folders::save(&a, &v, true),
         "saveFolders" => return folders::save(&a, &v, false),
