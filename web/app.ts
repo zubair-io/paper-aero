@@ -338,7 +338,7 @@ class Paper {
   openGroup(id) {
     this.modelProvider = id;
     const group = this.groups.find((g) => g.id === id);
-    if (group) this.loadCatalog(group, true);
+    if (group) this.loadCatalog(group);
   }
   modelProvider = "";
   get delegates() {
@@ -431,15 +431,9 @@ class Paper {
       this.matches(g.name + " " + m.display_name + " " + m.slug),
     );
   }
-  searchTimer?: ReturnType<typeof setTimeout>;
   searchModels(query: string) {
+    // Searching the picker must never trigger a Keychain request.
     this.search = query;
-    clearTimeout(this.searchTimer);
-    this.searchTimer = setTimeout(() => {
-      if (!this.search.trim() || this.menu !== "model") return;
-      for (const g of this.groups)
-        if (!this.catalogs[g.id]) this.loadCatalog(g);
-    }, 350);
   }
   expand(g, refresh = false) {
     this.expanded = this.expanded === g.id && !refresh ? "" : g.id;
@@ -452,6 +446,7 @@ class Paper {
     }
     if (["apple", "acp"].includes(g.kind) || this.catalogs[g.id]?.loading)
       return;
+    if (!refresh && this.catalogs[g.id]?.models.length) return;
     const state = (this.catalogs[g.id] = {
       loading: true,
       models: this.catalogs[g.id]?.models || [],
@@ -499,7 +494,7 @@ class Paper {
     this.menu = "confirm";
   }
   get chatChoices() {
-    const choices = this.catalogError
+    const choices = !this.chatModels.length
       ? this.data.endpoints
           .filter((e) => e.kind === "chatgpt")
           .map((e) => ({
@@ -522,15 +517,7 @@ class Paper {
     this.menu = this.menu === menu ? "" : menu;
     this.expanded = "";
     if (this.menu === "library")
-      this.openGroup(this.projectGroup?.id || this.groups[0]?.id);
-    if (
-      this.menu === "model" &&
-      this.data.chatgpt &&
-      !this.chatModels.length &&
-      !this.connecting &&
-      !this.catalogError
-    )
-      this.chat("models");
+      this.modelProvider = "";
   }
   choose(id, mode = "code", model = "") {
     this.choice = "";
@@ -991,12 +978,6 @@ class Paper {
         if (el) this.resize(el);
       });
     }
-    if (
-      (page === "new" || page === "endpoints") &&
-      this.data.chatgpt &&
-      !this.chatModels.length
-    )
-      this.chat("models");
     this.path = "";
     this.grants =
       page === "folders"
