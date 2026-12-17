@@ -120,3 +120,7 @@ python3 tests/goals.py  # optionally add --expiry (90 seconds), --public (public
 The Apple helper requires a recent macOS SDK. Xcode and the launcher build it automatically. For a manual build run `xcrun swiftc -parse-as-library runtime/AppleModel.swift -o target/debug/paper-apple`.
 
 The image builder uses a networked Alpine download step with DNS 1.1.1.1. Session containers start with networking disabled. Rebuild the Angular bundle before recompiling the daemon after UI changes. Set PAPER_HOME to a dedicated private state directory for isolated testing. PAPER_PORT defaults to an ephemeral port.
+
+## Local development signing
+
+Create `apple/Signing.local.xcconfig` with `DEVELOPMENT_TEAM = YOUR_TEAM_ID` to use your own signing team across Mac and iOS builds. Git ignores this file. The Mac build passes the selected signing identity to the bundled helpers. After switching from local ad hoc signing, Keychain may ask for access again.
