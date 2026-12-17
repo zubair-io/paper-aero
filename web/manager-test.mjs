@@ -81,6 +81,10 @@ try {
   await page.getByText("Saved version 1.").waitFor();
   assert.deepEqual((await api("manager", { id })).stages, stages);
   await page.reload();
+  await page.locator(".projectHome .primary").first().click();
+  await page.locator("#sessionTitle").fill("Unrelated work");
+  await page.locator("#brief").fill("Preserve this draft");
+  await button("Close").click();
   await button("Project manager").click();
   await button("Start goal").waitFor();
   for (const width of [1280, 393]) {
@@ -118,8 +122,36 @@ try {
   await button("Close").click();
   await page.setViewportSize({ width: 1280, height: 852 });
   await page.locator(".projectHome .primary").first().click();
-  assert.equal(await page.locator("#sessionTitle").inputValue(), "");
-  assert.equal(await page.locator("#brief").inputValue(), "");
+  assert.equal(
+    await page.locator("#sessionTitle").inputValue(),
+    "Unrelated work",
+  );
+  assert.equal(
+    await page.locator("#brief").inputValue(),
+    "Preserve this draft",
+  );
+  await button("Close").click();
+  await button("Project manager").click();
+  await button("Start goal").click();
+  await button("Model").click();
+  await button("Offline").click();
+  await button("test").click();
+  await button("Start").click();
+  await page.locator("#sessionTitle").waitFor({ state: "detached" });
+  await page
+    .locator("aside")
+    .getByText("Gallery", { exact: true })
+    .first()
+    .click();
+  await page.locator(".projectHome .primary").first().click();
+  assert.equal(
+    await page.locator("#sessionTitle").inputValue(),
+    "Unrelated work",
+  );
+  assert.equal(
+    await page.locator("#brief").inputValue(),
+    "Preserve this draft",
+  );
   assert.deepEqual(errors, []);
   console.log("Project manager UI passed");
 } finally {

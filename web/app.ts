@@ -1339,9 +1339,9 @@ class Paper {
       await this.refresh();
     });
   }
-  acceptGoal(id) {
+  acceptGoal(id, op = "acceptGoal") {
     this.act(async () => {
-      await this.api("acceptGoal", { id });
+      await this.api(op, { id });
       await this.refresh();
     });
   }
@@ -1428,7 +1428,7 @@ class Paper {
           this.pid === project &&
           (resume ? this.sid === resume : this.page === "new")
         ) {
-          if (!resume) {
+          if (!resume && !this.managerDraft) {
             this.goalMode = false;
             this.managerDraft = false;
             this.previousDraft = undefined;

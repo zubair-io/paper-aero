@@ -171,7 +171,7 @@ async fn action(a: App, v: V) -> Result<V> {
         "setRates" => meter::save(&a, &v)?,
         "state" => {
             return Ok(
-                json!({"delegates":a.rows("select project_id,endpoint_id,model,name from project_models join endpoints on endpoints.id=endpoint_id where disabled=0",&[])?,"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select s.*,(select count(*) from model_usage where session_id=s.id and usd is null) as unpriced,g.check_cmd,g.required_mac,g.review as goal_review,g.steps,g.attempts,g.evidence,p.stages,p.stage,p.spent_ms,p.time_limit_ms,p.wait_ms,p.allowance,(select result from goal_checks where session_id=s.id order by rowid desc limit 1) as verification from sessions s left join goals g on g.session_id=s.id left join goal_plans p on p.session_id=s.id order by s.rowid desc",&[])?,"audit":a.rows("select b.*,o.status as operation_status from bridge_audit_logs b left join operations o on b.id=o.id order by b.rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
+                json!({"delegates":a.rows("select project_id,endpoint_id,model,name from project_models join endpoints on endpoints.id=endpoint_id where disabled=0",&[])?,"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select s.*,(select count(*) from model_usage where session_id=s.id and usd is null) as unpriced,g.check_cmd,g.required_mac,g.review as goal_review,(select version from manager_runs where session_id=s.id) as manager_version,p.version as plan_version,g.steps,g.attempts,g.evidence,p.stages,p.stage,p.spent_ms,p.time_limit_ms,p.wait_ms,p.allowance,(select result from goal_checks where session_id=s.id order by rowid desc limit 1) as verification from sessions s left join goals g on g.session_id=s.id left join goal_plans p on p.session_id=s.id order by s.rowid desc",&[])?,"audit":a.rows("select b.*,o.status as operation_status from bridge_audit_logs b left join operations o on b.id=o.id order by b.rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
             );
         }
         "delegate" => {
@@ -474,6 +474,17 @@ async fn action(a: App, v: V) -> Result<V> {
             }
             return manager::view(&a, key, &digest);
         }
+        "acknowledgeGoal" => {
+            ensure!(a.change("update sessions set status='acknowledged' where id=? and status='review' and exists(select 1 from manager_runs where session_id=sessions.id)",[key])?==1,"No pending managed review");
+            agent::message(
+                &a,
+                key,
+                "system",
+                "Review dismissed without accepting the project goal.",
+                &V::Null,
+                &V::Null,
+            )?;
+        }
         "acceptGoal" => {
             let revision = if manager::linked(&a, key)? {
                 let session = a.one("sessions", key)?;
@@ -493,7 +504,7 @@ async fn action(a: App, v: V) -> Result<V> {
                 milestones::require_fresh(&a, key)?;
                 None
             };
-            ensure!(a.change("update sessions set status=case when (select result from goal_checks where session_id=sessions.id order by rowid desc limit 1)='finding' then 'finding' else 'completed' end where id=?1 and status='review' and exists(select 1 from goals where session_id=sessions.id and result='review') and (?2 is null or ?2=(select max(version) from manager_versions where project_id=sessions.project_id))",params![key,revision])?==1,"Goal is not awaiting review");
+            ensure!(a.change("update sessions set status=case when (select result from goal_checks where session_id=sessions.id order by rowid desc limit 1)='finding' then 'finding' else 'completed' end where id=?1 and status='review' and exists(select 1 from goals where session_id=sessions.id and result='review') and (?2 is null or ?2=(select max(version) from manager_versions where project_id=sessions.project_id) and id=(select session_id from manager_runs where project_id=sessions.project_id order by rowid desc limit 1) and 1=(select version from goal_plans where session_id=sessions.id))",params![key,revision])?==1,"Goal is not awaiting review");
             agent::message(
                 &a,
                 key,

@@ -213,6 +213,8 @@ with (
         )
         assert wait(fresh)["status"] == "review" and not board()["verified"]
         api("acceptGoal", id=fresh, reject=True)
+        api("acknowledgeGoal", id=fresh)
+        assert wait(fresh)["status"] == "acknowledged" and not board()["verified"]
         roles = {}
         work = []
         for model in ("coder", "reviewer"):
@@ -234,6 +236,33 @@ with (
             f"subagent spawn --model {key} --task 'Inspect view.txt'"
             for key in roles.values()
         ]
+        sequential = work[:]
+        work = [f"child=$({work[0]} --async); {work[1]}; subagent wait $child"]
+        overlap = api(
+            "start",
+            id=pid,
+            endpoint=endpoint,
+            task=new["objective"],
+            model="lead",
+            goal=assigned,
+        )
+        assert wait(overlap)["status"] == "blocked"
+        assert [
+            s["model"]
+            for s in api("state")["sessions"]
+            if s["parent_session_id"] == overlap
+        ] == ["coder"]
+        work = sequential + ["touch changed_after_review"]
+        changed = api(
+            "start",
+            id=pid,
+            endpoint=endpoint,
+            task=new["objective"],
+            model="lead",
+            goal=assigned,
+        )
+        assert wait(changed)["status"] == "blocked" and not board()["verified"]
+        work = sequential
         lead = api(
             "start",
             id=pid,

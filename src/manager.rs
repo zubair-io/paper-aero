@@ -301,9 +301,32 @@ pub fn linked(a: &Server, k: &str) -> Result<bool> {
         .is_empty())
 }
 
+pub async fn review_input(a: &App, parent: &str, choice: &str) -> Result<Option<String>> {
+    let Some(run) = a
+        .rows(
+            "select coder,reviewer from manager_runs where session_id=?",
+            &[parent],
+        )?
+        .pop()
+    else {
+        return Ok(None);
+    };
+    if run["reviewer"] != choice {
+        return Ok(None);
+    }
+    if let Some(coder) = run["coder"].as_str().filter(|v| !v.is_empty()) {
+        let last=a.rows("select status from sessions where parent_session_id=? and endpoint_id||'/'||model=? order by rowid desc limit 1",&[parent,coder])?;
+        ensure!(
+            last.first().is_some_and(|r| r["status"] == "completed"),
+            "Wait for the assigned coder to finish before starting review."
+        );
+    }
+    Ok(Some(digest(a, parent).await?))
+}
+
 // A role assignment requires a real completed child. A new implementation
 // invalidates an earlier review, even when the manager says it finished.
-pub fn missing_role(db: &Connection, k: &str) -> Result<Option<String>> {
+pub fn missing_role(db: &Connection, k: &str, digest: &str) -> Result<Option<String>> {
     let Some(run) = query(
         db,
         "select coder,reviewer from manager_runs where session_id=?",
@@ -318,9 +341,18 @@ pub fn missing_role(db: &Connection, k: &str) -> Result<Option<String>> {
         if choice.is_empty() {
             continue;
         }
-        let latest:Option<(i64,String)>=db.query_row("select rowid,status from sessions where parent_session_id=? and endpoint_id||'/'||model=? order by rowid desc limit 1",params![k,choice],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        let latest:Option<(i64,String,Option<String>)>=db.query_row(
+            "select s.rowid,s.status,i.digest from sessions s left join manager_review_inputs i on i.child_id=s.id
+             where s.parent_session_id=? and s.endpoint_id||'/'||s.model=? order by s.rowid desc limit 1",
+            params![k,choice],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
         match latest {
-            Some((row, status)) if status == "completed" && row > last => last = row,
+            Some((row, status, input))
+                if status == "completed"
+                    && row > last
+                    && (role != "reviewer" || input.as_deref() == Some(digest)) =>
+            {
+                last = row
+            }
             _ => {
                 return Ok(Some(format!(
                     "Missing completed {role} assignment. Use subagent spawn --model {choice} with a focused task, then wait. Review after the latest implementation."
@@ -350,7 +382,7 @@ fn report(db: &Connection, project: &str, digest: &str, active: &HashSet<String>
     for (index, run) in runs.iter().enumerate() {
         let sid = field(run, "session_id")?;
         let mut valid = index == 0
-            && missing_role(db, sid)?.is_none()
+            && missing_role(db, sid, digest)?.is_none()
             && !digest.is_empty()
             && !list.is_empty()
             && run["version"] == latest["version"]

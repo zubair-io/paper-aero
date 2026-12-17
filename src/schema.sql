@@ -226,3 +226,10 @@ BEGIN
  JOIN goal_plans p ON p.session_id=r.session_id JOIN endpoints e ON e.id=s.endpoint_id
  WHERE r.session_id=NEW.session_id;
 END;
+
+-- Review input is captured before the child can run. Older unbound reviews
+-- must be repeated before they can certify a managed run.
+CREATE TABLE IF NOT EXISTS manager_review_inputs (
+    child_id TEXT PRIMARY KEY REFERENCES sessions(id),
+    digest TEXT NOT NULL
+);

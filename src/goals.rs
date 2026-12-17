@@ -148,7 +148,8 @@ pub async fn verify(guest: &agent_tools::Guest<'_>) -> Result<Option<String>> {
     }
     let check = goal["check_cmd"].as_str().unwrap_or("");
     // A check that modifies its own inputs cannot certify the resulting project.
-    let managed = manager::linked(a, k)?;
+    let managed =
+        manager::linked(a, k)? && milestones::plan(a, k)?.is_some_and(|p| p["version"] == 1);
     let before = if managed {
         Some(manager::digest(a, k).await?)
     } else {
@@ -162,7 +163,7 @@ pub async fn verify(guest: &agent_tools::Guest<'_>) -> Result<Option<String>> {
         && plan["stage"].as_u64().unwrap_or(0) + 1
             == plan["stages"].as_array().unwrap().len() as u64
     {
-        manager::missing_role(&a.db.lock().unwrap(), k)?
+        manager::missing_role(&a.db.lock().unwrap(), k, before.as_deref().unwrap_or(""))?
     } else {
         None
     };

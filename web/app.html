@@ -1524,13 +1524,24 @@
               <button (click)="extendGoal(s.id)">Extend budget</button>
             }
             @if (s.status === "review" && !phone) {
-              <button class="primary" (click)="acceptGoal(s.id)">
-                {{
-                  s.verification === "finding"
-                    ? "Accept negative finding"
-                    : "Accept completed goal"
-                }}
-              </button>
+              @if (s.manager_version) {
+                <button (click)="acceptGoal(s.id, 'acknowledgeGoal')">
+                  {{
+                    s.plan_version > 1
+                      ? "Acknowledge follow-up"
+                      : "Dismiss without accepting"
+                  }}
+                </button>
+              }
+              @if (!s.manager_version || s.plan_version === 1) {
+                <button class="primary" (click)="acceptGoal(s.id)">
+                  {{
+                    s.verification === "finding"
+                      ? "Accept negative finding"
+                      : "Accept completed goal"
+                  }}
+                </button>
+              }
             }
             @if (s.error) {
               <p role="alert">{{ s.error }}</p>
