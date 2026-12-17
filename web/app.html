@@ -904,13 +904,44 @@
                   · Team total · {{ managerRunStatus(r.session_id) }} ·
                   {{ managerRunCost(r.session_id) }}</small
                 >
+                @if (r.review) {
+                  <button
+                    class="managerLink reviewLink"
+                    [disabled]="!managerSession(r.review.id)"
+                    (click)="go('session', r.review.id)"
+                  >
+                    {{
+                      r.review.matches_source && r.version === manager.version
+                        ? "Review " + r.review.verdict
+                        : "Earlier review · " + r.review.verdict
+                    }}
+                  </button>
+                  @if (
+                    r.review.matches_source && r.version === manager.version
+                  ) {
+                    @if (r.review.verdict === "blocked") {
+                      <small class="managerHint">
+                        Resolve the findings before another review.
+                      </small>
+                    } @else if (r.review.verdict === "inconclusive") {
+                      <small class="managerHint">
+                        Request a fresh review with a clear verdict.
+                      </small>
+                    }
+                  }
+                } @else if (r.reviewer) {
+                  <small>Review not recorded</small>
+                }
               </div>
               <small [class.ready]="r.current">{{
-                r.current
-                  ? "Checks passed"
-                  : r.version === manager.version
-                    ? "Unverified"
-                    : "Earlier version"
+                r.current &&
+                managerSession(r.session_id)?.status === "completed"
+                  ? "Accepted"
+                  : r.current
+                    ? "Checks passed"
+                    : r.version === manager.version
+                      ? "Unverified"
+                      : "Earlier version"
               }}</small>
             </div>
             @for (c of managerChildren(r.session_id); track c.id) {

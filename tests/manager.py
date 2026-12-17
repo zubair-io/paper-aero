@@ -10,11 +10,18 @@ import threading
 import time
 
 
+verdict = "PASS"
+
+
 class Model(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if req["model"] == "reviewer":
+            prompt = req["messages"][0]["content"]
+            assert "Display a real RAW gallery" in prompt
+            assert "grep -qx detail tap.txt" in prompt
         # Always claim success. The operator checks have to establish the truth.
-        delta = {"content": "Done."}
+        delta = {"content": verdict if req["model"] == "reviewer" else "Done."}
         if req["model"] == "lead" and work:
             command = work.pop(0)
             delta = {
@@ -262,6 +269,33 @@ with (
             goal=assigned,
         )
         assert wait(changed)["status"] == "blocked" and not board()["verified"]
+        assert not board()["runs"][0]["review"]["matches_source"]
+        verdict = "BLOCK\nReview found an unrelated source change."
+        work = sequential + [sequential[-1]]  # Retry without changing the blocked source.
+        rejected = api(
+            "start",
+            id=pid,
+            endpoint=endpoint,
+            task=new["objective"],
+            model="lead",
+            goal=assigned,
+        )
+        actual = wait(rejected)
+        assert actual["status"] == "blocked" and not board()["verified"], (
+            actual["status"],
+            board()["verified"],
+        )
+        assert board()["runs"][0]["review"]["verdict"] == "blocked"
+        assert len([s for s in api("state")["sessions"]
+                    if s["parent_session_id"] == rejected and s["model"] == "reviewer"]) == 1
+        api("acceptGoal", id=rejected, reject=True)
+        verdict = "Looks fine."
+        work = sequential.copy()
+        unclear = api("start", id=pid, endpoint=endpoint, task=new["objective"],
+                      model="lead", goal=assigned)
+        assert wait(unclear)["status"] == "blocked" and not board()["verified"]
+        assert board()["runs"][0]["review"]["verdict"] == "inconclusive"
+        verdict = "PASS"
         work = sequential
         lead = api(
             "start",
@@ -272,6 +306,8 @@ with (
             goal=assigned,
         )
         done = wait(lead)
+        assert board()["runs"][0]["review"]["verdict"] == "passed"
+        assert board()["runs"][0]["review"]["matches_source"]
         assert done["status"] == "review" and done["steps"] == 4, done
         assert (
             board()["verified"] and board()["runs"][0]["reviewer"] == roles["reviewer"]

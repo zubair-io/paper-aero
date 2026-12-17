@@ -152,6 +152,99 @@ try {
     await page.locator("#brief").inputValue(),
     "Preserve this draft",
   );
+  // Inject review states only at the API boundary. The reviewer link opens a real session.
+  const real = (await api("state")).sessions[0];
+  const board = await api("manager", { id });
+  const cases = [
+    ["blocked", true, false, "blocked"],
+    ["pending", true, false, "running"],
+    ["inconclusive", true, false, "blocked"],
+    ["passed", false, false, "completed"],
+    ["passed", true, true, "review"],
+    ["passed", true, true, "completed"],
+    [null, false, false, "running"],
+    [null, false, false, "running"],
+    ["blocked", true, false, "blocked"],
+  ];
+  await page.route("**/api", async (route) => {
+    const op = route.request().postDataJSON().op;
+    if (op === "manager")
+      return route.fulfill({
+        json: {
+          ...board,
+          runs: cases.map(([verdict, matches_source, current], i) => ({
+            session_id: "lead" + i,
+            version: i === 8 ? board.version - 1 : board.version,
+            current,
+            reviewer: i === 7 ? "" : "test/inspect",
+            review: verdict && {
+              id: i === 1 ? "missing" : real.id,
+              verdict,
+              matches_source,
+            },
+          })),
+        },
+      });
+    if (op === "state") {
+      const res = await route.fetch(),
+        json = await res.json();
+      json.sessions.push(
+        ...cases.map(([, , , status], i) => ({
+          ...real,
+          id: "lead" + i,
+          status,
+          task: "Review case " + i,
+        })),
+      );
+      return route.fulfill({ json });
+    }
+    return route.continue();
+  });
+  await page.reload();
+  await button("Project manager").click();
+  const runs = page.locator(".managerRun:not(.child)");
+  await runs.nth(8).waitFor();
+  assert.match(await runs.nth(6).innerText(), /Review not recorded/);
+  assert.doesNotMatch(await runs.nth(7).innerText(), /Review not recorded/);
+  assert.match(await runs.nth(8).innerText(), /Earlier review · blocked/);
+  assert.doesNotMatch(await runs.nth(8).innerText(), /Resolve the findings/);
+  for (const [i, expected] of [
+    "Review blocked",
+    "Review pending",
+    "Review inconclusive",
+    "Earlier review · passed",
+    "Review passed",
+    "Review passed",
+  ].entries()) {
+    const item = runs.nth(i);
+    const review = item.getByRole("button", { name: expected, exact: true });
+    await review.waitFor();
+    assert.equal(await review.isDisabled(), i === 1);
+    const text = await item.innerText();
+    assert.equal(text.includes("Resolve the findings"), i === 0);
+    assert.equal(text.includes("Request a fresh review"), i === 2);
+    assert.equal((await item.innerText()).includes("Accepted"), i === 5);
+    assert.equal((await item.innerText()).includes("Checks passed"), i === 4);
+  }
+  for (const width of [1280, 393]) {
+    await page.setViewportSize({ width, height: 852 });
+    await runs.first().scrollIntoViewIfNeeded();
+    assert((await button("Review blocked").boundingBox()).height >= 44);
+    assert(
+      await page
+        .locator("main")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+    );
+    await page.screenshot({ path: "../target/verdict-" + width + ".png" });
+  }
+  const opened = page.waitForRequest(
+    (req) =>
+      req.url().endsWith("/api") &&
+      req.postDataJSON()?.op === "state" &&
+      req.postDataJSON().id === real.id,
+  );
+  await button("Review blocked").click();
+  await opened;
   assert.deepEqual(errors, []);
   console.log("Project manager UI passed");
 } finally {

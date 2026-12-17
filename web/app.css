@@ -1291,6 +1291,16 @@ main:has(.conversation) {
   text-align: left;
   white-space: normal;
 }
+.managerLink.reviewLink {
+  min-height: 44px;
+  padding: 9px 0;
+  text-decoration: underline;
+}
+.managerHint {
+  display: block;
+  font: 400 13px/18px var(--lato);
+  color: var(--i2);
+}
 .managerLink:hover {
   background: none;
   text-decoration: underline;

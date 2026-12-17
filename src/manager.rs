@@ -321,7 +321,65 @@ pub async fn review_input(a: &App, parent: &str, choice: &str) -> Result<Option<
             "Wait for the assigned coder to finish before starting review."
         );
     }
-    Ok(Some(digest(a, parent).await?))
+    let source = digest(a, parent).await?;
+    if let Some(review) = latest_review(&a.db.lock().unwrap(), parent)? {
+        ensure!(
+            review.verdict != "pending",
+            "Wait for the current review to finish."
+        );
+        ensure!(
+            review.verdict != "blocked"
+                || review.digest != source
+                || run["coder"].as_str().unwrap_or("").is_empty(),
+            "Review blocked this source. Resolve the findings before requesting another review."
+        );
+    }
+    Ok(Some(source))
+}
+
+// Completion of a child records execution. Only its own final answer can clear review.
+fn verdict(text: &str) -> &'static str {
+    let mut lines = text.trim().lines().map(str::trim);
+    let first = lines.next().unwrap_or_default();
+    if first.eq_ignore_ascii_case("BLOCK")
+        || first.to_ascii_uppercase().starts_with("BLOCK:")
+        || lines.any(|l| {
+            l.eq_ignore_ascii_case("BLOCK") || l.to_ascii_uppercase().starts_with("BLOCK:")
+        })
+    {
+        "blocked"
+    } else if first.eq_ignore_ascii_case("PASS") {
+        "passed"
+    } else {
+        "inconclusive"
+    }
+}
+
+struct Review {
+    id: String,
+    verdict: &'static str,
+    digest: String,
+}
+
+fn latest_review(db: &Connection, k: &str) -> Result<Option<Review>> {
+    let review = db.query_row(
+        "select s.id,s.status,i.digest,(select content from messages where session_id=s.id and role='assistant' order by rowid desc limit 1)
+         from sessions s join manager_review_inputs i on i.child_id=s.id
+         where s.parent_session_id=? order by s.rowid desc limit 1",[k],
+        |r| Ok((r.get(0)?, r.get::<_, String>(1)?, r.get(2)?, r.get::<_, Option<String>>(3)?)),
+    ).optional()?;
+    Ok(review.map(|(id, status, digest, text)| {
+        let result = match status.as_str() {
+            "completed" => verdict(text.as_deref().unwrap_or_default()),
+            "running" | "waiting_approval" => "pending",
+            _ => "inconclusive",
+        };
+        Review {
+            id,
+            verdict: result,
+            digest,
+        }
+    }))
 }
 
 // A role assignment requires a real completed child. A new implementation
@@ -351,6 +409,13 @@ pub fn missing_role(db: &Connection, k: &str, digest: &str) -> Result<Option<Str
                     && row > last
                     && (role != "reviewer" || input.as_deref() == Some(digest)) =>
             {
+                if role == "reviewer" {
+                    match latest_review(db, k)? {
+                        Some(Review { verdict: "passed", .. }) => (),
+                        Some(Review { id, verdict: "blocked", .. }) => return Ok(Some(format!("Review blocked by {id}. Read the findings with subagent status {id}. Resolve the blockers and request fresh independent review."))),
+                        _ => return Ok(Some("Review inconclusive. Request a fresh independent review with PASS or BLOCK alone on the first line.".into()))
+                    }
+                }
                 last = row
             }
             _ => {
@@ -429,7 +494,9 @@ fn report(db: &Connection, project: &str, digest: &str, active: &HashSet<String>
                 verified = true;
             }
         }
-        runs_out.push(json!({"session_id":sid,"version":run["version"],"current":valid,"coder":run["coder"],"reviewer":run["reviewer"]}));
+        let review =
+            latest_review(db, sid)?.map(|r| json!({"id":r.id,"verdict":r.verdict,"matches_source":!digest.is_empty() && r.digest == digest}));
+        runs_out.push(json!({"review":review,"session_id":sid,"version":run["version"],"current":valid,"coder":run["coder"],"reviewer":run["reviewer"]}));
     }
     for c in &mut evidence {
         c["current"] = json!(current.contains(field(c, "id")?));
