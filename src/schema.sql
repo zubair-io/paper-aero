@@ -165,3 +165,71 @@ CREATE TABLE IF NOT EXISTS project_models (
  endpoint_id TEXT NOT NULL REFERENCES endpoints(id), model TEXT NOT NULL,
  PRIMARY KEY(project_id,endpoint_id,model)
 );
+
+-- Immutable project manager versions. Appended only when objective or ordered stages change.
+CREATE TABLE IF NOT EXISTS manager_versions (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    objective TEXT NOT NULL,
+    stages TEXT NOT NULL,
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    PRIMARY KEY (project_id, version)
+);
+-- Sessions explicitly started with goal.managerVersion bind to one manager version.
+CREATE TABLE IF NOT EXISTS manager_runs (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id),
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    objective TEXT NOT NULL,
+    stages TEXT NOT NULL,
+    task TEXT NOT NULL,
+    model TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    coder TEXT NOT NULL DEFAULT '',
+    reviewer TEXT NOT NULL DEFAULT '',
+    plan_version INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS manager_runs_project ON manager_runs(project_id);
+-- Evidence attributed at goal_check insertion. Unattributed checks never pass.
+CREATE TABLE IF NOT EXISTS manager_evidence (
+    goal_check_id TEXT PRIMARY KEY REFERENCES goal_checks(id),
+    project_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    plan_version INTEGER NOT NULL,
+    objective TEXT NOT NULL,
+    task TEXT NOT NULL,
+    stage INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    check_cmd TEXT NOT NULL,
+    model TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    result TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS manager_evidence_session ON manager_evidence(session_id);
+
+-- Capture attribution in the same transaction as the check, even after switching models.
+CREATE TRIGGER IF NOT EXISTS manager_attribute AFTER INSERT ON goal_checks
+WHEN EXISTS (SELECT 1 FROM manager_runs WHERE session_id=NEW.session_id)
+BEGIN
+ INSERT INTO manager_evidence(goal_check_id,project_id,session_id,version,plan_version,
+   objective,task,stage,title,check_cmd,model,provider,digest,result,evidence,created_at)
+ SELECT NEW.id,r.project_id,r.session_id,r.version,p.version,r.objective,r.task,NEW.stage,
+   coalesce(json_extract(p.stages,'$['||NEW.stage||'].title'),''),
+   coalesce(json_extract(p.stages,'$['||NEW.stage||'].check'),''),
+   s.model,e.name,NEW.digest,NEW.result,NEW.evidence,NEW.created_at
+ FROM manager_runs r JOIN sessions s ON s.id=r.session_id AND s.project_id=r.project_id
+ JOIN goal_plans p ON p.session_id=r.session_id JOIN endpoints e ON e.id=s.endpoint_id
+ WHERE r.session_id=NEW.session_id;
+END;
+
+-- Review input is captured before the child can run. Older unbound reviews
+-- must be repeated before they can certify a managed run.
+CREATE TABLE IF NOT EXISTS manager_review_inputs (
+    child_id TEXT PRIMARY KEY REFERENCES sessions(id),
+    digest TEXT NOT NULL
+);

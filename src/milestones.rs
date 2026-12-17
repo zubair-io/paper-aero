@@ -69,15 +69,15 @@ pub fn stages(spec: &V) -> Result<Vec<V>> {
     }
     Ok(list)
 }
-pub fn create(a: &Server, k: &str, spec: &V) -> Result<()> {
+pub fn create(a: &rusqlite::Transaction<'_>, k: &str, spec: &V) -> Result<()> {
     let stages = stages(spec)?;
     let review = spec["review"] == true
         || stages
             .iter()
             .any(|s| matches!(s["mac"].as_str(), Some("ios-static" | "ios-run")));
     let first = &stages[0];
-    a.change("insert into goals(session_id,check_cmd,required_mac,review,since_log) values(?,?,?,?,(select coalesce(max(rowid),0) from bridge_audit_logs))",params![k,check(first),op(first),review])?;
-    a.change(
+    a.execute("insert into goals(session_id,check_cmd,required_mac,review,since_log) values(?,?,?,?,(select coalesce(max(rowid),0) from bridge_audit_logs))",params![k,check(first),op(first),review])?;
+    a.execute(
         "insert into goal_plans(session_id,stages,allowance) values(?,?,?)",
         params![
             k,
@@ -85,6 +85,9 @@ pub fn create(a: &Server, k: &str, spec: &V) -> Result<()> {
             spec["commands"].as_i64().unwrap_or(60).clamp(1, 240)
         ],
     )?;
+    if let Some(binding) = manager::prepare_db(a, k, spec, &stages)? {
+        manager::link_db(a, k, &binding)?;
+    }
     Ok(())
 }
 pub fn check(s: &V) -> &str {

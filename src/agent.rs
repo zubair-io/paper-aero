@@ -44,6 +44,10 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
             parent.is_none() && resume.is_none() && mode != Mode::Review,
             "Only new coding sessions can set checks"
         );
+        ensure!(
+            spec["managerVersion"].is_null() || mode == Mode::Direct,
+            "Choose a direct model for a project goal"
+        );
         milestones::stages(spec)?;
     }
     if let Some(key) = resume {
@@ -156,13 +160,28 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
         } else {
             0
         };
+        let review_input = if let Some(pk) = parent {
+            manager::review_input(&a, pk, &format!("{endpoint}/{model}")).await?
+        } else {
+            None
+        };
         // Reserve the writer before the new session becomes visible to switch requests.
         let mut jobs = a.jobs.lock().unwrap();
-        ensure!(a.change("insert into sessions(id,project_id,parent_session_id,depth,endpoint_id,model,container_name,status,task,created_at,model_choice) select ?1,?2,?3,?4,?5,?6,?7,'running',?8,unixepoch(),?9 where ?3 is null or (exists(select 1 from sessions where id=?3 and status='running') and (select count(*) from sessions where project_id=?2 and depth>0 and status in ('running','waiting_approval'))<4)",params![k,project,parent,depth,endpoint,model,name,task,choice])?==1,"Child limit or inactive parent");
-        if let Some(spec) = goal {
-            milestones::create(&a, &k, spec)?;
+        let mut db = a.db.lock().unwrap();
+        let tx = db.transaction()?;
+        ensure!(tx.execute("insert into sessions(id,project_id,parent_session_id,depth,endpoint_id,model,container_name,status,task,created_at,model_choice) select ?1,?2,?3,?4,?5,?6,?7,'running',?8,unixepoch(),?9 where ?3 is null or (exists(select 1 from sessions where id=?3 and status='running') and (select count(*) from sessions where project_id=?2 and depth>0 and status in ('running','waiting_approval'))<4)",params![k,project,parent,depth,endpoint,model,name,task,choice])?==1,"Child limit or inactive parent");
+        if let Some(hash) = review_input {
+            tx.execute(
+                "insert into manager_review_inputs(child_id,digest) values(?,?)",
+                params![k, hash],
+            )?;
         }
-        message(&a, &k, "user", task, &V::Null, &V::Null)?;
+        if let Some(spec) = goal {
+            milestones::create(&tx, &k, spec)?;
+        }
+        tx.execute("insert into messages(id,session_id,role,content,tool_calls_json,meter_json,created_at,author) values(?,?,'user',?,'null','null',unixepoch(),?)",params![id(),k,task,model])?;
+        tx.commit()?;
+        a.signal("update");
         jobs.insert(k.clone());
     }
 
@@ -573,6 +592,8 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             }
         }
 
+        let delegated = manager::owner(a, k)?.is_some();
+        let mut remaining = 15;
         let mut first = true;
         loop {
             ensure!(active(a, k), "Stopped");
@@ -649,6 +670,13 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                 ensure!(call["function"]["name"] == "bash", "Unsupported tool");
                 let params: V = serde_json::from_str(field(&call["function"], "arguments")?)?;
                 let command = field(&params, "command")?;
+                if delegated {
+                    ensure!(
+                        remaining > 0,
+                        "Delegated command limit reached. Inspect the work and split remaining tasks."
+                    );
+                    remaining -= 1;
+                }
                 let body = agent_tools::Guest { a, k, name, cwd }
                     .execute(command, &params)
                     .await?;
@@ -661,7 +689,13 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                     cache * 100 / tin.max(1),
                     start.elapsed().as_secs_f64()
                 );
-                let body = format!("{body}\n{meter}");
+                let body = if delegated {
+                    format!(
+                        "{body}\n{meter}\nDelegated commands remaining: {remaining}. Finish and summarize before requesting any more than this."
+                    )
+                } else {
+                    format!("{body}\n{meter}")
+                };
                 message(a, k, "tool", &body, &json!(command), &u)?;
                 history.push(json!({"role":"tool","tool_call_id":call["id"],"content":body}));
             }

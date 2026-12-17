@@ -1210,3 +1210,163 @@ main:has(.conversation) {
   letter-spacing: normal;
   color: var(--i1);
 }
+
+.manager .managerObjective {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 96px;
+  border: none;
+  border-radius: 8px;
+  background: var(--side);
+  color: var(--i1);
+  padding: 12px;
+  font: 400 1.0625rem/1.625rem var(--lato);
+  resize: vertical;
+}
+.manager h2 {
+  margin: 40px 0 4px;
+}
+.manager .measure {
+  margin: 24px 0 8px;
+}
+.managerCriterion {
+  border-top: 1px solid var(--line);
+  padding: 8px 0 16px;
+}
+.managerCriterion > button {
+  font-weight: 400;
+  color: var(--i3);
+}
+.managerActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.managerActions p,
+.managerActions small {
+  margin: 0;
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--i3);
+  font: 400 15px/21px var(--lato);
+}
+.managerRun {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.managerRun > div {
+  flex: 1;
+  min-width: 0;
+}
+.managerRun > small {
+  flex: none;
+  font: 400 14px/22px var(--lato);
+}
+.managerRun.child {
+  padding-left: 24px;
+}
+.managerRun small {
+  display: block;
+  margin-top: 4px;
+  color: var(--i3);
+  font: 400 13px/20px var(--lato);
+}
+.managerLink {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  color: var(--i1);
+  font: 400 17px/26px var(--lato);
+  text-align: left;
+  white-space: normal;
+}
+.managerLink:hover {
+  background: none;
+  text-decoration: underline;
+}
+.managerEvidence {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.managerEvidence header {
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.managerEvidence b {
+  font: 700 17px/22px var(--lato);
+  color: var(--i1);
+}
+.managerEvidence header small {
+  flex: none;
+  color: var(--i3);
+  font: 400 14px/20px var(--lato);
+}
+.managerEvidence.stale b {
+  color: var(--i2);
+}
+.managerEvidence code {
+  display: block;
+  margin: 6px 0 12px;
+}
+.managerEvidence .measure {
+  margin: 8px 0 12px;
+}
+.managerEvidence pre {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin: 12px 0;
+}
+.managerEvidence button {
+  font-weight: 400;
+}
+.manager :focus-visible {
+  outline: 2px solid var(--mk);
+}
+@media (max-width: 600px) {
+  .managerRun {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .managerRun.child {
+    padding-left: 16px;
+  }
+}
+.assignmentGrid,
+.managerCriterion {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px;
+}
+.managerCriterion {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+}
+.assignmentGrid select {
+  width: 100%;
+  min-width: 0;
+}
+.managerCriterion label,
+.assignmentGrid label {
+  min-width: 0;
+}
+@media (max-width: 960px) {
+  .assignmentGrid,
+  .managerCriterion {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .managerCriterion > button {
+    justify-self: start;
+  }
+}
