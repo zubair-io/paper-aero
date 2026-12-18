@@ -496,7 +496,14 @@ fn report(db: &Connection, project: &str, digest: &str, active: &HashSet<String>
         }
         let review =
             latest_review(db, sid)?.map(|r| json!({"id":r.id,"verdict":r.verdict,"matches_source":!digest.is_empty() && r.digest == digest}));
-        runs_out.push(json!({"review":review,"session_id":sid,"version":run["version"],"current":valid,"coder":run["coder"],"reviewer":run["reviewer"]}));
+        let repair: Option<String> = db
+            .query_row(
+                "select phase from manager_repairs where session_id=?",
+                [sid],
+                |r| r.get(0),
+            )
+            .optional()?;
+        runs_out.push(json!({"repair":repair,"review":review,"session_id":sid,"version":run["version"],"current":valid,"coder":run["coder"],"reviewer":run["reviewer"]}));
     }
     for c in &mut evidence {
         c["current"] = json!(current.contains(field(c, "id")?));
@@ -509,3 +516,138 @@ fn report(db: &Connection, project: &str, digest: &str, active: &HashSet<String>
 #[cfg(test)]
 #[path = "manager_tests.rs"]
 mod tests;
+
+// Only the original manager run may consume its one repair. The claim is durable
+// before dispatch so a restart, resume or second block cannot silently spend again.
+pub async fn repair_if_blocked(a: &App, k: &str, source: &str) -> Result<Option<String>> {
+    let Some(run)=a.rows("select r.project_id,r.coder,r.reviewer,r.objective,r.stages, m.blocked_review
+        from manager_repairs m join manager_runs r on r.session_id=m.session_id where m.session_id=?", &[k])?.pop() else {
+        return Ok(None);
+    };
+    let Some(Review {
+        id,
+        verdict: "blocked",
+        digest: reviewed,
+    }) = latest_review(&a.db.lock().unwrap(), k)?
+    else {
+        return Ok(None);
+    };
+    ensure!(
+        !source.is_empty() && reviewed == source,
+        "Source changed after the blocked review. Inspect the changes before continuing."
+    );
+    ensure!(
+        run["blocked_review"].is_null(),
+        "The single repair allowance was used. Inspect the review findings."
+    );
+    let project = field(&run, "project_id")?;
+    let coder = field(&run, "coder")?;
+    let reviewer = field(&run, "reviewer")?;
+    let granted = team::choices(&a.db.lock().unwrap(), project)?;
+    ensure!(
+        [coder, reviewer]
+            .iter()
+            .all(|role| granted.iter().any(|v| v == role)),
+        "The original team is no longer enabled."
+    );
+    let evidence=a.rows("select content from messages where session_id=? and role='assistant' order by rowid desc limit 1",&[&id])?.pop().context("Review unavailable")?;
+    let (fix, inspect) = repair::briefs(
+        field(&run, "objective")?,
+        field(&run, "stages")?,
+        field(&evidence, "content")?,
+    );
+    ensure!(a.change("update manager_repairs set blocked_review=?1,phase='coding'
+        where session_id=?2 and blocked_review is null and exists (
+        select 1 from manager_runs r join goal_plans p on p.session_id=r.session_id
+        join goals g on g.session_id=r.session_id where r.session_id=?2 and p.version=1
+        and r.version=(select max(version) from manager_versions where project_id=r.project_id)
+        and r.session_id=(select session_id from manager_runs where project_id=r.project_id order by rowid desc limit 1)
+        and g.steps+4<=p.allowance
+        and (select id from sessions where parent_session_id=?2 and endpoint_id||'/'||model=r.coder order by rowid desc limit 1)
+          in (select id from sessions where status='completed' and rowid<(select rowid from sessions where id=?1)))",
+        params![id,k])?==1,"Check the current goal version, assignments and remaining command budget.");
+    for (model, task, notice) in [
+        (
+            coder,
+            fix,
+            "Review blocked. Assigning one focused repair to the original coder.",
+        ),
+        (
+            reviewer,
+            inspect,
+            "Source changed. Requesting a fresh independent review.",
+        ),
+    ] {
+        ensure!(agent::active(a, k), "Session stopped");
+        if model == reviewer {
+            ensure!(
+                digest(a, k).await? != source,
+                "The coder made no source change. Inspect the blocked review."
+            );
+            a.change(
+                "update manager_repairs set phase='reviewing' where session_id=?",
+                [k],
+            )?;
+        }
+        ensure!(
+            a.rows(
+                "select 1 from messages where session_id=? and role='queued'",
+                &[k]
+            )?
+            .is_empty(),
+            "New steering received. Review the updated request."
+        );
+        goals::charge(a, k)?;
+        agent::message(a, k, "system", notice, &V::Null, &V::Null)?;
+        let result = bridge::child(
+            a,
+            k,
+            project,
+            &[
+                "spawn".into(),
+                "--model".into(),
+                model.into(),
+                "--task".into(),
+                task,
+            ],
+        )
+        .await?;
+        let children: V =
+            serde_json::from_str(result[0].as_str().context("Missing worker response")?)?;
+        ensure!(
+            children[0]["status"] == "completed",
+            "Worker did not finish. Inspect its session."
+        );
+    }
+    let updated = digest(a, k).await?;
+    ensure!(
+        !updated.is_empty() && updated != source,
+        "Repair did not persist."
+    );
+    if let Some(reason) = missing_role(&a.db.lock().unwrap(), k, &updated)? {
+        bail!("{reason}");
+    }
+    a.change(
+        "update manager_repairs set phase='reviewed' where session_id=?",
+        [k],
+    )?;
+    agent::message(
+        a,
+        k,
+        "system",
+        "Fresh review passed. Running the saved checks before human review.",
+        &V::Null,
+        &V::Null,
+    )?;
+    Ok(Some(updated))
+}
+
+// Take over at the next idle turn, before the model can dispatch another
+// worker, reinterpret the review or tell the operator the work is complete.
+pub fn repair_due(a: &App, k: &str) -> Result<bool> {
+    let db = a.db.lock().unwrap();
+    let ready:bool=db.query_row("select exists(select 1 from manager_repairs m join goal_plans p on m.session_id=p.session_id
+        where m.session_id=?1 and m.phase='enabled' and p.version=1
+        and not exists(select 1 from sessions where parent_session_id=?1 and status in ('running','waiting_approval')))",[k],|r|r.get(0))?;
+    Ok(ready && latest_review(&db, k)?.is_some_and(|r| r.verdict == "blocked"))
+}

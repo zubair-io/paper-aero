@@ -1,5 +1,5 @@
 use super::*;
-async fn child(a: &App, k: &str, project: &str, args: &[String]) -> Result<V> {
+pub(crate) async fn child(a: &App, k: &str, project: &str, args: &[String]) -> Result<V> {
     let cmd = args.first().context("Missing subagent action")?.as_str();
     let mut ids = args[1..].to_vec();
     let available = || -> Result<Vec<String>> {
@@ -90,6 +90,9 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
     };
     let session = a.one("sessions", k)?;
     let project = field(&session, "project_id")?;
+    if let Some(parent) = session["parent_session_id"].as_str() {
+        ensure!(a.rows("select 1 from manager_repairs where session_id=? and phase in ('coding','reviewing')", &[parent])?.is_empty(), "Automatic repair workers can only use the offline workspace");
+    }
     if bin == "subagent" {
         return child(a, k, project, args).await;
     }

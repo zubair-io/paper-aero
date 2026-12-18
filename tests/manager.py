@@ -11,6 +11,8 @@ import time
 
 
 verdict = "PASS"
+repairing = False
+repair_cmd = "cat view.txt"
 
 
 class Model(http.server.BaseHTTPRequestHandler):
@@ -22,6 +24,15 @@ class Model(http.server.BaseHTTPRequestHandler):
             assert "grep -qx detail tap.txt" in prompt
         # Always claim success. The operator checks have to establish the truth.
         delta = {"content": verdict if req["model"] == "reviewer" else "Done."}
+        task = req["messages"][1]["content"]
+        command_for_worker = "cat view.txt"
+        if repairing:
+            if req["model"] == "coder" and "fixture defect" in task:
+                command_for_worker = repair_cmd
+            if req["model"] == "reviewer":
+                assert "fixture defect" not in task
+                if task == "Inspect view.txt":
+                    delta = {"content": "BLOCK\nfixture defect"}
         if req["model"] == "lead" and work:
             command = work.pop(0)
             delta = {
@@ -46,7 +57,7 @@ class Model(http.server.BaseHTTPRequestHandler):
                         "id": "inspect",
                         "function": {
                             "name": "bash",
-                            "arguments": json.dumps({"command": "cat view.txt"}),
+                            "arguments": json.dumps({"command": command_for_worker}),
                         },
                     }
                 ]
@@ -157,6 +168,7 @@ with (
             goal=goal,
             reject=True,
         )
+        api("start", **args, goal=dict(goal, autoRepair=True), reject=True)
         api("start", **args, goal=dict(goal, review=False), reject=True)
         api("start", **args, goal=dict(goal, coder="unapproved/model"), reject=True)
         assert not api("state")["sessions"], "rejected launch left an orphan"
@@ -296,7 +308,7 @@ with (
         assert wait(unclear)["status"] == "blocked" and not board()["verified"]
         assert board()["runs"][0]["review"]["verdict"] == "inconclusive"
         verdict = "PASS"
-        work = sequential
+        work = sequential.copy()
         lead = api(
             "start",
             id=pid,
@@ -316,6 +328,39 @@ with (
             len([r for r in api("state")["sessions"] if r["parent_session_id"] == lead])
             == 2
         )
+        auto = dict(assigned, autoRepair=True)
+        repairing = True
+
+        def trial(cmd, outcome):
+            global work, repair_cmd, verdict
+            work = sequential.copy()
+            repair_cmd = cmd
+            verdict = outcome
+            return api("start", id=pid, endpoint=endpoint, task=new["objective"],
+                       model="lead", goal=auto)
+
+        stable = trial("cat view.txt", "PASS")
+        unchanged = wait(stable)
+        assert unchanged["status"] == "blocked" and not board()["verified"]
+        assert "no source change" in unchanged["evidence"]
+        assert board()["runs"][0]["repair"] == "stopped"
+        repeat = trial("touch still_bad", "BLOCK\nUnresolved")
+        assert wait(repeat)["status"] == "blocked" and not board()["verified"]
+        assert len([r for r in api("state")["sessions"] if r["parent_session_id"] == repeat]) == 4
+        api("acceptGoal", id=repeat, reject=True)
+        (root / "view.txt").write_text("wrong\n")
+        false_pass = trial("touch unrelated_change", "PASS")
+        assert wait(false_pass)["status"] == "blocked" and not board()["verified"]
+        assert board()["runs"][0]["review"]["verdict"] == "passed"
+        api("acceptGoal", id=false_pass, reject=True)
+        fixed = trial("echo grid > view.txt", "PASS")
+        result = wait(fixed)
+        assert result["status"] == "review", result
+        assert board()["runs"][0]["repair"] == "reviewed"
+        assert board()["verified"] and (root / "view.txt").read_text() == "grid\n"
+        assert len([r for r in api("state")["sessions"] if r["parent_session_id"] == fixed]) == 4
+        assert len([c for c in board()["evidence"] if c["current"]]) == 2
+        print("PASS automatic repair, unchanged input, repeat block and fresh verification")
         print("PASS assigned workers, skipped delegation, shared budget")
         print(
             "PASS restart, model switch, scoped history, stale input, revision and acceptance"

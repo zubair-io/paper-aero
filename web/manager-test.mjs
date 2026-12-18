@@ -102,7 +102,21 @@ try {
   await objectiveInput.fill(objective);
   await page.getByLabel("Coder", { exact: true }).selectOption({ index: 1 });
   await page.getByLabel("Reviewer", { exact: true }).selectOption({ index: 2 });
+  const autoRepair = page.getByLabel("Allow one automatic repair");
+  assert.equal(await autoRepair.isChecked(), false);
+  await autoRepair.check();
+  await page.getByLabel("Reviewer", { exact: true }).selectOption({ index: 0 });
+  await autoRepair.waitFor({ state: "detached" });
+  await page.getByLabel("Reviewer", { exact: true }).selectOption({ index: 2 });
+  assert.equal(await autoRepair.isChecked(), false);
+  await autoRepair.check();
+  await autoRepair.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "../target/repair-consent.png" });
   await button("Start goal").click();
+  assert.match(
+    await page.locator("#brief").inputValue(),
+    /dispatches one repair/,
+  );
   const brief = await page.locator("#brief").inputValue();
   assert(brief.includes("/implement") && brief.includes("/inspect"));
   assert.equal(await page.locator("#sessionTitle").inputValue(), objective);
