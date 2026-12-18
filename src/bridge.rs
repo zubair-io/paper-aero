@@ -267,13 +267,52 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
     }
     let mut permit = verdict == "ALLOW";
     let mut expired = false;
+    let mut reopened = false;
     if verdict == "ASK_HUMAN" {
+        // The same unchanged command may need approval again after an expired or
+        // declined request. Reopening records a fresh request without re-running
+        // anything and never decides on the operator's behalf.
+        let previous = a
+            .rows(
+                "select id,human_decision from bridge_audit_logs where session_id=? and binary=? and args_json=? and relative_cwd=? and verdict='ASK_HUMAN' and id!=? order by rowid desc limit 1",
+                &[k, bin, &json!(args).to_string(), cwd, &log],
+            )?
+            .pop();
+        if let Some(previous) = &previous {
+            let prior_id = field(previous, "id")?;
+            let decision = previous["human_decision"].as_str().unwrap_or("pending");
+            let stamp = format!(
+                " Repeat of request {prior_id} ({decision}) with identical binary, arguments and folder. This is a fresh approval; nothing has run yet.",
+            );
+            a.change(
+                "update bridge_audit_logs set reason=reason||? where id=?",
+                params![stamp, log],
+            )?;
+            // A repeat of an expired or declined request is a fresh human
+            // decision, never an automatic approval. History stays untouched.
+            if matches!(decision, "EXPIRED" | "REJECTED") {
+                reopened = true;
+            }
+        }
         a.change(
             "update sessions set status='waiting_approval' where id=? and status='running'",
             [k],
         )?;
         let waiting = Instant::now();
         a.signal("approval_required");
+        if reopened {
+            agent::message(
+                a,
+                k,
+                "system",
+                &format!(
+                    "Approval reopened for: {}. The earlier request ended without approval. Nothing has run. Review and choose allow or decline.",
+                    json!(args)
+                ),
+                &V::Null,
+                &V::Null,
+            )?;
+        }
         loop {
             let entry = a.one("bridge_audit_logs", &log)?;
             if !entry["human_decision"].is_null() {

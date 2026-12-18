@@ -148,6 +148,7 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
         }
         a.signal("update");
         a.jobs.lock().unwrap().insert(k.clone());
+        e["recovering"] = json!(old["status"] != "completed");
         e["resume"] = json!(true);
     } else {
         let depth = if let Some(pk) = parent {
@@ -306,6 +307,8 @@ fn spawn_runner(
                     }
                 }
                 Err(err) => {
+                    // Cutoff errors keep the "Response cutoff" marker so the
+                    // resume path hands the same history back with a notice.
                     let _=a.change("update sessions set status='failed',error=?,elapsed_ms=? where id=? and status!='killed'",params![err.to_string(),elapsed,k]);
                 }
             }
@@ -321,7 +324,54 @@ fn spawn_runner(
     });
     Ok(result)
 }
-pub async fn request(a: &App, e: &V, body: V) -> Result<reqwest::Response> {
+// A 400 that is specifically a context-length rejection is the only provider
+// failure this runner retries, and only once, with a fresh bounded history.
+// Other 400s (validation, auth, content filter) surface as errors and are
+// never retried. The provider error body is classified for detection only
+// inside stream(); it is never echoed back or persisted.
+#[derive(Debug)]
+pub struct ContextOverflow;
+impl std::fmt::Display for ContextOverflow {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "Context length exceeded")
+    }
+}
+impl std::error::Error for ContextOverflow {}
+
+fn uses_openai(e: &V) -> bool {
+    !matches!(
+        field(e, "kind").unwrap_or(""),
+        "chatgpt" | "apple" | "anthropic"
+    )
+}
+// A bounded fresh retry window: the original system prompt (task and
+// constraints live in the saved conversation) plus progress::rebuild, which
+// keeps the original task, goal guidance, latest user request and a budgeted
+// window of recent progress and archives older rows unmodified.
+fn retry_window(a: &App, k: &str, history: &[V]) -> Result<Vec<V>> {
+    let system = history
+        .iter()
+        .find(|h| h["role"] == "system")
+        .cloned()
+        .context("Missing system prompt")?;
+    // 8KB recent budget on overflow vs the normal 48KB: instructions always
+    // survive, large tools can only crowd the recent window.
+    let fresh = vec![
+        system,
+        json!({"role":"user","content":progress::rebuild_with_budget(a, k, 8_000)?}),
+    ];
+    let limit: usize = std::env::var("PAPER_CONTEXT_LIMIT_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(100_000);
+    let size: usize = fresh.iter().map(|h| h.to_string().len()).sum();
+    ensure!(
+        size <= limit,
+        "The rebuilt retry window ({size} bytes including the system prompt) still exceeds the {limit} byte context capacity; archive the session or raise PAPER_CONTEXT_LIMIT_BYTES."
+    );
+    Ok(fresh)
+}
+pub async fn send(a: &App, e: &V, body: V) -> Result<reqwest::Response> {
     let mut r = a
         .client
         .post(format!("{}/chat/completions", field(e, "base_url")?))
@@ -330,7 +380,10 @@ pub async fn request(a: &App, e: &V, body: V) -> Result<reqwest::Response> {
         let bytes = security_framework::passwords::get_generic_password(service, "api")?;
         r = r.bearer_auth(String::from_utf8(bytes)?);
     }
-    Ok(r.send().await?.error_for_status()?)
+    Ok(r.send().await?)
+}
+pub async fn request(a: &App, e: &V, body: V) -> Result<reqwest::Response> {
+    Ok(send(a, e, body).await?.error_for_status()?)
 }
 pub fn message(a: &App, k: &str, role: &str, text: &str, calls: &V, meter: &V) -> Result<String> {
     let mid = id();
@@ -377,6 +430,85 @@ fn conversation(a: &App, k: &str, e: &V) -> Result<(String, bool)> {
         delivered > 0,
     ))
 }
+// Repeated identical writes or diagnoses usually mean the model is looping.
+// Warn the model and the operator once per new duplicate signature so stalls
+// surface instead of passing as silent activity.
+pub fn stall(a: &App, k: &str) -> Result<Option<String>> {
+    let row = a
+        .rows(
+            "select
+              (select count(*) from messages where session_id=?1 and role in ('assistant','tool')) as turns,
+              (select c||char(30)||n from (
+                select c, count(*) as n from (
+                  select coalesce(content,'')||char(31)||coalesce(tool_calls_json,'') as c, rowid
+                  from messages where session_id=?1 and role='assistant'
+                  order by rowid desc limit 5)
+                group by c having count(*)=5 limit 1)) as repeat_text,
+              (select c||char(30)||n from (
+                select c, count(*) as n from (
+                  select tool_calls_json as c, rowid
+                  from messages where session_id=?1 and role='tool' and tool_calls_json is not null
+                  order by rowid desc limit 5)
+                group by c having count(*)=5 limit 1)) as repeat_command",
+            &[k],
+        )?
+        .pop()
+        .unwrap_or_default();
+    let turns = row["turns"].as_i64().unwrap_or(0);
+    if turns < 5 {
+        return Ok(None);
+    }
+    let (detail, signature) = match (row["repeat_command"].as_str(), row["repeat_text"].as_str()) {
+        (Some(hit), _) => {
+            let (value, _) = hit.split_once('\u{1e}').context("Invalid stall record")?;
+            let command: String = value
+                .split_once('\u{1f}')
+                .map(|(c, _)| c)
+                .unwrap_or(value)
+                .chars()
+                .take(160)
+                .collect();
+            (
+                format!("the last commands repeat identically: {command}"),
+                format!("command:{command}"),
+            )
+        }
+        (None, Some(hit)) => {
+            let (value, _) = hit.split_once('\u{1e}').context("Invalid stall record")?;
+            let text: String = value
+                .split_once('\u{1f}')
+                .map(|(c, _)| c)
+                .unwrap_or(value)
+                .chars()
+                .take(160)
+                .collect();
+            (
+                format!(
+                    "the last responses repeat identically: {}",
+                    text.replace('\n', " ")
+                ),
+                format!("text:{text}"),
+            )
+        }
+        (None, None) => return Ok(None),
+    };
+    if a
+        .rows(
+            "select 1 from messages where session_id=? and role='system' and instr(content,?)>0 limit 1",
+            &[k, &signature],
+        )?
+        .pop()
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let note = format!(
+        "Progress warning [{signature}]: the last five turns have passed while {detail}. If this work is genuinely blocked, report the blocker with exact evidence and stop repeating the same action. Otherwise change approach: inspect the current files first, then take a different verifiable step."
+    );
+    message(a, k, "system", &note, &V::Null, &V::Null)?;
+    Ok(Some(note))
+}
+
 fn steering(a: &App, k: &str) -> Result<Vec<V>> {
     let mut messages = a.rows(
         "select id,content from messages where session_id=? and role='queued' order by rowid",
@@ -391,7 +523,22 @@ fn steering(a: &App, k: &str) -> Result<Vec<V>> {
     }
     Ok(messages)
 }
-async fn stream(a: &App, k: &str, e: &V, history: &[V]) -> Result<(String, Vec<V>, V)> {
+// A cutoff is a provider limitation, not a user decision. Keep the partial turn,
+// record the cause and let the runner pause instead of losing the session.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Cutoff {
+    pub text: String,
+    pub calls: Vec<V>,
+    pub usage: V,
+    pub mid: String,
+    pub reason: String,
+}
+async fn stream(
+    a: &App,
+    k: &str,
+    e: &V,
+    history: &[V],
+) -> Result<(String, Vec<V>, V, Option<Cutoff>)> {
     if matches!(field(e, "kind")?, "chatgpt" | "apple" | "anthropic") {
         let mid = message(a, k, "assistant", "", &V::Null, &V::Null)?;
         let (text, calls, usage) = providers::turn(a, e, history, &mid).await?;
@@ -399,9 +546,20 @@ async fn stream(a: &App, k: &str, e: &V, history: &[V]) -> Result<(String, Vec<V
             "update messages set content=?,tool_calls_json=?,meter_json=? where id=?",
             params![text, json!(calls).to_string(), usage.to_string(), mid],
         )?;
-        return Ok((text, calls, usage));
+        return Ok((text, calls, usage, None));
     }
-    let mut response=request(a,e,json!({"model":e["default_model"],"messages":history,"stream":true,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":"bash","description":"Run bash inside the isolated workspace","parameters":{"type":"object","properties":{"command":{"type":"string"},"timeout_sec":{"type":"integer","default":120}},"required":["command"]}}}]})).await?;
+    let response=send(a,e,json!({"model":e["default_model"],"messages":history,"stream":true,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":"bash","description":"Run bash inside the isolated workspace","parameters":{"type":"object","properties":{"command":{"type":"string"},"timeout_sec":{"type":"integer","default":120}},"required":["command"]}}}]})).await?;
+    if response.status() == reqwest::StatusCode::BAD_REQUEST {
+        // Consume the body purely to classify it. Only the exact
+        // context-length signatures are recognized; the body itself is never
+        // echoed, logged or persisted. Any other 400 fails plainly.
+        let text = response.text().await?;
+        if text.contains("context_length_exceeded") || text.contains("maximum context length") {
+            bail!(ContextOverflow);
+        }
+        bail!("Provider rejected the request (HTTP 400)");
+    }
+    let mut response = response.error_for_status()?;
     let mid = message(a, k, "assistant", "", &V::Null, &V::Null)?;
     let mut buf = vec![];
     let mut text = String::new();
@@ -426,10 +584,53 @@ async fn stream(a: &App, k: &str, e: &V, history: &[V]) -> Result<(String, Vec<V
                 usage = x["usage"].clone()
             }
             let ch = &x["choices"][0];
-            ensure!(
-                ch["finish_reason"] != "length" && ch["finish_reason"] != "content_filter",
-                "Provider cut the response short. Resume with a larger context or another model."
-            );
+            // Parse the trailing delta of the cutoff chunk before saving the
+            // partial; partial tool calls are saved as data but the runner must
+            // never execute them.
+            if matches!(
+                ch["finish_reason"].as_str(),
+                Some("length" | "content_filter")
+            ) {
+                let reason = format!(
+                    "Provider cut the response short (finish reason: {}).",
+                    ch["finish_reason"].as_str().unwrap_or("length")
+                );
+                let d = &ch["delta"];
+                if let Some(t) = d["content"].as_str() {
+                    text.push_str(t);
+                    a.change("update messages set content=? where id=?", [&text, &mid])?;
+                }
+                for part in d["tool_calls"].as_array().into_iter().flatten() {
+                    let n = part["index"].as_u64().unwrap_or(0) as usize;
+                    ensure!(n < 32, "Too many calls");
+                    calls.resize_with(
+                        calls.len().max(n + 1),
+                        || json!({"type":"function","id":"","function":{"name":"","arguments":""}}),
+                    );
+                    let call = &mut calls[n];
+                    if part["id"].is_string() {
+                        call["id"] = part["id"].clone()
+                    }
+                    for key in ["name", "arguments"] {
+                        if let Some(t) = part["function"][key].as_str() {
+                            call["function"][key] =
+                                json!(format!("{}{t}", call["function"][key].as_str().unwrap()))
+                        }
+                    }
+                }
+                a.change(
+                    "update messages set tool_calls_json=?,meter_json=? where id=?",
+                    params![json!(calls).to_string(), usage.to_string(), mid],
+                )?;
+                let cutoff = Cutoff {
+                    text: text.clone(),
+                    calls: calls.clone(),
+                    usage: usage.clone(),
+                    mid: mid.clone(),
+                    reason,
+                };
+                return Ok((text, calls, usage, Some(cutoff)));
+            }
             finished |= ch["finish_reason"].is_string();
             let d = &ch["delta"];
             if let Some(t) = d["content"].as_str() {
@@ -464,7 +665,7 @@ async fn stream(a: &App, k: &str, e: &V, history: &[V]) -> Result<(String, Vec<V
         "update messages set tool_calls_json=?,meter_json=? where id=?",
         params![json!(calls).to_string(), usage.to_string(), mid],
     )?;
-    Ok((text, calls, usage))
+    Ok((text, calls, usage, None))
 }
 async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
     let s = a.one("sessions", k)?;
@@ -483,6 +684,18 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             )?;
         }
         ensure!(active(a, k), "Stopped");
+    }
+    if e["resume"] == true {
+        // A process kill can orphan this session's recorded container. The
+        // stop/switch path drained all prior writers before this run started,
+        // so delete only the recorded session container, never other names.
+        let _ = tokio::time::timeout(
+            Duration::from_secs(10),
+            Command::new("container")
+                .args(["delete", "--force", name])
+                .output(),
+        )
+        .await;
     }
     let out = Command::new("container")
         .args([
@@ -596,6 +809,86 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             system
         };
         let (prompt, is_follow_up) = conversation(a, k, e)?;
+        // Durable receipt recovery on launch/resume. Uncertain outcomes block
+        // before any tool executes; acknowledgement is only the exact operator
+        // user message "Acknowledge interrupted action <receipt-id>", taken
+        // from the latest user message after the interrupted receipt, never
+        // from model output. Completed successful commands of the current
+        // stage are snapshotted by exact command text, independent of
+        // provider ids.
+        let resume = e["resume"] == true;
+        let mut recovery = e["recovering"] == true;
+        let mut completed: V = json!({});
+        if resume {
+            let stage = operations::stage(a, k)?;
+            let open = a
+                .rows(
+                    "select id,command,stage,created_at from tool_receipts where session_id=? and status='running' order by created_at,id",
+                    &[k],
+                )?
+                .into_iter()
+                .collect::<Vec<V>>();
+            if !open.is_empty() {
+                let mut acknowledged = false;
+                let since = open
+                    .iter()
+                    .filter_map(|r| r["created_at"].as_i64())
+                    .max()
+                    .unwrap_or(0);
+                let latest = a
+                    .rows(
+                        "select content from messages where session_id=? and role='user' and created_at>? order by rowid desc limit 1",
+                        &[k, &since.to_string()],
+                    )
+                    .ok()
+                    .and_then(|mut r| r.pop())
+                    .map(|r| r["content"].as_str().unwrap_or("").to_owned());
+                if let Some(text) = latest
+                    .as_deref()
+                    .and_then(|t| t.strip_prefix("Acknowledge interrupted action "))
+                {
+                    let rid = text.trim();
+                    if open.iter().any(|r| r["id"].as_str() == Some(rid)) {
+                        a.change(
+                            "update tool_receipts set status='acknowledged' where id=? and status='running'",
+                            params![rid],
+                        )?;
+                        // Remaining running receipts still block.
+                        acknowledged = a
+                            .rows(
+                                "select id from tool_receipts where session_id=? and status='running'",
+                                &[k],
+                            )?
+                            .is_empty();
+                    }
+                }
+                if !acknowledged {
+                    let ids = open
+                        .iter()
+                        .map(|r| r["id"].as_str().unwrap_or("?"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let cmds = open
+                        .iter()
+                        .map(|r| r["command"].as_str().unwrap_or(""))
+                        .collect::<Vec<_>>()
+                        .join(" ; ");
+                    let notice = format!(
+                        "Interrupted action: receipt {ids} (stage {}) claimed command [{cmds}] but never finished, so its outcome is uncertain and may already have changed files. No tool will run until a human inspects the current files and then sends the exact message \"Acknowledge interrupted action <receipt-id>\". Only that exact user message acknowledges; model output never can.",
+                        open[0]["stage"].as_i64().unwrap_or(0)
+                    );
+                    message(a, k, "system", &notice, &V::Null, &V::Null)?;
+                    return Err(anyhow::anyhow!(notice));
+                }
+            }
+            for r in a.rows(
+                "select command,result from tool_receipts where status='done' and result!='' and rowid in (select max(rowid) from tool_receipts where session_id=?1 and stage=?2 group by command)",
+                &[k, &stage.to_string()],
+            )? {
+                completed[r["command"].as_str().unwrap_or("")] =
+                    json!(r["result"].as_str().unwrap_or(""));
+            }
+        }
         let guest = agent_tools::Guest { a, k, name, cwd };
         let mut history = vec![
             json!({"role":"system","content":system}),
@@ -604,6 +897,40 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
         if e["kind"] == "apple" {
             history[0]["folder_access"] = json!(access);
         }
+        if e["resume"] == true {
+            // A saved cutoff notice is newer than every assistant turn and tool
+            // result, so it marks a resume right after a cutoff. This works for
+            // both failed runs and paused goals, whose error field is cleared.
+            let cutoff = a
+                .rows(
+                    "select count(*) as n from messages where session_id=? and role='system'
+        and instr(coalesce(content,''),'Response cutoff.')>0
+        and rowid >= (select coalesce(max(rowid),0) from messages
+          where session_id=? and role in ('assistant','tool'))",
+                    &[k, k],
+                )?
+                .pop()
+                .unwrap_or_default();
+            if cutoff["n"].as_i64().unwrap_or(0) > 0 {
+                let context = a
+                    .rows(
+                        "select context,tokens_in,tokens_out from sessions where id=?",
+                        &[k],
+                    )?
+                    .pop()
+                    .unwrap_or_default();
+                let note = format!(
+                    "Resume after cutoff. The previous run stopped because the provider cut its response short{}. The original request, all saved conversation, tool results and completed work are intact above. Inspect current files first. Do not repeat completed actions, including host operations that already succeeded. Continue with the smallest verifiable step toward the outstanding deliverables and report which original acceptance criteria remain unverified.",
+                    match context["context"].as_i64() {
+                        Some(n) if n > 0 => format!(" at about {n} context tokens"),
+                        _ => String::new(),
+                    }
+                );
+                message(a, k, "system", &note, &V::Null, &V::Null)?;
+                history.push(json!({"role":"user","content":note}));
+            }
+        }
+
         if providers::external(field(e, "kind")?) {
             let mut input = prompt;
             let mut follow = is_follow_up;
@@ -627,6 +954,7 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
         let mut first = true;
         loop {
             ensure!(active(a, k), "Stopped");
+            let recovery = std::mem::take(&mut recovery);
             if goals::expired(a, k)? || goals::get(a, k)?.is_some_and(|g| g["result"] == "blocked")
             {
                 return Ok(());
@@ -664,9 +992,32 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                 return Ok(());
             }
             history.extend(pending);
+            if let Some(note) = stall(a, k)? {
+                history.push(json!({"role":"user","content":note}));
+            }
+            // Proactive context reset for ordinary and goal chats alike. Trim
+            // the in-flight history before streaming; the durable transcript is
+            // untouched and every reset is recorded and shown to the operator.
+            progress::reset(a, k, &mut history, goal.is_some())?;
             let prices = meter::price(a, e)?;
             let request_start = Instant::now();
-            let (text, calls, u) = stream(a, k, e, &history).await?;
+            // OpenAI-compatible context-length 400: retry exactly once with a
+            // fresh bounded history (original system + progress::rebuild_with_budget).
+            // No other 400 and no content filter is ever retried, the provider
+            // error body is never echoed, and no completed tool action is
+            // replayed by the rebuild.
+            let streamed = match stream(a, k, e, &history).await {
+                Ok(ok) => Ok(ok),
+                Err(err) if uses_openai(e) && err.downcast_ref::<ContextOverflow>().is_some() => {
+                    let fresh = retry_window(a, k, &history)?;
+                    let note = "Context length exceeded. Retrying once with a smaller rebuilt window: system prompt, original task, user instructions, latest tool output and recent progress. Older turns stay archived; nothing was replayed.".to_string();
+                    message(a, k, "system", &note, &V::Null, &V::Null)?;
+                    history = fresh;
+                    stream(a, k, e, &history).await
+                }
+                Err(err) => Err(err),
+            };
+            let (text, calls, u, cutoff) = streamed?;
             let (tin, tout, cache, cost) = meter::record(
                 a,
                 k,
@@ -679,6 +1030,39 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             let cost = cost
                 .map(|c| format!("USD {c:.6}"))
                 .unwrap_or_else(|| "unpriced".to_string());
+            if let Some(cut) = cutoff {
+                let _ = a.change(
+                    "update model_usage set outcome='cutoff' where id=(select id from model_usage where session_id=? order by id desc limit 1) and outcome='unknown'",
+                    [k],
+                );
+                // Persist what the provider produced so the operator sees the
+                // partial turn without digging through command logs.
+                let partial = if cut.text.trim().is_empty() && cut.calls.is_empty() {
+                    "The provider ended the turn with no output.".to_owned()
+                } else {
+                    cut.text.clone()
+                };
+                a.change(
+                    "update messages set content=? where id=?",
+                    [&partial, &cut.mid],
+                )?;
+                // Prefer the usage the provider reported in-stream; sessions.context
+                // can be 0 when the trailing usage chunk never arrived.
+                let size = match cut.usage["prompt_tokens"].as_i64() {
+                    Some(n) => format!("Context reached about {n} input tokens."),
+                    None => "The provider ended before reporting usage, so the context size is unknown; this session's history had grown toward its limit.".to_owned(),
+                };
+                let notice = format!(
+                    "Response cutoff. {} {size} The partial response was saved to this transcript and the complete conversation stays in this session's history. Nothing was replayed: completed tool work and host operations are preserved. Send a message to resume this session with the same model and history, or switch to a larger-context model.",
+                    cut.reason
+                );
+                if goal.is_some() {
+                    goals::pause(a, k, &notice)?;
+                    return Ok(());
+                }
+                message(a, k, "system", &notice, &V::Null, &V::Null)?;
+                return Err(anyhow::anyhow!("{notice}"));
+            }
             if calls.is_empty() {
                 let pending = steering(a, k)?;
                 if pending.is_empty() {
@@ -715,6 +1099,21 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                 ensure!(call["function"]["name"] == "bash", "Unsupported tool");
                 let params: V = serde_json::from_str(field(&call["function"], "arguments")?)?;
                 let command = field(&params, "command")?;
+                // During the recovery turn after a resume, skip an exact
+                // reissued command that already completed in this stage, with
+                // its prior result. Ordinary live turns are never deduplicated.
+                if recovery && let Some(prior) = completed[command].as_str() {
+                    let dup = format!(
+                        "Already completed in this stage; not executed again. Prior result:\n{prior}"
+                    );
+                    goals::charge(a, k)?;
+                    message(a, k, "system", &dup, &V::Null, &V::Null)?;
+                    history.push(json!({"role":"tool","tool_call_id":call["id"],"content":dup}));
+                    continue;
+                }
+                // Durable receipt keyed by this invocation's stable id(), never
+                // the provider call id. No minimum id length and no provider id
+                // uniqueness.
                 if delegated {
                     ensure!(
                         remaining > 0,
@@ -722,9 +1121,33 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                     );
                     remaining -= 1;
                 }
+                let receipt_id = id();
+                a.change(
+                    "insert into tool_receipts(id,session_id,command,stage,status) values(?,?,?,?,'running')",
+                    params![&receipt_id, k, command, operations::stage(a, k)?],
+                )?;
                 let body = agent_tools::Guest { a, k, name, cwd }
                     .execute(command, &params)
                     .await?;
+                // Only a clean "exit 0" suffix counts as success; a nonzero
+                // exit, pending or expired approval never does, so a failed
+                // or unapproved command keeps a fresh approval allowed.
+                // The shell exit line is the success marker; runner
+                // notices are appended after it. Expired, declined or
+                // pending approval notes are never success.
+                let ok = body.lines().rev().find(|l| l.starts_with("exit ")) == Some("exit 0")
+                    && !["Approval expired", "Permission denied", "waiting approval"]
+                        .iter()
+                        .any(|m| body.contains(m));
+                let res = if ok {
+                    body.chars().take(2000).collect::<String>()
+                } else {
+                    String::new()
+                };
+                a.change(
+                    "update tool_receipts set status='done',result=? where id=?",
+                    params![res, receipt_id],
+                )?;
                 let totals=a.rows("with recursive tree(id) as (select ? union all select s.id from sessions s join tree on s.parent_session_id=tree.id) select sum(cost_usd) as cost,(select count(*) from model_usage where session_id in tree and usd is null) as unpriced from sessions where id in tree",&[k])?;
                 let total = totals[0]["cost"].as_f64().unwrap_or_default();
                 let unpriced = &totals[0]["unpriced"];
