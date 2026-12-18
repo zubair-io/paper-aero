@@ -240,3 +240,10 @@ CREATE TABLE IF NOT EXISTS manager_repairs (
     blocked_review TEXT REFERENCES manager_review_inputs(child_id),
     phase TEXT NOT NULL DEFAULT 'enabled'
 );
+
+-- Per-run, opt-in visual evidence. The renderer can only consume static HTML.
+CREATE TABLE IF NOT EXISTS manager_visual (
+    session_id TEXT PRIMARY KEY REFERENCES manager_runs(session_id),
+    path TEXT NOT NULL, expected TEXT NOT NULL,
+    digest TEXT, passed INTEGER, summary TEXT, desktop TEXT, phone TEXT
+);

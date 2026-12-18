@@ -707,9 +707,7 @@
         }
         <div class="projectTabs">
           <h2>Sessions</h2>
-          @if (!phone) {
-            <button (click)="go('manager')">Project manager</button>
-          }
+          <button (click)="go('manager')">Project manager</button>
           <button (click)="go('spend')">Usage &amp; spend</button>
           <button (click)="go('diff')">Changes</button>
           <button (click)="go('log')">Host commands</button>
@@ -768,136 +766,178 @@
               >{{ manager.digest ? manager.digest.slice(0, 12) : "None" }}
             </div>
           </div>
-          <label
-            >Objective
-            <textarea
-              class="managerObjective"
-              rows="4"
-              aria-label="Manager objective"
-              placeholder="What this project must achieve."
-              [disabled]="managerBusy"
-              [(ngModel)]="managerObjective"
-            ></textarea>
-          </label>
-          <h2>Criteria</h2>
-          <small
-            >Each command runs in order in the isolated workspace. Exit 0
-            passes.</small
-          >
-          @for (row of managerRows; track row; let n = $index) {
-            <div class="managerCriterion">
-              <label
-                >Criterion {{ n + 1
-                }}<input
-                  aria-label="Criterion title"
-                  placeholder="Title"
-                  [disabled]="managerBusy"
-                  [(ngModel)]="row.title"
-              /></label>
-              <label
-                >Sandbox check<input
-                  aria-label="Sandbox check command"
-                  placeholder="cargo test --offline"
-                  [disabled]="managerBusy"
-                  [(ngModel)]="row.check"
-              /></label>
-              <button
-                [disabled]="managerBusy || managerRows.length === 1"
-                (click)="managerRows.splice(n, 1)"
-              >
-                Remove criterion {{ n + 1 }}
-              </button>
-            </div>
-          }
-          <div class="managerActions">
-            <button
-              [disabled]="managerBusy || managerRows.length >= 12"
-              (click)="addCriterion()"
-            >
-              Add criterion
-            </button>
-            <button
-              class="primary"
-              [disabled]="managerBusy"
-              (click)="saveManager()"
-            >
-              {{ managerBusy ? "Saving…" : "Save version" }}
-            </button>
-            @if (managerSaved && !managerDirty) {
-              <p role="status">{{ managerSaved }}</p>
-            }
-          </div>
-          <h2>Run team</h2>
-          <p>Manager · {{ modelLabel }}</p>
-          @if (delegates.length) {
-            <div class="assignmentGrid">
-              @for (role of roles; track role) {
-                <label
-                  >{{ role === "coder" ? "Coder" : "Reviewer" }}
-                  <select
-                    [attr.aria-label]="role === 'coder' ? 'Coder' : 'Reviewer'"
-                    [(ngModel)]="assignments[role]"
-                    (ngModelChange)="assignments.autoRepair = false"
-                  >
-                    <option value="">Unassigned</option>
-                    @for (d of delegates; track d.endpoint_id + "/" + d.model) {
-                      <option [value]="d.endpoint_id + '/' + d.model">
-                        {{ d.name }} · {{ d.model }}
-                      </option>
-                    }
-                  </select>
-                </label>
-              }
-            </div>
-            @if (
-              assignments.coder &&
-              assignments.reviewer &&
-              assignments.coder !== assignments.reviewer
-            ) {
-              <label>
-                <input type="checkbox" [(ngModel)]="assignments.autoRepair" />
-                Allow one automatic repair
-              </label>
-              <small
-                >One extra coder and an independent review within the shared
-                budget may incur model costs.</small
-              >
-            }
-          }
-          <div class="managerActions">
-            <button
-              class="primary"
-              [disabled]="managerDirty || managerBusy"
-              (click)="startManagerGoal()"
-            >
-              Start goal
-            </button>
+          @if (phone) {
+            <h2>Objective</h2>
+            <p>{{ manager.objective || "No goal saved yet." }}</p>
+          } @else {
+            <label
+              >Objective
+              <textarea
+                class="managerObjective"
+                rows="4"
+                aria-label="Manager objective"
+                placeholder="What this project must achieve."
+                [disabled]="managerBusy"
+                [(ngModel)]="managerObjective"
+              ></textarea>
+            </label>
+            <h2>Criteria</h2>
             <small
-              >Review the brief before starting. Assigned agents must finish
-              before checks can pass.</small
+              >Each command runs in order in the isolated workspace. Exit 0
+              passes.</small
             >
-          </div>
-          <details class="projectTeam">
-            <summary>
-              Agent team · {{ delegates.length }}
-              {{ delegates.length === 1 ? "grant" : "grants" }}
-            </summary>
-            <p>
-              Child agents can take parts of a goal. Allow extra models for
-              project work.
-            </p>
-            @for (d of delegates; track d.endpoint_id + "/" + d.model) {
-              <div>
-                {{ d.name }} · {{ d.model }}
-                <button (click)="delegate(false, d)">Remove access</button>
+            @for (row of managerRows; track row; let n = $index) {
+              <div class="managerCriterion">
+                <label
+                  >Criterion {{ n + 1
+                  }}<input
+                    aria-label="Criterion title"
+                    placeholder="Title"
+                    [disabled]="managerBusy"
+                    [(ngModel)]="row.title"
+                /></label>
+                <label
+                  >Sandbox check<input
+                    aria-label="Sandbox check command"
+                    placeholder="cargo test --offline"
+                    [disabled]="managerBusy"
+                    [(ngModel)]="row.check"
+                /></label>
+                <button
+                  [disabled]="managerBusy || managerRows.length === 1"
+                  (click)="managerRows.splice(n, 1)"
+                >
+                  Remove criterion {{ n + 1 }}
+                </button>
               </div>
             }
-            @if (canDelegate) {
-              <button (click)="delegate(true)">
-                Allow {{ modelLabel }} for delegation
+            <div class="managerActions">
+              <button
+                [disabled]="managerBusy || managerRows.length >= 12"
+                (click)="addCriterion()"
+              >
+                Add criterion
               </button>
+              <button
+                class="primary"
+                [disabled]="managerBusy"
+                (click)="saveManager()"
+              >
+                {{ managerBusy ? "Saving…" : "Save version" }}
+              </button>
+              @if (managerSaved && !managerDirty) {
+                <p role="status">{{ managerSaved }}</p>
+              }
+            </div>
+            <details class="visualVerification">
+              <summary>Visual verification</summary>
+              <p>
+                Paper Aero checks a static HTML file in Chrome at 1280×800 and
+                393×852. Use inline CSS and embedded images. Scripts and network
+                requests are disabled.
+              </p>
+              <label
+                >HTML preview path
+                <input
+                  type="text"
+                  placeholder="preview.html"
+                  [disabled]="managerBusy"
+                  [(ngModel)]="managerVisualPath"
+              /></label>
+              <label
+                >Expected visible text
+                <input
+                  type="text"
+                  [disabled]="managerBusy"
+                  [(ngModel)]="managerVisualExpected"
+              /></label>
+              @if (
+                !managerVisualReady &&
+                (managerVisualPath.trim() || managerVisualExpected.trim())
+              ) {
+                <small class="managerHint"
+                  >Fill the path and the expected text to include visual
+                  verification.</small
+                >
+              }
+            </details>
+            <h2>Run team</h2>
+            <p>Manager · {{ modelLabel }}</p>
+            @if (delegates.length) {
+              <div class="assignmentGrid">
+                @for (role of roles; track role) {
+                  <label
+                    >{{ role === "coder" ? "Coder" : "Reviewer" }}
+                    <select
+                      [attr.aria-label]="
+                        role === 'coder' ? 'Coder' : 'Reviewer'
+                      "
+                      [(ngModel)]="assignments[role]"
+                      (ngModelChange)="assignments.autoRepair = false"
+                    >
+                      <option value="">Unassigned</option>
+                      @for (
+                        d of delegates;
+                        track d.endpoint_id + "/" + d.model
+                      ) {
+                        <option [value]="d.endpoint_id + '/' + d.model">
+                          {{ d.name }} · {{ d.model }}
+                        </option>
+                      }
+                    </select>
+                  </label>
+                }
+              </div>
+              @if (
+                assignments.coder &&
+                assignments.reviewer &&
+                assignments.coder !== assignments.reviewer
+              ) {
+                <label>
+                  <input type="checkbox" [(ngModel)]="assignments.autoRepair" />
+                  Allow one automatic repair
+                </label>
+                <small
+                  >One extra coder and an independent review within the shared
+                  budget may incur model costs.</small
+                >
+              }
             }
-          </details>
+            <div class="managerActions">
+              <button
+                class="primary"
+                [disabled]="managerDirty || managerBusy"
+                (click)="startManagerGoal()"
+              >
+                Start goal
+              </button>
+              <small
+                >Review the brief before starting. Assigned agents must finish
+                before checks can pass.</small
+              >
+            </div>
+            <details class="projectTeam">
+              <summary>
+                Agent team · {{ delegates.length }}
+                {{ delegates.length === 1 ? "grant" : "grants" }}
+              </summary>
+              <p>
+                Child agents can take parts of a goal. Allow extra models for
+                project work.
+              </p>
+              @for (d of delegates; track d.endpoint_id + "/" + d.model) {
+                <div>
+                  {{ d.name }} · {{ d.model }}
+                  <button (click)="delegate(false, d)">Remove access</button>
+                </div>
+              }
+              @if (canDelegate) {
+                <button (click)="delegate(true)">
+                  Allow {{ modelLabel }} for delegation
+                </button>
+              }
+            </details>
+          }
           <h2>Runs</h2>
           @for (r of managerRuns; track r.session_id) {
             <div class="managerRun">
@@ -921,6 +961,46 @@
                 >
                 @if (r.repair) {
                   <small>Automatic repair · {{ r.repair }}</small>
+                }
+                @if (r.visual?.summary) {
+                  <small>
+                    {{
+                      r.visual.digest !== manager.digest ||
+                      r.version !== manager.version
+                        ? "Earlier visual · "
+                        : ""
+                    }}Visual check · {{ r.visual.summary }}
+                  </small>
+                }
+                @if (r.visual?.available) {
+                  <button
+                    class="managerLink reviewLink"
+                    (click)="viewVisualShot(r.session_id, 'desktop')"
+                  >
+                    Desktop
+                  </button>
+                  <button
+                    class="managerLink reviewLink"
+                    (click)="viewVisualShot(r.session_id, 'phone')"
+                  >
+                    Phone
+                  </button>
+                  @if (visualShots[r.session_id]?.desktop) {
+                    <img
+                      class="goalShot"
+                      style="max-width: 100%"
+                      alt="Desktop preview"
+                      [src]="visualShots[r.session_id].desktop"
+                    />
+                  }
+                  @if (visualShots[r.session_id]?.phone) {
+                    <img
+                      class="goalShot"
+                      style="max-width: 100%"
+                      alt="Phone preview"
+                      [src]="visualShots[r.session_id].phone"
+                    />
+                  }
                 }
                 @if (r.review) {
                   <button

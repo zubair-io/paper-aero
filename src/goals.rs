@@ -260,6 +260,14 @@ pub async fn verify(guest: &agent_tools::Guest<'_>) -> Result<Option<String>> {
             agent::message(a, k, "system", &reason, &V::Null, &V::Null)?;
             return Ok(Some(milestones::brief(a, k)?));
         }
+        if ok
+            && index + 1 == p["stages"].as_array().unwrap().len()
+            && let Some(source) = before.as_deref()
+            && let Some((passed, summary)) = visual::verify(a, k, source).await?
+        {
+            ok = passed;
+            evidence.push_str(&format!("\n{summary}"));
+        }
         let digest = if let Some(before) = before {
             let after = manager::digest(a, k).await?;
             if after != before {

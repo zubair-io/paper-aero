@@ -10,6 +10,10 @@ dest="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Web"
 mkdir -p "$dest"
 /usr/bin/ditto web/dist "$dest"
 if [[ "$PLATFORM_NAME" == macosx ]]; then
+ helper="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Visual"
+ mkdir -p "$helper"
+ cp runtime/visual.cjs runtime/inspect.cjs "$helper/"
+ /usr/bin/ditto web/node_modules/playwright-core "$helper/playwright-core"
  cargo build --locked
  out="$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/paperaerod"
  mkdir -p "$(dirname "$out")"

@@ -87,6 +87,7 @@ pub fn create(a: &rusqlite::Transaction<'_>, k: &str, spec: &V) -> Result<()> {
     )?;
     if let Some(binding) = manager::prepare_db(a, k, spec, &stages)? {
         manager::link_db(a, k, &binding)?;
+        visual::bind(a, k, &spec["visual"])?;
         if spec["autoRepair"] == true {
             ensure!(
                 spec["coder"].as_str().is_some_and(|v| !v.is_empty())

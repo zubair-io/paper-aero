@@ -39,11 +39,14 @@ mod followup;
 mod goals;
 mod mac;
 mod manager;
+mod merge;
+mod merge_request;
 mod milestones;
 mod operations;
 mod recipe;
 mod sources;
 mod team;
+mod visual;
 type App = Arc<Server>;
 struct Server {
     jobs: Mutex<std::collections::HashSet<String>>,
@@ -129,7 +132,7 @@ async fn asset(uri: Uri) -> Response {
     let name = uri.path().trim_start_matches('/');
     let name = if name.is_empty() { "index.html" } else { name };
     if let Some(a) = Assets::get(name) {
-        ([("content-type",mime_guess::from_path(name).first_or_octet_stream().to_string()),("content-security-policy","default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'".into())],a.data.into_owned()).into_response()
+        ([("content-type",mime_guess::from_path(name).first_or_octet_stream().to_string()),("content-security-policy","default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'".into())],a.data.into_owned()).into_response()
     } else {
         StatusCode::NOT_FOUND.into_response()
     }
@@ -449,6 +452,7 @@ async fn action(a: App, v: V) -> Result<V> {
             )?));
         }
         "operations" => return Ok(json!(operations::history(&a, key)?)),
+        "visualShot" => return visual::shot(&a, key, field(&v, "project")?, field(&v, "size")?),
         "simulatorShot" => {
             use base64::Engine;
             let log = a.one("bridge_audit_logs", key)?;

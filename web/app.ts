@@ -1082,6 +1082,14 @@ class Paper {
   managerRows: any[] = [{ title: "", check: "" }];
   managerObjective = "";
   managerSaved = "";
+  managerVisualPath = "";
+  managerVisualExpected = "";
+  get managerVisualReady() {
+    return Boolean(
+      this.managerVisualPath.trim() && this.managerVisualExpected.trim(),
+    );
+  }
+  visualShots: Record<string, any> = {};
 
   managerBusy = false;
   managerDraft = false;
@@ -1111,6 +1119,9 @@ class Paper {
     const id = this.pid;
     if (!id) return;
     this.assignments = { coder: "", reviewer: "", autoRepair: false };
+    this.managerVisualPath = "";
+    this.managerVisualExpected = "";
+    this.visualShots = {};
     const seq = ++this.managerSeq;
     this.manager = null;
     this.managerRows = [{ title: "", check: "" }];
@@ -1182,6 +1193,15 @@ class Paper {
       this.error = "Choose a different reviewer.";
       return;
     }
+    if (
+      Boolean(this.managerVisualPath.trim()) !==
+      Boolean(this.managerVisualExpected.trim())
+    ) {
+      this.error =
+        "Fill both the visual path and the expected text, or leave both empty.";
+      this.cd.markForCheck();
+      return;
+    }
     this.previousDraft = {
       task: this.task,
       brief: this.brief,
@@ -1215,6 +1235,13 @@ class Paper {
         : "\n\nAfter implementation delegate an independent review to " +
           reviewer +
           " using subagent spawn --async. Wait for the review. Resolve blocking correctness findings only. Re-review any new implementation.";
+    if (this.managerVisualReady)
+      this.brief +=
+        "\n\nPaper Aero will automatically inspect " +
+        this.managerVisualPath.trim() +
+        " (static HTML with inline CSS only) at 1280×800 and 393×852 for visible text " +
+        this.managerVisualExpected.trim() +
+        ".";
     this.milestones = data.stages.map((row) => ({
       title: row.title,
       check: row.check || "",
@@ -1353,6 +1380,20 @@ class Paper {
       this.shots[id] = await this.api("simulatorShot", { id });
     });
   }
+  viewVisualShot(id, size) {
+    if (!["desktop", "phone"].includes(size)) return;
+    if (this.visualShots[id]?.[size]) {
+      delete this.visualShots[id][size];
+      return;
+    }
+    const project = this.pid,
+      seq = this.managerSeq;
+    this.act(async () => {
+      const image = await this.api("visualShot", { id, project, size });
+      if (this.pid === project && seq === this.managerSeq)
+        this.visualShots[id] = { [size]: image };
+    });
+  }
   start() {
     const resume = this.page === "session" ? this.sid : "";
     if (this.busy || this.drafting || (!resume && !this.task.trim())) return;
@@ -1414,6 +1455,14 @@ class Paper {
                         : undefined,
                   })),
                   review: this.goalReview,
+                  ...(this.managerDraft && this.managerVisualReady
+                    ? {
+                        visual: {
+                          path: this.managerVisualPath.trim(),
+                          expected: this.managerVisualExpected.trim(),
+                        },
+                      }
+                    : {}),
                   ...(this.managerDraft ? this.assignments : {}),
                   managerVersion:
                     this.managerDraft && this.manager?.version

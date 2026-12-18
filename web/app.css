@@ -1382,3 +1382,30 @@ main:has(.conversation) {
     justify-self: start;
   }
 }
+.manager .visualVerification {
+  margin-block: 18px;
+  border-block: 1px solid var(--line);
+  padding-block: 8px;
+}
+.manager .visualVerification summary {
+  cursor: pointer;
+  line-height: 44px;
+}
+.manager .visualVerification label {
+  display: grid;
+  gap: 8px;
+  margin-block: 14px;
+}
+.manager .visualVerification input {
+  width: 100%;
+  min-width: 0;
+}
+.managerRun .goalShot {
+  display: block;
+  margin: 12px 0;
+  width: auto;
+  max-width: 100%;
+}
+.managerRun small {
+  overflow-wrap: anywhere;
+}

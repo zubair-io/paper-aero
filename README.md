@@ -147,3 +147,17 @@ The image builder uses a networked Alpine download step with DNS 1.1.1.1. Sessio
 ## Local development signing
 
 Create `apple/Signing.local.xcconfig` with `DEVELOPMENT_TEAM = YOUR_TEAM_ID` to use your own signing team across Mac and iOS builds. Git ignores this file. The Mac build passes the selected signing identity to the bundled helpers. After switching from local ad hoc signing, Keychain may ask for access again.
+
+### Visual verification
+
+In Project manager on the Mac, enter a project-relative path to a self-contained HTML export (up to 4 MiB) and a short label that must be visible. Leave both fields empty to skip this check. The last stage runs the normal check first. Paper Aero then opens the export offline in Chrome at 1280 × 800 and 393 × 852. Inline styles and embedded images and fonts work. Scripts and external requests are disabled.
+
+A missing label, blank render or detected overflow blocks verification. Open Desktop and Phone to inspect the captured screens before accepting. Screenshots are stored locally and visible on paired phones with access to the project. Use sample data for sensitive screens. This checks a static layout. Test live interactions separately.
+
+The Mac needs Google Chrome and Node. Run the extended integration suite with `PAPER_VISUAL_TEST=1 PAPER_MERGE_TEST=1 python3 tests/manager.py`. The merge tests use a local GitHub fixture.
+
+### Merging a pull request
+
+A top-level session at a repository root with a GitHub origin can request
+`gh pr merge NUMBER --match-head-commit FULL_LOWERCASE_SHA --merge`.
+The Mac shows the target for approval and checks the PR again before sending the merge. A new head commit, changed target, draft or outstanding required checks stop the operation. Review the current PR before requesting another merge.
