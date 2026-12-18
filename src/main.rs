@@ -47,6 +47,7 @@ mod operations;
 mod recipe;
 mod sources;
 mod team;
+mod viewer;
 mod visual;
 type App = Arc<Server>;
 struct Server {
@@ -497,6 +498,7 @@ async fn action(a: App, v: V) -> Result<V> {
                 let session = a.one("sessions", key)?;
                 let project = field(&session, "project_id")?;
                 let hash = manager::project_digest(&a, project).await?;
+                viewer::require_pass(&a, key, &hash)?;
                 let board = manager::view(&a, project, &hash)?;
                 ensure!(
                     board["runs"]
@@ -521,9 +523,71 @@ async fn action(a: App, v: V) -> Result<V> {
                 &V::Null,
             )?;
         }
+        "verifyViewer" => return viewer::verify(&a, key, &v).await,
         "stop" => agent::stop(&a, key)?,
         "decide" => {
-            operations::decide(&a, key, v["allow"] == true)?;
+            if v["allow"] == true && (v["retry"] == true || v["viewer"].is_object()) {
+                let mut db = a.db.lock().unwrap();
+                let tx = db.transaction()?;
+                ensure!(
+                    tx.execute(
+                        "update bridge_audit_logs set human_decision='APPROVED' where id=? and verdict='ASK_HUMAN' and human_decision is null and binary='swift' and args_json=? and relative_cwd='' and session_id in (select id from sessions where status='waiting_approval')",
+                        params![key, json!(["test"]).to_string()],
+                    )? == 1,
+                    "Not a pending Swift test"
+                );
+                if v["retry"] == true {
+                    tx.execute(
+                        "insert into swift_retry(audit_id,expires) values(?,unixepoch()+300)",
+                        [key],
+                    )?;
+                }
+                if v["viewer"].is_object() {
+                    let w = &v["viewer"];
+                    ensure!(
+                        v["retry"] != true,
+                        "Viewer verification is mutually exclusive with retry"
+                    );
+                    ensure!(w["confirm"] == true, "Viewer verification requires confirm");
+                    let ok_path = |name: &str, exec: bool| -> Result<(), anyhow::Error> {
+                        let f = w[name].as_str().unwrap_or("");
+                        ensure!(
+                            !f.is_empty() && f.len() <= 512,
+                            "Viewer {} must be a nonempty path of at most 512 bytes",
+                            name
+                        );
+                        ensure!(
+                            !f.starts_with('/'),
+                            "Viewer {} must be a relative path",
+                            name
+                        );
+                        ensure!(
+                            std::path::Path::new(f)
+                                .components()
+                                .all(|c| matches!(c, std::path::Component::Normal(_))),
+                            "Viewer {} must contain only NORMAL components",
+                            name
+                        );
+                        if exec {
+                            ensure!(
+                                f.starts_with(".build/"),
+                                "Executable must start with .build/"
+                            );
+                        }
+                        Ok(())
+                    };
+                    ok_path("executable", true)?;
+                    ok_path("sample", false)?;
+                    ok_path("reference", false)?;
+                    tx.execute(
+                        "insert into viewer_grant(audit_id,config,expires) values(?,?,unixepoch()+300)",
+                        params![key, w.to_string()],
+                    )?;
+                }
+                tx.commit()?;
+            } else {
+                operations::decide(&a, key, v["allow"] == true)?;
+            }
         }
         _ => bail!("Unknown operation"),
     }

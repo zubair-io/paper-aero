@@ -25,3 +25,8 @@ if [[ "$PLATFORM_NAME" == macosx ]]; then
  xcrun --sdk macosx swiftc -parse-as-library runtime/AppleModel.swift -o "$apple"
  codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$apple"
 fi
+if [[ "$PLATFORM_NAME" == macosx ]]; then
+ probe="$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/paper-viewer"
+ xcrun --sdk macosx swiftc -parse-as-library runtime/ViewerProbe.swift -o "$probe"
+ codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$probe"
+fi

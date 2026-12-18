@@ -1321,7 +1321,7 @@ class Paper {
           " using subagent spawn --async. Wait for the review. Resolve blocking correctness findings only. Re-review any new implementation.";
     if (this.managerSwift)
       this.brief +=
-        "\n\nRun swift test from the repository root once after batching changes; approved Swift tests must pass.";
+        "\n\nFor each milestone batch edits, then run swift test from the repository root. Approved tests must pass before advancing.";
     if (this.managerVisualReady)
       this.brief +=
         "\n\nPaper Aero will automatically inspect " +
@@ -1462,6 +1462,27 @@ class Paper {
       await this.refresh();
     });
   }
+  verifyViewerSummary: Record<string, string> = {};
+  viewerExecutable = "";
+  viewerSample = "";
+  viewerReference = "";
+  verifyViewer(id, executable, sample, reference) {
+    executable = (executable || "").trim();
+    sample = (sample || "").trim();
+    reference = (reference || "").trim();
+    if (!executable || !sample || !reference) return;
+    this.act(async () => {
+      const res = await this.api("verifyViewer", {
+        id,
+        executable,
+        sample,
+        reference,
+        confirm: true,
+      });
+      this.verifyViewerSummary[id] = res?.summary || "";
+      await this.refresh();
+    });
+  }
   viewShot(id) {
     this.act(async () => {
       this.shots[id] = await this.api("simulatorShot", { id });
@@ -1587,9 +1608,19 @@ class Paper {
       }
     });
   }
-  decide(id, allow) {
+  decide(id, allow, retry = false) {
     this.act(async () => {
-      await this.api("decide", { id, allow });
+      await this.api("decide", { id, allow, retry });
+      await this.refresh();
+    });
+  }
+  approveViewer(id, executable, sample, reference) {
+    this.act(async () => {
+      await this.api("decide", {
+        id,
+        allow: true,
+        viewer: { confirm: true, executable, sample, reference },
+      });
       await this.refresh();
     });
   }
