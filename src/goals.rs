@@ -196,19 +196,18 @@ pub async fn verify(guest: &agent_tools::Guest<'_>) -> Result<Option<String>> {
             checks.push(short)
         }
     }
-    let final_stage = match milestones::plan(a, k)? {
-        Some(p) => {
-            p["stage"].as_u64().unwrap_or(0) + 1
-                == p["stages"].as_array().map(|s| s.len()).unwrap_or(0) as u64
-        }
-        None => false,
-    };
-    if managed
-        && final_stage
-        && check
-            .lines()
-            .any(|line| line.trim() == "# require: swift test")
-    {
+    // A plan opts in to Swift milestone behavior via the marker on its final
+    // stage check line; once opted in, approved `swift test` evidence is
+    // required for EVERY stage, including the first skeleton. The marker on
+    // the current check line also opts in. Unmarked plans are unchanged.
+    let plan = milestones::plan(a, k)?;
+    let swift_opted_in = plan.as_ref().is_some_and(|p| {
+        p["stages"]
+            .as_array()
+            .and_then(|s| s.last())
+            .is_some_and(|stage| swift_test_marker(milestones::check(stage)))
+    }) || swift_test_marker(check);
+    if managed && swift_opted_in {
         let mut approved = false;
         if let Some(ev) = bridge::swift_test_evidence(a, k)? {
             let decision = ev["human_decision"].as_str().unwrap_or("");
@@ -228,7 +227,7 @@ pub async fn verify(guest: &agent_tools::Guest<'_>) -> Result<Option<String>> {
         if !approved {
             ok = false;
             checks.push(
-                "Run `swift test` from the repository root, fix any failures, and get human approval for the current sources before verification.".into(),
+                "Missing approved `swift test` evidence: batch all of your edits first, then run `swift test` from the repository root, fix any failures, and request human approval for the current sources. Adding or updating files is never sufficient on its own; only an approved passing `swift test` run matching the current digest counts.".into(),
             );
         } else {
             checks.push(
@@ -307,6 +306,19 @@ pub async fn verify(guest: &agent_tools::Guest<'_>) -> Result<Option<String>> {
         {
             ok = passed;
             evidence.push_str(&format!("\n{summary}"));
+        }
+        if managed
+            && ok
+            && index + 1 == p["stages"].as_array().unwrap().len()
+            && let Some(proof) = viewer::automatic(a, k).await?
+        {
+            ok = proof["passed"] == true;
+            evidence.push_str(&format!(
+                "\n{}",
+                proof["summary"]
+                    .as_str()
+                    .unwrap_or("Viewer verification returned no summary")
+            ));
         }
         let digest = if let Some(before) = before {
             let after = manager::digest(a, k).await?;
@@ -420,4 +432,27 @@ pub fn expired(a: &App, k: &str) -> Result<bool> {
         "Approval expired without a decision. Resume to request fresh approval.",
     )?;
     Ok(true)
+}
+
+const SWIFT_TEST_MARKER: &str = "# require: swift test";
+
+/// True when any line of `text` is exactly the opt-in marker.
+fn swift_test_marker(text: impl AsRef<str>) -> bool {
+    text.as_ref()
+        .lines()
+        .any(|line| line.trim() == SWIFT_TEST_MARKER)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_swift_test_marker() {
+        assert!(swift_test_marker("# require: swift test"));
+        assert!(swift_test_marker("swift build\n  # require: swift test\n"));
+        assert!(!swift_test_marker("swift build"));
+        assert!(!swift_test_marker("# require: swift tests"));
+        assert!(!swift_test_marker("echo '# require: swift test'"));
+    }
 }

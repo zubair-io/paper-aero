@@ -1163,6 +1163,14 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                     "insert into tool_receipts(id,session_id,command,stage,status) values(?,?,?,?,'running')",
                     params![&receipt_id, k, command, operations::stage(a, k)?],
                 )?;
+                let since = a
+                    .rows(
+                        "select coalesce(max(rowid),0) as m from messages where session_id=?",
+                        &[k],
+                    )?
+                    .pop()
+                    .and_then(|v| v.get("m").and_then(|v| v.as_i64()))
+                    .unwrap_or(0);
                 let body = agent_tools::Guest { a, k, name, cwd }
                     .execute_charged(command, &params)
                     .await?;
@@ -1194,6 +1202,20 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                     cache * 100 / tin.max(1),
                     start.elapsed().as_secs_f64()
                 );
+                let mut body = body;
+                // Deliver any new failure-diagnosis system feedback written during
+                // the command immediately (append only, never replace the shell output).
+                if let Ok(fresh) = a.rows(
+                    "select content from messages where session_id=? and rowid>? and role='system' and content like '[Automated failure diagnosis%' order by rowid",
+                    &[k, &since.to_string()],
+                ) {
+                    for row in fresh {
+                        if let Some(c) = row.get("content").and_then(|v| v.as_str()) {
+                            body.push('\n');
+                            body.push_str(c);
+                        }
+                    }
+                }
                 let body = if delegated {
                     format!(
                         "{body}\n{meter}\nDelegated commands remaining: {remaining}. Finish and summarize before requesting any more than this."

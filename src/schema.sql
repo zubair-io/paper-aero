@@ -265,3 +265,10 @@ CREATE TABLE IF NOT EXISTS bridge_test_receipts (
  created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 CREATE INDEX IF NOT EXISTS bridge_test_receipts_session ON bridge_test_receipts(session_id);
+
+CREATE TABLE IF NOT EXISTS swift_retry (
+    audit_id TEXT PRIMARY KEY,
+    expires INTEGER NOT NULL,
+    digest TEXT
+);
+CREATE TABLE IF NOT EXISTS viewer_grant(audit_id TEXT PRIMARY KEY,config TEXT NOT NULL,expires INTEGER NOT NULL,used INTEGER NOT NULL DEFAULT 0);

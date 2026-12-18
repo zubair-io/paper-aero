@@ -834,7 +834,7 @@
                   [disabled]="managerBusy"
                   [(ngModel)]="managerSwift"
                 />
-                Require approved Swift tests
+                Require approved Swift tests for every milestone
               </label>
               <button
                 [disabled]="managerBusy || managerRows.length >= 12"
@@ -1695,6 +1695,53 @@
                   }}
                 </button>
               }
+              @if (s.manager_version && s.plan_version === 1) {
+                <details class="verifyViewer">
+                  <summary>Verify image</summary>
+                  <p>
+                    Runs the reviewed executable on your Mac and captures only
+                    its window. Compare against an independent reference.
+                  </p>
+                  <label
+                    >Executable path
+                    <input
+                      #exe
+                      type="text"
+                      placeholder=".build executable"
+                      [(ngModel)]="viewerExecutable"
+                  /></label>
+                  <label
+                    >Sample image path
+                    <input
+                      #photo
+                      type="text"
+                      placeholder="sample image"
+                      [(ngModel)]="viewerSample"
+                  /></label>
+                  <label
+                    >Expected JPEG path
+                    <input
+                      #reference
+                      type="text"
+                      placeholder="expected JPEG"
+                      [(ngModel)]="viewerReference"
+                  /></label>
+                  <button
+                    [disabled]="
+                      busy ||
+                      !viewerExecutable.trim() ||
+                      !viewerSample.trim() ||
+                      !viewerReference.trim()
+                    "
+                    (click)="verifyViewer(s.id, exe.value, photo.value, reference.value)"
+                  >
+                    Run
+                  </button>
+                  @if (verifyViewerSummary[s.id]) {
+                    <p role="status">{{ verifyViewerSummary[s.id] }}</p>
+                  }
+                </details>
+              }
             }
             @if (s.error) {
               <p role="alert">{{ s.error }}</p>
@@ -1925,7 +1972,32 @@
       <p *ngIf="phone">Review on your Mac.</p>
       <div *ngIf="!phone" class="row">
         <button class="primary" (click)="decide(l.id, true)">Approve</button
-        ><button (click)="decide(l.id, false)">Deny</button>
+        ><button (click)="decide(l.id, false)">Deny</button
+        >@if (l.binary === 'swift' && l.args_json === '["test"]' && !l.relative_cwd) {
+          <button (click)="decide(l.id, true, true)">Allow one retry</button>
+          <small
+            >Approves this test and one retry after failure on unchanged inputs
+            within 5 minutes.</small
+          >
+          <details>
+            <summary>Test and verify viewer</summary>
+            <p>
+              Runs this test and, if it passes, launches the selected build once
+              on this Mac to capture its window. Valid for five minutes.
+            </p>
+            <label
+              >Executable (project-relative)
+              <input #runExe type="text" placeholder=".build/..." />
+            </label>
+            <label>Sample image <input #runPhoto type="text" /></label>
+            <label>Expected JPEG <input #runRef type="text" /></label>
+            <button
+              (click)="approveViewer(l.id, runExe.value, runPhoto.value, runRef.value)"
+            >
+              Approve test and launch
+            </button>
+          </details>
+        }
       </div>
     </div>
   } @empty {
