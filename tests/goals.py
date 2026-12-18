@@ -6,6 +6,7 @@ import sys
 import json
 import os
 import pathlib
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -321,6 +322,16 @@ int main(int argc,char**argv){@autoreleasepool{return UIApplicationMain(argc,arg
             assert inspected["steps"] == 12, inspected
             budget = run("budget", dict(check="false", commands=1), "paused")
             assert budget["spent_ms"] > 0
+            db = sqlite3.connect(folder + '/db/state.db')
+            try:
+                rows = db.execute(
+                    "SELECT COUNT(*) FROM tool_receipts "
+                    "WHERE session_id = ? AND status = 'running'",
+                    (budget["id"],),
+                ).fetchone()
+                assert rows[0] == 0, rows
+            finally:
+                db.close()
             api("extendGoal", id=budget["id"])
             after = api("state")["sessions"][0]
             assert after["allowance"] == 61 and after["spent_ms"] == budget["spent_ms"]

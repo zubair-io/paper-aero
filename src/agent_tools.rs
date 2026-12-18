@@ -12,6 +12,9 @@ pub struct Guest<'a> {
 impl Guest<'_> {
     pub async fn execute(&self, command: &str, params: &V) -> Result<String> {
         goals::charge(self.a, self.k)?;
+        self.execute_charged(command, params).await
+    }
+    pub(super) async fn execute_charged(&self, command: &str, params: &V) -> Result<String> {
         let sec = params["timeout_sec"].as_u64().unwrap_or(120).clamp(1, 600);
         let sec = if command.contains("paper-mac ") {
             600
