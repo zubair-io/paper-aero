@@ -25,14 +25,50 @@ pub fn fingerprint(dir: &Path, args: &[String]) -> Result<String> {
     sources::snapshot(dir, None)
 }
 pub fn prior(a: &Server, k: &str, cwd: &str, args: &[String], digest: &str) -> Result<Option<V>> {
-    let found=a.rows("select o.id,o.status,o.output from operations o join bridge_audit_logs b on b.id=o.id where o.session_id=? and o.stage=? and b.args_json=? and b.relative_cwd=? and o.input=? order by o.rowid desc limit 1",&[k,&stage(a,k)?.to_string(),&json!(args).to_string(),cwd,digest])?;
+    let found=a.rows("select o.id,o.status,o.output,b.reason from operations o join bridge_audit_logs b on b.id=o.id where o.session_id=? and o.stage=? and b.args_json=? and b.relative_cwd=? and o.input=? order by o.rowid desc limit 1",&[k,&stage(a,k)?.to_string(),&json!(args).to_string(),cwd,digest])?;
     let Some(row) = found.first() else {
         return Ok(None);
     };
     match row["status"].as_str() {
-        Some("declined") => bail!(
-            "Operator declined this operation. Use an alternative or request explicit reconsideration."
-        ),
+        Some("declined") => {
+            // The audit reason carries a "[user message ROWID]" marker when the
+            // request was tied to a real user turn. Only a marker that differs
+            // from the latest real user message allows a fresh approval request;
+            // missing/legacy markers or no newer user message keep refusing.
+            let reason = row["reason"].as_str().unwrap_or("");
+            let marker = reason
+                .strip_suffix(']')
+                .and_then(|s| s.rsplit_once(" [user message "))
+                .map(|(_, id)| id.to_string());
+            match marker {
+                Some(m) if m != "none" => {
+                    let latest = a.rows(
+                        "select rowid from messages where session_id=? and role='user' order by rowid desc limit 1",
+                        &[k],
+                    )?.pop();
+                    // The marker refers to an older user turn only when the
+                    // latest real user message rowid is greater than the marker.
+                    let is_older_turn = match (
+                        latest.as_ref().and_then(|r| r["rowid"].as_i64()),
+                        m.parse::<i64>().ok(),
+                    ) {
+                        (Some(latest_id), Some(marker_id)) if marker_id > 0 => {
+                            latest_id > marker_id
+                        }
+                        _ => false,
+                    };
+                    if is_older_turn {
+                        return Ok(None);
+                    }
+                    bail!(
+                        "Operator declined this operation. Use an alternative or request explicit reconsideration."
+                    )
+                }
+                _ => bail!(
+                    "Operator declined this operation. Use an alternative or request explicit reconsideration."
+                ),
+            }
+        }
         Some("succeeded") if args[0] == "source" || args[0] == "ios-static" => {
             if args[0] == "source" {
                 let sha = field(row, "output")?

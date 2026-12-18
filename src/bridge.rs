@@ -258,6 +258,38 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
     if verdict == "ASK_HUMAN" {
         tier = "tier3_human"
     }
+    if verdict == "ASK_HUMAN" {
+        // Harmless context suffix: the latest user message in this session.
+        let latest_user = a
+            .rows(
+                "select rowid from messages where session_id=? and role='user' order by rowid desc limit 1",
+                &[k],
+            )?
+            .pop();
+        let suffix = match &latest_user {
+            Some(row) => format!(" [user message {}]", row["rowid"].as_i64().unwrap_or(0)),
+            None => " [user message none]".to_string(),
+        };
+        reason.push_str(&suffix);
+        // A prior REJECTED request for the same binary, arguments, folder and
+        // user message means this exact turn was already declined. Never re-open
+        // it and never auto-approve; deny and pause for new user direction.
+        let rejected = a
+            .rows(
+                "select id,reason from bridge_audit_logs where session_id=? and binary=? and args_json=? and relative_cwd=? and human_decision='REJECTED' order by rowid desc limit 1",
+                &[k, bin, &json!(args).to_string(), cwd],
+            )?
+            .pop();
+        if let Some(rejected) = &rejected {
+            let prior_reason = rejected["reason"].as_str().unwrap_or("");
+            if prior_reason.ends_with(&suffix) {
+                verdict = "DENY";
+                reason.push_str(
+                    " A matching request was declined earlier for this same user message. Nothing is re-run or auto-approved; pausing until the user gives new direction.",
+                );
+            }
+        }
+    }
     a.change("insert into bridge_audit_logs(id,session_id,binary,args_json,relative_cwd,tier,validator_model,verdict,reason,created_at)values(?,?,?,?,?,?,?,?,?,unixepoch())",params![log,k,bin,json!(args).to_string(),cwd,tier,p["validator_model"].as_str(),verdict,reason])?;
     if bin == "paper-mac" && verdict == "ASK_HUMAN" {
         a.change(
@@ -269,9 +301,10 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
     let mut expired = false;
     let mut reopened = false;
     if verdict == "ASK_HUMAN" {
-        // The same unchanged command may need approval again after an expired or
-        // declined request. Reopening records a fresh request without re-running
-        // anything and never decides on the operator's behalf.
+        // The same unchanged command may need approval again after an expired
+        // request. Reopening records a fresh request without re-running anything
+        // and never decides on the operator's behalf. Declined requests never
+        // reopen; they are denied above instead.
         let previous = a
             .rows(
                 "select id,human_decision from bridge_audit_logs where session_id=? and binary=? and args_json=? and relative_cwd=? and verdict='ASK_HUMAN' and id!=? order by rowid desc limit 1",
@@ -285,12 +318,12 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
                 " Repeat of request {prior_id} ({decision}) with identical binary, arguments and folder. This is a fresh approval; nothing has run yet.",
             );
             a.change(
-                "update bridge_audit_logs set reason=reason||? where id=?",
+                "update bridge_audit_logs set reason=?||reason where id=?",
                 params![stamp, log],
             )?;
-            // A repeat of an expired or declined request is a fresh human
-            // decision, never an automatic approval. History stays untouched.
-            if matches!(decision, "EXPIRED" | "REJECTED") {
+            // Only an expired request reopens as a fresh human decision, never
+            // an automatic approval. History stays untouched.
+            if decision == "EXPIRED" {
                 reopened = true;
             }
         }
@@ -306,7 +339,7 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
                 k,
                 "system",
                 &format!(
-                    "Approval reopened for: {}. The earlier request ended without approval. Nothing has run. Review and choose allow or decline.",
+                    "Approval reopened for: {}. The earlier request expired without approval. Nothing has run. Review and choose allow or decline.",
                     json!(args)
                 ),
                 &V::Null,
