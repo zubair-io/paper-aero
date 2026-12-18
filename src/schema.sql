@@ -135,6 +135,14 @@ CREATE TABLE IF NOT EXISTS fixture_receipts (
  byte_count INTEGER NOT NULL,
  digest TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tool_receipts (
+ id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id),
+ command TEXT NOT NULL, stage INTEGER NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('running','done','acknowledged')),
+ result TEXT NOT NULL DEFAULT '',
+ created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS tool_receipts_session ON tool_receipts(session_id,status);
 CREATE TABLE IF NOT EXISTS goal_progress (
  session_id TEXT NOT NULL REFERENCES goal_plans(session_id),
  stage INTEGER NOT NULL, steps INTEGER NOT NULL,
