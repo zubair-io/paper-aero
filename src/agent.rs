@@ -975,6 +975,42 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                 message(a, k, "system", &hint, &V::Null, &V::Null)?;
                 history.push(json!({"role":"user","content":hint}));
             }
+            if goal.is_some()
+                && manager::linked(a, k)?
+                && a.rows(
+                    "with ids(v) as (select 1 from messages where session_id=?1 and role='queued' union all select id from sessions where parent_session_id=?1 and status in ('running','waiting_approval')) select v from ids",
+                    &[k],
+                )?
+                .is_empty()
+                && !manager::repair_due(a, k)?
+            {
+                let (hint, should_verify, paused) = progress::manage(a, k, first).await?;
+                if let Some(hint) = hint {
+                    message(a, k, "system", &hint, &V::Null, &V::Null)?;
+                    history.push(json!({"role":"user","content":hint}));
+                }
+                if paused {
+                    return Ok(());
+                }
+                if should_verify {
+                    let Some(next) = goals::verify(&guest).await? else {
+                        return Ok(());
+                    };
+                    if next.starts_with("Milestone ") {
+                        first = true;
+                        let current = goals::get(a, k)?.context("Goal unavailable")?;
+                        history[0]["content"] = json!(format!(
+                            "{base_system} {} {} {}",
+                            goals::instructions(&current),
+                            mac::HELP,
+                            next
+                        ));
+                        history.push(json!({"role":"user","content":next}));
+                        continue;
+                    }
+                    history.push(json!({"role":"user","content":next}));
+                }
+            }
             first = false;
             let pending = steering(a, k)?;
             if pending.is_empty() && goal.is_some() && manager::repair_due(a, k)? {

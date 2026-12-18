@@ -101,6 +101,84 @@ fn preserves_user_steering_and_recent_work() {
     assert_eq!(window(&rows), vec![&rows[0], &rows[2], &rows[3]]);
 }
 
+pub async fn manage(a: &App, k: &str, first: bool) -> Result<(Option<String>, bool, bool)> {
+    if !(manager::linked(a, k)? && milestones::plan(a, k)?.is_some_and(|p| p["version"] == 1)) {
+        return Ok((None, false, false));
+    }
+    let goal = goals::get(a, k)?.context("Missing goal")?;
+    let plan = milestones::plan(a, k)?.context("Missing plan")?;
+    let stage = plan["stage"].as_i64().unwrap_or(0);
+    let steps = goal["steps"].as_i64().unwrap_or(0);
+    let key = stage.to_string();
+    let prior = a
+        .rows(
+            "select steps,digest,operation_id from goal_progress where session_id=? and stage=?",
+            &[k, &key],
+        )?
+        .pop();
+    if !first
+        && prior.is_some()
+        && steps
+            - prior
+                .as_ref()
+                .and_then(|v| v["steps"].as_i64())
+                .unwrap_or(0)
+            < 5
+    {
+        return Ok((None, false, false));
+    }
+    let digest = manager::digest(a, k).await?;
+    if first || prior.is_none() {
+        a.change("insert or replace into goal_progress(session_id,stage,steps,digest,operation_id) values(?,?,?,?,?)", params![k, stage, steps, digest, steps.to_string()])?;
+        return Ok((Some("Implement the smallest working increment now, get it running, then batch related edits and request host approval once instead of after every change. Use real command output as evidence and fix the actual errors it reports.".into()), false, false));
+    }
+    let last_steps = prior
+        .as_ref()
+        .and_then(|v| v["steps"].as_i64())
+        .unwrap_or(0);
+    let changed = digest
+        != prior
+            .as_ref()
+            .and_then(|v| v["digest"].as_str())
+            .unwrap_or("");
+    let mut baseline = prior
+        .as_ref()
+        .and_then(|v| v["operation_id"].as_str())
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(last_steps);
+    if changed {
+        baseline = steps;
+    }
+    if !changed && steps - baseline >= 15 {
+        let reason = format!(
+            "Paused after {} charged commands with no source change and no new evidence. Nothing is credited as done. Resume with a concrete next step.",
+            steps - baseline
+        );
+        goals::pause(a, k, &reason)?;
+        return Ok((Some(reason), false, true));
+    }
+    a.change("insert or replace into goal_progress(session_id,stage,steps,digest,operation_id) values(?,?,?,?,?)", params![k, stage, steps, digest, baseline.to_string()])?;
+    if changed {
+        let total = plan["stages"].as_array().map(|a| a.len()).unwrap_or(0);
+        let intermediate = stage + 1 < total as i64;
+        let attempts = goal["attempts"].as_i64().unwrap_or(0);
+        if intermediate && attempts == 0 {
+            return Ok((None, true, false));
+        }
+        return Ok((None, false, false));
+    }
+    let remaining = plan["allowance"].as_i64().unwrap_or(0) - steps;
+    Ok((
+        Some(format!(
+            "No progress since step {}. Redirect toward the current milestone using {}. {} charged commands remain in the budget.",
+            last_steps,
+            milestones::brief(a, k)?,
+            remaining
+        )),
+        false,
+        false,
+    ))
+}
 // A long investigation can make plenty of edits without ever testing them.
 // Remind the model to request a build through the same guest and approval path.
 pub fn build_due(a: &Server, k: &str) -> Result<bool> {

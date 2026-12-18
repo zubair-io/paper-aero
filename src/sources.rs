@@ -128,12 +128,22 @@ pub async fn fetch(a: &Server, k: &str, repo: &str, rev: &str) -> Result<String>
 
 // Hash the same regular files and executable bits that the isolated builder receives.
 pub fn snapshot(root: &Path, dest: Option<&Path>) -> Result<String> {
+    snapshot_inner(root, dest, false)
+}
+
+/// Snapshot excluding only a real top-level `.build` directory (SwiftPM output).
+pub fn swift_snapshot(root: &Path) -> Result<String> {
+    snapshot_inner(root, None, true)
+}
+
+fn snapshot_inner(root: &Path, dest: Option<&Path>, skip_build: bool) -> Result<String> {
     fn visit(
         root: &Path,
         rel: &Path,
         dest: Option<&Path>,
         hash: &mut Sha256,
         depth: usize,
+        skip_build: bool,
     ) -> Result<()> {
         ensure!(depth < 72, "Directory too deep");
         let mut paths = fs::read_dir(root.join(rel))?.collect::<std::io::Result<Vec<_>>>()?;
@@ -146,8 +156,11 @@ pub fn snapshot(root: &Path, dest: Option<&Path>) -> Result<String> {
             ) {
                 continue;
             }
-            let path = rel.join(name);
+            let path = rel.join(&name);
             let ty = item.file_type()?;
+            if skip_build && depth == 0 && name == ".build" && ty.is_dir() {
+                continue;
+            }
             hash.update(path.as_os_str().as_encoded_bytes());
             hash.update([0]);
             if ty.is_dir() {
@@ -155,7 +168,7 @@ pub fn snapshot(root: &Path, dest: Option<&Path>) -> Result<String> {
                 if let Some(dir) = dest {
                     fs::create_dir(dir.join(&path))?;
                 }
-                visit(root, &path, dest, hash, depth + 1)?;
+                visit(root, &path, dest, hash, depth + 1, skip_build)?;
             } else if ty.is_file() {
                 let meta = item.metadata()?;
                 hash.update(b"f");
@@ -183,7 +196,7 @@ pub fn snapshot(root: &Path, dest: Option<&Path>) -> Result<String> {
         Ok(())
     }
     let mut hash = Sha256::new();
-    visit(root, Path::new(""), dest, &mut hash, 0)?;
+    visit(root, Path::new(""), dest, &mut hash, 0, skip_build)?;
     Ok(format!("{:x}", hash.finalize()))
 }
 

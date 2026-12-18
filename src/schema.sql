@@ -255,3 +255,13 @@ CREATE TABLE IF NOT EXISTS manager_visual (
     path TEXT NOT NULL, expected TEXT NOT NULL,
     digest TEXT, passed INTEGER, summary TEXT, desktop TEXT, phone TEXT
 );
+
+-- Host-bridge receipts: the manager digest observed on the Mac immediately
+-- before an approved `swift test` succeeded. Keyed by audit log id.
+CREATE TABLE IF NOT EXISTS bridge_test_receipts (
+ audit_id TEXT PRIMARY KEY REFERENCES bridge_audit_logs(id) ON DELETE CASCADE,
+ session_id TEXT NOT NULL,
+ digest TEXT NOT NULL,
+ created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS bridge_test_receipts_session ON bridge_test_receipts(session_id);

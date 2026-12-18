@@ -31,6 +31,17 @@ fn parse_stages(raw: &str) -> Vec<(String, String)> {
 
 // The same mount layout and contents must be present at review as at verification.
 pub async fn project_digest(a: &App, project: &str) -> Result<String> {
+    project_digest_inner(a, project, false).await
+}
+
+/// Like project_digest, but the primary root snapshot skips a real top-level
+/// `.build` directory (SwiftPM build output) so mid-test builds do not count
+/// as input edits. Extra mounts are hashed normally.
+pub async fn swift_inputs(a: &App, project: &str) -> Result<String> {
+    project_digest_inner(a, project, true).await
+}
+
+async fn project_digest_inner(a: &App, project: &str, swift: bool) -> Result<String> {
     use sha2::{Digest, Sha256};
     let p = a.one("projects", project)?;
     let original = field(&p, "root_path")?;
@@ -47,7 +58,11 @@ pub async fn project_digest(a: &App, project: &str) -> Result<String> {
         ));
     }
     tokio::task::spawn_blocking(move || -> Result<String> {
-        let primary = sources::snapshot(&root, None)?;
+        let primary = if swift {
+            sources::swift_snapshot(&root)?
+        } else {
+            sources::snapshot(&root, None)?
+        };
         if extras.is_empty() {
             return Ok(primary);
         }

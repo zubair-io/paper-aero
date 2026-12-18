@@ -26,6 +26,7 @@ mod login;
 mod mcp;
 mod meter;
 mod native;
+mod planner;
 mod pricing;
 mod progress;
 mod providers;
@@ -173,6 +174,7 @@ async fn action(a: App, v: V) -> Result<V> {
         "mcp" => return mcp::settings(&a, &v).await,
         "spend" => return meter::report(&a, key, &v["days"]),
         "setRates" => meter::save(&a, &v)?,
+        "draftManager" => return planner::action(&a, key, &v).await,
         "state" => {
             return Ok(
                 json!({"delegates":a.rows("select project_id,endpoint_id,model,name from project_models join endpoints on endpoints.id=endpoint_id where disabled=0",&[])?,"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select s.*,(select count(*) from model_usage where session_id=s.id and usd is null) as unpriced,g.check_cmd,g.required_mac,g.review as goal_review,(select version from manager_runs where session_id=s.id) as manager_version,p.version as plan_version,g.steps,g.attempts,g.evidence,p.stages,p.stage,p.spent_ms,p.time_limit_ms,p.wait_ms,p.allowance,(select result from goal_checks where session_id=s.id order by rowid desc limit 1) as verification from sessions s left join goals g on g.session_id=s.id left join goal_plans p on p.session_id=s.id order by s.rowid desc",&[])?,"audit":a.rows("select b.*,o.status as operation_status from bridge_audit_logs b left join operations o on b.id=o.id order by b.rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),

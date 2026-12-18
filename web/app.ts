@@ -13,6 +13,7 @@ import { CommonModule } from "@angular/common";
 import { marked } from "marked";
 import template from "./app.html";
 import icons from "../design/icons.json";
+const SWIFT_TEST_MARKER = "# require: swift test";
 const native = window.webkit?.messageHandlers?.paper;
 const token = location.hash.slice(1) || sessionStorage.getItem("paper");
 if (token) {
@@ -1082,6 +1083,7 @@ class Paper {
   managerRows: any[] = [{ title: "", check: "" }];
   managerObjective = "";
   managerSaved = "";
+  managerSwift = false;
   managerVisualPath = "";
   managerVisualExpected = "";
   get managerVisualReady() {
@@ -1106,11 +1108,16 @@ class Paper {
   previousDraft: any;
   get managerDirty() {
     return (
+      this.managerSwift !==
+        !!this.manager?.stages?.at(-1)?.check?.endsWith("\n" + SWIFT_TEST_MARKER) ||
       !this.manager?.version ||
       this.managerObjective !== this.manager.objective ||
       JSON.stringify(this.managerRows) !==
         JSON.stringify(
-          this.manager.stages.map(({ title, check }) => ({ title, check })),
+          this.manager.stages.map(({ title, check }) => ({
+            title,
+            check: this.stripSavedCheck(check),
+          })),
         )
     );
   }
@@ -1127,6 +1134,7 @@ class Paper {
     this.managerRows = [{ title: "", check: "" }];
     this.managerObjective = "";
     this.managerSaved = "";
+    this.managerSwift = false;
 
     this.act(async () => {
       const data = await this.api("manager", { id });
@@ -1137,11 +1145,17 @@ class Paper {
   applyManager(data) {
     this.manager = data;
     this.managerObjective = data.objective || "";
+    this.managerSwift = Boolean(
+      data.stages &&
+        data.stages.length &&
+        this.stripSavedCheck(data.stages[data.stages.length - 1].check) !==
+          String(data.stages[data.stages.length - 1].check || "").trim(),
+    );
     this.managerRows =
       data.stages && data.stages.length
         ? data.stages.map((row) => ({
             title: row.title || "",
-            check: row.check || "",
+            check: this.stripSavedCheck(row.check),
           }))
         : [{ title: "", check: "" }];
   }
@@ -1149,12 +1163,78 @@ class Paper {
     if (this.managerRows.length < 12)
       this.managerRows.push({ title: "", check: "" });
   }
+  stripSavedCheck(check) {
+    let text = String(check || "");
+    while (text.endsWith("\n" + SWIFT_TEST_MARKER))
+      text = text.slice(0, -(SWIFT_TEST_MARKER.length + 1));
+    const trimmed = text.trimEnd();
+    return trimmed === SWIFT_TEST_MARKER ? "" : trimmed;
+  }
+  draftManager() {
+    const id = this.pid;
+    if (!id || this.managerBusy) return;
+    const objective = this.managerObjective.trim();
+    const model = this.choice || this.selected?.default_model;
+    if (!objective) {
+      this.error = "Enter an objective before drafting milestones.";
+      this.cd.markForCheck();
+      return;
+    }
+    if (!model) {
+      this.error = "Select a model before drafting milestones.";
+      this.cd.markForCheck();
+      return;
+    }
+    if (!["compatible","ollama"].includes(this.selected?.kind)) {
+      this.error = "Select a compatible or Ollama model before drafting.";
+      this.cd.markForCheck();
+      return;
+    }
+    if (
+      this.managerRows.some(
+        (row) => String(row.title || "").trim() || String(row.check || "").trim(),
+      )
+    ) {
+      this.error = "Criteria must be empty before drafting milestones.";
+      this.cd.markForCheck();
+      return;
+    }
+    const seq = this.managerSeq;
+    this.managerBusy = true;
+    this.error = "";
+    this.act(async () => {
+      try {
+        const data = await this.api("draftManager", {
+          id,
+          endpoint: this.endpoint,
+          model,
+          objective,
+        });
+        if (seq !== this.managerSeq || id !== this.pid) return;
+        const stages = Array.isArray(data?.stages) ? data.stages : [];
+        this.managerRows = stages.length
+          ? stages.map((row) => ({
+              title: row.title || "",
+              check: this.stripSavedCheck(row.check),
+            }))
+          : [{ title: "", check: "" }];
+      } finally {
+        if (id === this.pid) {
+          this.managerBusy = false;
+          this.cd.markForCheck();
+        }
+      }
+    });
+  }
   saveManager() {
     const id = this.pid;
     if (!id || this.managerBusy) return;
     const objective = this.managerObjective.trim();
     const stages = this.managerRows
-      .map((row) => ({ title: row.title.trim(), check: row.check.trim() }))
+      .map((row) => ({
+        title: row.title.trim(),
+        check: this.stripSavedCheck(row.check.trim()),
+      }))
       .filter((row) => row.title || row.check);
     if (
       !objective ||
@@ -1165,6 +1245,10 @@ class Paper {
         "Add an objective and a title and check for each criterion before saving.";
       this.cd.markForCheck();
       return;
+    }
+    if (this.managerSwift && stages.length) {
+      const last = stages[stages.length - 1];
+      last.check = last.check + "\n" + SWIFT_TEST_MARKER;
     }
     this.managerBusy = true;
     this.managerSaved = "";
@@ -1235,6 +1319,9 @@ class Paper {
         : "\n\nAfter implementation delegate an independent review to " +
           reviewer +
           " using subagent spawn --async. Wait for the review. Resolve blocking correctness findings only. Re-review any new implementation.";
+    if (this.managerSwift)
+      this.brief +=
+        "\n\nRun swift test from the repository root once after batching changes; approved Swift tests must pass.";
     if (this.managerVisualReady)
       this.brief +=
         "\n\nPaper Aero will automatically inspect " +

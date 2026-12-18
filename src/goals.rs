@@ -196,6 +196,46 @@ pub async fn verify(guest: &agent_tools::Guest<'_>) -> Result<Option<String>> {
             checks.push(short)
         }
     }
+    let final_stage = match milestones::plan(a, k)? {
+        Some(p) => {
+            p["stage"].as_u64().unwrap_or(0) + 1
+                == p["stages"].as_array().map(|s| s.len()).unwrap_or(0) as u64
+        }
+        None => false,
+    };
+    if managed
+        && final_stage
+        && check
+            .lines()
+            .any(|line| line.trim() == "# require: swift test")
+    {
+        let mut approved = false;
+        if let Some(ev) = bridge::swift_test_evidence(a, k)? {
+            let decision = ev["human_decision"].as_str().unwrap_or("");
+            if decision == "REJECTED" || decision == "EXPIRED" {
+                pause(
+                    a,
+                    k,
+                    "swift test approval was rejected or expired. Fix failures and request fresh approval.",
+                )?;
+                return Ok(None);
+            }
+            approved = decision == "APPROVED"
+                && ev["exit_code"].as_u64() == Some(0)
+                && before.is_some()
+                && ev["digest"].as_str() == before.as_deref();
+        }
+        if !approved {
+            ok = false;
+            checks.push(
+                "Run `swift test` from the repository root, fix any failures, and get human approval for the current sources before verification.".into(),
+            );
+        } else {
+            checks.push(
+                "swift test approved: exit code 0 and digest matches the reviewed sources.".into(),
+            );
+        }
+    }
     let (mac_ok, denied, details) = mac_evidence(a, k, &goal)?;
     if !details.is_empty() {
         checks.push(details)
