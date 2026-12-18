@@ -29,6 +29,7 @@ mod native;
 mod pricing;
 mod progress;
 mod providers;
+mod repair;
 use notify::Watcher;
 mod agent;
 mod bridge;
@@ -605,6 +606,7 @@ async fn main() -> Result<()> {
     // Upgrade earlier single-check goals without trusting unversioned evidence.
     // Charge the last recorded elapsed time on a crash, excluding offline time.
     db.execute_batch("begin immediate;
+        update manager_repairs set phase='interrupted' where phase in ('coding','reviewing');
         insert or ignore into goal_plans(session_id, stages)
         select session_id,json_array(json_object('title','Complete the original objective','mac',required_mac,'check',check_cmd)) from goals;
         update goal_plans set spent_ms=spent_ms+(select max(0,elapsed_ms) from sessions where id=goal_plans.session_id)

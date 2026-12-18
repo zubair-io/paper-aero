@@ -279,6 +279,9 @@ fn spawn_runner(
                     }
                 }
             }
+            if is_goal {
+                let _ = a.change("update manager_repairs set phase='stopped' where session_id=? and phase in ('coding','reviewing')",[&k]);
+            }
             for delay in [0, 500, 1500] {
                 if mode == Mode::Review {
                     break;
@@ -637,7 +640,22 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                 history.push(json!({"role":"user","content":hint}));
             }
             first = false;
-            history.extend(steering(a, k)?);
+            let pending = steering(a, k)?;
+            if pending.is_empty() && goal.is_some() && manager::repair_due(a, k)? {
+                // Run all successful milestones through the existing verifier.
+                while let Some(next) = goals::verify(&guest).await? {
+                    if !next.starts_with("Milestone ") {
+                        goals::blocked(
+                            a,
+                            k,
+                            &format!("Repair did not pass the saved checks. {next}"),
+                        )?;
+                        break;
+                    }
+                }
+                return Ok(());
+            }
+            history.extend(pending);
             let prices = meter::price(a, e)?;
             let request_start = Instant::now();
             let (text, calls, u) = stream(a, k, e, &history).await?;

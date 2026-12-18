@@ -87,6 +87,14 @@ pub fn create(a: &rusqlite::Transaction<'_>, k: &str, spec: &V) -> Result<()> {
     )?;
     if let Some(binding) = manager::prepare_db(a, k, spec, &stages)? {
         manager::link_db(a, k, &binding)?;
+        if spec["autoRepair"] == true {
+            ensure!(
+                spec["coder"].as_str().is_some_and(|v| !v.is_empty())
+                    && spec["reviewer"].as_str().is_some_and(|v| !v.is_empty()),
+                "Automatic repair requires both assignments"
+            );
+            a.execute("insert into manager_repairs(session_id) values(?)", [k])?;
+        }
     }
     Ok(())
 }

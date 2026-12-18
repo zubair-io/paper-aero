@@ -150,7 +150,7 @@ pub async fn verify(guest: &agent_tools::Guest<'_>) -> Result<Option<String>> {
     // A check that modifies its own inputs cannot certify the resulting project.
     let managed =
         manager::linked(a, k)? && milestones::plan(a, k)?.is_some_and(|p| p["version"] == 1);
-    let before = if managed {
+    let mut before = if managed {
         Some(manager::digest(a, k).await?)
     } else {
         None
@@ -158,6 +158,17 @@ pub async fn verify(guest: &agent_tools::Guest<'_>) -> Result<Option<String>> {
     let mut checks = vec![];
     let mut ok = true;
     let active_children=!a.rows("with recursive tree(id) as (select id from sessions where parent_session_id=? union all select s.id from sessions s join tree on s.parent_session_id=tree.id) select id from sessions where id in tree and status in ('running','waiting_approval')",&[k])?.is_empty();
+    if !active_children && let Some(source) = before.as_deref() {
+        match manager::repair_if_blocked(a, k, source).await {
+            Ok(Some(updated)) => before = Some(updated),
+            Ok(None) => (),
+            Err(error) => {
+                a.change("update manager_repairs set phase='stopped' where session_id=? and blocked_review is not null",[k])?;
+                blocked(a, k, &format!("Automatic repair stopped. {error}"))?;
+                return Ok(None);
+            }
+        }
+    }
     let missing = if managed
         && let Some(plan) = milestones::plan(a, k)?
         && plan["stage"].as_u64().unwrap_or(0) + 1

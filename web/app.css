@@ -1085,6 +1085,7 @@ main:has(.conversation) {
 .mcp .mcpItem small {
   margin-top: 4px;
 }
+.manager label:has([type="checkbox"]),
 .mcp label:has([type="checkbox"]) {
   display: flex;
   align-items: center;
@@ -1094,6 +1095,7 @@ main:has(.conversation) {
   color: var(--i1);
   font-size: 1rem;
 }
+.manager input[type="checkbox"],
 .mcp input[type="checkbox"] {
   width: 18px;
   height: 18px;

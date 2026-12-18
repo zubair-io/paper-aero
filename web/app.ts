@@ -1085,7 +1085,7 @@ class Paper {
 
   managerBusy = false;
   managerDraft = false;
-  assignments = { coder: "", reviewer: "" };
+  assignments = { coder: "", reviewer: "", autoRepair: false };
   readonly roles = ["coder", "reviewer"];
   roleFor(run, child) {
     const key = child.endpoint_id + "/" + child.model;
@@ -1110,7 +1110,7 @@ class Paper {
   loadManager() {
     const id = this.pid;
     if (!id) return;
-    this.assignments = { coder: "", reviewer: "" };
+    this.assignments = { coder: "", reviewer: "", autoRepair: false };
     const seq = ++this.managerSeq;
     this.manager = null;
     this.managerRows = [{ title: "", check: "" }];
@@ -1208,10 +1208,13 @@ class Paper {
         coder +
         " using subagent spawn --async. Wait for completion.";
     if (reviewer)
-      this.brief +=
-        "\n\nAfter implementation delegate an independent review to " +
-        reviewer +
-        " using subagent spawn --async. Wait for the review. Resolve blocking correctness findings only. Re-review any new implementation.";
+      this.brief += this.assignments.autoRepair
+        ? "\n\nAfter implementation delegate an independent review to " +
+          reviewer +
+          " using subagent spawn --async. Wait for the review. After a BLOCK, stop and return so Paper Aero dispatches one repair. Do not fix it yourself."
+        : "\n\nAfter implementation delegate an independent review to " +
+          reviewer +
+          " using subagent spawn --async. Wait for the review. Resolve blocking correctness findings only. Re-review any new implementation.";
     this.milestones = data.stages.map((row) => ({
       title: row.title,
       check: row.check || "",

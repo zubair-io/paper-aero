@@ -837,6 +837,7 @@
                   <select
                     [attr.aria-label]="role === 'coder' ? 'Coder' : 'Reviewer'"
                     [(ngModel)]="assignments[role]"
+                    (ngModelChange)="assignments.autoRepair = false"
                   >
                     <option value="">Unassigned</option>
                     @for (d of delegates; track d.endpoint_id + "/" + d.model) {
@@ -848,6 +849,20 @@
                 </label>
               }
             </div>
+            @if (
+              assignments.coder &&
+              assignments.reviewer &&
+              assignments.coder !== assignments.reviewer
+            ) {
+              <label>
+                <input type="checkbox" [(ngModel)]="assignments.autoRepair" />
+                Allow one automatic repair
+              </label>
+              <small
+                >One extra coder and an independent review within the shared
+                budget may incur model costs.</small
+              >
+            }
           }
           <div class="managerActions">
             <button
@@ -904,6 +919,9 @@
                   · Team total · {{ managerRunStatus(r.session_id) }} ·
                   {{ managerRunCost(r.session_id) }}</small
                 >
+                @if (r.repair) {
+                  <small>Automatic repair · {{ r.repair }}</small>
+                }
                 @if (r.review) {
                   <button
                     class="managerLink reviewLink"
