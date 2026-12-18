@@ -1157,13 +1157,14 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                     );
                     remaining -= 1;
                 }
+                goals::charge(a, k)?;
                 let receipt_id = id();
                 a.change(
                     "insert into tool_receipts(id,session_id,command,stage,status) values(?,?,?,?,'running')",
                     params![&receipt_id, k, command, operations::stage(a, k)?],
                 )?;
                 let body = agent_tools::Guest { a, k, name, cwd }
-                    .execute(command, &params)
+                    .execute_charged(command, &params)
                     .await?;
                 // Only a clean "exit 0" suffix counts as success; a nonzero
                 // exit, pending or expired approval never does, so a failed
