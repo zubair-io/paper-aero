@@ -746,6 +746,9 @@
             Refresh
           </button>
         </header>
+        <small
+          >Autonomous mode steers stalled work and checks each milestone.</small
+        >
         @if (!manager) {
           <p>Loading project manager…</p>
         } @else {
@@ -781,6 +784,18 @@
                 [(ngModel)]="managerObjective"
               ></textarea>
             </label>
+            <button
+              type="button"
+              class="managerDraft"
+              title="The objective is only sent to the selected model."
+              [disabled]="managerBusy"
+              (click)="draftManager()"
+            >
+              Draft milestones
+            </button>
+            <small>Objective is only sent to the selected model.</small>
+            <small
+              >Review the proposed file checks and add tests before saving.</small>
             <h2>Criteria</h2>
             <small
               >Each command runs in order in the isolated workspace. Exit 0
@@ -812,6 +827,15 @@
               </div>
             }
             <div class="managerActions">
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label="Require approved Swift tests"
+                  [disabled]="managerBusy"
+                  [(ngModel)]="managerSwift"
+                />
+                Require approved Swift tests
+              </label>
               <button
                 [disabled]="managerBusy || managerRows.length >= 12"
                 (click)="addCriterion()"

@@ -297,6 +297,19 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
             params![log, k, operations::stage(a, k)?, fingerprint],
         )?;
     }
+    let captured_digest = if bin == "swift"
+        && args == ["test"]
+        && cwd.is_empty()
+        && verdict == "ASK_HUMAN"
+        && manager::linked(a, k)?
+    {
+        Some((
+            manager::digest(a, k).await?,
+            manager::swift_inputs(a, project).await?,
+        ))
+    } else {
+        None
+    };
     let mut permit = verdict == "ALLOW";
     let mut expired = false;
     let mut reopened = false;
@@ -372,6 +385,12 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
     let result: Result<(String, i32)> = async {
         ensure!(!expired,"Permission expired without a decision. Pause for the operator, do not treat as a denial.");
         ensure!(permit && agent::active(a, k), "Host command denied");
+        if let Some((ref d, _)) = captured_digest {
+            ensure!(
+                manager::digest(a, k).await? == *d,
+                "Project digest changed since approval"
+            );
+        }
         let dir = scope(root, cwd)?;
         ensure!(dir == path?, "Folder changed");
         if let Some(request)=merge {
@@ -432,13 +451,25 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
                 .output(),
         )
         .await??;
+        let code = r.status.code().unwrap_or(1);
+        if let Some((_, ref inputs)) = captured_digest && code == 0 {
+            let digest = manager::digest(a, k).await?;
+                ensure!(
+                    manager::swift_inputs(a, project).await? == *inputs,
+                    "Project sources changed during swift test"
+                );
+                a.change(
+                "insert or replace into bridge_test_receipts(audit_id,session_id,digest) values(?,?,?)",
+                    params![log, k, digest],
+                )?;
+        }
         Ok((
             format!(
                 "{}{}",
                 String::from_utf8_lossy(&r.stdout),
                 String::from_utf8_lossy(&r.stderr)
             ),
-            r.status.code().unwrap_or(1),
+            code,
         ))
     }
     .await;
@@ -462,6 +493,16 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
     }
     Ok(json!([text.chars().take(64000).collect::<String>(), code]))
 }
+/// Latest approved root `swift test` row for this session. Failed, declined and
+/// pending rows are included so a newer outcome is never bypassed by an older pass.
+pub fn swift_test_evidence(a: &App, k: &str) -> Result<Option<V>> {
+    a.rows(
+        "select b.id,b.relative_cwd,b.exit_code,b.human_decision,r.digest from bridge_audit_logs b left join bridge_test_receipts r on r.audit_id=b.id where b.session_id=? and b.binary='swift' and b.args_json=? and b.relative_cwd='' order by b.rowid desc limit 1",
+        &[k, &json!(["test"]).to_string()],
+    )
+    .map(|mut rows| rows.pop())
+}
+
 #[test]
 fn restrictive_policy() {
     for args in [
