@@ -135,6 +135,11 @@ final class Model: ObservableObject {
           ]
           reply(["data": output])
         }
+      case "manager" where body["id"] as? String == scope:
+        host.request(["op":"manager", "id":scope], completion:reply)
+      case "visualShot" where body["project"] as? String == scope:
+        host.request(["op":"visualShot", "project":scope, "id":body["id"] as? String ?? "",
+                      "size":body["size"] as? String ?? ""], completion:reply)
       case "spend" where body["id"] as? String == scope:
         host.request(["op": "spend", "id": scope, "days": body["days"] as? Int ?? 30]) { response in
           guard let data = response["data"] as? Object else {

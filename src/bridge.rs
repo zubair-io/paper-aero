@@ -151,6 +151,17 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
     } else {
         None
     };
+    let mut merge = None;
+    if bin == "gh" && merge_request::parse(args).is_some() {
+        ensure!(
+            session["parent_session_id"].is_null(),
+            "Only the project lead can request a merge"
+        );
+        let request = merge::prepare(&scope(root, cwd)?, args).await?;
+        reason = request.reason();
+        verdict = "ASK_HUMAN";
+        merge = Some(request);
+    }
     let mut deployment = None;
     let mut fingerprint = String::new();
     if mac::allowed(bin, args)
@@ -291,6 +302,9 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
         ensure!(permit && agent::active(a, k), "Host command denied");
         let dir = scope(root, cwd)?;
         ensure!(dir == path?, "Folder changed");
+        if let Some(request)=merge {
+            return request.execute(&dir,args).await;
+        }
         if bin == "paper-mac" {
             ensure!(operations::fingerprint(&dir,args)?==fingerprint,"Source changed after approval. Request new approval.");
             ensure!(a.change("update operations set status='executing',updated_at=unixepoch() where id=? and status='requested'",[&log])?==1,"Duplicate execution");

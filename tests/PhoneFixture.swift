@@ -20,6 +20,10 @@ import Foundation
       model.request(["op": "project", "path": demo.path]) { result in
         let id = result["data"] as! String
         try! model.share(id, "Shared example")
+        model.remote(["op": "manager", "id": otherID]) { assert($0["error"] != nil) }
+        model.remote(["op": "saveManager", "id": id]) { assert($0["error"] != nil) }
+        model.remote(["op": "visualShot", "project": otherID]) { assert($0["error"] != nil) }
+        model.remote(["op": "manager", "id": id]) { assert($0["data"] != nil) }
         model.remote(["op": "chat", "id": "test"]) {
           assert($0["error"] as? String == "Read-only connection")
         }

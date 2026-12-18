@@ -459,6 +459,10 @@ fn report(db: &Connection, project: &str, digest: &str, active: &HashSet<String>
             && matches!(run["session_status"].as_str(), Some("completed" | "review"))
             && matches!(run["goal_result"].as_str(), Some("completed" | "review"))
             && run["plan_version"] == run["plan_version_now"];
+        let visual=query(db,"select path,expected,summary,passed,digest,length(phone)>0 and length(desktop)>0 as available from manager_visual where session_id=?",&[sid])?.pop();
+        if let Some(v) = &visual {
+            valid &= v["passed"] == 1 && v["digest"] == digest && v["available"] == 1;
+        }
         if valid {
             let plan: V = serde_json::from_str(field(run, "plan_stages")?)?;
             valid = norm_stages(&plan) == norm_stages(&stages)
@@ -503,7 +507,7 @@ fn report(db: &Connection, project: &str, digest: &str, active: &HashSet<String>
                 |r| r.get(0),
             )
             .optional()?;
-        runs_out.push(json!({"repair":repair,"review":review,"session_id":sid,"version":run["version"],"current":valid,"coder":run["coder"],"reviewer":run["reviewer"]}));
+        runs_out.push(json!({"visual":visual,"repair":repair,"review":review,"session_id":sid,"version":run["version"],"current":valid,"coder":run["coder"],"reviewer":run["reviewer"]}));
     }
     for c in &mut evidence {
         c["current"] = json!(current.contains(field(c, "id")?));

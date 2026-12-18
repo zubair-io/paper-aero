@@ -234,6 +234,9 @@ with (
         api("acceptGoal", id=fresh, reject=True)
         api("acknowledgeGoal", id=fresh)
         assert wait(fresh)["status"] == "acknowledged" and not board()["verified"]
+        if os.getenv("PAPER_VISUAL_TEST"):
+            from visual import exercise
+            exercise(api,wait,root,pid,peer,endpoint,new,goal)
         roles = {}
         work = []
         for model in ("coder", "reviewer"):
@@ -360,6 +363,13 @@ with (
         assert board()["verified"] and (root / "view.txt").read_text() == "grid\n"
         assert len([r for r in api("state")["sessions"] if r["parent_session_id"] == fixed]) == 4
         assert len([c for c in board()["evidence"] if c["current"]]) == 2
+        if os.getenv("PAPER_MERGE_TEST"):
+            from merge import exercise
+            stop()
+            os.environ["PATH"]=str(base/"tools")+os.pathsep+os.environ["PATH"]
+            daemon=launch()
+            work=[]
+            exercise(api,wait,root,pid,endpoint,work)
         print("PASS automatic repair, unchanged input, repeat block and fresh verification")
         print("PASS assigned workers, skipped delegation, shared budget")
         print(
