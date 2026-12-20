@@ -8,6 +8,30 @@ import supervise
 
 
 class ReviewTests(unittest.TestCase):
+    def test_wrong_portrait_is_a_finding_but_missing_capture_blocks(self):
+        import maple
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            sample = dest / "sample"
+            sample.write_bytes(bytes(118) + bytes.fromhex("011200030000000100010000"))
+            with (
+                patch.object(
+                    maple,
+                    "sha",
+                    return_value="5922721d13f11795557d97fdeb0a60b900086c402bc82a848ff280d15b99ffd4",
+                ),
+                patch.object(maple.subprocess, "run") as run,
+            ):
+                run.return_value = Mock(returncode=7, stdout="")
+                self.assertIsNone(
+                    maple.check_orientation(sample, sample, "exe", "probe", dest)
+                )
+                run.return_value = Mock(returncode=5, stdout="")
+                with self.assertRaises(RuntimeError):
+                    maple.check_orientation(sample, sample, "exe", "probe", dest)
+
     def test_review_claims_do_not_create_failures(self):
         claims = {
             "findings": [

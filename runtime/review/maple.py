@@ -8,13 +8,14 @@ from pathlib import Path
 
 SAMPLE = "iss030e122639.NEF"
 CHECKS = {
+    "portraitMismatch": "The packaged app displayed the wrong pixels for outer TIFF orientation 6. Neither the expected portrait nor the original landscape matched. Check EXIF transform direction against Core Image for all eight orientations.",
     "outerOrientation": "The real Nikon fixture with only TIFF IFD0 Orientation changed to 6 showed landscape rather than portrait. Read the outer TIFF tag 0x0112 with the correct byte order and orient the displayed image as Core Image does. Keep raw extractor dimensions and existing APIs. Avoid double rotation with embedded orientation.",
-    "LARGEST_AREA": "Two TIFF strip directories with smaller first: expected 4256x2832 by area; do not return first or largest by byte count. Check TIFF next-pointer position, inline SubIFDs and two-byte range bounds.",
+    "LARGEST_AREA": "Little-endian TIFF header 49 49 2A 00, two strip directories with smaller first: expected 4256x2832 by area; do not return first or largest by byte count. Check TIFF next-pointer position, inline SubIFDs and two-byte range bounds.",
     "ROTATION_": "EXIF transforms disagree with Core Image on the same asymmetric crop. Match CIImage.oriented(forExifOrientation:) for 1-8.",
-    "COMMENT_MARKER": "A valid JPEG with FF D9 inside a length-delimited COM segment is rejected. Parse JPEG marker lengths and entropy data correctly including restart markers.",
+    "COMMENT_MARKER": "A little-endian TIFF (49 49 2A 00) containing a valid JPEG with FF D9 inside a length-delimited COM segment is rejected. Parse JPEG marker lengths and entropy data correctly including restart markers.",
     "EMPTY_TIFF": "Empty TIFF must be rejected.",
     "REAL_DECODE": "Require real 4256x2832 Nikon decode.",
-    "fixture": "Original test suite exits successfully without the required NEF. Fail instead of skipping and check exact dimensions.",
+    "fixture": "Original test suite exits successfully without the required NEF. Test the actual root NEF via #filePath and fail on missing data, even if a copy is bundled. Check exact dimensions.",
     "release": "Bundle binary differs from SwiftPM release product. Build and copy -c release.",
     "bundled": "Launching packaged executable with no arguments fails image match. Default to the bundled NEF via Bundle.main; retain explicit file argument.",
     "package": "Package script did not default-open the bundled sample. Keep opt-out for automation, use open via PATH by default.",
@@ -120,7 +121,10 @@ def verify(work, viewer, reference):
             failures.add("explicit" if i < 3 else "bundled")
         elif code or "viewer_probe_ok" not in log:
             raise RuntimeError("Viewer check unavailable")
-    if not check_orientation(work / SAMPLE, reference, exe, viewer, work.parent):
+    portrait = check_orientation(work / SAMPLE, reference, exe, viewer, work.parent)
+    if portrait is None:
+        failures.add("portraitMismatch")
+    elif not portrait:
         failures.add("outerOrientation")
     return {k: CHECKS[k] for k in sorted(failures)}
 
@@ -164,7 +168,9 @@ def check_orientation(sample, reference, exe, viewer, folder):
             return label == "portrait"
         if result.returncode != 7:
             raise RuntimeError("Cannot verify orientation")
-    raise RuntimeError("Neither orientation matched")
+    # Both probes captured actual windows, and both failed to match. Keep
+    # that distinct from a missing capture (exit 5), which blocks the run.
+    return None
 
 
 if __name__ == "__main__":

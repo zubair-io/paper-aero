@@ -65,7 +65,11 @@ pub async fn request(a: &App, k: &str, v: &V) -> Result<V> {
             ensure!(v["inputs"] == inputs, "Changed inputs");
             let mut db = a.db.lock().unwrap();
             let tx = db.transaction()?;
-            ensure!(tx.execute("update supervisor_config set grant_hash=?,expires=unixepoch()+1800 where session_id=? and recipe='maple-m0'",params![inputs,k])?==1,"No M0 supervisor");
+            if v["retryVerification"] == true {
+                ensure!(tx.execute("update supervisor_jobs set state='monitored',detail='Operator requested fresh verification',updated_at=unixepoch() where session_id=?1 and state='blocked' and detail like 'Inconclusive verification,%' and exists(select 1 from sessions where id=?1 and status='review')",[k])?==1,"Only a blocked verification may be retried");
+                tx.execute("insert into supervisor_events(session_id,event,detail) values(?,'verification retry',?)",params![k,inputs])?;
+            }
+            ensure!(tx.execute("update supervisor_config set grant_hash=?,expires=unixepoch()+1800 where session_id=? and recipe='maple-m0' and exists(select 1 from supervisor_jobs j where j.session_id=supervisor_config.session_id and j.state='monitored')",params![inputs,k])?==1,"No M0 supervisor");
             tx.execute(
                 "insert into supervisor_grants(session_id,inputs) values(?,?)",
                 params![k, inputs],
