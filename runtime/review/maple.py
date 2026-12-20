@@ -165,3 +165,12 @@ def check_orientation(sample, reference, exe, viewer, folder):
         if result.returncode != 7:
             raise RuntimeError("Cannot verify orientation")
     raise RuntimeError("Neither orientation matched")
+
+
+if __name__ == "__main__":
+    # One isolated test invocation. Policy, retries and grants belong to Rust.
+    import json
+    import sys
+
+    work, viewer, reference = map(Path, sys.argv[1:])
+    print(json.dumps(verify(work, viewer, reference)))

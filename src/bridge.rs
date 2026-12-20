@@ -93,6 +93,12 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
     if let Some(parent) = session["parent_session_id"].as_str() {
         ensure!(a.rows("select 1 from manager_repairs where session_id=? and phase in ('coding','reviewing')", &[parent])?.is_empty(), "Automatic repair workers can only use the offline workspace");
     }
+    if !m0_operation(bin,cwd,args)
+        && !a.rows("select 1 from supervisor_config join supervisor_jobs using(session_id) where session_id=? and recipe='maple-m0' and state='monitored'",&[k])?.is_empty() {
+        let note="The M0 host scope only permits requesting swift test at the project root. No command ran. Continue offline until ready to test.";
+        a.change("insert into bridge_audit_logs(id,session_id,binary,args_json,relative_cwd,tier,verdict,reason,created_at) values(?,?,?,?,?,'tier1_fast','DENY',?,unixepoch())",params![id(),k,bin,json!(args).to_string(),cwd,note])?;
+        return Ok(json!([note,126]));
+    }
     if bin == "subagent" {
         return child(a, k, project, args).await;
     }
@@ -736,4 +742,23 @@ mod tests {
     fn diagnosis_ignores_success_noise() {
         assert!(diagnose_failure("Test Suite 'All tests' passed.\nCompile complete.").is_empty());
     }
+}
+
+fn m0_operation(bin: &str, cwd: &str, args: &[String]) -> bool {
+    (bin == "swift" && cwd.is_empty() && args == ["test"])
+        || (bin == "paper-mac"
+            && (args.is_empty()
+                || args == ["list"]
+                || args == ["--help"]
+                || args == ["status"]
+                || args.first().is_some_and(|s| s == "request")))
+}
+
+#[test]
+fn m0_limits_requests_before_prompting() {
+    assert!(m0_operation("swift", "", &["test".into()]));
+    assert!(!m0_operation("swift", "", &["--version".into()]));
+    assert!(!m0_operation("swift", "nested", &["test".into()]));
+    assert!(!m0_operation("subagent", "", &["spawn".into()]));
+    assert!(!m0_operation("paper-mac", "", &["ios-run".into()]));
 }

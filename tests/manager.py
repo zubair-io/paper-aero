@@ -176,11 +176,23 @@ with (
         (root / "tap.txt").write_text("detail\n")
         sid = api("start", **args, goal=goal)
         assert wait(sid)["status"] == "review"
+        api("supervise", id=sid, recipe="managed", reject=True)
+        api("supervise", id=sid, recipe="maple-m0", confirm=True, reject=True)
+        api("supervise", id=sid, recipe="managed", confirm=True)
+        for _ in range(50):
+            record = api("supervision", id=sid)
+            if record["job"]["state"] != "monitored":
+                break
+            time.sleep(0.2)
+        assert record["job"]["state"] == "verified", record
+        assert record["events"][0]["event"] == "finished verified"
+        api("supervisorGrant", id=sid, confirm=True, inputs=record["inputs"], reject=True)
         before = board()
         assert before["verified"] and len(before["evidence"]) >= 2, before
         assert not api("manager", id=peer)["evidence"]
         stop()
         daemon = launch()
+        assert api("supervision", id=sid)["events"] == record["events"]
         assert board()["verified"]
         api("restart", id=sid, endpoint=endpoint, model="beta")
         assert wait(sid)["status"] == "review"

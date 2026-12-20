@@ -32,6 +32,8 @@ mod progress;
 mod providers;
 mod recheck;
 mod repair;
+mod supervisor;
+mod supervisor_host;
 use notify::Watcher;
 mod agent;
 mod bridge;
@@ -173,6 +175,9 @@ async fn action(a: App, v: V) -> Result<V> {
     let key = v["id"].as_str().unwrap_or("");
 
     match field(&v, "op")? {
+        "supervise" | "supervision" | "supervisorGrant" => {
+            return supervisor_host::request(&a, key, &v).await;
+        }
         "mcp" => return mcp::settings(&a, &v).await,
         "spend" => return meter::report(&a, key, &v["days"]),
         "setRates" => meter::save(&a, &v)?,
@@ -532,6 +537,7 @@ async fn action(a: App, v: V) -> Result<V> {
                     !recheck::pending(&a, key, &hash)?,
                     "Review findings require fresh independent verification"
                 );
+                ensure!(a.rows("select 1 from supervisor_config c join supervisor_jobs j using(session_id) where c.session_id=? and (j.state!='verified' or coalesce(c.verified_hash,'')!=?)",&[key,&hash])?.is_empty(),"Supervisor requires fresh verification");
                 viewer::require_pass(&a, key, &hash)?;
                 let board = manager::view(&a, project, &hash)?;
                 ensure!(
@@ -716,6 +722,7 @@ async fn main() -> Result<()> {
         update goal_plans set spent_ms=spent_ms+(select max(0,elapsed_ms) from sessions where id=goal_plans.session_id)
         where session_id in (select id from sessions where status in ('running','waiting_approval'));
     ")?;
+    supervisor_host::install(&db)?;
     operations::recover(&db)?;
     db.execute_batch("commit")?;
     let pipe = env::args().nth(1).as_deref() == Some("--stdio");
@@ -783,8 +790,13 @@ async fn main() -> Result<()> {
             tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{}}
         })
         .await?;
-    } else if let Err(e) = native::serve(server.clone()).await {
-        eprintln!("{e}")
+    } else {
+        let worker = tokio::spawn(supervisor_host::run(server.clone()));
+        if let Err(e) = native::serve(server.clone()).await {
+            eprintln!("{e}")
+        }
+        worker.abort();
+        let _ = worker.await;
     }
     let active = server.rows(
         "select id from sessions where status in ('running','waiting_approval')",

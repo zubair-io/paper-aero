@@ -28,6 +28,11 @@ pub struct Launch<'a> {
 }
 
 pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
+    launch_checked(a, req, None).await
+}
+
+// Supervisor retries must never preempt a manual restart or model change.
+pub async fn launch_checked(a: App, req: Launch<'_>, expected: Option<(&str, &str)>) -> Result<V> {
     let Launch {
         project,
         endpoint,
@@ -110,6 +115,14 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
             .try_lock()
             .context("A session switch is already in progress")?;
         let old = a.one("sessions", key)?;
+        if let Some((status, _)) = expected {
+            if old["status"] != status
+                || old["endpoint_id"] != endpoint
+                || old["model_choice"].as_str() != choice
+            {
+                return Ok(V::Null);
+            }
+        }
         ensure!(
             old["project_id"] == project && old["parent_session_id"].is_null(),
             "Open the parent project session"
@@ -132,7 +145,9 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
                 return Ok(json!(key))
             }
         }
-        stop(&a, key)?;
+        if expected.is_none() {
+            stop(&a, key)?;
+        }
         // Wait for every old writer, including child VMs and host approval handlers.
         timeout(Duration::from_secs(20),async{
             loop {
@@ -141,9 +156,19 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
                 sleep(Duration::from_millis(80)).await;
             }
         }).await.context("Still stopping the previous run. Try again shortly.")??;
+        if let Some((_, inputs)) = expected
+            && manager::swift_inputs(&a, project).await? != inputs
+        {
+            return Ok(V::Null);
+        }
         {
             let mut db = a.db.lock().unwrap();
             let tx = db.transaction()?;
+            if let Some((status, inputs)) = expected
+                && !supervisor::authorize(&tx, key, status, inputs)?
+            {
+                return Ok(V::Null);
+            }
             ensure!(tx.execute("update sessions set endpoint_id=?,model=?,model_choice=?,subfolder_cwd='',error=null,status='running',run_started=unixepoch(),elapsed_ms=0 where id=? and status not in ('running','waiting_approval') and exists(select 1 from endpoints where id=? and disabled=0)",params![endpoint,model,choice,key,endpoint])?==1,"Provider unavailable or session already running");
             if let Some((text, _, repair)) = follow_up {
                 if let Some(hash) = repair {

@@ -80,6 +80,25 @@ pub async fn digest(a: &App, k: &str) -> Result<String> {
     project_digest(a, field(&a.one("sessions", k)?, "project_id")?).await
 }
 pub fn view(a: &Server, project: &str, digest: &str) -> Result<V> {
+    let mut board = saved_checks(a, project, digest)?;
+    if let Some(run) = board["runs"].as_array_mut().and_then(|r| r.first_mut()) {
+        let sid = field(run, "session_id")?.to_owned();
+        if let Some(job)=a.rows("select j.state,j.detail,c.verified_hash from supervisor_config c join supervisor_jobs j using(session_id) where c.session_id=?", &[&sid])?.pop(){
+            let pending=job["state"]!="verified" || job["verified_hash"]!=digest;
+            run["supervisor"]=job;
+            if pending {
+                run["current"]=json!(false);
+                board["verified"]=json!(false);
+                for row in board["evidence"].as_array_mut().context("Missing evidence")? {
+                    row["current"]=json!(false);
+                }
+            }
+        }
+    }
+    Ok(board)
+}
+
+pub fn saved_checks(a: &Server, project: &str, digest: &str) -> Result<V> {
     // Clone before locking the database: writers hold the jobs lock while writing.
     let active: HashSet<String> = a.jobs.lock().unwrap().clone();
     let db = a.db.lock().unwrap();
