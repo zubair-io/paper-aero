@@ -1676,7 +1676,7 @@
                 [focus]="!pending.length"
                 [label]="s.verification === 'passed' ? 'Checks passed · ready for your review' : 'Ready for your review'"
                 [verb]="s.verification === 'finding' ? 'Accept finding' : 'Accept'"
-                [object]="s.task.split('\n')[0]"
+                object="this goal"
                 why="Confirm the original deliverables before accepting. Read the proof first."
                 [primary]="
                   !s.manager_version || s.plan_version === 1
