@@ -38,6 +38,7 @@ mod device;
 mod fixture;
 mod followup;
 mod goals;
+mod graph;
 mod mac;
 mod manager;
 mod merge;
@@ -455,6 +456,7 @@ async fn action(a: App, v: V) -> Result<V> {
             )?));
         }
         "operations" => return Ok(json!(operations::history(&a, key)?)),
+        "goalGraph" => return graph::view(&a, key, field(&v, "project")?),
         "visualShot" => return visual::shot(&a, key, field(&v, "project")?, field(&v, "size")?),
         "simulatorShot" => {
             use base64::Engine;

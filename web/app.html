@@ -71,7 +71,7 @@
           *ngTemplateOutlet="icon; context: { $implicit: item[1] }"
         />{{ item[2] }}
         @if (item[0] === "needs" && (pending.length || openGoals().length)) {
-          <b class="active">● {{ pending.length + openGoals().length }}</b>
+          <b class="state ask"><i class="g g-ask" aria-hidden="true"></i>{{ pending.length + openGoals().length }}</b>
         }
       </button>
     }
@@ -703,7 +703,7 @@
           </details>
         }
         @if (pending.length) {
-          <ng-container *ngTemplateOutlet="decisions" />
+          <pa-approvals [app]="this" />
         }
         <div class="projectTabs">
           <h2>Sessions</h2>
@@ -722,15 +722,7 @@
                 }}</small
               ></span
             >
-            <small [class.active]="s.status === 'failed'">{{
-              s.status === "failed"
-                ? "Failed"
-                : s.status === "waiting_approval"
-                  ? "Needs you"
-                  : s.status === "completed" && s.check_cmd == null
-                    ? "Replied"
-                    : (s.status | titlecase)
-            }}</small>
+            <small><pa-state [session]="s" /></small>
           </button>
         } @empty {
           <p>No sessions yet.</p>
@@ -1550,6 +1542,9 @@
               </button>
             }
           </header>
+          @if (!s.parent_session_id) {
+            <pa-goal-tabs [app]="this" [goal]="s" />
+          }
           <div class="sessionControls">
             @if (phone || s.parent_session_id) {
               <small>{{ sessionLabel(s) }}</small>
@@ -1666,7 +1661,7 @@
               }
             }
             @if (pending.length) {
-              <ng-container *ngTemplateOutlet="decisions" />
+              <pa-approvals [app]="this" />
             }
             @if (
               !phone &&
@@ -1677,24 +1672,29 @@
               <button (click)="extendGoal(s.id)">Extend budget</button>
             }
             @if (s.status === "review" && !phone) {
-              @if (s.manager_version) {
-                <button (click)="acceptGoal(s.id, 'acknowledgeGoal')">
-                  {{
-                    s.plan_version > 1
-                      ? "Acknowledge follow-up"
-                      : "Dismiss without accepting"
-                  }}
-                </button>
-              }
-              @if (!s.manager_version || s.plan_version === 1) {
-                <button class="primary" (click)="acceptGoal(s.id)">
-                  {{
-                    s.verification === "finding"
-                      ? "Accept negative finding"
-                      : "Accept completed goal"
-                  }}
-                </button>
-              }
+              <pa-decision
+                [focus]="!pending.length"
+                [label]="s.verification === 'passed' ? 'Checks passed · ready for your review' : 'Ready for your review'"
+                [verb]="s.verification === 'finding' ? 'Accept finding' : 'Accept'"
+                object="this goal"
+                why="Confirm the original deliverables before accepting. Read the proof first."
+                [primary]="
+                  !s.manager_version || s.plan_version === 1
+                    ? s.verification === 'finding'
+                      ? 'Accept negative finding'
+                      : 'Accept completed goal'
+                    : ''
+                "
+                [secondary]="
+                  s.manager_version
+                    ? s.plan_version > 1
+                      ? 'Acknowledge follow-up'
+                      : 'Dismiss without accepting'
+                    : ''
+                "
+                (act)="acceptGoal(s.id)"
+                (alt)="acceptGoal(s.id, 'acknowledgeGoal')"
+              />
               @if (s.manager_version && s.plan_version === 1) {
                 <details class="verifyViewer">
                   <summary>Verify image</summary>
@@ -1767,38 +1767,7 @@
             <p class="chatError" role="alert">{{ error }}</p>
           }
           @if (!s.parent_session_id && (!phone || data.canChat)) {
-            <div class="compose">
-              <textarea
-                #box
-                rows="1"
-                aria-label="Message agent"
-                [placeholder]="
-                  running(s) ? 'Guide the agent…' : 'Ask a follow-up…'
-                "
-                [(ngModel)]="drafts[s.id]"
-                (input)="fitChat(box)"
-                (keydown)="chatKey($event, box)"
-              ></textarea>
-              <button
-                aria-label="Send message"
-                [disabled]="busy || sending || !drafts[s.id]?.trim()"
-                (click)="sendChat(box)"
-              >
-                <svg
-                  width="24"
-                  height="24"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M12 20V4M5 11l7-7 7 7" />
-                </svg>
-              </button>
-            </div>
+            <pa-talk [app]="this" [goal]="s" [lines]="teamLines" [line]="null" />
           } @else if (s.parent_session_id) {
             <button (click)="go('session', s.parent_session_id)">
               Parent session ↑
@@ -1887,14 +1856,14 @@
       <h1>Changes</h1>
       <ng-container *ngTemplateOutlet="repoList" />
     }
+    @if (page === "map" && current) {
+      <pa-map [app]="this" />
+    }
+    @if (page === "proof" && current) {
+      <pa-proof [app]="this" />
+    }
     @if (page === "needs") {
-      <h1>Needs you</h1>
-      @for (s of openGoals(); track s.id) {
-        <button class="sessionRow" (click)="go('session', s.id)">
-          {{ s.task.split("\n")[0] }}<small>{{ s.status | titlecase }}</small>
-        </button>
-      }
-      <ng-container *ngTemplateOutlet="decisions" />
+      <pa-needs [app]="this" />
     }
     @if (page === "log") {
       <h1>Host commands</h1>
@@ -1962,49 +1931,6 @@
     <p>Checking tools…</p>
   }
 </ng-template>
-<ng-template #decisions>
-  @for (l of pending; track l.id) {
-    <div class="decision">
-      <b class="active">● Run on this Mac?</b>
-      <pre>{{ l.binary }} {{ l.args_json }}</pre>
-      <small>{{ project.name }} / {{ l.relative_cwd }}</small>
-      <p>{{ l.reason }}</p>
-      <p *ngIf="phone">Review on your Mac.</p>
-      <div *ngIf="!phone" class="row">
-        <button class="primary" (click)="decide(l.id, true)">Approve</button
-        ><button (click)="decide(l.id, false)">Deny</button
-        >@if (l.binary === 'swift' && l.args_json === '["test"]' && !l.relative_cwd) {
-          <button (click)="decide(l.id, true, true)">Allow one retry</button>
-          <small
-            >Approves this test and one retry after failure on unchanged inputs
-            within 5 minutes.</small
-          >
-          <details>
-            <summary>Test and verify viewer</summary>
-            <p>
-              Runs this test and, if it passes, launches the selected build once
-              on this Mac to capture its window. Valid for five minutes.
-            </p>
-            <label
-              >Executable (project-relative)
-              <input #runExe type="text" placeholder=".build/..." />
-            </label>
-            <label>Sample image <input #runPhoto type="text" /></label>
-            <label>Expected JPEG <input #runRef type="text" /></label>
-            <button
-              (click)="approveViewer(l.id, runExe.value, runPhoto.value, runRef.value)"
-            >
-              Approve test and launch
-            </button>
-          </details>
-        }
-      </div>
-    </div>
-  } @empty {
-    <p>No pending approvals.</p>
-  }
-</ng-template>
-
 <ng-template #extraFolders>
   <div class="row between wrap accessTitle">
     <h2>Extra folders</h2>

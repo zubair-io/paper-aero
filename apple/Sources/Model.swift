@@ -137,6 +137,10 @@ final class Model: ObservableObject {
         }
       case "manager" where body["id"] as? String == scope:
         host.request(["op":"manager", "id":scope], completion:reply)
+      case "goalGraph" where body["project"] as? String == scope:
+        // Read only, and the daemon checks the goal belongs to this project.
+        host.request(["op": "goalGraph", "project": scope, "id": body["id"] as? String ?? ""],
+                     completion: reply)
       case "visualShot" where body["project"] as? String == scope:
         host.request(["op":"visualShot", "project":scope, "id":body["id"] as? String ?? "",
                       "size":body["size"] as? String ?? ""], completion:reply)
