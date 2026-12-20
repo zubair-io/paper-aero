@@ -12,6 +12,8 @@ import { FormsModule } from "@angular/forms";
 import { CommonModule } from "@angular/common";
 import { marked } from "marked";
 import template from "./app.html";
+import { PaState } from "./ui/state";
+import { PaDecision } from "./ui/decision";
 import icons from "../design/icons.json";
 const SWIFT_TEST_MARKER = "# require: swift test";
 const native = window.webkit?.messageHandlers?.paper;
@@ -1445,6 +1447,32 @@ class Paper {
   }
   goalReview = true;
   shots = {};
+  argsText(l) {
+    try {
+      const a = JSON.parse(l.args_json);
+      return [l.binary, ...(Array.isArray(a) ? a : [])].join(" ");
+    } catch {
+      return l.binary;
+    }
+  }
+  goalCardLabel(s) {
+    return s.status === "review"
+      ? "Ready for your review"
+      : s.status === "paused"
+        ? "Paused"
+        : "Blocked";
+  }
+  goalCardVerb(s) {
+    return s.status === "review" ? "Review" : s.status === "paused" ? "Resume" : "Unblock";
+  }
+  goalCardWhy(s) {
+    if (s.status === "review")
+      return s.verification === "passed"
+        ? "Its checks passed on this Mac. Read the proof, then accept or send it back."
+        : "It stopped for review. Read what it did before accepting.";
+    if (s.status === "paused") return "It used its time or step budget. Extend it or leave it stopped.";
+    return s.error ? String(s.error).split("\n")[0] : "It cannot go on without you.";
+  }
   openGoals() {
     return this.sessions.filter((s) =>
       ["blocked", "review", "paused"].includes(s.status),
@@ -1639,7 +1667,7 @@ class Paper {
 Component({
   selector: "paper-app",
   standalone: true,
-  imports: [FormsModule, CommonModule],
+  imports: [FormsModule, CommonModule, PaState, PaDecision],
   template,
 })(Paper);
 bootstrapApplication(Paper);

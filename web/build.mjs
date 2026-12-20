@@ -7,7 +7,10 @@ const base = readFileSync("../design/src/style.css", "utf8")
   .split(".caps{")[0]
   .replaceAll("242,239,233", "221,218,216")
   .replaceAll("#f2efe9", "#dddad8");
-writeFileSync("dist/app.css", base + readFileSync("app.css", "utf8"));
+writeFileSync(
+  "dist/app.css",
+  base + readFileSync("app.css", "utf8") + readFileSync("system.css", "utf8"),
+);
 await build({
   entryPoints: ["app.ts"],
   bundle: true,
