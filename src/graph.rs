@@ -54,6 +54,22 @@ fn kind_of(task: &str) -> &'static str {
 }
 fn short_name(task: &str, kind: &str, i: usize) -> String {
     let t = first_line(task);
+    // "You are the Frontend worker for …" → "Frontend worker"
+    let lower = t.to_lowercase();
+    for lead in ["you are the ", "you are a ", "you are an "] {
+        if lower.starts_with(lead) {
+            let words: Vec<&str> = t[lead.len()..].split_whitespace().take(2).collect();
+            return words.join(" ").trim_end_matches(['.', ',', ':']).to_owned();
+        }
+    }
+    // "Edit ONLY web/app.html …" → "web/app.html"
+    for lead in ["edit only ", "write only ", "edit "] {
+        if lower.starts_with(lead)
+            && let Some(path) = t[lead.len()..].split_whitespace().next()
+        {
+            return path.trim_end_matches(['.', ',', ':']).to_owned();
+        }
+    }
     let t = t
         .trim_start_matches("Repair task:")
         .trim_start_matches("Independent review:")

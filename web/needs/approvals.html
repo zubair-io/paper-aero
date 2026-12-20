@@ -42,7 +42,7 @@
       }
     </pa-decision>
   } @empty {
-    @if (app.page !== "needs" || !app.openGoals().length) {
-      <p>No app.pending approvals.</p>
+    @if (!quiet && (app.page !== "needs" || !app.openGoals().length)) {
+      <p>No pending approvals.</p>
     }
   }

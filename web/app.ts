@@ -16,6 +16,10 @@ import { PaState } from "./ui/state";
 import { PaDecision } from "./ui/decision";
 import { PaApprovals } from "./needs/approvals";
 import { PaNeeds } from "./needs/needs";
+import { PaMap } from "./map/map";
+import { PaProof } from "./proof/proof";
+import { PaTalk } from "./talk/talk";
+import { PaGoalTabs } from "./goal/tabs";
 import icons from "../design/icons.json";
 const SWIFT_TEST_MARKER = "# require: swift test";
 const native = window.webkit?.messageHandlers?.paper;
@@ -737,6 +741,15 @@ class Paper {
           this.team.some((t) => t.id === l.session_id)),
     );
   }
+  get teamLines() {
+    return this.team.map((t) => ({
+      id: t.id,
+      name: t.task.split(/\s+/).slice(0, 4).join(" "),
+      kind: "work",
+      state: t.status,
+      model: t.model,
+    }));
+  }
   get team() {
     return this.sessions.filter((s) => s.parent_session_id === this.sid);
   }
@@ -1030,7 +1043,8 @@ class Paper {
     )
       this.restoreChoice();
     this.sid = sid;
-    this.wide = false;
+    // The map and the proof sheet want the whole width.
+    this.wide = page === "map" || page === "proof";
     if (page === "diff") this.act(() => this.folders());
     if (sid) {
       this.act(() => this.refresh());
@@ -1654,7 +1668,18 @@ class Paper {
 Component({
   selector: "paper-app",
   standalone: true,
-  imports: [FormsModule, CommonModule, PaState, PaDecision, PaApprovals, PaNeeds],
+  imports: [
+    FormsModule,
+    CommonModule,
+    PaState,
+    PaDecision,
+    PaApprovals,
+    PaNeeds,
+    PaMap,
+    PaProof,
+    PaTalk,
+    PaGoalTabs,
+  ],
   template,
 })(Paper);
 bootstrapApplication(Paper);

@@ -1542,6 +1542,9 @@
               </button>
             }
           </header>
+          @if (!s.parent_session_id) {
+            <pa-goal-tabs [app]="this" [goal]="s" />
+          }
           <div class="sessionControls">
             @if (phone || s.parent_session_id) {
               <small>{{ sessionLabel(s) }}</small>
@@ -1764,38 +1767,7 @@
             <p class="chatError" role="alert">{{ error }}</p>
           }
           @if (!s.parent_session_id && (!phone || data.canChat)) {
-            <div class="compose">
-              <textarea
-                #box
-                rows="1"
-                aria-label="Message agent"
-                [placeholder]="
-                  running(s) ? 'Guide the agent…' : 'Ask a follow-up…'
-                "
-                [(ngModel)]="drafts[s.id]"
-                (input)="fitChat(box)"
-                (keydown)="chatKey($event, box)"
-              ></textarea>
-              <button
-                aria-label="Send message"
-                [disabled]="busy || sending || !drafts[s.id]?.trim()"
-                (click)="sendChat(box)"
-              >
-                <svg
-                  width="24"
-                  height="24"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="1.8"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M12 20V4M5 11l7-7 7 7" />
-                </svg>
-              </button>
-            </div>
+            <pa-talk [app]="this" [goal]="s" [lines]="teamLines" [line]="null" />
           } @else if (s.parent_session_id) {
             <button (click)="go('session', s.parent_session_id)">
               Parent session ↑
@@ -1883,6 +1855,12 @@
     @if (page === "diff") {
       <h1>Changes</h1>
       <ng-container *ngTemplateOutlet="repoList" />
+    }
+    @if (page === "map" && current) {
+      <pa-map [app]="this" />
+    }
+    @if (page === "proof" && current) {
+      <pa-proof [app]="this" />
     }
     @if (page === "needs") {
       <pa-needs [app]="this" />
