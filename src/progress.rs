@@ -141,7 +141,10 @@ pub async fn manage(a: &App, k: &str, first: bool) -> Result<(Option<String>, bo
         a.change("insert or replace into goal_progress(session_id,stage,steps,digest,operation_id) values(?,?,?,?,?)", params![k, stage, steps, digest, steps.to_string()])?;
         if let Some(repair) = a.rows("select findings from review_cycles c join goal_plans p using(session_id) where c.session_id=? and p.version=1 and c.round=(select max(round) from review_cycles where session_id=c.session_id) and c.verified_digest is null",&[k])?.pop() {
             let request=field(&repair,"findings")?;
-            return Ok((Some(format!("Repair the existing implementation. Earlier test results apply only to earlier code. The current independent failures are below. Read only the exact sections needed in one call, then make a concrete edit. Do not re-inspect the archive, hash fixtures or repeat file listings. Use structured bash calls. Request root swift test as soon as the edit is complete.\n{request}")),false,false));
+            return Ok((Some(format!("Repair the existing implementation. Earlier test results apply only to earlier code. The current independent failures are below. Read only the exact sections needed in one call, then make a concrete edit. Do not re-inspect the archive, hash fixtures or repeat file listings. Use structured bash calls. Follow the original test procedure after editing. For isolated M0 return immediately for automatic tests.\n{request}")),false,false));
+        }
+        if isolated_m0::enabled(a, k)? {
+            return Ok((Some("Write the three Swift files now. The isolated verifier compiles and launches them automatically after your response. No host requests.".into()),false,false));
         }
         return Ok((Some("Implement the smallest working increment now, get it running, then batch related edits and request host approval once instead of after every change. Use real command output as evidence and fix the actual errors it reports.".into()), false, false));
     }

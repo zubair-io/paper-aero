@@ -93,6 +93,18 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
     if let Some(parent) = session["parent_session_id"].as_str() {
         ensure!(a.rows("select 1 from manager_repairs where session_id=? and phase in ('coding','reviewing')", &[parent])?.is_empty(), "Automatic repair workers can only use the offline workspace");
     }
+    if isolated_m0::enabled(a, k)? {
+        let list = bin == "paper-mac"
+            && (args.is_empty()
+                || args == ["list"]
+                || args == ["help"]
+                || args == ["--help"]
+                || args == ["status"]);
+        return Ok(json!([
+            "Isolated M0. The supervisor builds and tests automatically after your final answer. Finish editing in the offline workspace. No manual Mac commands or delegation.",
+            if list { 0 } else { 126 }
+        ]));
+    }
     let m0=!a.rows("select 1 from supervisor_config join supervisor_jobs using(session_id) where session_id=? and recipe='maple-m0' and state='monitored'",&[k])?.is_empty();
     if m0
         && bin == "paper-mac"

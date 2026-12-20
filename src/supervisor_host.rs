@@ -134,49 +134,61 @@ async fn verify(a: &App, k: &str, s: &V, inputs: &str) -> Result<()> {
     let project = field(s, "project_id")?;
     let mut receipt = None;
     let mut evidence = "Managed checks passed. Awaiting human review.";
-    if config["recipe"] == "maple-m0" {
-        if config["grant_hash"] != inputs || config["live"] != 1 {
-            return Ok(());
-        }
+    let isolated = config["recipe"] == "isolated-m0";
+    if isolated || config["recipe"] == "maple-m0" {
         let root = milestones::root(a, k)?;
         let folder = a.dir.join("verification").join(k).join(id());
         ensure!(
             !folder.starts_with(&root),
             "Evidence must be outside the project"
         );
-        let work = folder.join("work");
-        fs::create_dir_all(&work)?;
-        let approved = inputs.to_string();
-        let copy = work.clone();
-        tokio::task::spawn_blocking(move || sources::stage_swift(&root, &copy, &approved))
+        let issues: V = if isolated {
+            isolated_m0::budget(a, k).await?;
+            isolated_m0::verify(
+                &root,
+                &folder,
+                &env::current_exe()?.with_file_name("paper-viewer"),
+            )
+            .await?
+        } else {
+            if config["grant_hash"] != inputs || config["live"] != 1 {
+                return Ok(());
+            }
+
+            let work = folder.join("work");
+            fs::create_dir_all(&work)?;
+            let approved = inputs.to_string();
+            let copy = work.clone();
+            tokio::task::spawn_blocking(move || sources::stage_swift(&root, &copy, &approved))
+                .await??;
+            let bin = env::current_exe()?
+                .parent()
+                .context("Missing executable directory")?
+                .to_owned();
+            let script = bin.join("../Resources/Review/maple.py");
+            ensure!(script.is_file(), "Missing bundled verifier");
+            ensure!(a.change("update supervisor_config set grant_hash=null where session_id=? and grant_hash=? and expires>=unixepoch()",params![k,inputs])?==1,"Verification grant expired");
+            let output = timeout(
+                Duration::from_secs(600),
+                Command::new("/usr/bin/python3")
+                    .arg("-I")
+                    .arg(script)
+                    .arg(&work)
+                    .arg(bin.join("paper-viewer"))
+                    .arg(a.dir.join("maple-reference.jpg"))
+                    .current_dir(&folder)
+                    .kill_on_drop(true)
+                    .output(),
+            )
             .await??;
-        let bin = env::current_exe()?
-            .parent()
-            .context("Missing executable directory")?
-            .to_owned();
-        let script = bin.join("../Resources/Review/maple.py");
-        ensure!(script.is_file(), "Missing bundled verifier");
-        ensure!(a.change("update supervisor_config set grant_hash=null where session_id=? and grant_hash=? and expires>=unixepoch()",params![k,inputs])?==1,"Verification grant expired");
-        let output = timeout(
-            Duration::from_secs(600),
-            Command::new("/usr/bin/python3")
-                .arg("-I")
-                .arg(script)
-                .arg(&work)
-                .arg(bin.join("paper-viewer"))
-                .arg(a.dir.join("maple-reference.jpg"))
-                .current_dir(&folder)
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await??;
-        fs::write(folder.join("verifier.log"), &output.stderr)?;
-        ensure!(
-            output.status.success(),
-            "Inconclusive verification, see {}",
-            folder.display()
-        );
-        let issues: V = serde_json::from_slice(&output.stdout)?;
+            fs::write(folder.join("verifier.log"), &output.stderr)?;
+            ensure!(
+                output.status.success(),
+                "Inconclusive verification, see {}",
+                folder.display()
+            );
+            serde_json::from_slice(&output.stdout)?
+        };
         let findings = issues.as_object().context("Expected check results")?;
         ensure!(
             manager::digest(a, k).await? == source && a.one("sessions", k)?["status"] == "review",
@@ -192,7 +204,7 @@ async fn verify(a: &App, k: &str, s: &V, inputs: &str) -> Result<()> {
         receipt = Some(path.display().to_string());
         if !findings.is_empty() {
             let mut prompt = String::from(
-                "Fix these independently reproduced Mac M0 failures. Preserve the test API and original fixtures. Add regression tests. Batch edits then request root swift test only. No network, delegation or git.\n",
+                "Fix these independently reproduced Mac M0 failures. Preserve the test API and original fixtures. Add regression tests. Follow the original test procedure. For isolated M0 return after edits for automatic verification. No network, delegation or git.\n",
             );
             for failure in findings.values() {
                 prompt.push_str(failure.as_str().context("Malformed finding")?);
@@ -202,6 +214,9 @@ async fn verify(a: &App, k: &str, s: &V, inputs: &str) -> Result<()> {
             return Ok(());
         }
         evidence = "Mac M0 functional checks passed. Cold launch and cross-platform performance unverified. Human review required.";
+        if isolated {
+            evidence = "Isolated Mac tests and window pixel comparisons passed. On-screen visibility, cold launch and other platforms remain unverified. Human review required.";
+        }
         if let Some(c)=a.rows("select round,verified_digest from review_cycles where session_id=? order by round desc limit 1",&[k])?.pop() {
             if c["verified_digest"].is_null(){
                 action(a.clone(),json!({"op":"recordRecheck","id":k,"digest":source,"round":c["round"],"passed":true,"evidence":evidence})).await?;
@@ -236,7 +251,7 @@ async fn step(a: &App, k: &str) -> Result<()> {
         return Ok(());
     }
     let inputs = if matches!(status, "paused" | "blocked") ||
-        (status=="review" && !a.rows("select 1 from supervisor_config where session_id=? and grant_hash is not null and expires>=unixepoch()",&[k])?.is_empty()) {
+        (status=="review" && !a.rows("select 1 from supervisor_config where session_id=? and (recipe='isolated-m0' or (grant_hash is not null and expires>=unixepoch()))",&[k])?.is_empty()) {
         manager::swift_inputs(a, field(&s, "project_id")?).await?
     } else {
         String::new()
