@@ -174,6 +174,8 @@ PAPER_HOME="$PROFILE" python3 runtime/review/supervise.py \
   --reviewer "$REVIEW_ENDPOINT_ID" "$REVIEW_MODEL" "$SESSION_ID"
 ```
 
+Use `--resume-repair` to retry eligible stalls once per distinct input snapshot, up to three times per session per invocation. Host approvals remain separate.
+
 The optional reviewer receives source files and the objective. Omit that flag for deterministic verification alone. No image files, earlier verdict or conversation history are attached to a review. Only use a provider approved for this source. The model has no tools and cannot issue build commands. Unknown claims require investigation. Only reproduced check IDs select the predefined repair instructions.
 
 **Host permissions.** Keep the evidence directory private, outside all mounted projects. A pending file names a snapshot for operator review. Inspect its complete Swift package, tests, scripts and launch behavior before renaming that exact .pending file to .approved. This authorizes root Swift tests and the verified viewer launch plus compilation, packaging and execution in a separate staging directory with your Mac account. The directory isolates files, not permissions. Only use trusted sources. Never approve by wildcard. The normal bridge timeout still applies. Changed inputs require new permission.

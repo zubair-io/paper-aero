@@ -235,6 +235,17 @@ def recoverable(db, sid):
     )
 
 
+def reserve_resume(resumed, sid, root):
+    # A repaired fixture can merit another attempt. Repeated stalls on the
+    # same inputs require human investigation. This never grants approval.
+    seen = resumed.setdefault(sid, set())
+    digest = snapshot(root)
+    if digest in seen or len(seen) >= 3:
+        return False
+    seen.add(digest)
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser()
     for arg in ("engine", "output", "reference"):
@@ -248,7 +259,7 @@ def main():
     parser.add_argument(
         "--resume-repair",
         action="store_true",
-        help="Resume once after no progress or expired Swift approval, without authorizing any action",
+        help="Resume safe stops once per input snapshot, up to three times per session per invocation, without granting approval",
     )
     parser.add_argument("sessions", nargs="+")
     opt = parser.parse_args()
@@ -272,7 +283,7 @@ def main():
 
         try:
             api("state")
-            resumed = set()
+            resumed = {}
             while running:
                 for sid in sorted(running, reverse=True):
                     try:
@@ -285,9 +296,9 @@ def main():
                         if (
                             opt.resume_repair
                             and s["status"] in ("paused", "blocked")
-                            and sid not in resumed
-                        ) and recoverable(db, sid):
-                            resumed.add(sid)
+                            and recoverable(db, sid)
+                            and reserve_resume(resumed, sid, Path(s["root_path"]))
+                        ):
                             api(
                                 "restart",
                                 id=sid,

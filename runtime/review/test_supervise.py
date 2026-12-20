@@ -76,6 +76,16 @@ class ReviewTests(unittest.TestCase):
             api.assert_not_called()
             self.assertTrue((out / "s/abc.pending").exists())
 
+    def test_resume_requires_changed_inputs_and_has_a_limit(self):
+        seen = {}
+        with unittest.mock.patch(
+            "supervise.snapshot", side_effect=["a", "a", "b", "a", "c", "d"]
+        ):
+            self.assertEqual(
+                [supervise.reserve_resume(seen, "session", None) for _ in range(6)],
+                [True, False, True, False, True, False],
+            )
+
     def test_repair_resumes_only_when_safe(self):
         db = sqlite3.connect(":memory:")
         db.executescript("""
