@@ -347,3 +347,34 @@ fn review_requires_explicit_verdict() {
         assert_eq!(verdict(invalid), "inconclusive");
     }
 }
+
+#[test]
+fn repair_requires_current_independent_evidence_and_stops_at_three() -> Result<()> {
+    let mut db = db();
+    let stages = [("Build", "test -s app")];
+    save(&mut db, 0, "Ship widget", &stages)?;
+    start_managed(&db, "s", "Ship widget", &spec(1, &stages))?;
+    db.execute_batch(
+        "update sessions set status='review'; update goals set result='review',steps=55;",
+    )?;
+    for round in 1..=3 {
+        let tx = db.transaction()?;
+        recheck::begin(&tx, "s", "old", "reproduced")?;
+        tx.commit()?;
+        let row:(i64,String,i64)=db.query_row("select p.version,g.check_cmd,p.allowance from goal_plans p join goals g using(session_id)",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        assert_eq!(row, (1, "test -s app".into(), 115));
+        check(&db, "s", 0, "passed", "new");
+        assert_eq!(report(&db, "p", "new", &HashSet::new())?["verified"], false);
+        db.execute(
+            "update review_cycles set verified_digest='new' where round=?",
+            [round],
+        )?;
+        assert_eq!(report(&db, "p", "new", &HashSet::new())?["verified"], true);
+        assert_eq!(
+            report(&db, "p", "changed", &HashSet::new())?["verified"],
+            false
+        );
+    }
+    assert!(recheck::begin(&db.transaction()?, "s", "old", "retry").is_err());
+    Ok(())
+}

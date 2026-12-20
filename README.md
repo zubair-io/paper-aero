@@ -161,3 +161,21 @@ The Mac needs Google Chrome and Node. Run the extended integration suite with `P
 A top-level session at a repository root with a GitHub origin can request
 `gh pr merge NUMBER --match-head-commit FULL_LOWERCASE_SHA --merge`.
 The Mac shows the target for approval and checks the PR again before sending the merge. A new head commit, changed target, draft or outstanding required checks stop the operation. Review the current PR before requesting another merge.
+
+## Independent repair checks on macOS
+
+The optional local supervisor in [runtime/review](runtime/review) runs against a dedicated Paper Aero profile. The first adapter covers Maple Preview M0 on a Mac. A direct, single-stage managed coding session keeps its session ID, model, project, original goal and saved checks across repairs. An ordinary chat follow-up still starts a new objective.
+
+The supervisor accepts session IDs and a trusted reference JPEG. It owns its engine process. Use an idle profile with a signed engine and paper-viewer side by side. It needs Python 3.10+, SwiftPM, Apple Container and existing screen capture authorization. Example from the repository root with environment variables set for the chosen profile and approved provider:
+
+```sh
+PAPER_HOME="$PROFILE" python3 runtime/review/supervise.py \
+  --engine "$ENGINE" --reference "$REFERENCE" --output "$PRIVATE_EVIDENCE" \
+  --reviewer "$REVIEW_ENDPOINT_ID" "$REVIEW_MODEL" "$SESSION_ID"
+```
+
+The optional reviewer receives source files and the objective. Omit that flag for deterministic verification alone. No image files, earlier verdict or conversation history are attached to a review. Only use a provider approved for this source. The model has no tools and cannot issue build commands. Unknown claims require investigation. Only reproduced check IDs select the predefined repair instructions.
+
+**Host permissions.** Keep the evidence directory private, outside all mounted projects. A pending file names a snapshot for operator review. Inspect its complete Swift package, tests, scripts and launch behavior before renaming that exact .pending file to .approved. This authorizes root Swift tests and the verified viewer launch plus compilation, packaging and execution in a separate staging directory with your Mac account. The directory isolates files, not permissions. Only use trusted sources. Never approve by wildcard. The normal bridge timeout still applies. Changed inputs require new permission.
+
+**Evidence.** Each attempt saves release and missing-fixture logs, operator-owned XCTest results, a launch request intercepted via PATH, three explicit-file probes and one no-argument probe, then a receipt bound to the project digest. The fixture is the public Nikon iss030e122639.NEF. The two project APIs have different test adapters. A failing check opens a new round in the original session, up to three. A stale snapshot, missing evidence or unexpected host command stops verification. A clean result returns to human review. It does not merge, publish, certify cold-start time, or establish production readiness. Use an external controlled cold-start measurement for the 250 ms criterion.

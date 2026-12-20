@@ -96,6 +96,13 @@ pub async fn handle(a: &App, k: &str, root: &Path, fields: &[String]) -> Result<
     if bin == "subagent" {
         return child(a, k, project, args).await;
     }
+    if bin == "paper-mac" && args == ["request", "--help"] {
+        scope(root, cwd)?;
+        return Ok(json!([
+            "paper-mac request <missing capability> pauses a goal. To request approval for an existing operation, run that operation directly (for example swift test).",
+            0
+        ]));
+    }
     if bin == "paper-mac" && (args.is_empty() || args == ["list"] || args == ["--help"]) {
         scope(root, cwd)?;
         return Ok(json!([mac::HELP, 0]));

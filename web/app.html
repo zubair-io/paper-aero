@@ -1686,7 +1686,9 @@
                   }}
                 </button>
               }
-              @if (!s.manager_version || s.plan_version === 1) {
+              @if (s.awaiting_recheck) {
+                <p>Repair {{ s.repair_round }} · Waiting for independent checks</p>
+              } @else if (!s.manager_version || s.plan_version === 1) {
                 <button class="primary" (click)="acceptGoal(s.id)">
                   {{
                     s.verification === "finding"

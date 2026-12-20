@@ -12,6 +12,9 @@ mkdir -p "$dest"
 if [[ "$PLATFORM_NAME" == macosx ]]; then
  helper="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Visual"
  mkdir -p "$helper"
+ review="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Review"
+ mkdir -p "$review"
+ cp runtime/review/{maple.py,supervise.py,ViewerChecks.swift,Orientation.swift} "$review/"
  cp runtime/visual.cjs runtime/inspect.cjs "$helper/"
  /usr/bin/ditto web/node_modules/playwright-core "$helper/playwright-core"
  cargo build --locked

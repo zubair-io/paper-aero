@@ -30,6 +30,7 @@ mod planner;
 mod pricing;
 mod progress;
 mod providers;
+mod recheck;
 mod repair;
 use notify::Watcher;
 mod agent;
@@ -178,7 +179,7 @@ async fn action(a: App, v: V) -> Result<V> {
         "draftManager" => return planner::action(&a, key, &v).await,
         "state" => {
             return Ok(
-                json!({"delegates":a.rows("select project_id,endpoint_id,model,name from project_models join endpoints on endpoints.id=endpoint_id where disabled=0",&[])?,"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select s.*,(select count(*) from model_usage where session_id=s.id and usd is null) as unpriced,g.check_cmd,g.required_mac,g.review as goal_review,(select version from manager_runs where session_id=s.id) as manager_version,p.version as plan_version,g.steps,g.attempts,g.evidence,p.stages,p.stage,p.spent_ms,p.time_limit_ms,p.wait_ms,p.allowance,(select result from goal_checks where session_id=s.id order by rowid desc limit 1) as verification from sessions s left join goals g on g.session_id=s.id left join goal_plans p on p.session_id=s.id order by s.rowid desc",&[])?,"audit":a.rows("select b.*,o.status as operation_status from bridge_audit_logs b left join operations o on b.id=o.id order by b.rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
+                json!({"delegates":a.rows("select project_id,endpoint_id,model,name from project_models join endpoints on endpoints.id=endpoint_id where disabled=0",&[])?,"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select s.*,(select round from review_cycles where session_id=s.id order by round desc limit 1) as repair_round,(select verified_digest is null from review_cycles where session_id=s.id order by round desc limit 1) as awaiting_recheck,(select count(*) from model_usage where session_id=s.id and usd is null) as unpriced,g.check_cmd,g.required_mac,g.review as goal_review,(select version from manager_runs where session_id=s.id) as manager_version,p.version as plan_version,g.steps,g.attempts,g.evidence,p.stages,p.stage,p.spent_ms,p.time_limit_ms,p.wait_ms,p.allowance,(select result from goal_checks where session_id=s.id order by rowid desc limit 1) as verification from sessions s left join goals g on g.session_id=s.id left join goal_plans p on p.session_id=s.id order by s.rowid desc",&[])?,"audit":a.rows("select b.*,o.status as operation_status from bridge_audit_logs b left join operations o on b.id=o.id order by b.rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
             );
         }
         "delegate" => {
@@ -355,7 +356,28 @@ async fn action(a: App, v: V) -> Result<V> {
             return Ok(o);
         }
         "catalog" => return providers::catalog(&a, key).await,
-        "chat" => {
+        "reviewSnapshot" => return recheck::review(&a, key, &v).await,
+        "recordRecheck" => {
+            ensure!(
+                a.origin.is_empty(),
+                "Only the local verifier can record a recheck"
+            );
+            let hash = manager::digest(&a, key).await?;
+            let evidence = field(&v, "evidence")?;
+            ensure!(
+                v["digest"] == hash
+                    && v["passed"] == true
+                    && evidence.len() <= 8192
+                    && !evidence.trim().is_empty(),
+                "Missing or stale verifier evidence"
+            );
+            ensure!(a.change("update review_cycles set verified_digest=?2,evidence=?3 where session_id=?1 and round=?4 and verified_digest is null and before_digest!=?2 and round=(select max(round) from review_cycles where session_id=?1) and exists(select 1 from sessions where id=?1 and status='review')",params![key,hash,evidence,v["round"].as_i64()])?==1,"No matching review round");
+            agent::message(&a, key, "system", evidence, &V::Null, &V::Null)?;
+        }
+        "chat" | "repairFindings" => {
+            if v["op"] == "repairFindings" {
+                ensure!(a.origin.is_empty(), "Expected a local verifier");
+            }
             let text = field(&v, "text")?;
             ensure!(text.len() <= 128 * 1024, "Message exceeds 128 KiB");
             let s = a.one("sessions", key)?;
@@ -390,7 +412,15 @@ async fn action(a: App, v: V) -> Result<V> {
                     mode,
                     model: s["model_choice"].as_str(),
                     resume: Some(key),
-                    follow_up: Some((text, field(&s, "model")?)),
+                    follow_up: Some((
+                        text,
+                        field(&s, "model")?,
+                        if v["op"] == "repairFindings" {
+                            Some(field(&v, "digest")?)
+                        } else {
+                            None
+                        },
+                    )),
                 },
             )
             .await;
@@ -498,6 +528,10 @@ async fn action(a: App, v: V) -> Result<V> {
                 let session = a.one("sessions", key)?;
                 let project = field(&session, "project_id")?;
                 let hash = manager::project_digest(&a, project).await?;
+                ensure!(
+                    !recheck::pending(&a, key, &hash)?,
+                    "Review findings require fresh independent verification"
+                );
                 viewer::require_pass(&a, key, &hash)?;
                 let board = manager::view(&a, project, &hash)?;
                 ensure!(

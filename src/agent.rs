@@ -24,7 +24,7 @@ pub struct Launch<'a> {
     pub mode: Mode,
     pub model: Option<&'a str>,
     pub resume: Option<&'a str>,
-    pub follow_up: Option<(&'a str, &'a str)>,
+    pub follow_up: Option<(&'a str, &'a str, Option<&'a str>)>,
 }
 
 pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
@@ -114,11 +114,19 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
             old["project_id"] == project && old["parent_session_id"].is_null(),
             "Open the parent project session"
         );
-        if let Some((text, expected)) = follow_up {
+        if let Some((text, expected, repair)) = follow_up {
             ensure!(
                 old["endpoint_id"] == endpoint && old["model"] == expected,
                 "Model changed. Check the provider and resend."
             );
+            if let Some(hash) = repair {
+                ensure!(
+                    old["status"] == "review"
+                        && mode == Mode::Direct
+                        && manager::digest(&a, key).await? == hash,
+                    "Repair requires the exact reviewed source"
+                );
+            }
             // Serialize with the runner's conditional completion to close the last-turn race.
             if a.change("insert into messages(id,session_id,role,content,created_at) select ?,id,'queued',?,unixepoch() from sessions where id=? and status in ('running','waiting_approval')",params![id(),text,key])?==1{
                 return Ok(json!(key))
@@ -137,8 +145,12 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
             let mut db = a.db.lock().unwrap();
             let tx = db.transaction()?;
             ensure!(tx.execute("update sessions set endpoint_id=?,model=?,model_choice=?,subfolder_cwd='',error=null,status='running',run_started=unixepoch(),elapsed_ms=0 where id=? and status not in ('running','waiting_approval') and exists(select 1 from endpoints where id=? and disabled=0)",params![endpoint,model,choice,key,endpoint])?==1,"Provider unavailable or session already running");
-            if let Some((text, _)) = follow_up {
-                followup::begin(&tx, key, text)?;
+            if let Some((text, _, repair)) = follow_up {
+                if let Some(hash) = repair {
+                    recheck::begin(&tx, key, hash, text)?;
+                } else {
+                    followup::begin(&tx, key, text)?;
+                }
                 tx.execute("insert into messages(id,session_id,role,content,created_at) values(?,?,'queued',?,unixepoch())",params![id(),key,text])?;
             } else {
                 let notice = format!("{} → {}", field(&old, "model")?, model);
@@ -236,7 +248,7 @@ fn spawn_runner(
                 match mode {
                     Mode::Review => {
                         timeout(
-                            Duration::from_secs(300),
+                            Duration::from_secs(1800),
                             external::review(&a, &k, &root, &e, &conversation(&a, &k, &e)?.0),
                         )
                         .await?
@@ -376,6 +388,11 @@ pub async fn send(a: &App, e: &V, body: V) -> Result<reqwest::Response> {
         .client
         .post(format!("{}/chat/completions", field(e, "base_url")?))
         .json(&body);
+    if body["stream"] == true || body["response_format"]["type"] == "json_object" {
+        // A long, progressing completion is healthy. Keep a hard ceiling in
+        // addition to the per-chunk idle deadline and managed goal budget.
+        r = r.timeout(Duration::from_secs(1800));
+    }
     if let Some(service) = e["keychain_service"].as_str() {
         let bytes = security_framework::passwords::get_generic_password(service, "api")?;
         r = r.bearer_auth(String::from_utf8(bytes)?);
@@ -566,7 +583,11 @@ async fn stream(
     let mut calls = Vec::<V>::new();
     let mut usage = V::Null;
     let mut finished = false;
-    'read: while let Some(bytes) = response.chunk().await? {
+    'read: while let Some(bytes) = timeout(Duration::from_secs(900), response.chunk())
+        .await
+        .context("Model stream idle for 15 minutes")?
+        .context("Model stream interrupted or exceeded 30 minutes")?
+    {
         buf.extend(&bytes);
         ensure!(buf.len() < 4_000_000, "Stream event too large");
         while let Some(i) = buf.iter().position(|b| *b == b'\n') {
@@ -952,6 +973,7 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
         let delegated = manager::owner(a, k)?.is_some();
         let mut remaining = 15;
         let mut first = true;
+        let mut malformed_calls = 0;
         loop {
             ensure!(active(a, k), "Stopped");
             let recovery = std::mem::take(&mut recovery);
@@ -1098,6 +1120,20 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                 }
                 message(a, k, "system", &notice, &V::Null, &V::Null)?;
                 return Err(anyhow::anyhow!("{notice}"));
+            }
+            if calls.is_empty()
+                && goal.is_some()
+                && text.contains("<tool_call>")
+                && malformed_calls < 2
+            {
+                // Never interpret provider prose as code. Ask the model to
+                // issue a genuine structured call before spending a check.
+                malformed_calls += 1;
+                let note = "No tool ran. You printed a tool call as text. Use the structured bash tool with a command argument. Do not send XML tags or describe proposed edits.";
+                message(a, k, "system", note, &V::Null, &V::Null)?;
+                history.push(json!({"role":"assistant","content":text}));
+                history.push(json!({"role":"user","content":note}));
+                continue;
             }
             if calls.is_empty() {
                 let pending = steering(a, k)?;

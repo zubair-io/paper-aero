@@ -128,8 +128,21 @@ pub async fn manage(a: &App, k: &str, first: bool) -> Result<(Option<String>, bo
         return Ok((None, false, false));
     }
     let digest = manager::digest(a, k).await?;
+    // A repair with edited sources but no current test can get trapped
+    // rereading the same code after compaction. Use the normal approval
+    // bridge once, on explicit resume or after an unchanged checkpoint.
+    if goals::swift_test_marker(field(&goal, "check_cmd")?)
+        && (first || prior.as_ref().is_some_and(|p| p["digest"] == digest))
+        && recheck::test_due(a, k, &digest)?
+    {
+        return recheck::test_edited(a, k).await;
+    }
     if first || prior.is_none() {
         a.change("insert or replace into goal_progress(session_id,stage,steps,digest,operation_id) values(?,?,?,?,?)", params![k, stage, steps, digest, steps.to_string()])?;
+        if let Some(repair) = a.rows("select findings from review_cycles c join goal_plans p using(session_id) where c.session_id=? and p.version=1 and c.round=(select max(round) from review_cycles where session_id=c.session_id) and c.verified_digest is null",&[k])?.pop() {
+            let request=field(&repair,"findings")?;
+            return Ok((Some(format!("Repair the existing implementation. Earlier test results apply only to earlier code. The current independent failures are below. Read only the exact sections needed in one call, then make a concrete edit. Do not re-inspect the archive, hash fixtures or repeat file listings. Use structured bash calls. Request root swift test as soon as the edit is complete.\n{request}")),false,false));
+        }
         return Ok((Some("Implement the smallest working increment now, get it running, then batch related edits and request host approval once instead of after every change. Use real command output as evidence and fix the actual errors it reports.".into()), false, false));
     }
     let last_steps = prior

@@ -461,7 +461,11 @@ fn report(db: &Connection, project: &str, digest: &str, active: &HashSet<String>
     let mut current = HashSet::new();
     for (index, run) in runs.iter().enumerate() {
         let sid = field(run, "session_id")?;
+        let recheck=query(db,"select round,verified_digest,evidence from review_cycles where session_id=? order by round desc limit 1",&[sid])?.pop();
         let mut valid = index == 0
+            && recheck
+                .as_ref()
+                .is_none_or(|r| r["verified_digest"] == digest)
             && missing_role(db, sid, digest)?.is_none()
             && !digest.is_empty()
             && !list.is_empty()
@@ -522,7 +526,7 @@ fn report(db: &Connection, project: &str, digest: &str, active: &HashSet<String>
                 |r| r.get(0),
             )
             .optional()?;
-        runs_out.push(json!({"visual":visual,"repair":repair,"review":review,"session_id":sid,"version":run["version"],"current":valid,"coder":run["coder"],"reviewer":run["reviewer"]}));
+        runs_out.push(json!({"recheck":recheck,"visual":visual,"repair":repair,"review":review,"session_id":sid,"version":run["version"],"current":valid,"coder":run["coder"],"reviewer":run["reviewer"]}));
     }
     for c in &mut evidence {
         c["current"] = json!(current.contains(field(c, "id")?));
