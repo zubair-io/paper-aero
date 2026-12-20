@@ -10,6 +10,7 @@ import threading
 import time
 
 
+partial_responses = [True]
 verdict = "PASS"
 repairing = False
 repair_cmd = "cat view.txt"
@@ -69,6 +70,11 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
+        if partial_responses:
+            partial_responses.pop()
+            event["choices"][0] = {"delta":{"tool_calls":[{"index":0,"id":"truncated","function":{"name":"bash","arguments":json.dumps({"command":"touch should-not-run"})}}]}}
+            self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
+            return
         self.wfile.write(
             ("data: " + json.dumps(event) + "\n\ndata: [DONE]\n\n").encode()
         )
@@ -176,6 +182,8 @@ with (
         (root / "tap.txt").write_text("detail\n")
         sid = api("start", **args, goal=goal)
         assert wait(sid)["status"] == "review"
+        assert not (root/"should-not-run").exists()
+        assert any("Incomplete provider stream" in str(m["content"]) for m in api("state",id=sid)["messages"])
         api("supervise", id=sid, recipe="managed", reject=True)
         api("supervise", id=sid, recipe="maple-m0", confirm=True, reject=True)
         api("supervise", id=sid, recipe="managed", confirm=True)

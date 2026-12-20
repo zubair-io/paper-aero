@@ -362,7 +362,7 @@ fn spawn_runner(
     Ok(result)
 }
 // A 400 that is specifically a context-length rejection is the only provider
-// failure this runner retries, and only once, with a fresh bounded history.
+// HTTP rejection this runner retries, and only once, with a fresh bounded history.
 // Other 400s (validation, auth, content filter) surface as errors and are
 // never retried. The provider error body is classified for detection only
 // inside stream(); it is never echoed back or persisted.
@@ -374,6 +374,15 @@ impl std::fmt::Display for ContextOverflow {
     }
 }
 impl std::error::Error for ContextOverflow {}
+
+#[derive(Debug)]
+struct Incomplete(V);
+impl std::fmt::Display for Incomplete {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "Incomplete model response")
+    }
+}
+impl std::error::Error for Incomplete {}
 
 fn uses_openai(e: &V) -> bool {
     !matches!(
@@ -703,10 +712,10 @@ async fn stream(
             }
         }
     }
-    ensure!(
-        finished && (!text.is_empty() || !calls.is_empty()),
-        "Incomplete model response"
-    );
+    if !finished || (text.trim().is_empty() && calls.is_empty()) {
+        // Calls are still local data here. Never execute or replay a fragment.
+        bail!(Incomplete(usage));
+    }
     a.change(
         "update messages set tool_calls_json=?,meter_json=? where id=?",
         params![json!(calls).to_string(), usage.to_string(), mid],
@@ -1100,6 +1109,27 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
                 }
                 Err(err) => Err(err),
             };
+            if let Err(err) = &streamed
+                && let Some(partial) = err.downcast_ref::<Incomplete>()
+                && goal.is_some()
+                && active(a, k)
+                && manager::linked(a, k)?
+            {
+                meter::record(
+                    a,
+                    k,
+                    e,
+                    &partial.0,
+                    prices,
+                    request_start.elapsed().as_millis() as i64,
+                    start.elapsed().as_millis() as i64,
+                )?;
+                let note = "Incomplete provider stream. Discarded partial tool calls. No action ran in that response. Continue with one small structured tool call per response, writing at most one file at a time. Preserve prior work.";
+                if a.change("insert into messages(id,session_id,role,content,created_at) select ?1,?2,'system',?3,unixepoch() where (select count(*) from messages where session_id=?2 and role='system' and content=?3)<2",params![id(),k,note])?==1{
+                    history.push(json!({"role":"user","content":note}));
+                    continue;
+                }
+            }
             let (text, calls, u, cutoff) = streamed?;
             let (tin, tout, cache, cost) = meter::record(
                 a,
