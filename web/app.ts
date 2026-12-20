@@ -14,6 +14,8 @@ import { marked } from "marked";
 import template from "./app.html";
 import { PaState } from "./ui/state";
 import { PaDecision } from "./ui/decision";
+import { PaApprovals } from "./needs/approvals";
+import { PaNeeds } from "./needs/needs";
 import icons from "../design/icons.json";
 const SWIFT_TEST_MARKER = "# require: swift test";
 const native = window.webkit?.messageHandlers?.paper;
@@ -1455,23 +1457,8 @@ class Paper {
       return l.binary;
     }
   }
-  goalCardLabel(s) {
-    return s.status === "review"
-      ? "Ready for your review"
-      : s.status === "paused"
-        ? "Paused"
-        : "Blocked";
-  }
-  goalCardVerb(s) {
-    return s.status === "review" ? "Review" : s.status === "paused" ? "Resume" : "Unblock";
-  }
-  goalCardWhy(s) {
-    if (s.status === "review")
-      return s.verification === "passed"
-        ? "Its checks passed on this Mac. Read the proof, then accept or send it back."
-        : "It stopped for review. Read what it did before accepting.";
-    if (s.status === "paused") return "It used its time or step budget. Extend it or leave it stopped.";
-    return s.error ? String(s.error).split("\n")[0] : "It cannot go on without you.";
+  isGoal(s) {
+    return !!s && !s.parent_session_id && s.stages != null;
   }
   openGoals() {
     return this.sessions.filter((s) =>
@@ -1667,7 +1654,7 @@ class Paper {
 Component({
   selector: "paper-app",
   standalone: true,
-  imports: [FormsModule, CommonModule, PaState, PaDecision],
+  imports: [FormsModule, CommonModule, PaState, PaDecision, PaApprovals, PaNeeds],
   template,
 })(Paper);
 bootstrapApplication(Paper);

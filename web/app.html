@@ -703,7 +703,7 @@
           </details>
         }
         @if (pending.length) {
-          <ng-container *ngTemplateOutlet="decisions" />
+          <pa-approvals [app]="this" />
         }
         <div class="projectTabs">
           <h2>Sessions</h2>
@@ -1658,7 +1658,7 @@
               }
             }
             @if (pending.length) {
-              <ng-container *ngTemplateOutlet="decisions" />
+              <pa-approvals [app]="this" />
             }
             @if (
               !phone &&
@@ -1885,19 +1885,7 @@
       <ng-container *ngTemplateOutlet="repoList" />
     }
     @if (page === "needs") {
-      <h1>Needs you</h1>
-      <p class="q2">Everything waiting on you, newest first. One card each.</p>
-      <ng-container *ngTemplateOutlet="decisions" />
-      @for (s of openGoals(); track s.id) {
-        <pa-decision
-          [label]="goalCardLabel(s)"
-          [verb]="goalCardVerb(s)"
-          [object]="s.task.split('\n')[0]"
-          [why]="goalCardWhy(s)"
-          primary="Open"
-          (act)="go('session', s.id)"
-        />
-      }
+      <pa-needs [app]="this" />
     }
     @if (page === "log") {
       <h1>Host commands</h1>
@@ -1965,57 +1953,6 @@
     <p>Checking tools…</p>
   }
 </ng-template>
-<ng-template #decisions>
-  @for (l of pending; track l.id; let first = $first) {
-    <pa-decision
-      class="decision"
-      [focus]="first"
-      label="Run on this Mac?"
-      [verb]="'Run'"
-      [object]="argsText(l)"
-      [why]="l.reason"
-      [primary]="phone ? '' : 'Approve'"
-      [secondary]="phone ? '' : 'Deny'"
-      [from]="project?.name + ' / ' + (l.relative_cwd || '.') + (phone ? ' · Answer on your Mac.' : '')"
-      (act)="decide(l.id, true)"
-      (alt)="decide(l.id, false)"
-    >
-      @if (!phone && l.binary === 'swift' && l.args_json === '["test"]' && !l.relative_cwd) {
-        <details>
-          <summary>More ways to answer</summary>
-          <button class="btn t" (click)="decide(l.id, true, true)">Allow one retry</button>
-          <small
-            >Approves this test and one retry after failure on unchanged inputs
-            within 5 minutes.</small
-          >
-          <details>
-            <summary>Test and verify viewer</summary>
-            <p>
-              Runs this test and, if it passes, launches the selected build once
-              on this Mac to capture its window. Valid for five minutes.
-            </p>
-            <label
-              >Executable (project-relative)
-              <input #runExe type="text" placeholder=".build/..." />
-            </label>
-            <label>Sample image <input #runPhoto type="text" /></label>
-            <label>Expected JPEG <input #runRef type="text" /></label>
-            <button
-              (click)="approveViewer(l.id, runExe.value, runPhoto.value, runRef.value)"
-            >
-              Approve test and launch
-            </button>
-          </details>
-        </details>
-      }
-    </pa-decision>
-  } @empty {
-    @if (page !== "needs" || !openGoals().length) {
-      <p>No pending approvals.</p>
-    }
-  }
-</ng-template>
-
 <ng-template #extraFolders>
   <div class="row between wrap accessTitle">
     <h2>Extra folders</h2>

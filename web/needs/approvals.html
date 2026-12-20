@@ -1,0 +1,48 @@
+@for (l of app.pending; track l.id; let first = $first) {
+    <pa-decision
+      class="decision"
+      [focus]="first"
+      label="Run on this Mac?"
+      [verb]="'Run'"
+      [object]="app.argsText(l)"
+      [why]="l.reason"
+      [primary]="app.phone ? '' : 'Approve'"
+      [secondary]="app.phone ? '' : 'Deny'"
+      [from]="app.project?.name + ' / ' + (l.relative_cwd || '.') + (app.phone ? ' · Answer on your Mac.' : '')"
+      (act)="app.decide(l.id, true)"
+      (alt)="app.decide(l.id, false)"
+    >
+      @if (!app.phone && l.binary === 'swift' && l.args_json === '["test"]' && !l.relative_cwd) {
+        <details>
+          <summary>More ways to answer</summary>
+          <button class="btn t" (click)="app.decide(l.id, true, true)">Allow one retry</button>
+          <small
+            >Approves this test and one retry after failure on unchanged inputs
+            within 5 minutes.</small
+          >
+          <details>
+            <summary>Test and verify viewer</summary>
+            <p>
+              Runs this test and, if it passes, launches the selected build once
+              on this Mac to capture its window. Valid for five minutes.
+            </p>
+            <label
+              >Executable (project-relative)
+              <input #runExe type="text" placeholder=".build/..." />
+            </label>
+            <label>Sample image <input #runPhoto type="text" /></label>
+            <label>Expected JPEG <input #runRef type="text" /></label>
+            <button
+              (click)="app.approveViewer(l.id, runExe.value, runPhoto.value, runRef.value)"
+            >
+              Approve test and launch
+            </button>
+          </details>
+        </details>
+      }
+    </pa-decision>
+  } @empty {
+    @if (app.page !== "needs" || !app.openGoals().length) {
+      <p>No app.pending approvals.</p>
+    }
+  }
