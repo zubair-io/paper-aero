@@ -5,7 +5,8 @@ use super::*;
 pub fn install(db: &Connection) -> Result<()> {
     supervisor::install(db)?;
     db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS supervisor_config(
+        "CREATE TABLE IF NOT EXISTS supervisor_tests(audit_id TEXT PRIMARY KEY, inputs TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS supervisor_config(
         session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
         recipe TEXT NOT NULL, grant_hash TEXT, expires INTEGER,
         verified_hash TEXT, evidence TEXT);
@@ -53,6 +54,25 @@ pub async fn request(a: &App, k: &str, v: &V) -> Result<V> {
                 params![k, recipe],
             )?;
             supervisor::enroll(&tx, k)?;
+            tx.commit()?;
+        }
+        "reassessSupervisor" => {
+            ensure!(
+                v["confirm"] == true,
+                "Confirm re-evaluation of this blocked job"
+            );
+            let mut db = a.db.lock().unwrap();
+            let tx = db.transaction()?;
+            ensure!(
+                supervisor::alias_stop(&tx, k)?,
+                "Expected an audited Swift test request"
+            );
+            ensure!(tx.execute("update supervisor_jobs set state='monitored',detail='Reassess failed capability request',updated_at=unixepoch() where session_id=?1 and state='blocked' and exists(select 1 from sessions s join goals g on s.id=g.session_id where s.id=?1 and s.status='blocked')",[k])?==1,"Only a blocked Swift test capability request may be reassessed");
+            tx.execute(
+                "update supervisor_config set grant_hash=null,expires=null where session_id=?",
+                [k],
+            )?;
+            tx.execute("insert into supervisor_events(session_id,event,detail) values(?,'reassess','Operator requested policy re-evaluation without granting access')",[k])?;
             tx.commit()?;
         }
         "supervisorGrant" => {

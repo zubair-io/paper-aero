@@ -175,7 +175,7 @@ async fn action(a: App, v: V) -> Result<V> {
     let key = v["id"].as_str().unwrap_or("");
 
     match field(&v, "op")? {
-        "supervise" | "supervision" | "supervisorGrant" => {
+        "reassessSupervisor" | "supervise" | "supervision" | "supervisorGrant" => {
             return supervisor_host::request(&a, key, &v).await;
         }
         "mcp" => return mcp::settings(&a, &v).await,

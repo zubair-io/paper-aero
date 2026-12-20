@@ -69,13 +69,15 @@ pub async fn review(a: &App, k: &str, v: &V) -> Result<V> {
     Ok(json!({"findings":items,"digest":hash,"usage":response["usage"],"model":model}))
 }
 
-pub fn test_due(a: &App, k: &str, digest: &str) -> Result<bool> {
+pub async fn test_due(a: &App, k: &str, digest: &str) -> Result<bool> {
+    let inputs = manager::swift_inputs(a, field(&a.one("sessions", k)?, "project_id")?).await?;
     Ok(!a.rows("select 1 from review_cycles c join goals g using(session_id) join goal_plans p using(session_id)
         where p.version=1 and c.session_id=?1 and c.round=(select max(round) from review_cycles where session_id=?1)
         and c.verified_digest is null and c.before_digest!=?2
         and not exists(select 1 from bridge_audit_logs b where b.session_id=?1 and b.rowid>g.since_log
+        and not exists(select 1 from supervisor_tests t where t.audit_id=b.id and b.human_decision='APPROVED' and b.exit_code=1 and t.inputs!=?3)
         and b.binary='swift' and b.args_json='[\"test\"]' and b.relative_cwd='')
-        and not exists(select 1 from bridge_audit_logs b where b.session_id=?1 and b.human_decision='REJECTED' and b.binary='swift' and b.args_json='[\"test\"]' and b.relative_cwd='')",&[k,digest])?.is_empty())
+        and not exists(select 1 from bridge_audit_logs b where b.session_id=?1 and b.human_decision='REJECTED' and b.binary='swift' and b.args_json='[\"test\"]' and b.relative_cwd='')",&[k,digest,&inputs])?.is_empty())
 }
 
 pub async fn test_edited(a: &App, k: &str) -> Result<(Option<String>, bool, bool)> {

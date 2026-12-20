@@ -133,7 +133,7 @@ pub async fn manage(a: &App, k: &str, first: bool) -> Result<(Option<String>, bo
     // bridge once, on explicit resume or after an unchanged checkpoint.
     if goals::swift_test_marker(field(&goal, "check_cmd")?)
         && (first || prior.as_ref().is_some_and(|p| p["digest"] == digest))
-        && recheck::test_due(a, k, &digest)?
+        && recheck::test_due(a, k, &digest).await?
     {
         return recheck::test_edited(a, k).await;
     }

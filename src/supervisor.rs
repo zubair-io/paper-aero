@@ -124,12 +124,14 @@ pub enum Decision {
 /// safe-stop evidence plus the marker, and any rejected or interrupted action
 /// blocks resume. Inconclusive checks are never evidence of safety.
 fn recoverable(db: &Connection, sid: &str) -> Result<bool> {
+    let alias = alias_stop(db, sid)?;
     let row: Option<String> = db
         .query_row(
             "select g.check_cmd from sessions s join goals g on g.session_id=s.id
              where s.id=?1 and s.status in ('paused','blocked')
                and (
                  g.evidence like 'Paused after % charged commands%'
+                 or ?2
                  or g.evidence='Additional Mac capability requested: --help. This request grants no command execution. Resolve the missing access and resume.'
                  or (g.evidence like 'No change in verification results.%'
                      and g.evidence like '%Missing approved %swift test%')
@@ -143,7 +145,7 @@ fn recoverable(db: &Connection, sid: &str) -> Result<bool> {
                and not exists(select 1 from tool_receipts where session_id=s.id and status='running')
                and not exists(select 1 from bridge_audit_logs b where b.session_id=s.id
                               and b.rowid>g.since_log and b.human_decision='REJECTED')",
-            params![sid],
+            params![sid,alias],
             |r| r.get::<_, String>(0),
         )
         .optional()?;
@@ -281,7 +283,7 @@ mod tests {
              CREATE TABLE review_cycles(session_id TEXT, round INTEGER, verified_digest TEXT, before_digest TEXT);
              CREATE TABLE operations(session_id TEXT, status TEXT);
              CREATE TABLE tool_receipts(session_id TEXT, status TEXT);
-             CREATE TABLE bridge_audit_logs(id TEXT PRIMARY KEY, session_id TEXT, binary TEXT, human_decision TEXT);",
+             CREATE TABLE bridge_audit_logs(id TEXT PRIMARY KEY, session_id TEXT, binary TEXT, human_decision TEXT, args_json TEXT, verdict TEXT);",
         )
         .unwrap();
         install(&conn).unwrap();
@@ -442,7 +444,7 @@ mod tests {
         let tx = conn.transaction()?;
         assert!(authorize(&tx, "k", "paused", &digest)?);
         tx.rollback()?;
-        conn.execute_batch("insert into bridge_audit_logs values('b','k','swift','REJECTED')")?;
+        conn.execute_batch("insert into bridge_audit_logs(id,session_id,binary,human_decision) values('b','k','swift','REJECTED')")?;
         let tx = conn.transaction()?;
         assert!(!authorize(&tx, "k", "paused", &digest)?);
         tx.commit()?;
@@ -538,7 +540,7 @@ mod tests {
     fn expired_approval_cannot_override_unknown_stop_or_old_attempt() {
         let mut conn = db();
         seed(&conn, "paused", "Unknown cause");
-        conn.execute_batch("insert into bridge_audit_logs values('a','k','swift','EXPIRED')")
+        conn.execute_batch("insert into bridge_audit_logs(id,session_id,binary,human_decision) values('a','k','swift','EXPIRED')")
             .unwrap();
         assert_eq!(tick(&mut conn, "k", &d(b'a')).unwrap(), Decision::Blocked);
         conn.execute_batch("update goals set since_log=1,evidence='Approval expired without a decision. Resume to request fresh approval.'").unwrap();
@@ -549,6 +551,25 @@ mod tests {
         conn.execute_batch("update goals set check_cmd='# require: swift test'")
             .unwrap();
         assert_eq!(tick(&mut conn, "k", &d(b'a')).unwrap(), Decision::Resume);
+    }
+
+    #[test]
+    fn capability_alias_needs_exact_audit_and_swift_goal() -> Result<()> {
+        let mut conn = db();
+        seed(
+            &conn,
+            "blocked",
+            "Additional Mac capability requested: swift-test. This request grants no command execution. Resolve the missing access and resume.",
+        );
+        assert_eq!(tick(&mut conn, "k", &d(b'a'))?, Decision::Blocked);
+        conn.execute(
+            "insert into bridge_audit_logs values('a','k','paper-mac',null,?,'DENY')",
+            [json!(["request", "swift-test"]).to_string()],
+        )?;
+        assert_eq!(tick(&mut conn, "k", &d(b'a'))?, Decision::Resume);
+        conn.execute_batch("update bridge_audit_logs set args_json='[]'")?;
+        assert_eq!(tick(&mut conn, "k", &d(b'a'))?, Decision::Blocked);
+        Ok(())
     }
 
     #[test]
@@ -582,4 +603,21 @@ mod tests {
             .unwrap();
         assert_eq!(logged, 1);
     }
+}
+
+pub fn alias_stop(db: &Connection, sid: &str) -> Result<bool> {
+    let record=db.query_row("select g.evidence,b.args_json from goals g join bridge_audit_logs b using(session_id) where g.session_id=?1 and b.rowid>g.since_log and b.binary='paper-mac' and b.verdict='DENY' and b.rowid=(select max(rowid) from bridge_audit_logs where session_id=?1)",[sid],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?;
+    let Some((evidence, raw)) = record else {
+        return Ok(false);
+    };
+    let args: Vec<String> = serde_json::from_str(&raw)?;
+    if !args.first().is_some_and(|x| x == "request") {
+        return Ok(false);
+    }
+    let need = args[1..].join(" ");
+    Ok(bridge::swift_alias(&need)
+        && evidence
+            == format!(
+                "Additional Mac capability requested: {need}. This request grants no command execution. Resolve the missing access and resume."
+            ))
 }
