@@ -17,6 +17,7 @@ import { PaDecision } from "./ui/decision";
 import { PaApprovals } from "./needs/approvals";
 import { PaNeeds } from "./needs/needs";
 import { PaMap } from "./map/map";
+import { PaHome } from "./home/home";
 import { PaProof } from "./proof/proof";
 import { PaTalk } from "./talk/talk";
 import { PaGoalTabs } from "./goal/tabs";
@@ -1419,6 +1420,8 @@ class Paper {
     return seconds ? new Date(seconds * 1000).toLocaleString() : "—";
   }
   goalMode = false;
+  /** The newest goal report on Home, for the peek above a goal. */
+  homeLast: any = null;
   milestones = [{ title: "", check: "", mac: "", routes: "", rawFiles: null }];
   goalHistory = {};
   drafting = false;
@@ -1676,6 +1679,7 @@ Component({
     PaApprovals,
     PaNeeds,
     PaMap,
+    PaHome,
     PaProof,
     PaTalk,
     PaGoalTabs,

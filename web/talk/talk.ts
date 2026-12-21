@@ -32,6 +32,10 @@ export class PaTalk {
     if (this.child) return `Tell ${this.child.name}…`;
     return this.app.running(this.goal) ? "Tell this goal, or @ a line…" : "Tell this goal, or @ a line…";
   }
+  get goalName() {
+    const t = (this.goal?.task || "Goal").split("\n")[0];
+    return t.length > 24 ? t.slice(0, 23).trimEnd() + "…" : t;
+  }
   get canTalk() {
     return !!this.goal && !this.goal.parent_session_id && (!this.app.phone || this.app.data.canChat);
   }
@@ -124,6 +128,8 @@ Component({
         }
         @if (child) {
           <button class="atChip" [attr.aria-label]="'Talking to ' + child.name + '. Remove'" (click)="line = null">&#64;{{ child.name }}</button>
+        } @else {
+          <span class="toChip" [title]="goal.task">{{ goalName }}</span>
         }
         <textarea
           #box
