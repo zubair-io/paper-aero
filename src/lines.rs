@@ -11,7 +11,12 @@
 //! - `refs/paperaero/dead/<goal>/<line>`: the same, for a line that failed or
 //!   was stopped, so a dead end keeps what it tried.
 //!
-//! Refs are only ever created, never moved or deleted, and a failure here
+//! - `refs/paperaero/goal/<goal>`: each finished line merged in, in order,
+//!   as real merge commits. A conflict leaves it where it was and is recorded
+//!   in `line_merges`.
+//!
+//! Line refs are only ever created, never moved or deleted (the goal ref
+//! only moves forward by merges), and a failure here
 //! never stops a session: the map just shows the line as not backed by Git.
 use super::*;
 
@@ -74,5 +79,31 @@ pub fn finish(a: &App, k: &str, root: &Path) {
         changes::line_snapshot(root, &reference, Some(&fork), &message)
     }) {
         eprintln!("Line ref for {k} not recorded: {err}");
+        return;
     }
+    if kind == "end" {
+        merge(a, &goal, k, root, &fork, &reference);
+    }
+}
+
+/// Merges a finished line into `refs/paperaero/goal/<goal>` as a real Git
+/// merge and records the result, or the paths that conflicted.
+fn merge(a: &App, goal: &str, k: &str, root: &Path, fork: &str, end: &str) {
+    let target = format!("refs/paperaero/goal/{goal}");
+    let message = format!("Paper Aero: merge line {k} into goal {goal}");
+    let start = format!("{fork}^");
+    let outcome =
+        tokio::task::block_in_place(|| changes::merge_line(root, &target, end, &start, &message));
+    let (commit, conflicts) = match outcome {
+        Ok(Ok(c)) => (Some(c), None),
+        Ok(Err(paths)) => (None, Some(json!(paths).to_string())),
+        Err(err) => {
+            eprintln!("Line {k} not merged: {err}");
+            return;
+        }
+    };
+    let _ = a.change(
+        "insert or replace into line_merges(line_id,goal_id,git_ref,commit_id,conflicts) values(?,?,?,?,?)",
+        params![k, goal, target, commit, conflicts],
+    );
 }

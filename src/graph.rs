@@ -118,6 +118,23 @@ pub fn build(db: &Connection, goal: &str, refs: Refs) -> Result<V> {
     let mut stations = vec![];
     let mut ends: HashMap<String, i64> = HashMap::new();
     let mut counts: HashMap<&str, usize> = HashMap::new();
+    // Real Git merges of finished lines into this goal (see lines.rs).
+    let merges: HashMap<String, (Option<String>, Option<String>)> = query(
+        db,
+        "select line_id,commit_id,conflicts from line_merges where goal_id=?",
+        &[goal],
+    )?
+    .iter()
+    .map(|m| {
+        (
+            s(m, "line_id"),
+            (
+                m["commit_id"].as_str().map(str::to_owned),
+                m["conflicts"].as_str().map(str::to_owned),
+            ),
+        )
+    })
+    .collect();
     let now = query(db, "select unixepoch() as t", &[])?[0]["t"]
         .as_i64()
         .unwrap_or(0);
@@ -161,8 +178,15 @@ pub fn build(db: &Connection, goal: &str, refs: Refs) -> Result<V> {
         let dead = format!("refs/paperaero/dead/{goal}/{id}");
         let ended = format!("refs/paperaero/end/{goal}/{id}");
         let line = format!("refs/paperaero/line/{goal}/{id}");
-        let backing = [pre, dead, ended, line]
+        // The trunk is backed by its merges once a line has merged into it.
+        let merged = if trunk {
+            format!("refs/paperaero/goal/{goal}")
+        } else {
+            String::new()
+        };
+        let backing = [merged, pre, dead, ended, line]
             .into_iter()
+            .filter(|r| !r.is_empty())
             .find_map(|r| refs(&r).map(|c| json!({"ref": r, "commit": c})));
         let name = match kind {
             "trunk" => "Goal".to_owned(),
@@ -265,8 +289,19 @@ pub fn build(db: &Connection, goal: &str, refs: Refs) -> Result<V> {
         match l["state"].as_str().unwrap_or("") {
             "merged" => {
                 let parent = s(l, "parent");
-                stations.push(json!({"line": parent, "from": id, "t": end, "kind": "merge",
-                    "title": format!("{} merges", s(l, "name"))}));
+                // The real Git merge into the goal's ref, when one was made.
+                match merges.get(&id) {
+                    Some((_, Some(conflicts))) => {
+                        let paths: Vec<String> = serde_json::from_str(conflicts).unwrap_or_default();
+                        stations.push(json!({"line": id, "t": end, "kind": "conflict",
+                            "title": format!("{} conflicts in {} {}", s(l, "name"), paths.len(),
+                                if paths.len() == 1 {"file"} else {"files"}),
+                            "detail": paths.join("\n")}));
+                    }
+                    found => stations.push(json!({"line": parent, "from": id, "t": end, "kind": "merge",
+                        "title": format!("{} merges", s(l, "name")),
+                        "commit": found.and_then(|m| m.0.clone())})),
+                }
             }
             "dead" => stations.push(json!({"line": id, "t": end, "kind": "dead",
                 "title": format!("{} {}", s(l, "name"), if l["status"] == "killed" {"stopped"} else {"dropped"})})),
@@ -275,6 +310,19 @@ pub fn build(db: &Connection, goal: &str, refs: Refs) -> Result<V> {
             "review" => stations.push(json!({"line": id, "t": end, "kind": "review", "title": "Your review"})),
             _ => {}
         }
+    }
+    if let Some(l) = query(
+        db,
+        "select branch,pr_number,pr_url,base,created_at from goal_lands where session_id=?",
+        &[goal],
+    )?
+    .pop()
+    {
+        stations.push(
+            json!({"line": goal, "t": n(&l, "created_at"), "kind": "land",
+            "title": format!("Landed · PR #{} into {}", n(&l, "pr_number"), s(&l, "base")),
+            "detail": l["pr_url"], "branch": l["branch"]}),
+        );
     }
     stations.sort_by_key(|x| n(x, "t"));
     // The proof sheet rows: each stage and its newest check.
