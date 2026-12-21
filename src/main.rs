@@ -39,6 +39,7 @@ mod fixture;
 mod followup;
 mod goals;
 mod graph;
+mod home;
 mod lines;
 mod mac;
 mod manager;
@@ -458,6 +459,8 @@ async fn action(a: App, v: V) -> Result<V> {
         }
         "operations" => return Ok(json!(operations::history(&a, key)?)),
         "goalGraph" => return graph::view(&a, key, field(&v, "project")?),
+        "homeFeed" => return home::feed(&a, key),
+        "homeSay" => return home::say(&a, key, field(&v, "text")?),
         "visualShot" => return visual::shot(&a, key, field(&v, "project")?, field(&v, "size")?),
         "simulatorShot" => {
             use base64::Engine;

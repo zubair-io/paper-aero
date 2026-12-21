@@ -64,3 +64,29 @@ const st = m.strip(graph);
 assert.equal(st.rows[0].t, 200, "newest first on the phone");
 assert.equal(st.cols, 4);
 console.log("Map layout passed");
+const h = await load("home/feed.ts");
+{
+  const notes = [{ id: "n1", content: "make the grid stay", t: 100 }];
+  const reports = [
+    { goal: "g", goalTitle: "Grid", line: "g", t: 101, kind: "start", text: "Opened" },
+    { goal: "g", goalTitle: "Grid", line: "g", t: 150, kind: "pass", text: "Proof: A1 passed" },
+    { goal: "g", goalTitle: "Grid", line: "g", t: 170, kind: "pass", text: "Proof: A2 passed" },
+    { goal: "g", goalTitle: "Grid", line: "w", t: 180, kind: "needs", text: "Needs you: approve `swift test`" },
+  ];
+  const t = h.timeline(notes, reports);
+  assert.deepEqual(t.map((e) => e.who), ["you", "goal", "goal", "goal"]);
+  assert.equal(t[2].text, "Proof: A1 passed · A2 passed", "a burst of checks folds into one line");
+  assert.equal(t[3].g, "ask");
+  assert.equal(h.timeline(notes, reports, 2).length, 2);
+  const goals = [
+    { id: "g", title: "Grid keeps its place", status: "running", needs: false, pending: 0, proof: { passed: 0, total: 1 }, t: 0,
+      lines: [{ id: "w", name: "app.html", state: "open", status: "running", kind: "work" }, { id: "x", name: "Old", state: "dead", status: "failed", kind: "work" }] },
+    { id: "h", title: "Phone strip", status: "review", needs: true, pending: 1, proof: { passed: 1, total: 1 }, t: 0, lines: [] },
+  ];
+  assert.deepEqual(h.targets(goals, "").map((x) => x.id), ["g", "h", "w"], "dead lines cannot be addressed");
+  assert.deepEqual(h.targets(goals, "app").map((x) => x.kind), ["line"]);
+  assert.equal(h.needsYou(goals), "h");
+  assert.equal(h.lineGlyph("merged"), "done");
+  assert.equal(h.short("a".repeat(40)).length, 28);
+}
+console.log("Home helpers passed");

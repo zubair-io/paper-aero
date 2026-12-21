@@ -272,3 +272,13 @@ CREATE TABLE IF NOT EXISTS swift_retry (
     digest TEXT
 );
 CREATE TABLE IF NOT EXISTS viewer_grant(audit_id TEXT PRIMARY KEY,config TEXT NOT NULL,expires INTEGER NOT NULL,used INTEGER NOT NULL DEFAULT 0);
+
+-- The main conversation's own notes: what you told Paper Aero there. Goal
+-- reports are read from existing rows, so only your words are stored.
+CREATE TABLE IF NOT EXISTS home_messages (
+ id TEXT PRIMARY KEY,
+ project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+ content TEXT NOT NULL,
+ created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS home_messages_project ON home_messages(project_id, created_at);

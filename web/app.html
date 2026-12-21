@@ -702,11 +702,9 @@
             }
           </details>
         }
-        @if (pending.length) {
-          <pa-approvals [app]="this" />
-        }
+        <pa-home [app]="this" />
         <div class="projectTabs">
-          <h2>Sessions</h2>
+          <h2>All sessions</h2>
           <button (click)="go('manager')">Project manager</button>
           <button (click)="go('spend')">Usage &amp; spend</button>
           <button (click)="go('diff')">Changes</button>
@@ -1543,6 +1541,13 @@
             }
           </header>
           @if (!s.parent_session_id) {
+            <button class="peek" (click)="go('project')" aria-label="Back to Paper Aero (Esc)">
+              <b>Paper Aero</b>
+              @if (homeLast; as h) {
+                <span>{{ h.goalTitle }} · {{ h.text }}</span>
+              }
+              <kbd>Esc</kbd>
+            </button>
             <pa-goal-tabs [app]="this" [goal]="s" />
           }
           <div class="sessionControls">
