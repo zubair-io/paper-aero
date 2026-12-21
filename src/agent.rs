@@ -314,6 +314,9 @@ fn spawn_runner(
             }
             break;
         }
+        if mode != Mode::Review {
+            lines::finish(&a, &k, &root);
+        }
         if is_goal {
             let _ = a.change(
                 "update goal_plans set spent_ms=spent_ms+? where session_id=?",
@@ -684,6 +687,9 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             )?;
         }
         ensure!(active(a, k), "Stopped");
+    }
+    if s["depth"] != 0 {
+        lines::fork(a, k, root);
     }
     if e["resume"] == true {
         // A process kill can orphan this session's recorded container. The

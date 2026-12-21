@@ -9,14 +9,13 @@
 //! - A child that completed merges back into its parent. A child that failed
 //!   or was stopped is a dead end. The trunk ends at review, acceptance or a stop.
 //!
-//! Git backing (proposal, not yet confirmed by the owner, so it stays here):
-//! every line should be backed by a real Git ref. Today only a top-level
-//! session gets `refs/paperaero/pre-<session>` before it starts, and children
-//! share their parent's working tree. Each line reports the ref that backs it,
-//! if any, so the map can mark lines Git cannot back up. Dead ends are looked
-//! up under `refs/paperaero/dead/<goal>/<line>` and live lines under
-//! `refs/paperaero/line/<goal>/<line>`, so that a later change which creates
-//! those refs shows up on the map with no other change.
+//! Git backing: every line is backed by a real Git ref when the project is
+//! a Git repository. The trunk has `refs/paperaero/pre-<session>` (only when
+//! the tree had changes to save). A child line gets
+//! `refs/paperaero/line/<goal>/<line>` when it forks, then
+//! `refs/paperaero/end/<goal>/<line>` or `refs/paperaero/dead/<goal>/<line>`
+//! when it finishes (see `lines.rs`). Each line reports the newest ref that
+//! backs it, so the map can mark lines Git cannot back up.
 use super::*;
 use std::collections::HashMap;
 
@@ -30,7 +29,11 @@ fn n(v: &V, k: &str) -> i64 {
     v[k].as_i64().unwrap_or(0)
 }
 fn first_line(t: &str) -> String {
-    let l = t.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
+    let l = t
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim();
     let l = l.trim_start_matches('#').trim();
     l.chars().take(120).collect()
 }
@@ -89,7 +92,10 @@ pub fn build(db: &Connection, goal: &str, refs: Refs) -> Result<V> {
     let root = query(db, "select * from sessions where id=?", &[goal])?
         .pop()
         .context("Goal unavailable")?;
-    ensure!(root["parent_session_id"].is_null(), "Open the goal, not a part of it");
+    ensure!(
+        root["parent_session_id"].is_null(),
+        "Open the goal, not a part of it"
+    );
     // The goal and every descendant, in start order.
     let all = query(
         db,
@@ -112,7 +118,9 @@ pub fn build(db: &Connection, goal: &str, refs: Refs) -> Result<V> {
     let mut stations = vec![];
     let mut ends: HashMap<String, i64> = HashMap::new();
     let mut counts: HashMap<&str, usize> = HashMap::new();
-    let now = query(db, "select unixepoch() as t", &[])?[0]["t"].as_i64().unwrap_or(0);
+    let now = query(db, "select unixepoch() as t", &[])?[0]["t"]
+        .as_i64()
+        .unwrap_or(0);
     for (i, row) in all.iter().enumerate() {
         let id = s(row, "id");
         let start = n(row, "created_at");
@@ -134,7 +142,11 @@ pub fn build(db: &Connection, goal: &str, refs: Refs) -> Result<V> {
         };
         ends.insert(id.clone(), end);
         let trunk = i == 0;
-        let kind = if trunk { "trunk" } else { kind_of(&s(row, "task")) };
+        let kind = if trunk {
+            "trunk"
+        } else {
+            kind_of(&s(row, "task"))
+        };
         let state = match status.as_str() {
             "running" | "waiting_approval" => "open",
             "completed" | "acknowledged" if !trunk => "merged",
@@ -147,8 +159,9 @@ pub fn build(db: &Connection, goal: &str, refs: Refs) -> Result<V> {
         };
         let pre = format!("refs/paperaero/pre-{id}");
         let dead = format!("refs/paperaero/dead/{goal}/{id}");
+        let ended = format!("refs/paperaero/end/{goal}/{id}");
         let line = format!("refs/paperaero/line/{goal}/{id}");
-        let backing = [pre, dead, line]
+        let backing = [pre, dead, ended, line]
             .into_iter()
             .find_map(|r| refs(&r).map(|c| json!({"ref": r, "commit": c})));
         let name = match kind {
@@ -157,7 +170,11 @@ pub fn build(db: &Connection, goal: &str, refs: Refs) -> Result<V> {
                 let k = counts.entry(kind).or_insert(0);
                 *k += 1;
                 let base = if kind == "review" { "Review" } else { "Repair" };
-                if *k == 1 { base.to_owned() } else { format!("{base} {k}") }
+                if *k == 1 {
+                    base.to_owned()
+                } else {
+                    format!("{base} {k}")
+                }
             }
             _ => short_name(&s(row, "task"), kind, i),
         };
@@ -174,8 +191,10 @@ pub fn build(db: &Connection, goal: &str, refs: Refs) -> Result<V> {
             "end": end,
             "git": backing,
         }));
-        stations.push(json!({"line": id, "t": start, "kind": if trunk {"start"} else {"fork"},
-            "title": if trunk {"Start".to_owned()} else {format!("{} forks", name)}}));
+        stations.push(
+            json!({"line": id, "t": start, "kind": if trunk {"start"} else {"fork"},
+            "title": if trunk {"Start".to_owned()} else {format!("{} forks", name)}}),
+        );
 
         // Checks: only host-run checks count as proof.
         for c in query(
@@ -363,16 +382,27 @@ mod tests {
         assert_eq!(by("w")["state"], "merged");
         assert_eq!(by("x")["state"], "dead");
         assert_eq!(by("r")["kind"], "review");
-        assert!(by("w")["git"].is_null(), "children have no ref of their own yet");
+        assert!(
+            by("w")["git"].is_null(),
+            "children have no ref of their own yet"
+        );
         let st = g["stations"].as_array().unwrap();
         let kinds: Vec<&str> = st.iter().map(|x| x["kind"].as_str().unwrap()).collect();
-        for k in ["start", "fork", "check", "talk", "handoff", "approval", "merge", "dead", "review"] {
+        for k in [
+            "start", "fork", "check", "talk", "handoff", "approval", "merge", "dead", "review",
+        ] {
             assert!(kinds.contains(&k), "missing {k}: {kinds:?}");
         }
         // Stations are in time order.
-        assert!(st.windows(2).all(|w| w[0]["t"].as_i64() <= w[1]["t"].as_i64()));
+        assert!(
+            st.windows(2)
+                .all(|w| w[0]["t"].as_i64() <= w[1]["t"].as_i64())
+        );
         // Merges sit on the parent line.
-        let m = st.iter().find(|x| x["kind"] == "merge" && x["from"] == "w").unwrap();
+        let m = st
+            .iter()
+            .find(|x| x["kind"] == "merge" && x["from"] == "w")
+            .unwrap();
         assert_eq!(m["line"], "g");
         // The proof sheet shows the newest check per stage.
         assert_eq!(g["proof"][0]["result"], "passed");
@@ -387,7 +417,13 @@ mod tests {
         let db = db();
         let refs = |r: &str| (r == "refs/paperaero/dead/g/x").then(|| "def".to_owned());
         let g = build(&db, "g", &refs)?;
-        let x = g["lines"].as_array().unwrap().iter().find(|l| l["id"] == "x").unwrap().clone();
+        let x = g["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["id"] == "x")
+            .unwrap()
+            .clone();
         assert_eq!(x["git"]["ref"], "refs/paperaero/dead/g/x");
         Ok(())
     }

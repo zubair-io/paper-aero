@@ -39,6 +39,7 @@ mod fixture;
 mod followup;
 mod goals;
 mod graph;
+mod lines;
 mod mac;
 mod manager;
 mod merge;
