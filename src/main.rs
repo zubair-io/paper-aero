@@ -505,7 +505,8 @@ async fn action(a: App, v: V) -> Result<V> {
             )?;
         }
         "acceptGoal" => {
-            let revision = if manager::linked(&a, key)? {
+            let linked = manager::linked(&a, key)?;
+            let revision = if linked {
                 let session = a.one("sessions", key)?;
                 let project = field(&session, "project_id")?;
                 let hash = manager::project_digest(&a, project).await?;
@@ -524,6 +525,11 @@ async fn action(a: App, v: V) -> Result<V> {
                 milestones::require_fresh(&a, key)?;
                 None
             };
+            // Seal what is accepted, then confirm it is still what was verified.
+            land::seal(&a, key)?;
+            if !linked {
+                milestones::require_fresh(&a, key)?;
+            }
             ensure!(a.change("update sessions set status=case when (select result from goal_checks where session_id=sessions.id order by rowid desc limit 1)='finding' then 'finding' else 'completed' end where id=?1 and status='review' and exists(select 1 from goals where session_id=sessions.id and result='review') and (?2 is null or ?2=(select max(version) from manager_versions where project_id=sessions.project_id) and id=(select session_id from manager_runs where project_id=sessions.project_id order by rowid desc limit 1) and 1=(select version from goal_plans where session_id=sessions.id))",params![key,revision])?==1,"Goal is not awaiting review");
             agent::message(
                 &a,
@@ -670,6 +676,13 @@ async fn main() -> Result<()> {
         .contains(&"run_started")
     {
         db.execute_batch("alter table sessions add column run_started integer")?;
+    }
+    if !db
+        .prepare("select * from line_merges")?
+        .column_names()
+        .contains(&"applied")
+    {
+        db.execute_batch("begin immediate; alter table line_merges add column applied integer; alter table line_merges add column apply_error text; commit;")?;
     }
     db.execute(
         "insert or ignore into chatgpt(slot,host) values(1,?)",

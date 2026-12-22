@@ -206,7 +206,7 @@ pub fn line_snapshot(
         .and_then(|r| repo.find_reference(r).ok())
         .and_then(|r| r.peel_to_commit().ok());
     let mut parents = vec![base.as_ref().unwrap_or(&head)];
-    if base.is_some() {
+    if base.as_ref().is_some_and(|b| b.id() != head.id()) {
         parents.push(&head);
     }
     let sig = git2::Signature::now("Paper Aero", "line@paper.local")?;
@@ -220,6 +220,69 @@ pub fn line_snapshot(
     )?;
     repo.reference(reference, commit, false, message)?;
     Ok(Some(commit.to_string()))
+}
+
+/// Gives a line its own checkout: a standalone repository at `dir` holding
+/// only `reference` (fetched from `main`), with that commit's tree checked out
+/// and HEAD detached on it. Being standalone, Git works inside the sandbox,
+/// and nothing another writer does in `main` reaches it. An existing copy is
+/// kept, so a resumed line continues where it was.
+pub fn private_copy(main: &Path, dir: &Path, reference: &str) -> Result<()> {
+    if dir.join(".git").is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir)?;
+    let repo = Repository::init(dir)?;
+    fetch_into(&repo, main, reference)?;
+    let commit = repo.find_reference(reference)?.peel_to_commit()?;
+    let mut checkout = git2::build::CheckoutBuilder::new();
+    checkout.force();
+    repo.checkout_tree(commit.as_object(), Some(&mut checkout))?;
+    repo.set_head_detached(commit.id())?;
+    Ok(())
+}
+
+/// Whether the repository at `root` has `reference`.
+pub fn has_ref(root: &Path, reference: &str) -> Result<bool> {
+    Ok(open_top(root)?.find_reference(reference).is_ok())
+}
+
+/// Copies `reference` from the repository at `from` into the one at `to`.
+/// Never moves an existing ref to a different commit.
+pub fn fetch_ref(to: &Path, from: &Path, reference: &str) -> Result<()> {
+    fetch_into(&Repository::open(to)?, from, reference)
+}
+
+fn fetch_into(repo: &Repository, from: &Path, reference: &str) -> Result<()> {
+    let url = from.to_str().context("Path is not UTF-8")?;
+    repo.remote_anonymous(url)?
+        .fetch(&[format!("{reference}:{reference}")], None, None)?;
+    Ok(())
+}
+
+/// Applies what a finished line changed (`fork..end`, both in `main`) to the
+/// files in `workdir`, its parent's checkout. All or nothing: when the parent
+/// has changed the same lines since the fork, nothing is written and the
+/// error says why. HEAD and the index are never touched.
+pub fn apply_line(workdir: &Path, main: &Path, fork: &str, end: &str) -> Result<()> {
+    let repo = open_top(workdir)?;
+    if workdir != main {
+        fetch_into(&repo, main, end)?;
+    }
+    let tree = |r: &str| -> Result<git2::Tree<'_>> {
+        Ok(repo.find_reference(r)?.peel_to_commit()?.tree()?)
+    };
+    let mut opts = DiffOptions::new();
+    opts.ignore_submodules(true)
+        .include_typechange(true)
+        .show_binary(true);
+    let diff = repo.diff_tree_to_tree(Some(&tree(fork)?), Some(&tree(end)?), Some(&mut opts))?;
+    if diff.deltas().len() == 0 {
+        return Ok(());
+    }
+    repo.apply(&diff, git2::ApplyLocation::WorkDir, None)
+        .context("Its changes overlap edits made here since it started")?;
+    Ok(())
 }
 
 /// Merges a finished line into its goal: a real three-way merge of
@@ -270,11 +333,11 @@ pub fn merge_line(
     Ok(Ok(commit.to_string()))
 }
 
-/// What a landing would carry: the working tree, new files included, as a
-/// commit under `reference` on top of HEAD (and the goal's merges, when
-/// given), plus every path that differs from `base`.
+/// What a landing carries: the accepted candidate, its tree, and every path
+/// that differs from the target branch.
 pub struct Landing {
     pub commit: String,
+    pub tree: String,
     pub files: Vec<LandFile>,
 }
 pub struct LandFile {
@@ -283,18 +346,18 @@ pub struct LandFile {
     pub blob: Option<String>,
     pub mode: i32,
 }
-pub fn land_snapshot(
-    root: &Path,
-    reference: &str,
-    goal: Option<&str>,
-    base: &str,
-    message: &str,
-) -> Result<Landing> {
+
+/// The tree that was accepted, sealed: the working tree, new files included,
+/// as a commit under `reference` on top of HEAD (and the goal's merges, when
+/// given). Returns the commit, its tree and HEAD. Only `reference` is written.
+pub struct Sealed {
+    pub commit: String,
+    pub tree: String,
+    pub head: String,
+}
+pub fn seal(root: &Path, reference: &str, goal: Option<&str>, message: &str) -> Result<Sealed> {
     let repo = open_top(root)?;
     let head = repo.head()?.peel_to_commit()?;
-    let base = repo.find_commit(git2::Oid::from_str(base)?).context(
-        "This checkout doesn't have the target branch's latest commit. Pull, then land again.",
-    )?;
     let (_, working) = trees(&repo, true)?;
     let merged = goal
         .and_then(|r| repo.find_reference(r).ok())
@@ -303,10 +366,54 @@ pub fn land_snapshot(
     if let Some(m) = merged.as_ref().filter(|m| m.id() != head.id()) {
         parents.push(m);
     }
-    let sig = git2::Signature::now("Paper Aero", "land@paper.local")?;
-    let tree = repo.find_tree(working)?;
-    let commit = repo.commit(None, &sig, &sig, message, &tree, &parents)?;
+    let sig = git2::Signature::now("Paper Aero", "accept@paper.local")?;
+    let commit = repo.commit(
+        None,
+        &sig,
+        &sig,
+        message,
+        &repo.find_tree(working)?,
+        &parents,
+    )?;
+    // Accepting again (after a new run and fresh proof) replaces the seal.
     repo.reference(reference, commit, true, message)?;
+    Ok(Sealed {
+        commit: commit.to_string(),
+        tree: working.to_string(),
+        head: head.id().to_string(),
+    })
+}
+
+/// What landing the sealed `candidate` onto `base` would change. Reads only
+/// Git objects, never the working tree, so nothing edited after acceptance
+/// can join. Refuses when `reference` no longer points at the candidate, or
+/// when `base` has commits the accepted checkout never had.
+pub fn candidate_landing(
+    root: &Path,
+    reference: &str,
+    candidate: &str,
+    base: &str,
+) -> Result<Landing> {
+    let repo = open_top(root)?;
+    let sealed = repo
+        .find_reference(reference)
+        .ok()
+        .and_then(|r| r.target())
+        .map(|o| o.to_string());
+    ensure!(
+        sealed.as_deref() == Some(candidate),
+        "What you accepted is no longer recorded. Run the goal again and accept it."
+    );
+    let candidate = repo.find_commit(git2::Oid::from_str(candidate)?)?;
+    let base = repo.find_commit(git2::Oid::from_str(base)?).context(
+        "This checkout doesn't have the target branch's latest commit. Pull, then land again.",
+    )?;
+    let accepted_on = candidate.parent_id(0)?;
+    ensure!(
+        accepted_on == base.id() || repo.graph_descendant_of(accepted_on, base.id())?,
+        "The target branch has moved on since you accepted. Pull, run the goal again and accept it."
+    );
+    let tree = candidate.tree()?;
     let mut opts = DiffOptions::new();
     opts.ignore_submodules(true).include_typechange(true);
     let diff = repo.diff_tree_to_tree(Some(&base.tree()?), Some(&tree), Some(&mut opts))?;
@@ -338,7 +445,8 @@ pub fn land_snapshot(
         });
     }
     Ok(Landing {
-        commit: commit.to_string(),
+        commit: candidate.id().to_string(),
+        tree: tree.id().to_string(),
         files,
     })
 }
@@ -555,14 +663,9 @@ mod tests {
         fs::write(root.join("new.txt"), "n\n").unwrap();
         fs::write(root.join(".gitignore"), "secret.txt\n").unwrap();
         fs::write(root.join("secret.txt"), "s\n").unwrap();
-        let l = land_snapshot(
-            &root,
-            "refs/paperaero/land/g",
-            None,
-            &head.to_string(),
-            "land",
-        )
-        .unwrap();
+        let r = "refs/paperaero/accepted/g";
+        let sealed = seal(&root, r, None, "accept").unwrap();
+        let l = candidate_landing(&root, r, &sealed.commit, &head.to_string()).unwrap();
         let mut paths: Vec<(String, bool)> = l
             .files
             .iter()
@@ -580,16 +683,9 @@ mod tests {
             "ignored files never land"
         );
         assert_eq!(read(&repo, &l.commit, "a.txt"), "a2\n");
-        assert!(
-            land_snapshot(
-                &root,
-                "refs/paperaero/land/g",
-                None,
-                "0123456789012345678901234567890123456789",
-                "x"
-            )
-            .is_err()
-        );
+        assert_eq!(l.tree, sealed.tree);
+        let missing = "0123456789012345678901234567890123456789";
+        assert!(candidate_landing(&root, r, &sealed.commit, missing).is_err());
         assert_eq!(repo.head().unwrap().target().unwrap(), head);
         let _ = fs::remove_dir_all(&root);
     }
@@ -608,32 +704,127 @@ mod tests {
     }
 
     /// Research 08: A forks, someone else writes a file, A finishes. A's
-    /// line must not claim the other writer's edit.
+    /// line must not claim the other writer's edit, and both edits survive.
     #[test]
     fn a_line_never_carries_another_writers_edits() {
         let (root, repo, _) = repo_with("attrib", &[("a.txt", "a\n")]);
+        let copy = root.join(".git/paperaero/lines/a");
         let fork = "refs/paperaero/line/g/a";
         let end = "refs/paperaero/end/g/a";
         line_snapshot(&root, fork, None, "fork").unwrap();
+        private_copy(&root, &copy, fork).unwrap();
+        assert_eq!(fs::read_to_string(copy.join("a.txt")).unwrap(), "a\n");
+        // Another writer (or you) edits the shared checkout meanwhile.
         fs::write(root.join("b.txt"), "written by another line\n").unwrap();
-        fs::write(root.join("a.txt"), "a, by line a\n").unwrap();
-        line_snapshot(&root, end, Some(fork), "end").unwrap();
+        // Line a edits only its own copy, and may commit there.
+        fs::write(copy.join("a.txt"), "a, by line a\n").unwrap();
+        assert!(!copy.join("b.txt").exists());
+        line_snapshot(&copy, end, Some(fork), "end").unwrap();
+        fetch_ref(&root, &copy, end).unwrap();
         assert_eq!(changed(&repo, fork, end), ["a.txt"]);
+        // Its work comes back to the shared checkout; the other edit stays.
+        apply_line(&root, &root, fork, end).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("a.txt")).unwrap(),
+            "a, by line a\n"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("b.txt")).unwrap(),
+            "written by another line\n"
+        );
+        // HEAD never moved, and the copy is invisible to the shared tree.
+        assert!(
+            repo.statuses(None)
+                .unwrap()
+                .iter()
+                .all(|e| !e.path().unwrap().starts_with(".git"))
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// Research 08: an edit made after acceptance must not land.
+    /// A line whose changes overlap edits made in its parent since the fork
+    /// writes nothing to the parent.
+    #[test]
+    fn an_overlapping_line_leaves_the_parent_untouched() {
+        let (root, _repo, _) = repo_with("overlap", &[("a.txt", "a\n"), ("c.txt", "c\n")]);
+        let copy = root.join(".git/paperaero/lines/o");
+        let fork = "refs/paperaero/line/g/o";
+        let end = "refs/paperaero/end/g/o";
+        line_snapshot(&root, fork, None, "fork").unwrap();
+        private_copy(&root, &copy, fork).unwrap();
+        fs::write(copy.join("a.txt"), "line\n").unwrap();
+        fs::write(copy.join("c.txt"), "line c\n").unwrap();
+        line_snapshot(&copy, end, Some(fork), "end").unwrap();
+        fetch_ref(&root, &copy, end).unwrap();
+        fs::write(root.join("a.txt"), "parent\n").unwrap();
+        assert!(apply_line(&root, &root, fork, end).is_err());
+        assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "parent\n");
+        assert_eq!(fs::read_to_string(root.join("c.txt")).unwrap(), "c\n");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A child of a child forks from its parent's private copy.
+    #[test]
+    fn a_nested_line_forks_from_its_parents_copy() {
+        let (root, repo, _) = repo_with("nested", &[("a.txt", "a\n")]);
+        let (p, c) = (
+            root.join(".git/paperaero/lines/p"),
+            root.join(".git/paperaero/lines/c"),
+        );
+        let (pf, cf, ce) = (
+            "refs/paperaero/line/g/p",
+            "refs/paperaero/line/g/c",
+            "refs/paperaero/end/g/c",
+        );
+        line_snapshot(&root, pf, None, "fork p").unwrap();
+        private_copy(&root, &p, pf).unwrap();
+        fs::write(p.join("p.txt"), "parent line\n").unwrap();
+        line_snapshot(&p, cf, None, "fork c").unwrap();
+        fetch_ref(&root, &p, cf).unwrap();
+        private_copy(&root, &c, cf).unwrap();
+        assert!(c.join("p.txt").exists());
+        fs::write(c.join("c.txt"), "child line\n").unwrap();
+        line_snapshot(&c, ce, Some(cf), "end c").unwrap();
+        fetch_ref(&root, &c, ce).unwrap();
+        assert_eq!(changed(&repo, cf, ce), ["c.txt"]);
+        apply_line(&p, &root, cf, ce).unwrap();
+        assert!(p.join("c.txt").exists());
+        assert!(!root.join("c.txt").exists() && !root.join("p.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Research 08: an edit made after acceptance must not land, and a
+    /// target branch that moved on refuses the landing.
     #[test]
     fn land_publishes_the_accepted_tree_not_later_edits() {
         let (root, repo, head) = repo_with("accepted", &[("a.txt", "a\n")]);
         fs::write(root.join("a.txt"), "accepted\n").unwrap();
-        let accepted = repo.revparse_single("HEAD").unwrap().id();
-        let _ = accepted;
+        let r = "refs/paperaero/accepted/g";
+        let sealed = seal(&root, r, None, "accept").unwrap();
         fs::write(root.join("late.txt"), "edited after acceptance\n").unwrap();
-        let l = land_snapshot(&root, "refs/paperaero/land/g", None, &head.to_string(), "land")
-            .unwrap();
+        fs::write(root.join("a.txt"), "edited after acceptance\n").unwrap();
+        let l = candidate_landing(&root, r, &sealed.commit, &head.to_string()).unwrap();
         let paths: Vec<&str> = l.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, ["a.txt"]);
+        assert_eq!(read(&repo, &l.commit, "a.txt"), "accepted\n");
+        // A newer commit on the target that the accepted checkout never had.
+        let sig = git2::Signature::now("t", "t@t").unwrap();
+        let parent = repo.find_commit(head).unwrap();
+        let moved = repo
+            .commit(
+                None,
+                &sig,
+                &sig,
+                "upstream",
+                &parent.tree().unwrap(),
+                &[&parent],
+            )
+            .unwrap();
+        assert!(candidate_landing(&root, r, &sealed.commit, &moved.to_string()).is_err());
+        // A seal that was replaced no longer lands.
+        let again = seal(&root, r, None, "accept again").unwrap();
+        assert!(candidate_landing(&root, r, &sealed.commit, &head.to_string()).is_err());
+        assert!(candidate_landing(&root, r, &again.commit, &head.to_string()).is_ok());
         let _ = fs::remove_dir_all(&root);
     }
 }

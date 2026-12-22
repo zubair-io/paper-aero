@@ -3,13 +3,18 @@
 //! reviews and checks) then decide when it merges. Paper Aero never pushes to
 //! that branch.
 //!
-//! 1. `landPreview` records the working tree, new files included, as
-//!    `refs/paperaero/land/<goal>` (with the goal's line merges as a parent)
-//!    and lists every path that differs from the default branch on GitHub.
+//! 0. Accepting a goal seals the working tree at that moment, new files
+//!    included, as `refs/paperaero/accepted/<goal>` (with the goal's line
+//!    merges as a parent) and records it with its proof receipts in
+//!    `goal_candidates`. Nothing edited afterwards can join it.
+//! 1. `landPreview` lists every path where that sealed tree differs from the
+//!    default branch on GitHub. It refuses when the default branch has
+//!    commits the accepted checkout never had: pull, run and accept again.
 //! 2. `landGoal`, after you confirm that list, sends those files through the
-//!    GitHub API (no local `git` runs, so no project hooks or config), makes
-//!    one commit on top of the default branch on a new `paperaero/…` branch,
-//!    and opens the pull request.
+//!    GitHub API (no local `git` runs, so no project hooks or config), and
+//!    checks that the tree GitHub built is exactly the accepted tree before
+//!    it makes one commit on top of the default branch on a new
+//!    `paperaero/…` branch and opens the pull request.
 use super::*;
 use base64::Engine;
 
@@ -24,7 +29,41 @@ struct Plan {
     title: String,
     root: PathBuf,
     landing: changes::Landing,
+    receipts: String,
     digest: String,
+}
+
+/// Seals what is being accepted, with the proof it was accepted on. Called
+/// by `acceptGoal` before the goal is marked accepted. Outside a Git
+/// repository there is nothing to land, so nothing is sealed.
+pub fn seal(a: &App, goal: &str) -> Result<()> {
+    let s = a.one("sessions", goal)?;
+    let root = PathBuf::from(field(
+        &a.one("projects", field(&s, "project_id")?)?,
+        "root_path",
+    )?);
+    if !root.join(".git").is_dir() {
+        return Ok(());
+    }
+    let receipts = a
+        .rows(
+            "select rowid as id from goal_checks where session_id=? order by rowid",
+            &[goal],
+        )?
+        .iter()
+        .map(|r| r["id"].clone())
+        .collect::<Vec<_>>();
+    let reference = format!("refs/paperaero/accepted/{goal}");
+    let goal_ref = format!("refs/paperaero/goal/{goal}");
+    let message = format!("Paper Aero: accepted goal {goal}");
+    let sealed = tokio::task::block_in_place(|| {
+        changes::seal(&root, &reference, Some(&goal_ref), &message)
+    })?;
+    a.change(
+        "insert or replace into goal_candidates(session_id,commit_id,tree_id,head_id,receipts) values(?,?,?,?,?)",
+        params![goal, sealed.commit, sealed.tree, sealed.head, json!(receipts).to_string()],
+    )?;
+    Ok(())
 }
 
 /// A branch name for the goal, always under `paperaero/`.
@@ -53,9 +92,10 @@ pub fn branch_for(goal: &str, title: &str) -> String {
     }
 }
 
-fn digest(files: &[changes::LandFile]) -> String {
+fn digest(commit: &str, files: &[changes::LandFile]) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    commit.hash(&mut h);
     for f in files {
         (&f.path, &f.blob, f.mode).hash(&mut h);
     }
@@ -115,12 +155,20 @@ async fn plan(a: &App, goal: &str, project: &str) -> Result<Plan> {
         branch != base && branch.starts_with("paperaero/"),
         "Unsupported branch"
     );
-    let reference = format!("refs/paperaero/land/{goal}");
-    let goal_ref = format!("refs/paperaero/goal/{goal}");
-    let message = format!("{title}\n\nLanded by Paper Aero from goal {goal}.");
+    let candidate = a
+        .rows("select * from goal_candidates where session_id=?", &[goal])?
+        .pop()
+        .context("This goal was accepted before Paper Aero kept what you accepted. Run it again and accept it to land.")?;
+    let reference = format!("refs/paperaero/accepted/{goal}");
+    let commit = field(&candidate, "commit_id")?.to_owned();
+    let receipts = field(&candidate, "receipts")?.to_owned();
     let landing = tokio::task::block_in_place(|| {
-        changes::land_snapshot(&root, &reference, Some(&goal_ref), &base_sha, &message)
+        changes::candidate_landing(&root, &reference, &commit, &base_sha)
     })?;
+    ensure!(
+        landing.tree == field(&candidate, "tree_id")?,
+        "What you accepted is no longer recorded. Run the goal again and accept it."
+    );
     ensure!(
         !landing.files.is_empty(),
         "Nothing to land: the files match {base}"
@@ -129,7 +177,7 @@ async fn plan(a: &App, goal: &str, project: &str) -> Result<Plan> {
         landing.files.len() <= MAX_FILES,
         "More than {MAX_FILES} files differ from {base}. Land it by hand."
     );
-    let digest = digest(&landing.files);
+    let digest = digest(&landing.commit, &landing.files);
     Ok(Plan {
         repo,
         base,
@@ -138,6 +186,7 @@ async fn plan(a: &App, goal: &str, project: &str) -> Result<Plan> {
         title,
         root,
         landing,
+        receipts,
         digest,
     })
 }
@@ -210,6 +259,12 @@ pub async fn land(a: &App, goal: &str, project: &str, seen: &str) -> Result<V> {
         Some(&json!({"base_tree": base_tree, "tree": tree})),
     )
     .await?;
+    // Git trees are content addressed: the same files give the same id. Stop
+    // before any commit or branch exists if GitHub's differs from the seal.
+    ensure!(
+        field(&made, "sha")? == p.landing.tree,
+        "GitHub built a different tree from the one you accepted. Nothing was published."
+    );
     let commit = merge::github_with(
         &[
             "api",
@@ -250,7 +305,7 @@ pub async fn land(a: &App, goal: &str, project: &str, seen: &str) -> Result<V> {
     let pr = merge::github_with(
         &["api", "--method", "POST", &format!("repos/{repo}/pulls"), "--input", "-"],
         Some(&json!({"title": p.title, "head": p.branch, "base": p.base,
-            "body": format!("Landed by Paper Aero from goal `{goal}`, accepted on the Mac.\n\n- Proof: {ok} of {n} stages passed on the host.\n- {} files changed.\n- The lines behind it are kept locally under `refs/paperaero/goal/{goal}`.", p.landing.files.len())})),
+            "body": format!("Landed by Paper Aero from goal `{goal}`, accepted on the Mac.\n\n- Proof: {ok} of {n} stages passed on the host (receipts {}).\n- This branch's tree is exactly the accepted tree `{}`.\n- {} files changed.\n- The lines behind it are kept locally under `refs/paperaero/goal/{goal}`; the accepted commit under `refs/paperaero/accepted/{goal}`.", p.receipts, p.landing.tree, p.landing.files.len())})),
     )
     .await?;
     let number = pr["number"].as_i64();
