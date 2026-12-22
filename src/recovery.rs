@@ -214,7 +214,7 @@ pub fn checkpoint(a: &App, k: &str) -> Result<Option<String>> {
     let state = json!({"bytes":sizes,"next":next}).to_string();
     a.change("insert into supervisor_events(session_id,event,detail) select ?1,'checkpoint',?2 where ?2 is not (select detail from supervisor_events where session_id=?1 and event='checkpoint' order by id desc limit 1)",params![k,state])?;
     let advice=match next{
-        Some(path)=>format!("Write {path} now with mkdir -p Sources Tests and a bash heredoc. Write one complete file per call, under 1800 tokens. The task already contains the M0 contract. Avoid repeated discovery or reading the whole PRD again. Preserve existing work."),
+        Some(path)=>format!("If the existing file is unfinished, complete it first. Otherwise write {path} now with mkdir -p Sources Tests and a bash heredoc. Use one focused bash call. Keep each edit under 900 tokens. For large files, write a first section and complete it with append calls before moving on. The task already contains the M0 contract. Avoid repeated discovery or reading the whole PRD again. Preserve existing work."),
         None=>"All files exist, which does not prove correctness. Address outstanding verifier diagnostics, otherwise finish now to trigger the native checks.".to_owned()
     };
     Ok(Some(format!(
@@ -306,5 +306,31 @@ mod integration {
             "transient"
         );
         assert_eq!(provider_error(&json!("auth failed 503")), "rejected");
+    }
+}
+
+pub fn local_ollama(e: &V) -> bool {
+    let Some(url) = e["base_url"]
+        .as_str()
+        .and_then(|s| reqwest::Url::parse(s).ok())
+    else {
+        return false;
+    };
+    url.port() == Some(11434)
+        && (local_host(url.as_str())
+            || url
+                .host_str()
+                .and_then(|h| h.parse::<std::net::Ipv4Addr>().ok())
+                .is_some_and(|ip| ip.is_private()))
+}
+
+pub fn output_limit(model: &str) -> i64 {
+    let name = model.to_ascii_lowercase();
+    if name.starts_with("muse-glimmer") {
+        4096
+    } else if name.starts_with("mistral-5-nano") {
+        8192
+    } else {
+        isolated_m0::MAX_TURN
     }
 }

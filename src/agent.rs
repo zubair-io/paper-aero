@@ -606,6 +606,15 @@ pub struct Cutoff {
     pub mid: String,
     pub reason: String,
 }
+#[derive(Debug)]
+struct StreamFailure(&'static str, V);
+impl std::fmt::Display for StreamFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Provider stream error ({})", self.0)
+    }
+}
+impl std::error::Error for StreamFailure {}
+
 // Only inference is retried. Dispatch takes place outside this function once
 // a complete successful turn has been returned to the agent.
 async fn stream(
@@ -613,6 +622,7 @@ async fn stream(
     k: &str,
     e: &V,
     history: &[V],
+    request_start: &mut Instant,
 ) -> Result<(String, Vec<V>, V, Option<Cutoff>)> {
     if !isolated_m0::enabled(a, k)? {
         return stream_once(a, k, e, history).await;
@@ -621,16 +631,25 @@ async fn stream(
     let mut compact = None;
     loop {
         let begin = Instant::now();
+        *request_start = begin;
         let result = stream_once(a, k, e, compact.as_deref().unwrap_or(history)).await;
         let (reason, usage) = match &result {
             Err(err) if err.downcast_ref::<Incomplete>().is_some() => (
                 "incomplete stream",
                 err.downcast_ref::<Incomplete>().unwrap().0.clone(),
             ),
-            Err(err)
-                if err.to_string() == "Provider stream error (transient)"
-                    || err.downcast_ref::<tokio::time::error::Elapsed>().is_some() =>
-            {
+            Err(err) if err.downcast_ref::<StreamFailure>().is_some() => {
+                let failure = err.downcast_ref::<StreamFailure>().unwrap();
+                if !retry::retryable_stream(
+                    failure.0,
+                    recovery::local_ollama(e),
+                    !e["keychain_service"].is_null(),
+                ) {
+                    return result;
+                }
+                (failure.0, failure.1.clone())
+            }
+            Err(err) if err.downcast_ref::<tokio::time::error::Elapsed>().is_some() => {
                 ("transient provider error", V::Null)
             }
             Err(err)
@@ -655,7 +674,7 @@ async fn stream(
         let charged = if reported {
             usage
         } else {
-            json!({"completion_tokens":isolated_m0::MAX_TURN})
+            json!({"completion_tokens":recovery::output_limit(field(e,"default_model")?)})
         };
         let delay = recovery::retry_delay(attempt, true, false);
         if delay.is_none() && result.is_ok() {
@@ -704,7 +723,7 @@ async fn stream_once(
     let mut request = json!({"model":e["default_model"],"messages":history,"stream":true,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":"bash","description":"Run bash inside the isolated workspace","parameters":{"type":"object","properties":{"command":{"type":"string"},"timeout_sec":{"type":"integer","default":120}},"required":["command"]}}}]});
     let budget = isolated_m0::budget(a, k, Some(field(e, "base_url")?)).await?;
     if let Some(cap) = budget {
-        request["max_tokens"] = json!(cap);
+        request["max_tokens"] = json!(cap.min(recovery::output_limit(field(e, "default_model")?)));
     }
     let response = send(a, e, request).await?;
     if response.status() == reqwest::StatusCode::BAD_REQUEST {
@@ -748,7 +767,7 @@ async fn stream_once(
                 if class == "context" {
                     bail!(ContextOverflow)
                 }
-                bail!("Provider stream error ({class})");
+                bail!(StreamFailure(class, usage));
             }
             if x["usage"].is_object() {
                 usage = x["usage"].clone()
@@ -1196,20 +1215,20 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             }
             progress::reset(a, k, &mut history, goal.is_some())?;
             let prices = meter::price(a, e)?;
-            let request_start = Instant::now();
+            let mut request_start = Instant::now();
             // OpenAI-compatible context-length 400: retry exactly once with a
             // fresh bounded history (original system + progress::rebuild_with_budget).
             // No other 400 and no content filter is ever retried, the provider
             // error body is never echoed, and no completed tool action is
             // replayed by the rebuild.
-            let streamed = match stream(a, k, e, &history).await {
+            let streamed = match stream(a, k, e, &history, &mut request_start).await {
                 Ok(ok) => Ok(ok),
                 Err(err) if uses_openai(e) && err.downcast_ref::<ContextOverflow>().is_some() => {
                     let fresh = retry_window(a, k, &history)?;
                     let note = "Context length exceeded. Retrying once with a smaller rebuilt window: system prompt, original task, user instructions, latest tool output and recent progress. Older turns stay archived; nothing was replayed.".to_string();
                     message(a, k, "system", &note, &V::Null, &V::Null)?;
                     history = fresh;
-                    stream(a, k, e, &history).await
+                    stream(a, k, e, &history, &mut request_start).await
                 }
                 Err(err) => Err(err),
             };

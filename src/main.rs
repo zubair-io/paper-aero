@@ -34,6 +34,7 @@ mod progress;
 mod providers;
 mod recheck;
 mod recovery;
+mod retry;
 mod repair;
 mod resource_policy;
 mod supervisor;

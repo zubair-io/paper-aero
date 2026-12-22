@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory() as tmp, http.server.HTTPServer(("127.0.0.1", 
             assert row == ("failed","blocked","blocked","Provider stream error (rejected)")
             assert len(seen)==4 and not (project/"forbidden").exists()
             assert (project/"Sources/Preview.swift").read_text()=="once\n"
-            assert "Write Sources/main.swift" in str(seen[-1])
+            assert "write sources/main.swift" in str(seen[-1]).lower()
             assert 73 in [r[0] for r in db.execute("select output from model_usage where outcome='incomplete'")]
             assert "sentinel-secret" not in str(api("state",id=sid))
             print("PASS transient retry, late usage, no partial dispatch, current progress, terminal state and redaction")
