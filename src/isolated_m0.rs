@@ -10,10 +10,11 @@ pub const SWIFTC: &str =
     "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc";
 const SDK: &str = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
 const SAMPLE: &str = "iss030e122639.NEF";
+pub const MAX_TURN: i64 = 16384;
 const POLICY: resource_policy::Budget = resource_policy::Budget {
     max_output: 120000,
     max_elapsed_ms: 3600000,
-    max_turn: 16384,
+    max_turn: MAX_TURN,
     min_free_bytes: 3 << 30,
 };
 static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
@@ -26,11 +27,27 @@ pub fn enabled(a: &App, k: &str) -> Result<bool> {
         .exists([k])?)
 }
 
-pub async fn budget(a: &App, k: &str) -> Result<Option<i64>> {
+pub async fn budget(a: &App, k: &str, endpoint: Option<&str>) -> Result<Option<i64>> {
     if !enabled(a, k)? {
         return Ok(None);
     }
-    for attempt in 0..=6 {
+    let local = endpoint.map(recovery::local_host).unwrap_or(true);
+    let mut waiting = false;
+    while local {
+        ensure!(
+            a.rows(
+                "select 1 from sessions where id=? and status in ('running','review')",
+                &[k]
+            )?
+            .len()
+                == 1,
+            "Stopped during resource wait"
+        );
+        let remaining=a.rows("select (unixepoch()-created_at)*1000 as elapsed from supervisor_jobs where session_id=?",&[k])?;
+        ensure!(
+            remaining[0]["elapsed"].as_i64().unwrap_or(i64::MAX) < POLICY.max_elapsed_ms,
+            "Resource wait reached job budget"
+        );
         let output = timeout(
             Duration::from_secs(3),
             Command::new("/usr/sbin/sysctl")
@@ -45,15 +62,22 @@ pub async fn budget(a: &App, k: &str) -> Result<Option<i64>> {
             "Missing Mac memory pressure metric"
         );
         let level = std::str::from_utf8(&output.stdout)?.trim().parse::<u32>()?;
-        if level == 1 {
+        if !recovery::wait_for_memory(local, endpoint.is_none(), level) {
+            if waiting {
+                recovery::memory_event(a, k, "resumed", "Memory pressure normal. Resuming.")?;
+            }
             break;
         }
-        a.change(
-            "insert into supervisor_events(session_id,event,detail) values(?,'memory wait',?)",
-            params![k, level.to_string()],
-        )?;
-        ensure!(attempt < 6, "Mac memory pressure persisted for a minute");
-        sleep(Duration::from_secs(10)).await;
+        if !waiting {
+            recovery::memory_event(
+                a,
+                k,
+                "waiting",
+                "Waiting for Mac memory pressure to return to normal. Automatic retry within job budget.",
+            )?;
+            waiting = true;
+        }
+        sleep(Duration::from_secs(5)).await;
     }
     let dir = a.dir.clone();
     let free = tokio::task::spawn_blocking(move || resource_policy::free_bytes(&dir)).await??;

@@ -33,6 +33,7 @@ mod pricing;
 mod progress;
 mod providers;
 mod recheck;
+mod recovery;
 mod repair;
 mod resource_policy;
 mod supervisor;
@@ -726,6 +727,7 @@ async fn main() -> Result<()> {
         where session_id in (select id from sessions where status in ('running','waiting_approval'));
     ")?;
     supervisor_host::install(&db)?;
+    recovery::install(&db)?;
     operations::recover(&db)?;
     db.execute_batch("commit")?;
     let pipe = env::args().nth(1).as_deref() == Some("--stdio");

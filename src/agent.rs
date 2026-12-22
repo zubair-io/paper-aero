@@ -431,11 +431,8 @@ fn retry_window(a: &App, k: &str, history: &[V]) -> Result<Vec<V>> {
         system,
         json!({"role":"user","content":progress::rebuild_with_budget(a, k, 8_000)?}),
     ];
-    let limit: usize = std::env::var("PAPER_CONTEXT_LIMIT_BYTES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(100_000);
-    let size: usize = fresh.iter().map(|h| h.to_string().len()).sum();
+    let limit = recovery::limit(a, k)?;
+    let size = serde_json::to_vec(&fresh)?.len();
     ensure!(
         size <= limit,
         "The rebuilt retry window ({size} bytes including the system prompt) still exceeds the {limit} byte context capacity; archive the session or raise PAPER_CONTEXT_LIMIT_BYTES."
@@ -609,7 +606,83 @@ pub struct Cutoff {
     pub mid: String,
     pub reason: String,
 }
+// Only inference is retried. Dispatch takes place outside this function once
+// a complete successful turn has been returned to the agent.
 async fn stream(
+    a: &App,
+    k: &str,
+    e: &V,
+    history: &[V],
+) -> Result<(String, Vec<V>, V, Option<Cutoff>)> {
+    if !isolated_m0::enabled(a, k)? {
+        return stream_once(a, k, e, history).await;
+    }
+    let mut attempt = 0;
+    let mut compact = None;
+    loop {
+        let begin = Instant::now();
+        let result = stream_once(a, k, e, compact.as_deref().unwrap_or(history)).await;
+        let (reason, usage) = match &result {
+            Err(err) if err.downcast_ref::<Incomplete>().is_some() => (
+                "incomplete stream",
+                err.downcast_ref::<Incomplete>().unwrap().0.clone(),
+            ),
+            Err(err)
+                if err.to_string() == "Provider stream error (transient)"
+                    || err.downcast_ref::<tokio::time::error::Elapsed>().is_some() =>
+            {
+                ("transient provider error", V::Null)
+            }
+            Err(err)
+                if err.downcast_ref::<reqwest::Error>().is_some_and(|r| {
+                    r.is_connect()
+                        || r.is_timeout()
+                        || r.is_body()
+                        || r.status().is_some_and(|s| {
+                            matches!(s.as_u16(), 408 | 429 | 500 | 502 | 503 | 504)
+                        })
+                }) =>
+            {
+                ("transport or temporary HTTP failure", V::Null)
+            }
+            Ok((_, _, usage, Some(cut))) if cut.reason.contains("length") => {
+                ("output limit", usage.clone())
+            }
+            _ => return result,
+        };
+        // Charge the reserved upper bound if a stream ended before usage.
+        let reported = usage["completion_tokens"].as_u64().is_some();
+        let charged = if reported {
+            usage
+        } else {
+            json!({"completion_tokens":isolated_m0::MAX_TURN})
+        };
+        let delay = recovery::retry_delay(attempt, true, false);
+        if delay.is_none() && result.is_ok() {
+            return result;
+        }
+        let elapsed = a.one("sessions", k)?["elapsed_ms"].as_i64().unwrap_or(0);
+        let ms = begin.elapsed().as_millis() as i64;
+        meter::record(a, k, e, &charged, meter::price(a, e)?, ms, elapsed + ms)?;
+        a.change("update model_usage set outcome=? where id=(select max(id) from model_usage where session_id=?)",params![if reported{"incomplete"}else{"estimated"},k])?;
+        let Some(seconds) = delay else {
+            bail!("Provider recovery exhausted after three retries ({reason})")
+        };
+        let note = format!(
+            "Recovery: {reason}. No action dispatched. Retry {} in {seconds}s. Write one short file at a time, split large edits into smaller commands.",
+            attempt + 1
+        );
+        message(a, k, "system", &note, &V::Null, &V::Null)?;
+        sleep(Duration::from_secs(seconds)).await;
+        ensure!(active(a, k), "Stopped");
+        let mut fresh = retry_window(a, k, history)?;
+        fresh.push(json!({"role":"user","content":note}));
+        progress::reset(a, k, &mut fresh, true)?;
+        compact = Some(fresh);
+        attempt += 1;
+    }
+}
+async fn stream_once(
     a: &App,
     k: &str,
     e: &V,
@@ -629,7 +702,7 @@ async fn stream(
         return Ok((text, calls, usage, None));
     }
     let mut request = json!({"model":e["default_model"],"messages":history,"stream":true,"stream_options":{"include_usage":true},"tools":[{"type":"function","function":{"name":"bash","description":"Run bash inside the isolated workspace","parameters":{"type":"object","properties":{"command":{"type":"string"},"timeout_sec":{"type":"integer","default":120}},"required":["command"]}}}]});
-    let budget = isolated_m0::budget(a, k).await?;
+    let budget = isolated_m0::budget(a, k, Some(field(e, "base_url")?)).await?;
     if let Some(cap) = budget {
         request["max_tokens"] = json!(cap);
     }
@@ -651,6 +724,7 @@ async fn stream(
     let mut calls = Vec::<V>::new();
     let mut usage = V::Null;
     let mut finished = false;
+    let mut cut_reason = None;
     'read: while let Some(bytes) = timeout(Duration::from_secs(900), response.chunk())
         .await
         .context("Model stream idle for 15 minutes")?
@@ -664,61 +738,36 @@ async fn stream(
                 continue;
             };
             if data == "[DONE]" {
-                finished = true;
+                // A framing sentinel alone cannot authorize a supervised action.
+                finished |= budget.is_none();
                 break 'read;
             }
             let x: V = serde_json::from_str(data)?;
-            ensure!(x["error"].is_null(), "Provider stream error");
+            if !x["error"].is_null() {
+                let class = recovery::provider_error(&x["error"]);
+                if class == "context" {
+                    bail!(ContextOverflow)
+                }
+                bail!("Provider stream error ({class})");
+            }
             if x["usage"].is_object() {
                 usage = x["usage"].clone()
             }
+            // Finish freezes the action. Keep draining for late usage only.
+            if finished {
+                continue;
+            }
             let ch = &x["choices"][0];
-            // Parse the trailing delta of the cutoff chunk before saving the
-            // partial; partial tool calls are saved as data but the runner must
-            // never execute them.
-            if matches!(
-                ch["finish_reason"].as_str(),
-                Some("length" | "content_filter")
-            ) {
-                let reason = format!(
-                    "Provider cut the response short (finish reason: {}).",
-                    ch["finish_reason"].as_str().unwrap_or("length")
-                );
-                let d = &ch["delta"];
-                if let Some(t) = d["content"].as_str() {
-                    text.push_str(t);
-                    a.change("update messages set content=? where id=?", [&text, &mid])?;
-                }
-                for part in d["tool_calls"].as_array().into_iter().flatten() {
-                    let n = part["index"].as_u64().unwrap_or(0) as usize;
-                    ensure!(n < 32, "Too many calls");
-                    calls.resize_with(
-                        calls.len().max(n + 1),
-                        || json!({"type":"function","id":"","function":{"name":"","arguments":""}}),
-                    );
-                    let call = &mut calls[n];
-                    if part["id"].is_string() {
-                        call["id"] = part["id"].clone()
+            if let Some(reason) = ch["finish_reason"].as_str() {
+                match reason {
+                    "length" | "content_filter" => {
+                        cut_reason = Some(format!(
+                            "Provider cut the response short (finish reason: {reason})."
+                        ))
                     }
-                    for key in ["name", "arguments"] {
-                        if let Some(t) = part["function"][key].as_str() {
-                            call["function"][key] =
-                                json!(format!("{}{t}", call["function"][key].as_str().unwrap()))
-                        }
-                    }
+                    "stop" | "tool_calls" | "function_call" => {}
+                    _ => bail!("Unrecognized provider finish reason"),
                 }
-                a.change(
-                    "update messages set tool_calls_json=?,meter_json=? where id=?",
-                    params![json!(calls).to_string(), usage.to_string(), mid],
-                )?;
-                let cutoff = Cutoff {
-                    text: text.clone(),
-                    calls: calls.clone(),
-                    usage: usage.clone(),
-                    mid: mid.clone(),
-                    reason,
-                };
-                return Ok((text, calls, usage, Some(cutoff)));
             }
             finished |= ch["finish_reason"].is_string();
             let d = &ch["delta"];
@@ -746,7 +795,7 @@ async fn stream(
             }
         }
     }
-    if !finished || (text.trim().is_empty() && calls.is_empty()) {
+    if !finished || (cut_reason.is_none() && text.trim().is_empty() && calls.is_empty()) {
         // Calls are still local data here. Never execute or replay a fragment.
         bail!(Incomplete(usage));
     }
@@ -754,7 +803,14 @@ async fn stream(
         "update messages set tool_calls_json=?,meter_json=? where id=?",
         params![json!(calls).to_string(), usage.to_string(), mid],
     )?;
-    Ok((text, calls, usage, None))
+    let cutoff = cut_reason.map(|reason| Cutoff {
+        text: text.clone(),
+        calls: calls.clone(),
+        usage: usage.clone(),
+        mid,
+        reason,
+    });
+    Ok((text, calls, usage, cutoff))
 }
 async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
     let s = a.one("sessions", k)?;
@@ -1135,6 +1191,9 @@ async fn run(a: &App, k: &str, root: &Path, name: &str, e: &V) -> Result<()> {
             // Proactive context reset for ordinary and goal chats alike. Trim
             // the in-flight history before streaming; the durable transcript is
             // untouched and every reset is recorded and shown to the operator.
+            if let Some(note) = recovery::checkpoint(a, k)? {
+                history.push(json!({"role":"user","content":note}));
+            }
             progress::reset(a, k, &mut history, goal.is_some())?;
             let prices = meter::price(a, e)?;
             let request_start = Instant::now();

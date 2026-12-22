@@ -404,10 +404,7 @@ pub async fn diagnose(a: &App, k: &str, root: &Path) -> Result<Option<String>> {
 // objective, constraints, latest requests, recent progress, completed tools
 // and goal guidance as labelled historical data.
 pub fn reset(a: &App, k: &str, history: &mut Vec<V>, goal: bool) -> Result<()> {
-    let limit: usize = std::env::var("PAPER_CONTEXT_LIMIT_BYTES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(100_000);
+    let limit = recovery::limit(a, k)?;
     let size: usize = serde_json::to_vec(&*history)?.len();
     if size <= limit {
         return Ok(());
@@ -474,10 +471,7 @@ pub fn rebuild_with_budget(a: &App, k: &str, recent: usize) -> Result<String> {
     fs::rename(&tmp, &path)?;
     let session = a.one("sessions", k)?;
     let task = field(&session, "task")?;
-    let limit: usize = std::env::var("PAPER_CONTEXT_LIMIT_BYTES")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(100_000);
+    let limit = recovery::limit(a, k)?;
     let guidance = goals::get(a, k)?;
     let latest = transcript
         .iter()
@@ -492,6 +486,7 @@ pub fn rebuild_with_budget(a: &App, k: &str, recent: usize) -> Result<String> {
     // alone exceed capacity, fail clearly instead of cutting user instructions.
     let fixed = json!({
       "original_task": task,
+      "workspace_checkpoint": recovery::checkpoint(a,k)?,
       "goal_guidance": guidance.as_ref().map(goals::instructions),
       "latest_user_request": latest_field,
       "recent_history": [],
@@ -513,6 +508,10 @@ pub fn rebuild_with_budget(a: &App, k: &str, recent: usize) -> Result<String> {
         let len = row.to_string().len();
         let role = row["role"].as_str().unwrap_or("");
         let text = row["content"].as_str().unwrap_or("");
+        if role == "system" && (text.starts_with("Context reset") || text.starts_with("Recovery: "))
+        {
+            continue;
+        }
         // Never duplicate the task or the latest request inside the recent window.
         if text == task || text == latest {
             continue;
@@ -543,6 +542,7 @@ pub fn rebuild_with_budget(a: &App, k: &str, recent: usize) -> Result<String> {
     recent.reverse();
     let mut record = json!({
       "original_task": task,
+      "workspace_checkpoint": recovery::checkpoint(a,k)?,
       "goal_guidance": guidance.as_ref().map(goals::instructions),
       "latest_user_request": latest_field,
       "recent_history": recent,

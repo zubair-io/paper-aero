@@ -143,7 +143,7 @@ async fn verify(a: &App, k: &str, s: &V, inputs: &str) -> Result<()> {
             "Evidence must be outside the project"
         );
         let issues: V = if isolated {
-            isolated_m0::budget(a, k).await?;
+            isolated_m0::budget(a, k, None).await?;
             isolated_m0::verify(
                 &root,
                 &folder,
