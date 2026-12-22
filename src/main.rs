@@ -40,6 +40,12 @@ mod followup;
 mod goals;
 mod graph;
 mod home;
+mod autonomous;
+mod coordinator;
+mod extract;
+mod isolation;
+mod isolated_m0;
+mod resource_policy;
 mod work;
 mod land;
 mod lines;
@@ -176,6 +182,9 @@ async fn api(State(a): State<App>, h: HeaderMap, Json(v): Json<V>) -> Response {
 async fn action(a: App, v: V) -> Result<V> {
     let key = v["id"].as_str().unwrap_or("");
 
+    if matches!(v["op"].as_str(),Some("chat"|"restart"|"switch")) && !a.rows("select 1 from coordination where session=?",&[key])?.is_empty() {
+        bail!("This is an isolated coordination record. Use the project conversation to request another run.")
+    }
     match field(&v, "op")? {
         "mcp" => return mcp::settings(&a, &v).await,
         "spend" => return meter::report(&a, key, &v["days"]),
@@ -463,6 +472,8 @@ async fn action(a: App, v: V) -> Result<V> {
         }
         "operations" => return Ok(json!(operations::history(&a, key)?)),
         "goalGraph" => return graph::view(&a, key, field(&v, "project")?),
+        "coordinate" => return autonomous::start(&a,&v),
+        "coordinationFolder" => return autonomous::reveal(&a,key,field(&v,"session")?).await,
         "workList" => return work::list(&a,key),
         "workTrack" => return work::track(&a.db.lock().unwrap(),key,&v),
         "workUpdate" => return work::update(&a.db.lock().unwrap(),key,&v),
@@ -714,6 +725,7 @@ async fn main() -> Result<()> {
         where session_id in (select id from sessions where status in ('running','waiting_approval'));
     ")?;
     operations::recover(&db)?;
+    db.execute("update coordination set phase='blocked', detail='Engine interrupted. Inspect saved evidence before retrying.' where phase in ('planning','coding','verifying','repairing','queued','written')",[])?;
     db.execute_batch("commit")?;
     let pipe = env::args().nth(1).as_deref() == Some("--stdio");
     let listener = if pipe {

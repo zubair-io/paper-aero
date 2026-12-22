@@ -51,7 +51,7 @@ export class Route {
   }
   get hasParentSession() {
     return this.items.some(
-      (i) => i.number === this.current?.parent && i.session,
+      (i) => i.number === this.current?.parent && !i.phase && i.session,
     );
   }
   get photos() {
@@ -77,6 +77,12 @@ export class Route {
       return this.items.length || this.app.phone
         ? "Browse work"
         : "What should we build?";
+    if (i.phase)
+      return i.phase === "blocked"
+        ? "Inspect blocker"
+        : i.phase === "review"
+          ? "Review results"
+          : "Inspect progress";
     if (i.decision) return "Review closed work";
     if (i.status === "Linked") return "Open shared session";
     if (!i.session) return this.app.phone ? "View request" : "Plan this work";
@@ -145,13 +151,18 @@ export class Route {
         events.push({
           t: w.created,
           item: w,
-          text: w.objective.toLowerCase().startsWith(w.kind.toLowerCase() + " ")
-            ? w.objective.slice(w.kind.length + 1)
-            : w.objective,
+          text: w.phase
+            ? w.objective + " · " + w.phase
+            : w.objective.toLowerCase().startsWith(w.kind.toLowerCase() + " ")
+              ? w.objective.slice(w.kind.length + 1)
+              : w.objective,
           branch: !!i && w !== i,
         });
     }
+    if (i?.phase && i.detail)
+      events.push({ t: i.updated, text: i.detail, workDetail: true });
     for (const r of [...(this.feed.reports || [])].reverse()) {
+      if (this.items.some((w) => w.phase && w.session === r.goal)) continue;
       if (!i || (i.status !== "Linked" && r.goal === i.session))
         events.push({ ...r, text: (i ? "" : r.goalTitle + " · ") + r.text });
     }
@@ -188,9 +199,26 @@ export class Route {
   matches(s) {
     return s.toLowerCase().includes(this.filter.toLowerCase());
   }
+  recipe = "sources";
+  withPrd = false;
+  async coordinate() {
+    if (!this.provider || !this.objective.trim()) return;
+    const result = await this.run("coordinate", {
+      endpoint: this.provider.id,
+      text: this.objective.trim(),
+      recipe: this.recipe,
+      prd: this.withPrd,
+      confirm: true,
+    });
+    if (result) {
+      if (this.draft.trim() === this.objective.trim()) this.save("");
+      this.choose(result.number);
+    }
+  }
   state(i) {
     return (
       i.decision ||
+      i.phase ||
       (i.status === "completed"
         ? "Session ended"
         : i.status?.replaceAll("_", " ")) ||
@@ -198,7 +226,8 @@ export class Route {
     );
   }
   inspect(r) {
-    if (r.item) this.choose(r.item.number);
+    if (r.workDetail) this.show("Request");
+    else if (r.item) this.choose(r.item.number);
     else if (r.goal) this.app.go("session", r.goal);
     else if (this.photos) this.show("Compare");
     else this.show("Conversation");
@@ -214,7 +243,7 @@ export class Route {
       else this.plan();
       return;
     }
-    if (i.decision || !i.session) {
+    if (i.phase || i.decision || !i.session) {
       this.show("Request");
       return;
     }
@@ -224,6 +253,8 @@ export class Route {
     );
   }
   plan(fix = false, text = this.draft) {
+    this.recipe = "sources";
+    this.withPrd = false;
     this.objective = text;
     this.parent = fix ? this.current : null;
     this.kind =

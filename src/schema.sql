@@ -349,3 +349,13 @@ SELECT project_id,task,'Build',id,created_at FROM sessions s
 WHERE parent_session_id IS NULL AND NOT EXISTS
 (SELECT 1 FROM work_items w WHERE w.session=s.id)
 ORDER BY created_at,rowid;
+
+CREATE TABLE IF NOT EXISTS coordination (
+ session TEXT PRIMARY KEY REFERENCES sessions(id),
+ root TEXT NOT NULL REFERENCES sessions(id),
+ phase TEXT NOT NULL,
+ artifact TEXT,
+ detail TEXT NOT NULL DEFAULT '',
+ updated INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS coordination_root ON coordination(root);
