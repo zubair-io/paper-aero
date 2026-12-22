@@ -394,6 +394,12 @@ impl Job {
                     self.phase(kid, phase, &findings)?;
                     let mut context = format!("All tickets: {plan:?}");
                     for (_, path) in plan.iter().take(done) {
+                        // A repair needs the failing source. Sibling mains are
+                        // independent executables, and can consume the entire
+                        // context budget or leak a test-only fallback.
+                        if self.mac && !relevant_source(file, path) {
+                            continue;
+                        }
                         if let Ok(code) = fs::read_to_string(folder.join(path)) {
                             context.push_str(&format!(
                                 "\n{path}\n{}\n",
@@ -517,6 +523,9 @@ fn validate(input: &str, mac: bool) -> Result<Vec<(String, String)>> {
     }
     Ok(plan)
 }
+fn relevant_source(file: &str, path: &str) -> bool {
+    file == path || path == FILES[0]
+}
 fn repair_index(plan: &[(String, String)], error: &str) -> usize {
     let diagnostics = serde_json::from_str::<V>(error).unwrap_or_default();
     let path = if let Some(owner) = diagnostics["owner"]
@@ -581,6 +590,14 @@ mod tests {
         assert!(validate(&plan("src", "Src/file"), false).is_err());
         assert!(validate(&plan("A.rs", "a.rs"), false).is_err());
         assert!(validate(&plan("Sources/Preview.swift", "Sources/main.swift"), true).is_err());
+    }
+    #[test]
+    fn repair_context_stays_with_the_file_and_its_dependencies() {
+        assert!(relevant_source(FILES[1], FILES[0]));
+        assert!(relevant_source(FILES[2], FILES[0]));
+        assert!(!relevant_source(FILES[0], FILES[2]));
+        assert!(!relevant_source(FILES[1], FILES[2]));
+        assert!(!relevant_source(FILES[2], FILES[1]));
     }
     #[test]
     fn independent_verifier_owns_fault_assignment() {
