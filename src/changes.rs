@@ -593,4 +593,47 @@ mod tests {
         assert_eq!(repo.head().unwrap().target().unwrap(), head);
         let _ = fs::remove_dir_all(&root);
     }
+
+    fn changed(repo: &Repository, from: &str, to: &str) -> Vec<String> {
+        let tree = |r: &str| repo.revparse_single(r).unwrap().peel_to_tree().unwrap();
+        let diff = repo
+            .diff_tree_to_tree(Some(&tree(from)), Some(&tree(to)), None)
+            .unwrap();
+        let mut paths: Vec<String> = diff
+            .deltas()
+            .map(|d| d.new_file().path().unwrap().to_string_lossy().into_owned())
+            .collect();
+        paths.sort();
+        paths
+    }
+
+    /// Research 08: A forks, someone else writes a file, A finishes. A's
+    /// line must not claim the other writer's edit.
+    #[test]
+    fn a_line_never_carries_another_writers_edits() {
+        let (root, repo, _) = repo_with("attrib", &[("a.txt", "a\n")]);
+        let fork = "refs/paperaero/line/g/a";
+        let end = "refs/paperaero/end/g/a";
+        line_snapshot(&root, fork, None, "fork").unwrap();
+        fs::write(root.join("b.txt"), "written by another line\n").unwrap();
+        fs::write(root.join("a.txt"), "a, by line a\n").unwrap();
+        line_snapshot(&root, end, Some(fork), "end").unwrap();
+        assert_eq!(changed(&repo, fork, end), ["a.txt"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Research 08: an edit made after acceptance must not land.
+    #[test]
+    fn land_publishes_the_accepted_tree_not_later_edits() {
+        let (root, repo, head) = repo_with("accepted", &[("a.txt", "a\n")]);
+        fs::write(root.join("a.txt"), "accepted\n").unwrap();
+        let accepted = repo.revparse_single("HEAD").unwrap().id();
+        let _ = accepted;
+        fs::write(root.join("late.txt"), "edited after acceptance\n").unwrap();
+        let l = land_snapshot(&root, "refs/paperaero/land/g", None, &head.to_string(), "land")
+            .unwrap();
+        let paths: Vec<&str> = l.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["a.txt"]);
+        let _ = fs::remove_dir_all(&root);
+    }
 }
