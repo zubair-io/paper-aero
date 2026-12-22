@@ -249,6 +249,31 @@ impl Job {
                 self.task,
                 if self.mac { CONTRACT } else { &self.brief }
             );
+            let original = if feedback.is_empty() {
+                None
+            } else {
+                Some(fs::read_to_string(folder.join(file))?)
+            };
+            let prompt = if let Some(old) = &original {
+                format!(
+                    r#"Repair only {file}. Return JSON {{"edits":[{{"old":"exact unique substring from this file","new":"replacement"}}]}}. Use 1-4 localized edits. Keep unrelated code and tests intact. Each old value must occur exactly once including whitespace. No diff markers or line numbers. No complete file rewrites over 2000 bytes. Fix the implementation, never skip a check or add a test-only workaround.
+Objective: {}
+Assignment: {title}
+Contract: {}
+Existing file:
+{old}
+Independent findings: {feedback}
+{issue}"#,
+                    self.task,
+                    if self.mac {
+                        CONTRACT
+                    } else {
+                        "Keep the approved interface."
+                    }
+                )
+            } else {
+                prompt
+            };
             if !feedback.is_empty() || !issue.is_empty() {
                 agent::message(
                     &self.a,
@@ -260,13 +285,22 @@ impl Job {
                 )?;
             }
             let result = self
-                .ask(worker, &prompt, false)
+                .ask(worker, &prompt, original.is_some())
                 .await
-                .and_then(|s| extract::source(&s));
+                .and_then(|s| match &original {
+                    Some(old) => patch(old, &s),
+                    None => extract::source(&s),
+                });
             match result {
                 Ok(src) => {
                     ensure!(self.active(), "Stopped");
                     let path = folder.join(file);
+                    if let Some(old) = &original {
+                        ensure!(
+                            fs::read_to_string(&path)? == *old,
+                            "Source changed before repair"
+                        );
+                    }
                     fs::create_dir_all(path.parent().unwrap())?;
                     ensure!(
                         path.parent().unwrap().canonicalize()? == path.parent().unwrap(),
@@ -292,7 +326,11 @@ impl Job {
                     return Ok(());
                 }
                 Err(e) => {
-                    issue = format!("Retry a shorter complete file. Last response failed: {e}");
+                    issue = if original.is_some() {
+                        format!("Rejected edit: {e}. Retry with smaller exact edits.")
+                    } else {
+                        format!("Retry a shorter complete file. Last response failed: {e}")
+                    };
                     self.phase(worker, "coding", &issue)?;
                 }
             }
@@ -523,6 +561,42 @@ fn validate(input: &str, mac: bool) -> Result<Vec<(String, String)>> {
     }
     Ok(plan)
 }
+// Match against one immutable input. Applying in reverse preserves offsets.
+fn patch(source: &str, response: &str) -> Result<String> {
+    let v: V = serde_json::from_str(response)?;
+    let edits = v["edits"].as_array().context("Missing edits")?;
+    ensure!((1..=4).contains(&edits.len()), "Expected one to four edits");
+    let mut replacements = vec![];
+    for edit in edits {
+        let old = edit["old"].as_str().context("Missing original")?;
+        let new = edit["new"].as_str().context("Missing replacement")?;
+        ensure!(
+            !old.trim().is_empty()
+                && old != new
+                && old.len() <= 2000
+                && new.len() <= 5000
+                && !new.contains('\0'),
+            "Invalid or oversized edit"
+        );
+        let pos = source.find(old).context("Original text does not match")?;
+        ensure!(source.rfind(old) == Some(pos), "Ambiguous match");
+        replacements.push((pos, pos + old.len(), new));
+    }
+    replacements.sort_unstable();
+    let mut output = source.to_owned();
+    let mut bound = source.len();
+    for (start, end, new) in replacements.into_iter().rev() {
+        ensure!(end <= bound, "Overlapping edits");
+        output.replace_range(start..end, new);
+        bound = start;
+    }
+    ensure!(
+        !output.trim().is_empty() && output.len() <= 262144 && output != source,
+        "Empty or unchanged repair"
+    );
+    Ok(output)
+}
+
 fn relevant_source(file: &str, path: &str) -> bool {
     file == path || path == FILES[0]
 }
@@ -591,6 +665,20 @@ mod tests {
         assert!(validate(&plan("A.rs", "a.rs"), false).is_err());
         assert!(validate(&plan("Sources/Preview.swift", "Sources/main.swift"), true).is_err());
     }
+    #[test]
+    fn localized_repair_is_atomic_and_exact() {
+        let edit = |old: &str, new: &str| json!({"old":old,"new":new});
+        let input = "α = 1; β = 2;";
+        let apply = |edits: Vec<V>| patch(input, &json!({"edits":edits}).to_string());
+        assert_eq!(
+            apply(vec![edit("1", "100"), edit("β", "beta")]).unwrap(),
+            "α = 100; beta = 2;"
+        );
+        assert!(apply(vec![edit("=", "x")]).is_err());
+        assert!(apply(vec![edit("1", "100"), edit("missing", "y")]).is_err());
+        assert!(apply(vec![edit("α =", "a"), edit("= 1", "b")]).is_err());
+    }
+
     #[test]
     fn repair_context_stays_with_the_file_and_its_dependencies() {
         assert!(relevant_source(FILES[1], FILES[0]));

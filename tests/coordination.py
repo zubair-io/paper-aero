@@ -12,10 +12,10 @@ class Endpoint(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         prompt=body['messages'][-1]['content']
-        if 'response_format' in body:
+        if 'Independent project check failed' in prompt:
+            answer=json.dumps({'edits':[{'old':'wrong','new':'correct'}]})
+        elif 'response_format' in body:
             answer=json.dumps({'stages':[{'title':'Build a working answer file','file':'output.txt'}]})
-        elif 'Independent project check failed' in prompt:
-            answer='correct'
         else:
             answer='wrong'
         data=json.dumps({'choices':[{'message':{'content':answer},'finish_reason':'stop'}],

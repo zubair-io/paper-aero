@@ -20,3 +20,5 @@ Mac verification uses sandbox-exec and shares the host kernel and selected displ
 Choose its ticket and open the run folder in Finder. Under PAPER_HOME/coordination/<session> the objective and plan sit alongside source, input hashes and per-attempt verification logs. Failed checks remain visible. The operator must review the evidence before delivery. Use a fresh run for a retry after a terminal block.
 
 For validation, build the web app and daemon, run cargo test --locked, then run python3 tests/coordination.py and node web/route-check.cjs. The integration tests use throwaway profiles, a loopback provider, Apple Container and Chrome.
+
+Repairs use at most four exact textual replacements on the assigned file. All matches are resolved against the same saved input. Missing, ambiguous, overlapping or oversized changes are rejected together. A valid edit is written atomically, the prior revision is retained and the verifier runs again. The Mac verifier checks the implementation with independent fixtures before considering generated tests.
