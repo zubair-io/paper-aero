@@ -141,6 +141,8 @@ final class Model: ObservableObject {
         // Read only, and the daemon checks the goal belongs to this project.
         host.request(["op": "goalGraph", "project": scope, "id": body["id"] as? String ?? ""],
                      completion: reply)
+      case "workList" where body["id"] as? String == scope:
+        host.request(["op": "workList", "id": scope], completion: reply)
       case "homeFeed" where body["id"] as? String == scope:
         // Read only: the main conversation of this project.
         host.request(["op": "homeFeed", "id": scope], completion: reply)

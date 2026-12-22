@@ -40,6 +40,7 @@ mod followup;
 mod goals;
 mod graph;
 mod home;
+mod work;
 mod land;
 mod lines;
 mod mac;
@@ -394,6 +395,7 @@ async fn action(a: App, v: V) -> Result<V> {
                     mode,
                     model: s["model_choice"].as_str(),
                     resume: Some(key),
+                    work: None,
                     follow_up: Some((text, field(&s, "model")?)),
                 },
             )
@@ -431,6 +433,7 @@ async fn action(a: App, v: V) -> Result<V> {
                     mode,
                     model: v["model"].as_str(),
                     resume: previous.as_ref().map(|_| key),
+                    work: v.get("work").map(|n|n.as_i64().context("Invalid work number")).transpose()?,
                     follow_up: None,
                 },
             )
@@ -460,6 +463,10 @@ async fn action(a: App, v: V) -> Result<V> {
         }
         "operations" => return Ok(json!(operations::history(&a, key)?)),
         "goalGraph" => return graph::view(&a, key, field(&v, "project")?),
+        "workList" => return work::list(&a,key),
+        "workTrack" => return work::track(&a.db.lock().unwrap(),key,&v),
+        "workUpdate" => return work::update(&a.db.lock().unwrap(),key,&v),
+        "workAsk" => return work::ask(&a,key,&v).await,
         "homeFeed" => return home::feed(&a, key),
         "homeSay" => return home::say(&a, key, field(&v, "text")?),
         "landPreview" => return land::preview(&a, key, field(&v, "project")?).await,

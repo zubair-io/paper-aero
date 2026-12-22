@@ -33,6 +33,9 @@
     }
   </select></ng-template
 >
+@if (page === "project" && project && !classic) {
+  <pa-route [app]="this" />
+} @else {
 <div
   class="layout"
   [class.full]="wide || page === 'new'"
@@ -594,6 +597,7 @@
       <section class="projectHome">
         <header>
           <h1>{{ project.name }}</h1>
+          <button (click)="classic=false">Timeline</button>
           @if (!phone) {
             <button
               aria-label="Project options"
@@ -1923,6 +1927,7 @@
       <ng-container *ngTemplateOutlet="icon; context: { $implicit: 'moon' }" />
     </button>
   </footer>
+}
 }
 <ng-template #hostList>
   @for (item of host | keyvalue; track item.key) {

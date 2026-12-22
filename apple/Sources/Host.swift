@@ -16,6 +16,10 @@
       process.executableURL = url
       process.arguments = ["--stdio"]
       var env = ProcessInfo.processInfo.environment
+      // Standalone preview builds never acquire the installed app's daemon lock.
+      if Bundle.main.bundleIdentifier == "aero.paper.preview", env["PAPER_HOME"] == nil {
+        env["PAPER_HOME"] = NSHomeDirectory() + "/.paperaero-preview"
+      }
       env["PATH"] = "\(NSHomeDirectory())/.local/bin:\(NSHomeDirectory())/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
       process.environment = env
       process.standardInput = input

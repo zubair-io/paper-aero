@@ -24,6 +24,7 @@ pub struct Launch<'a> {
     pub mode: Mode,
     pub model: Option<&'a str>,
     pub resume: Option<&'a str>,
+    pub work: Option<i64>,
     pub follow_up: Option<(&'a str, &'a str)>,
 }
 
@@ -37,6 +38,7 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
         mode,
         model: choice,
         resume,
+        work,
         follow_up,
     } = req;
     if let Some(spec) = goal {
@@ -171,6 +173,7 @@ pub async fn launch(a: App, req: Launch<'_>) -> Result<V> {
         let mut db = a.db.lock().unwrap();
         let tx = db.transaction()?;
         ensure!(tx.execute("insert into sessions(id,project_id,parent_session_id,depth,endpoint_id,model,container_name,status,task,created_at,model_choice) select ?1,?2,?3,?4,?5,?6,?7,'running',?8,unixepoch(),?9 where ?3 is null or (exists(select 1 from sessions where id=?3 and status='running') and (select count(*) from sessions where project_id=?2 and depth>0 and status in ('running','waiting_approval'))<4)",params![k,project,parent,depth,endpoint,model,name,task,choice])?==1,"Child limit or inactive parent");
+        if parent.is_none() { work::attach(&tx, project, &k, task, work)?; }
         if let Some(hash) = review_input {
             tx.execute(
                 "insert into manager_review_inputs(child_id,digest) values(?,?)",

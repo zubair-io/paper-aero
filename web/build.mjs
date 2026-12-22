@@ -16,7 +16,7 @@ await build({
   bundle: true,
   minify: true,
   outfile: "dist/app.js",
-  loader: { ".html": "text" },
+  loader: { ".html": "text", ".css":"text" },
   define: { ngDevMode: "false" },
 });
 cpSync("plane.svg", "dist/plane.svg");

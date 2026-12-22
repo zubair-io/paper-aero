@@ -322,3 +322,30 @@ CREATE TABLE IF NOT EXISTS goal_lands (
  pr_url TEXT,
  created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
+
+-- Commitments outlive execution. A follow-up can share its parent's session.
+CREATE TABLE IF NOT EXISTS work_items (
+    number INTEGER PRIMARY KEY AUTOINCREMENT,
+    project TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    objective TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('Build','Fix','Investigate','Change')),
+    parent INTEGER REFERENCES work_items(number),
+    session TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+    decision TEXT,
+    created INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS work_project ON work_items(project,number);
+CREATE INDEX IF NOT EXISTS work_session ON work_items(session);
+CREATE TABLE IF NOT EXISTS work_topics (
+    note TEXT PRIMARY KEY REFERENCES home_messages(id) ON DELETE CASCADE,
+    work INTEGER NOT NULL REFERENCES work_items(number) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS coordinator_replies (
+    note TEXT PRIMARY KEY REFERENCES home_messages(id) ON DELETE CASCADE,
+    answer TEXT NOT NULL, model TEXT NOT NULL
+);
+INSERT INTO work_items(project,objective,kind,session,created)
+SELECT project_id,task,'Build',id,created_at FROM sessions s
+WHERE parent_session_id IS NULL AND NOT EXISTS
+(SELECT 1 FROM work_items w WHERE w.session=s.id)
+ORDER BY created_at,rowid;

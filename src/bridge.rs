@@ -41,6 +41,7 @@ pub(crate) async fn child(a: &App, k: &str, project: &str, args: &[String]) -> R
                 mode: agent::Mode::Direct,
                 model: Some(model),
                 resume: None,
+                work: None,
                 follow_up: None,
             },
         )
