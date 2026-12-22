@@ -843,3 +843,28 @@ section.home {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Land */
+.landFiles {
+  list-style: none;
+  margin: 8px 0 16px;
+  padding: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  font-size: 13px;
+}
+.landFiles li {
+  display: flex;
+  gap: 8px;
+  padding: 2px 0;
+}
+.landFiles li.gone code {
+  text-decoration: line-through;
+  color: var(--i2);
+}
+.landed {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}

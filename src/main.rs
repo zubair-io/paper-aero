@@ -40,6 +40,7 @@ mod followup;
 mod goals;
 mod graph;
 mod home;
+mod land;
 mod lines;
 mod mac;
 mod manager;
@@ -461,6 +462,10 @@ async fn action(a: App, v: V) -> Result<V> {
         "goalGraph" => return graph::view(&a, key, field(&v, "project")?),
         "homeFeed" => return home::feed(&a, key),
         "homeSay" => return home::say(&a, key, field(&v, "text")?),
+        "landPreview" => return land::preview(&a, key, field(&v, "project")?).await,
+        "landGoal" => {
+            return land::land(&a, key, field(&v, "project")?, field(&v, "digest")?).await;
+        }
         "visualShot" => return visual::shot(&a, key, field(&v, "project")?, field(&v, "size")?),
         "simulatorShot" => {
             use base64::Engine;

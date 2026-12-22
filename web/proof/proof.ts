@@ -28,6 +28,36 @@ export class PaProof extends GraphView {
           })
           .catch((e) => (this.shotError = e.message));
   }
+  /** What Land would send, once asked for; and its result. */
+  landing: any = null;
+  landed: any = null;
+  landBusy = false;
+  get landStation() {
+    return this.graph?.stations.find((s: any) => s.kind === "land") || null;
+  }
+  get canLand() {
+    return this.goal?.status === "completed" && !!this.graph?.proof.length && !this.landStation && !this.landed;
+  }
+  landStep(op: "landPreview" | "landGoal") {
+    const g = this.goal;
+    if (!g || this.landBusy || this.app.phone) return;
+    this.landBusy = true;
+    this.error = "";
+    this.app
+      .api(op, { id: g.id, project: g.project_id, digest: this.landing?.digest })
+      .then((r) => {
+        if (r?.landed) {
+          this.landed = r.landed;
+          this.landing = null;
+          this.load();
+        } else this.landing = r;
+      })
+      .catch((e) => (this.error = e.message))
+      .finally(() => {
+        this.landBusy = false;
+        this.cd.markForCheck();
+      });
+  }
   get passed() {
     return (this.graph?.proof || []).filter((p) => p.result === "passed").length;
   }
@@ -62,6 +92,42 @@ Component({
           (act)="app.acceptGoal(g.id)"
           (alt)="app.go('session', g.id)"
         />
+      }
+      @if (canLand && !landing) {
+        <pa-decision
+          [focus]="true"
+          [label]="'Accepted · ' + passed + ' of ' + graph!.proof.length + ' proven'"
+          verb="Land"
+          object="this goal"
+          why="Opens a pull request into the repository's default branch with everything this goal changed. The repository's own rules decide when it merges. Paper Aero never pushes to that branch."
+          [primary]="app.phone ? '' : (landBusy ? 'Checking…' : 'Show what lands')"
+          [from]="app.phone ? 'Land on your Mac.' : ''"
+          [disabled]="landBusy"
+          (act)="landStep('landPreview')"
+        />
+      }
+      @if (landing) {
+        <pa-decision
+          [focus]="true"
+          [label]="landing.files.length + ' files → ' + landing.repo + ' · ' + landing.base"
+          verb="Open pull request"
+          [object]="landing.branch"
+          why="Sends these files to GitHub as one commit on a new branch, then opens a pull request into the default branch. Nothing is merged."
+          [primary]="landBusy ? 'Opening…' : 'Open pull request'"
+          secondary="Not now"
+          [disabled]="landBusy"
+          (act)="landStep('landGoal')"
+          (alt)="landing = null"
+        />
+        <ul class="landFiles" aria-label="Files that land">
+          @for (f of landing.files; track f.path) {
+            <li [class.gone]="f.change === 'deleted'"><code>{{ f.path }}</code>@if (f.change === "deleted") { <small>deleted</small> }</li>
+          }
+        </ul>
+      }
+      @if (landStation || landed; as l) {
+        <p class="landed"><i class="g g-done" aria-hidden="true">✓</i>{{ landStation?.title || "Landed" }}
+          @if (landStation?.detail || landed?.pr_url; as url) { · <a [href]="url" target="_blank" rel="noopener">{{ url }}</a> }</p>
       }
       @if (error) { <p role="alert">{{ error }}</p> }
       @if (graph) {

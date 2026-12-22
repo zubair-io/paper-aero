@@ -9,7 +9,7 @@ pub struct Merge {
     base: String,
 }
 
-fn origin(dir: &Path) -> Result<String> {
+pub(crate) fn origin(dir: &Path) -> Result<String> {
     let repo = git2::Repository::open(dir)?;
     ensure!(repo.workdir() == Some(dir), "Run from the repository root");
     let remote = repo.find_remote("origin")?;
@@ -45,18 +45,34 @@ fn target(repo: String, number: u64, sha: String, pr: &V) -> Result<Merge> {
 }
 
 async fn github(args: &[&str]) -> Result<V> {
-    let output = timeout(
-        Duration::from_secs(45),
-        Command::new("gh")
-            .current_dir("/")
-            .env("GH_HOST", "github.com")
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("NO_COLOR", "1")
-            .args(args)
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await??;
+    github_with(args, None).await
+}
+
+/// Runs `gh` with fixed host settings and, when given, `body` on stdin
+/// (for `gh api --input -`).
+pub(crate) async fn github_with(args: &[&str], body: Option<&V>) -> Result<V> {
+    use tokio::io::AsyncWriteExt;
+    let mut child = Command::new("gh")
+        .current_dir("/")
+        .env("GH_HOST", "github.com")
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("NO_COLOR", "1")
+        .args(args)
+        .stdin(if body.is_some() {
+            std::process::Stdio::piped()
+        } else {
+            std::process::Stdio::null()
+        })
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    if let Some(body) = body {
+        let mut stdin = child.stdin.take().context("No stdin")?;
+        stdin.write_all(body.to_string().as_bytes()).await?;
+        drop(stdin);
+    }
+    let output = timeout(Duration::from_secs(90), child.wait_with_output()).await??;
     ensure!(
         output.status.success(),
         "GitHub request failed. Inspect the PR on GitHub before retrying. {}",

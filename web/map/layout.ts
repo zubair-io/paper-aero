@@ -52,7 +52,10 @@ export function symbol(s: Station): string {
       return "end";
     case "accept":
     case "review":
+    case "land":
       return "land";
+    case "conflict":
+      return "ask";
     case "talk":
       return "talk";
     case "approval":
@@ -66,7 +69,7 @@ export function symbol(s: Station): string {
 }
 /** Stations that get a written label on the desktop map. The rest show on hover. */
 export function labelled(s: Station) {
-  return ["check", "merge", "dead", "fail", "review", "accept", "handoff", "repair", "start", "stop"].includes(s.kind);
+  return ["check", "merge", "dead", "fail", "review", "accept", "handoff", "repair", "start", "stop", "land", "conflict"].includes(s.kind);
 }
 
 export function clock(t: number) {
@@ -120,7 +123,7 @@ export function slots(g: Graph, tr: Map<string, number>, x0 = 40) {
   const span = (l: Line) => {
     const mine = g.stations.map((s, i) => i).filter((i) => g.stations[i].line === l.id || g.stations[i].from === l.id);
     const start = mine.find((i) => g.stations[i].kind === "fork" || g.stations[i].kind === "start");
-    const end = mine.find((i) => (g.stations[i].from === l.id && g.stations[i].kind === "merge") || (g.stations[i].line === l.id && g.stations[i].kind === "dead"));
+    const end = mine.find((i) => (g.stations[i].from === l.id && g.stations[i].kind === "merge") || (g.stations[i].line === l.id && (g.stations[i].kind === "dead" || g.stations[i].kind === "conflict")));
     const last = mine.reduce((m, i) => (m < 0 || x[i] > x[m] ? i : m), -1);
     return { start: start ?? mine[0] ?? -1, end: end ?? last };
   };

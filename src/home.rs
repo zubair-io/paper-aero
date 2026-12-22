@@ -63,6 +63,8 @@ fn report(goal: &str, title: &str, x: &V, names: &HashMap<String, String>) -> Op
         "fail" => ("fail", "Failed".to_owned()),
         "stop" if on_trunk => ("stop", "Stopped".to_owned()),
         "repair" => ("repair", text(x, "title")),
+        "conflict" => ("needs", format!("Needs you: {}", text(x, "title"))),
+        "land" => ("landed", text(x, "title")),
         _ => return None,
     };
     Some(

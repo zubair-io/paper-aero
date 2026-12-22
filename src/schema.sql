@@ -282,3 +282,27 @@ CREATE TABLE IF NOT EXISTS home_messages (
  created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 CREATE INDEX IF NOT EXISTS home_messages_project ON home_messages(project_id, created_at);
+
+-- Real Git merges of finished lines into their goal's ref
+-- (refs/paperaero/goal/<goal>), or the paths that conflicted.
+CREATE TABLE IF NOT EXISTS line_merges (
+ line_id TEXT PRIMARY KEY,
+ goal_id TEXT NOT NULL,
+ git_ref TEXT NOT NULL,
+ commit_id TEXT,
+ conflicts TEXT,
+ created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS line_merges_goal ON line_merges(goal_id);
+-- A landed goal: the branch pushed to GitHub and the pull request opened
+-- into the target branch. Paper Aero never pushes to that branch itself.
+CREATE TABLE IF NOT EXISTS goal_lands (
+ session_id TEXT PRIMARY KEY,
+ repo TEXT NOT NULL,
+ base TEXT NOT NULL,
+ branch TEXT NOT NULL,
+ commit_id TEXT NOT NULL,
+ pr_number INTEGER,
+ pr_url TEXT,
+ created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);

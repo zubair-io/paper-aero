@@ -90,3 +90,23 @@ const h = await load("home/feed.ts");
   assert.equal(h.short("a".repeat(40)).length, 28);
 }
 console.log("Home helpers passed");
+{
+  const m2 = await load("map/layout.ts");
+  assert.equal(m2.symbol({ kind: "land" }), "land");
+  assert.equal(m2.symbol({ kind: "conflict" }), "ask");
+  assert.ok(m2.labelled({ kind: "conflict" }));
+  const L2 = (id, parent, state, start, end, kind = "work") => ({ id, parent, name: id, title: id, kind, state, status: "", model: "m", start, end, git: null });
+  const g2 = {
+    lines: [L2("g", null, "landed", 100, 200, "trunk"), L2("a", "g", "merged", 110, 150)],
+    stations: [
+      { line: "g", t: 100, kind: "start", title: "Start" },
+      { line: "a", t: 110, kind: "fork", title: "a forks" },
+      { line: "a", t: 150, kind: "conflict", title: "a conflicts in 1 file" },
+      { line: "g", t: 190, kind: "land", title: "Landed · PR #4 into main" },
+    ],
+    now: 200, goal: {}, proof: [], summary: {}, visual: null,
+  };
+  const shape = m2.layout(g2);
+  assert.ok(shape, "a line that conflicted still lays out");
+}
+console.log("Merge and land on the map passed");
