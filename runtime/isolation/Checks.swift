@@ -6,9 +6,18 @@ func require(_ ok: Bool, _ label: String) {
     exit(1)
   }
 }
-func dimensions(_ data: Data) throws -> String {
-  let jpeg = try TIFFPreviewLocator.extract(from: data).jpeg
-  guard let rep = NSBitmapImageRep(data: jpeg), rep.bitmapData != nil else { exit(2) }
+func dimensions(_ data: Data, _ label: String = "malformed input") throws -> String {
+  let jpeg: Data
+  do {
+    jpeg = try TIFFPreviewLocator.extract(from: data).jpeg
+  } catch {
+    if label != "malformed input" { print("Extraction failed for", label, error) }
+    throw error
+  }
+  guard let rep = NSBitmapImageRep(data: jpeg), rep.bitmapData != nil else {
+    print("JPEG decode failed for", label, "with", jpeg.count, "bytes from", data.count, "bytes")
+    exit(2)
+  }
   return "\(rep.pixelsWide)x\(rep.pixelsHigh)"
 }
 func checks() throws {
@@ -28,9 +37,9 @@ func checks() throws {
   let two = head + ifd(92, small.count, 50) + ifd(92 + small.count, big.count, 0) + small + big
   let empty = head + Data(repeating: 0, count: 6)
   let comment = big.prefix(2) + Data([255, 254, 0, 6, 1, 255, 217, 2]) + big.dropFirst(2)
-  require(try dimensions(raw) == "4256x2832", "REAL_DECODE")
-  require(try dimensions(two) == "4256x2832", "LARGEST_AREA")
-  require(try dimensions(empty + comment) == "4256x2832", "COMMENT_MARKER")
+  require(try dimensions(raw, "reference NEF") == "4256x2832", "REAL_DECODE")
+  require(try dimensions(two, "two previews in chained IFDs") == "4256x2832", "LARGEST_AREA")
+  require(try dimensions(empty + comment, "JPEG comment containing marker bytes") == "4256x2832", "COMMENT_MARKER")
   require((try? dimensions(empty)) == nil, "EMPTY_TIFF")
   require((try? dimensions(Data([73, 73, 42]))) == nil, "TRUNCATED")
   let img = CGImageSourceCreateImageAtIndex(
