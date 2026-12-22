@@ -115,8 +115,10 @@ pub async fn verify(root: &Path, folder: &Path, probe: &Path) -> Result<V> {
         read(root, "Sources/Preview.swift", 262144)?,
     )?;
     for (name, input) in [
-        ("tests", "Tests/main.swift"),
+        // Establish which side of the interface is broken before the
+        // generated test is eligible for a repair.
         ("operator", ""),
+        ("tests", "Tests/main.swift"),
         ("viewer", "Sources/main.swift"),
     ] {
         let main = work.join("main.swift");
@@ -131,7 +133,7 @@ pub async fn verify(root: &Path, folder: &Path, probe: &Path) -> Result<V> {
         fs::write(folder.join(format!("{name}-build.log")), &log)?;
         if !ok {
             return Ok(
-                json!({"compile":format!("{name} compile: {}",log.chars().take(2200).collect::<String>())}),
+                json!({"owner": if name=="operator" || log.lines().any(|s|s.contains("Preview.swift:")&&s.contains("error:")) {"Sources/Preview.swift"}else{input},"compile":format!("{name} compile: {}",log.chars().take(2200).collect::<String>())}),
             );
         }
         if name == "viewer" {
@@ -145,7 +147,7 @@ pub async fn verify(root: &Path, folder: &Path, probe: &Path) -> Result<V> {
         fs::write(folder.join(format!("{name}.log")), &log)?;
         if !ok || (name == "operator" && !log.lines().any(|s| s == "operator-ok")) {
             return Ok(
-                json!({"test":format!("{name} failed: {}",log.chars().take(1500).collect::<String>())}),
+                json!({"owner":if name=="operator"{"Sources/Preview.swift"}else{input},"test":format!("{name} failed: {}",log.chars().take(1500).collect::<String>())}),
             );
         }
     }

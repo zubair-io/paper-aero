@@ -518,7 +518,13 @@ fn validate(input: &str, mac: bool) -> Result<Vec<(String, String)>> {
     Ok(plan)
 }
 fn repair_index(plan: &[(String, String)], error: &str) -> usize {
-    let path = if error.contains("Preview.swift:") || error.contains("operator ") {
+    let diagnostics = serde_json::from_str::<V>(error).unwrap_or_default();
+    let path = if let Some(owner) = diagnostics["owner"]
+        .as_str()
+        .filter(|path| FILES.contains(path))
+    {
+        owner
+    } else if error.contains("Preview.swift:") || error.contains("operator ") {
         FILES[0]
     } else if error.contains("viewer compile") || error.contains("pixels") {
         FILES[1]
@@ -575,6 +581,28 @@ mod tests {
         assert!(validate(&plan("src", "Src/file"), false).is_err());
         assert!(validate(&plan("A.rs", "a.rs"), false).is_err());
         assert!(validate(&plan("Sources/Preview.swift", "Sources/main.swift"), true).is_err());
+    }
+    #[test]
+    fn independent_verifier_owns_fault_assignment() {
+        let plan: Vec<_> = FILES
+            .iter()
+            .map(|p| ("stage".to_string(), p.to_string()))
+            .collect();
+        assert_eq!(
+            repair_index(
+                &plan,
+                r#"{"owner":"Sources/Preview.swift","test":"extract preview: truncated"}"#
+            ),
+            0
+        );
+        assert_eq!(
+            repair_index(
+                &plan,
+                r#"{"owner":"Tests/main.swift","compile":"Preview.swift: warning"}"#
+            ),
+            2
+        );
+        assert_eq!(repair_index(&plan, r#"{"pixels":"wrong image"}"#), 1);
     }
     #[test]
     fn stale_inputs_cannot_pass() -> Result<()> {
