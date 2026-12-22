@@ -40,7 +40,6 @@ mod followup;
 mod goals;
 mod graph;
 mod home;
-mod work;
 mod land;
 mod lines;
 mod mac;
@@ -54,6 +53,7 @@ mod sources;
 mod team;
 mod viewer;
 mod visual;
+mod work;
 type App = Arc<Server>;
 struct Server {
     jobs: Mutex<std::collections::HashSet<String>>,
@@ -433,7 +433,10 @@ async fn action(a: App, v: V) -> Result<V> {
                     mode,
                     model: v["model"].as_str(),
                     resume: previous.as_ref().map(|_| key),
-                    work: v.get("work").map(|n|n.as_i64().context("Invalid work number")).transpose()?,
+                    work: v
+                        .get("work")
+                        .map(|n| n.as_i64().context("Invalid work number"))
+                        .transpose()?,
                     follow_up: None,
                 },
             )
@@ -463,10 +466,21 @@ async fn action(a: App, v: V) -> Result<V> {
         }
         "operations" => return Ok(json!(operations::history(&a, key)?)),
         "goalGraph" => return graph::view(&a, key, field(&v, "project")?),
-        "workList" => return work::list(&a,key),
-        "workTrack" => return work::track(&a.db.lock().unwrap(),key,&v),
-        "workUpdate" => return work::update(&a.db.lock().unwrap(),key,&v),
-        "workAsk" => return work::ask(&a,key,&v).await,
+        "workList" => {
+            let mut result = work::list(&a, key)?;
+            if v["preferences"] == true {
+                let rows=a.rows("select endpoint from project_coordinator c join endpoints e on e.id=c.endpoint where project=? and e.disabled=0",&[key])?;
+                result["endpoint"] = rows
+                    .first()
+                    .map(|r| r["endpoint"].clone())
+                    .unwrap_or(V::Null);
+            }
+            return Ok(result);
+        }
+        "workProvider" => return work::provider(&a, key, &v),
+        "workTrack" => return work::track(&a.db.lock().unwrap(), key, &v),
+        "workUpdate" => return work::update(&a.db.lock().unwrap(), key, &v),
+        "workAsk" => return work::ask(&a, key, &v).await,
         "homeFeed" => return home::feed(&a, key),
         "homeSay" => return home::say(&a, key, field(&v, "text")?),
         "landPreview" => return land::preview(&a, key, field(&v, "project")?).await,

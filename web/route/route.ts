@@ -19,6 +19,18 @@ export class Route {
   rows: any[] = [];
   pid = "";
   error = "";
+  loadError = "";
+  pending: Record<string, number> = {};
+  get attention() {
+    const goals = this.feed.goals || [];
+    return (
+      goals.find((g) => g.pending || g.status === "waiting_approval") ||
+      goals.find((g) => g.needs)
+    );
+  }
+  async selectProvider(endpoint) {
+    if (await this.run("workProvider", { endpoint })) this.hide();
+  }
   filter = "";
   draft = "";
   objective = "";
@@ -36,9 +48,7 @@ export class Route {
     return this.items.find((i) => i.number === this.selected);
   }
   get goal() {
-    return this.current?.status === "Linked"
-      ? null
-      : this.feed.goals?.find((g) => g.id === this.current?.session);
+    return this.feed.goals?.find((g) => g.id === this.current?.session);
   }
   get next() {
     const list = [
@@ -73,14 +83,20 @@ export class Route {
   get action() {
     if (this.photos) return this.demo.action;
     const i = this.current;
+    if (!i && this.attention) {
+      const g = this.attention;
+      if (g.pending || g.status === "waiting_approval") return "Review request";
+      return g.status === "review" ? "Inspect evidence" : "Investigate stop";
+    }
     if (!i)
       return this.items.length || this.app.phone
         ? "Browse work"
         : "What should we build?";
     if (i.decision) return "Review closed work";
-    if (i.status === "Linked") return "Open shared session";
+
     if (!i.session) return this.app.phone ? "View request" : "Plan this work";
-    if (this.goal?.pending) return "Review request";
+    if (this.goal?.pending || i.status === "waiting_approval")
+      return "Review request";
     if (i.status === "review" || i.status === "completed")
       return "Inspect evidence";
     return ["failed", "blocked", "paused", "killed"].includes(i.status)
@@ -97,6 +113,7 @@ export class Route {
       this.pid = this.app.pid;
       this.selected = this.app.focusWork[this.pid] ?? 0;
       this.draft = this.app.routeDraft[this.pid] || "";
+      this.error = this.loadError = "";
       this.rows = [];
       this.items = [];
       this.turns = [];
@@ -114,17 +131,20 @@ export class Route {
       seq = ++this.sequence;
     try {
       const [data, feed] = await Promise.all([
-        this.app.api("workList", { id }),
+        this.app.api("workList", { id, preferences: !this.app.phone }),
         this.app.api("homeFeed", { id }),
       ]);
       if (seq !== this.sequence || id !== this.app.pid) return;
+      this.loadError = "";
+      if (!this.demo && !this.app.phone)
+        this.app.coordinator[id] = data.endpoint || "";
       this.items = data.items;
       this.turns = data.turns;
       this.feed = feed;
       if (!this.current) this.selected = 0;
       this.rebuild();
     } catch (e) {
-      if (seq === this.sequence) this.error = e.message;
+      if (seq === this.sequence) this.loadError = e.message;
     }
     this.cd.markForCheck();
   }
@@ -138,6 +158,8 @@ export class Route {
     for (const t of [...this.turns].reverse()) {
       if (i && t.work !== i.number) continue;
       events.push({ t: t.t, text: t.content, user: true, turn: t });
+      if (t.failure)
+        events.push({ t: t.t, text: t.failure + " · Open history", turn: t });
       if (t.answer) events.push({ t: t.t, text: t.answer, turn: t });
     }
     for (const w of [...this.items].reverse()) {
@@ -152,7 +174,7 @@ export class Route {
         });
     }
     for (const r of [...(this.feed.reports || [])].reverse()) {
-      if (!i || (i.status !== "Linked" && r.goal === i.session))
+      if (!i || (!i.linked && r.goal === i.session))
         events.push({ ...r, text: (i ? "" : r.goalTitle + " · ") + r.text });
     }
     this.rows = events.sort((a, b) => a.t - b.t);
@@ -189,13 +211,15 @@ export class Route {
     return s.toLowerCase().includes(this.filter.toLowerCase());
   }
   state(i) {
-    return (
-      i.decision ||
-      (i.status === "completed"
-        ? "Session ended"
-        : i.status?.replaceAll("_", " ")) ||
-      "Planned"
-    );
+    const label =
+      { completed: "Session ended", waiting_approval: "Waiting for approval" }[
+        i.status
+      ] ||
+      i.status?.replaceAll("_", " ") ||
+      "Planned";
+    return i.linked
+      ? [i.decision, "Shared session", label].filter(Boolean).join(" · ")
+      : i.decision || label;
   }
   inspect(r) {
     if (r.item) this.choose(r.item.number);
@@ -210,6 +234,13 @@ export class Route {
       return;
     }
     if (!i) {
+      if (this.attention) {
+        this.app.go(
+          this.action === "Inspect evidence" ? "proof" : "session",
+          this.attention.id,
+        );
+        return;
+      }
       if (this.items.length || this.app.phone) this.show("Work");
       else this.plan();
       return;
@@ -273,9 +304,15 @@ export class Route {
   save(v) {
     this.app.routeDraft[this.pid] = this.draft = v;
   }
+  composeKey(e: KeyboardEvent) {
+    if (e.key === "Enter" && !e.isComposing && !e.shiftKey) {
+      e.preventDefault();
+      this.send();
+    }
+  }
   async send() {
     const text = this.draft.trim();
-    if (!text || this.busy || this.locked) return;
+    if (!text || this.locked) return;
     if (
       !this.app.phone &&
       /^(?:(?:can|could|would) you )?(please )?(build|implement|investigate|fix|create|change|rename|diagnose|add|repair)\b/i.test(
@@ -290,12 +327,44 @@ export class Route {
     }
     const work = this.selected || undefined;
     if (this.demo || this.app.phone) this.choose(0);
-    const note = await this.run(this.app.phone ? "homeSay" : "workAsk", {
+    const failed = this.turns.find(
+      (t) => t.content === text && (t.work || undefined) === work,
+    );
+    this.save("");
+    await this.ask(
       text,
       work,
-      endpoint: this.provider?.id,
-    });
-    if (note && text === this.draft.trim()) this.save("");
+      this.provider && failed?.failure ? failed.id : undefined,
+    );
+  }
+  async ask(text, work, retry?) {
+    const id = this.pid,
+      endpoint = this.provider?.id;
+    this.pending[id] = (this.pending[id] || 0) + 1;
+    this.error = "";
+    let failed = false;
+    try {
+      await this.app.api("workAsk", { id, text, work, endpoint, retry });
+    } catch (e) {
+      failed = true;
+      if (this.pid === id) this.error = e.message;
+    } finally {
+      this.pending[id]--;
+      if (this.pid === id) await this.load();
+      if (
+        failed &&
+        !retry &&
+        !this.app.routeDraft[id] &&
+        !(
+          this.pid === id &&
+          this.turns.some((t) => t.content === text && t.failure)
+        )
+      ) {
+        this.app.routeDraft[id] = text;
+        if (this.pid === id) this.draft = text;
+      }
+      this.cd.markForCheck();
+    }
   }
   async update(action) {
     const i = this.current;

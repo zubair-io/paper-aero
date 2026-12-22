@@ -9,12 +9,12 @@
 use super::*;
 use std::collections::HashMap;
 
-const NOTE_LIMIT: usize = 16 * 1024;
+pub const NOTE_LIMIT: usize = 128 * 1024;
 
 pub fn say(a: &Server, project: &str, text: &str) -> Result<V> {
     let text = text.trim();
     ensure!(!text.is_empty(), "Say something first");
-    ensure!(text.len() <= NOTE_LIMIT, "Message exceeds 16 KiB");
+    ensure!(text.len() <= NOTE_LIMIT, "Message exceeds 128 KiB");
     ensure!(
         !a.rows("select id from projects where id=?", &[project])?
             .is_empty(),

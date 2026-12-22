@@ -6,7 +6,9 @@
   --rail: 13.75vw;
   --text: 19.55vw;
   --step: clamp(46px, 7vh, 72px);
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   position: fixed;
   inset: 0;
   background: var(--paper);
@@ -49,7 +51,7 @@ button:disabled {
   outline-offset: 3px;
 }
 main {
-  height: calc(100% - 94px);
+  min-width: 0;
   overflow: auto;
   display: flex;
   flex-direction: column;
@@ -167,6 +169,18 @@ section {
   text-overflow: ellipsis;
   white-space: nowrap;
   line-height: 1.7;
+}
+.row.reply:last-child {
+  height: auto;
+  min-height: var(--step);
+}
+.row.reply:last-child button {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-height: 1.4;
 }
 .user {
   font-size: clamp(16px, 1.33vw, 23px);
@@ -326,17 +340,15 @@ section:has(.evidence) .row:nth-last-child(-n + 3) button {
   background-position: 92.85% 76.5%;
 }
 footer {
-  position: absolute;
-  bottom: 0;
-  left: calc(var(--rail) - 27px);
-  right: 6.5vw;
-  height: 94px;
+  position: relative;
+  margin: 0 6.5vw 34px calc(var(--rail) - 27px);
 }
 .bar {
-  height: 60px;
+  min-height: 60px;
+
   background: #39342f;
   border-radius: 9px;
-  padding: 0 16px 0 20px;
+  padding: 18px 16px 18px 20px;
   gap: 19px;
 }
 .bar:before {
@@ -344,7 +356,7 @@ footer {
   position: absolute;
   top: -1px;
   left: 25px;
-  height: 31px;
+  height: calc(50% + 1px);
   width: 4px;
   background: var(--ink);
 }
@@ -355,12 +367,17 @@ footer {
   position: relative;
   background: #39342f;
 }
-.bar input {
+.bar textarea {
   flex: 1;
   color: var(--ink);
   font-size: 17px;
   outline: none;
-  height: 100%;
+  resize: none;
+  field-sizing: content;
+  line-height: 24px;
+  min-height: 24px;
+  max-height: 25vh;
+  overflow: auto;
 }
 .bar:focus-within {
   box-shadow: 0 0 0 1px var(--blue);
@@ -421,7 +438,7 @@ article small {
   margin: 6px 0;
 }
 article input,
-textarea {
+article textarea {
   width: 100%;
   display: block;
   background: #39342f;
@@ -571,24 +588,21 @@ footer .error {
     margin-top: 0;
   }
   footer {
-    height: 74px;
-    left: 8px;
-    right: 8px;
+    margin: 0 8px 20px;
   }
-  main {
-    height: calc(100% - 74px);
-  }
+
   .bar {
-    height: 54px;
+    min-height: 54px;
+    padding-block: 15px;
     padding-left: 10px;
     gap: 14px;
   }
   .bar:before {
     left: 16px;
     width: 3px;
-    height: 28px;
+    height: calc(50% + 1px);
   }
-  .bar input {
+  .bar textarea {
     font-size: 16px;
   }
   article {
@@ -632,11 +646,9 @@ strong {
     height: 110px;
   }
   footer {
-    height: 74px;
+    margin-bottom: 20px;
   }
-  main {
-    height: calc(100% - 74px);
-  }
+
   .evidence {
     width: min(37vw, 53vh);
     bottom: 16px;

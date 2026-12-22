@@ -33,10 +33,9 @@
     <div class="status">
       @if (current) {
         <button (click)="show('Request')">
-          <b>{{ selected }}</b
-          >{{ state(current) }}
+          <b>{{ selected }}</b>{{ state(current) }}
         </button>
-        @if (goal?.proof?.total) {
+        @if (!current.linked && goal?.proof?.total) {
           <button
             (click)="
               photos ? show('Compare') : app.go('proof', current.session)
@@ -69,7 +68,12 @@
         </button>
       }
       @for (r of rows.slice(-6); track $index) {
-        <div class="row" [class.user]="r.user" [class.branch]="r.branch">
+        <div
+          class="row"
+          [class.user]="r.user"
+          [class.reply]="r.turn && !r.user"
+          [class.branch]="r.branch"
+        >
           <time>{{ clock(r) }}</time>
           @if (r.branch) {
             <svg class="spur" viewBox="0 0 50 100" preserveAspectRatio="none">
@@ -109,7 +113,7 @@
       @if (photos) {
         <time>12:02</time>
       }
-      @if (rows.at(-1)?.branch) {
+      @if (photos && rows.at(-1)?.branch) {
         <svg
           class="join"
           [class.done]="demo?.passed"
@@ -123,7 +127,14 @@
       <button class="action" (click)="primary()">{{ action }}</button>
       <div class="keys">
         <button (click)="primary()">
-          <kbd>↵</kbd>{{ photos ? demo.hint : current ? "Continue" : "Open" }}
+          <kbd>↵</kbd
+          >{{
+            photos
+              ? demo.hint
+              : current
+                ? "Continue"
+                : attention?.title || "Open"
+          }}
         </button>
         @if (photos) {
           <button (click)="show('Compare')"><kbd>Space</kbd>Compare</button>
@@ -136,19 +147,22 @@
   </section>
 </main>
 <footer>
-  @if (error && !panel) {
-    <button class="error" (click)="error = ''">{{ error }} ×</button>
+  @if ((error || loadError) && !panel) {
+    <button class="error" (click)="error = loadError = ''">
+      {{ error || loadError }} ×
+    </button>
   }
   <div class="bar">
     <button aria-label="Conversation settings" (click)="show('Coordinator')">
       <i></i>
     </button>
-    <input
+    <textarea
+      rows="1"
       aria-label="Message Paper Aero"
       [placeholder]="
         locked
           ? 'Read only'
-          : busy
+          : pending[pid]
             ? 'Waiting for Paper Aero…'
             : current
               ? 'Ask Paper Aero about this work…'
@@ -157,8 +171,8 @@
       [disabled]="locked"
       [ngModel]="draft"
       (ngModelChange)="save($event)"
-      (keydown.enter)="$event.preventDefault(); !$event.isComposing && send()"
-    />
+      (keydown)="composeKey($event)"
+    ></textarea>
     @if (!app.phone) {
       <button class="model" (click)="show('Coordinator')">
         {{ demo ? "Study" : provider?.default_model || "Local notes" }}⌄
@@ -167,7 +181,7 @@
     <button
       class="send"
       aria-label="Send"
-      [disabled]="busy || !draft.trim() || locked"
+      [disabled]="!draft.trim() || locked"
       (click)="send()"
     >
       ↑
@@ -234,10 +248,17 @@
             <p>
               <small>{{ clock(t) }} · You</small>{{ t.content }}
             </p>
+            @if (t.failure) {
+              <p>{{ t.failure }}</p>
+              @if (provider && !app.phone) {
+                <button class="cta" (click)="ask(t.content, t.work, t.id)">
+                  Retry with {{ provider.default_model }}
+                </button>
+              }
+            }
             @if (t.answer) {
               <p>
-                <small>{{ t.model }}</small
-                >{{ t.answer }}
+                <small>{{ t.model }}</small>{{ t.answer }}
               </p>
             }
             @if (!app.phone) {
@@ -253,8 +274,7 @@
       @case ("Timeline") {
         @for (r of rows; track $index) {
           <button class="entry" (click)="inspect(r)">
-            <small>{{ clock(r) }}</small
-            >{{ r.text }}
+            <small>{{ clock(r) }}</small>{{ r.text }}
           </button>
         }
       }
@@ -290,7 +310,7 @@
         @if (current; as w) {
           <small>#{{ w.number }} · {{ w.kind }} · {{ state(w) }}</small>
           <p>{{ w.objective }}</p>
-          @if (w.status === "Linked") {
+          @if (w.linked) {
             <p>
               This ticket shares a session. Review the fix separately before
               closing it.
@@ -359,19 +379,22 @@
           </p>
         } @else if (app.phone) {
           <p>
-            {{ locked ? "Read only" : "Messages are saved as project notes." }}
+            {{
+              locked ? "Read only" : "Ask about project status or save a note."
+            }}
           </p>
         } @else {
           <p>
             Local notes can summarize open work. Choose a model to send your
             next question, the selected request, six recent turns and up to
-            twelve open work summaries to its provider.
+            twelve open work summaries including checks, errors and approval
+            counts to its provider. This choice is saved for this project.
           </p>
-          <button class="entry" (click)="app.coordinator[pid] = ''; hide()">
+          <button class="entry" (click)="selectProvider('')">
             Local notes
           </button>
           @for (e of models; track e.id) {
-            <button class="entry" (click)="app.coordinator[pid] = e.id; hide()">
+            <button class="entry" (click)="selectProvider(e.id)">
               {{ e.name }} · {{ e.default_model }}
             </button>
           }

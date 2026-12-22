@@ -146,6 +146,11 @@ final class Model: ObservableObject {
       case "homeFeed" where body["id"] as? String == scope:
         // Read only: the main conversation of this project.
         host.request(["op": "homeFeed", "id": scope], completion: reply)
+      case "workAsk" where canChat && connected && body["id"] as? String == scope:
+        // Phone questions use local status only. Never forward a provider override.
+        var question: Object = ["op": "workAsk", "id": scope, "text": body["text"] as? String ?? ""]
+        if let work = body["work"] as? Int { question["work"] = work }
+        host.request(question, completion: reply)
       case "homeSay" where canChat && connected && body["id"] as? String == scope:
         // A note in the main conversation. It starts nothing by itself.
         host.request(["op": "homeSay", "id": scope, "text": body["text"] as? String ?? ""],

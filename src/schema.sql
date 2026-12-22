@@ -349,3 +349,12 @@ SELECT project_id,task,'Build',id,created_at FROM sessions s
 WHERE parent_session_id IS NULL AND NOT EXISTS
 (SELECT 1 FROM work_items w WHERE w.session=s.id)
 ORDER BY created_at,rowid;
+
+CREATE TABLE IF NOT EXISTS project_coordinator (
+ project TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+ endpoint TEXT NOT NULL REFERENCES endpoints(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS coordinator_failures (
+ note TEXT PRIMARY KEY REFERENCES home_messages(id) ON DELETE CASCADE,
+ reason TEXT NOT NULL
+);
