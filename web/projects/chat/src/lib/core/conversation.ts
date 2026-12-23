@@ -102,7 +102,8 @@ export class Conversation {
     return this.byId().get(id);
   }
 
-  async say(text: string, files: FileInfo[], place = MAIN): Promise<void> {
+  /** Sends a message, and returns its id. */
+  async say(text: string, files: FileInfo[], place = MAIN): Promise<string> {
     const message: Unsent = {
       id: crypto.randomUUID(),
       place,
@@ -114,6 +115,7 @@ export class Conversation {
     await keep.message(message);
     this.unsent.update((list) => [...list, { message, files, problem: null }]);
     void this.sendAll();
+    return message.id;
   }
 
   /** Takes back a message the server wouldn't accept. */

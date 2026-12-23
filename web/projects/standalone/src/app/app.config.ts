@@ -1,7 +1,7 @@
 import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { type ApplicationConfig, computed, inject, provideBrowserGlobalErrorListeners } from '@angular/core';
 import { provideRouter } from '@angular/router';
-import { PAPER_AERO, type Host } from 'paper-aero-chat';
+import { browserVoice, PAPER_AERO, type Host } from 'paper-aero-chat';
 import { routes } from './app.routes';
 import { noticeSignedOut, Session } from './session';
 
@@ -22,6 +22,7 @@ export const appConfig: ApplicationConfig = {
           signedIn: computed(() => session.state() === 'in'),
           lost: () => void session.check(),
           links: [{ to: '/devices', name: 'Devices', icon: DEVICES }],
+          voice: browserVoice({ runtime: '/voice/', models: '/api/voice/models/' }),
         };
       },
     },

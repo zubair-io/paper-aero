@@ -22,11 +22,14 @@
               {
                 "glob": "**/*",
                 "input": "projects/standalone/public"
+              },
+              {
+                "glob": "ort-wasm-simd-threaded.{jsep,asyncify}.{mjs,wasm}",
+                "input": "node_modules/onnxruntime-web/dist",
+                "output": "voice"
               }
             ],
-            "styles": [
-              "projects/standalone/src/styles.scss"
-            ]
+            "styles": ["projects/standalone/src/styles.scss"]
           },
           "configurations": {
             "production": {

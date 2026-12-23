@@ -28,6 +28,7 @@ import { Notes } from '../pages/notes';
 import { PhotoView } from '../pages/photo';
 import { Search } from '../pages/search';
 import { Work } from '../pages/work';
+import { TalkPage } from '../voice/talk-page';
 import { Said } from './said';
 import { describeState } from './work-state';
 
@@ -41,6 +42,7 @@ const PAGES: Readonly<Record<string, string>> = {
   search: 'Search',
   document: 'Document',
   photo: 'Photo',
+  talk: 'Talk',
 };
 
 /** The whole of Paper Aero's screens. It shows whatever the address below `Host.at` says. */
@@ -57,6 +59,7 @@ const PAGES: Readonly<Record<string, string>> = {
     RouterLink,
     Said,
     Search,
+    TalkPage,
     Work,
   ],
   templateUrl: './chat-page.html',

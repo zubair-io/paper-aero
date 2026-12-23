@@ -69,6 +69,10 @@ svg {
 }
 .send {
   color: var(--transit-ink-4);
+
+  &.talk {
+    color: var(--transit-ink-2);
+  }
   transition: background-color var(--transit-tick);
 
   &.ready {

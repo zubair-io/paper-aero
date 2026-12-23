@@ -1,0 +1,101 @@
+import { mkdirSync, renameSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+/**
+ * The speech models the browser runs, at revisions that were checked. Each file is fetched from Hugging
+ * Face the first time a browser asks for it and kept in the home's folder, so the app only ever loads them
+ * from its own address and a changed upload can't reach anyone.
+ */
+export const VOICE_MODELS: Readonly<
+  Record<string, { revision: string; files: readonly string[] }>
+> = {
+  "onnx-community/moonshine-base-ONNX": {
+    revision: "b1e9b6aae3c3c7298f10c3798393fdf38e8fbbad",
+    files: [
+      "config.json",
+      "generation_config.json",
+      "preprocessor_config.json",
+      "tokenizer.json",
+      "tokenizer_config.json",
+      "onnx/encoder_model_quantized.onnx",
+      "onnx/decoder_model_merged_quantized.onnx",
+    ],
+  },
+  "onnx-community/silero-vad": {
+    revision: "e71cae966052b992a7eca6b17738916ce0eca4ec",
+    files: ["onnx/model.onnx"],
+  },
+};
+
+const MOST_WAIT_S = 10;
+const TYPES: Readonly<Record<string, string>> = {
+  json: "application/json",
+  onnx: "application/octet-stream",
+};
+
+export class VoiceModels {
+  private readonly arriving = new Map<string, Promise<void>>();
+
+  constructor(
+    private readonly folder: string,
+    private readonly download: typeof fetch = fetch,
+    /** For tests: how much of a wait to sit through. */
+    private readonly patience = 1,
+  ) {}
+
+  /** A file of an allowed model, by its path below `voice/models/`, or null for anything else. */
+  async file(path: string): Promise<Response | null> {
+    const found = Object.entries(VOICE_MODELS).find(([repo]) =>
+      path.startsWith(`${repo}/`),
+    );
+    if (!found) return null;
+    const [repo, { revision, files }] = found;
+    const name = path.slice(repo.length + 1);
+    if (!files.includes(name)) return null;
+    const kept = join(this.folder, "voice-models", repo, revision, name);
+    if (!(await Bun.file(kept).exists()))
+      await this.fetchOnce(
+        kept,
+        `https://huggingface.co/${repo}/resolve/${revision}/${name}`,
+      );
+    return new Response(Bun.file(kept), {
+      headers: {
+        "content-type":
+          TYPES[name.split(".").pop()!] ?? "application/octet-stream",
+        "cache-control": "private, max-age=31536000, immutable",
+      },
+    });
+  }
+
+  private fetchOnce(kept: string, url: string): Promise<void> {
+    const already = this.arriving.get(kept);
+    if (already) return already;
+    const arriving = this.fetch(kept, url).finally(() =>
+      this.arriving.delete(kept),
+    );
+    this.arriving.set(kept, arriving);
+    return arriving;
+  }
+
+  private async fetch(kept: string, url: string): Promise<void> {
+    const response = await this.downloadPatiently(url);
+    if (!response.ok)
+      throw new Error(`Hugging Face answered ${response.status} for ${url}`);
+    mkdirSync(dirname(kept), { recursive: true, mode: 0o700 });
+    const partial = `${kept}.${crypto.randomUUID()}.part`;
+    await Bun.write(partial, response);
+    renameSync(partial, kept);
+  }
+
+  /** Hugging Face turns away bursts of requests, and a browser loading a model asks for several files at once. */
+  private async downloadPatiently(url: string): Promise<Response> {
+    const response = await this.download(url, { redirect: "follow" });
+    if (response.status !== 429 && response.status < 500) return response;
+    const wait = Math.min(
+      Number(response.headers.get("retry-after")) || 2,
+      MOST_WAIT_S,
+    );
+    await Bun.sleep(wait * 1000 * this.patience);
+    return this.download(url, { redirect: "follow" });
+  }
+}
