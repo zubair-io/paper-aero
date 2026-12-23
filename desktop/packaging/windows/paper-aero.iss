@@ -13,6 +13,8 @@ VersionInfoVersion={#Version}
 DefaultDirName={autopf}\Paper Aero
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
+; GPUI uses the system's icuuc.dll, which came with this version of Windows 10.
+MinVersion=10.0.15063
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#Output}

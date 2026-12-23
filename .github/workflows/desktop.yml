@@ -32,7 +32,7 @@ jobs:
           sudo apt-get install -yq --no-install-recommends \
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libx11-xcb-dev libxcb-xkb-dev libfontconfig-dev \
             dpkg-dev squashfs-tools patchelf desktop-file-utils \
-            mesa-vulkan-drivers xvfb xauth xdotool imagemagick
+            mesa-vulkan-drivers xvfb xauth xdotool x11-utils imagemagick
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts the app on an X11 display and checks that its window opens and it stays up. Needs xdotool.
+# Starts the app on an X11 display and checks that its window opens and it stays up. Needs xdotool, xprop and, for the picture, ImageMagick.
 #
 #   xvfb-run -a -s '-screen 0 1280x900x24' packaging/linux/smoke.sh <command> [screenshot.png]
 set -euo pipefail
@@ -26,8 +26,8 @@ for _ in $(seq 60); do
   sleep 0.5
 done
 [ -n "$window" ] || fail "no window named Paper Aero after 30 seconds"
-class=$(xdotool getwindowclassname "$window")
-[ "$class" = aero.paper.app ] || fail "the window's class is '$class', so the desktop can't match it to its icon"
+class=$(xprop -id "$window" WM_CLASS)
+[[ $class == *'"aero.paper.app"'* ]] || fail "the window's class is $class, so the desktop can't match it to its icon"
 
 sleep 10
 kill -0 "$app" 2>/dev/null || fail "the app stopped within 10 seconds of opening its window"
