@@ -56,6 +56,8 @@ const MOST_PARTS = 8;
 const TOOL_ROUNDS = 12;
 const MOST_UNREAD = 4;
 const UNREAD = 'Your last tool call could not be read, so nothing happened. Make that one call again. If you have nothing left to do, write your answer without a tool.';
+const NOTHING_CAME = 'Nothing came from you. You have what you need: make the next tool call now, a different one from the last, or write the record of this step.';
+const UNFINISHED = 'This step isn’t finished. The model stopped answering part-way through it.';
 /** Building something takes many small steps. */
 const HANDS_ON_ROUNDS = 40;
 const CHECK_ROUNDS = 30;
@@ -344,7 +346,7 @@ export class Workers {
           {
             role: 'user',
             content: this.handsOn(worker)
-              ? `Split this work into steps by calling plan. Use one step if it's small, and at most 5. Each step leaves something that runs, and the next one builds on it. Make the smallest thing that does the job first, and end with a step that tests the whole thing against what was asked. Title each step in two to five words, by what it makes.`
+              ? `Split this work into steps by calling plan. Use one step if it's small, and at most 5. Each step leaves something that runs, and the next one builds on it. Make the smallest thing that does the job first, and end with a step that tests the whole thing against what was asked, with something you didn't make yourself where there is any. Title each step in two to five words, by what it makes.`
               : `Split this work into parts by calling plan. Use one part if it's small, and at most 6. Each part is a different question that the task needs answered, titled in two to five words. Don't add an introduction, a summary or a conclusion: those are written for you.`,
           },
         ],
@@ -494,11 +496,11 @@ export class Workers {
     this.live.set(key, already);
     this.set(worker.id, { state: 'working', doing });
 
-    const web = this.capabilities.filter(({ name }) => worker.can.includes(name));
+    const web = this.having(worker);
     const outside = web.some(({ readsOutside }) => readsOutside);
     const tools = [...(outside ? [] : privateTools), ...web.flatMap((capability) => capability.tools), ASK_PERSON];
     const task = handsOn
-      ? `Do step ${position + 1} now, "${part.title}", with your tools. Work already done is in your folder, so look there first. Run what you make. When the step really works, or you have tried hard and it doesn't, stop using tools and write the record of it, in under 120 words: what there is now, how to run it, what you saw when you ran it, and what doesn't work yet. Don't paste the code.`
+      ? `Do step ${position + 1} now, "${part.title}", with your tools. ${web.map((each) => each.now?.(worker) ?? '').join('')}\n\nRun what you make. When the step really works, or you have tried hard and it doesn't, stop using tools and write the record of it, in under 120 words: what there is now, how to run it, what you saw when you ran it, and what doesn't work yet. Don't paste the code.`
       : worker.parts.length > 1
         ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. About 150 to 400 words, unless it needs a table, numbers or code.`
         : 'Do the work now. Write only the finished piece.';
@@ -538,6 +540,7 @@ export class Workers {
     };
     const most = handsOn ? HANDS_ON_ROUNDS : TOOL_ROUNDS;
     let unread = 0;
+    let room = this.room(worker);
     try {
       for (let round = 0; ; round++) {
         if (handsOn) {
@@ -553,7 +556,7 @@ export class Workers {
           priority: LATER,
           signal,
           effort: 'medium',
-          turns: handsOn ? fitted(turns, this.room(worker)) : turns,
+          turns: handsOn ? fitted(turns, room) : turns,
           tools: round < most ? tools : [],
           onText: (words) => {
             raw += words;
@@ -578,6 +581,16 @@ export class Workers {
           this.savePart(worker.id, position, { text });
           this.askPerson(worker, asked);
           return true;
+        }
+        if (handsOn && !reply.toolCalls.length && !raw.trim()) {
+          // Often there was too much to read. It's also how some models get stuck on one thing.
+          if (++unread > MOST_UNREAD || round >= most) {
+            write(UNFINISHED);
+            break;
+          }
+          room /= 2;
+          turns.push({ role: 'user', content: NOTHING_CAME });
+          continue;
         }
         if (!reply.toolCalls.length) break;
         turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls });
@@ -666,6 +679,12 @@ export class Workers {
     return next;
   }
 
+  /** What it was given. Whoever builds can always look things up too, because code built on a wrong memory runs and is wrong. */
+  private having(worker: Worker): Capability[] {
+    const builds = this.handsOn(worker);
+    return this.capabilities.filter(({ name, readsOutside }) => worker.can.includes(name) || (builds && readsOutside));
+  }
+
   private handsOn(worker: Worker): boolean {
     return this.capabilities.some(({ name, handsOn }) => handsOn && worker.can.includes(name));
   }
@@ -678,7 +697,7 @@ export class Workers {
   private background(worker: Worker, more: Capability[] = []): string {
     const said = this.store.before(Number.MAX_SAFE_INTEGER, 40, worker.id).filter(({ author }) => author !== 'chat').slice(1);
     const notes = this.notes.forText(`${worker.title} ${worker.task}`);
-    const web = this.capabilities.filter((each) => worker.can.includes(each.name) || more.includes(each));
+    const web = [...new Set([...this.having(worker), ...more])];
     return [
       RULES,
       web.length ? web.map(({ about }) => about).join('\n') : "You can't open web pages or run anything. You work from what you know and what is in the conversation.",

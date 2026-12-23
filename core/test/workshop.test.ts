@@ -62,6 +62,17 @@ describe.skipIf(!canShut)('building', () => {
     expect(readFileSync(secret, 'utf8')).toBe('do not read');
   });
 
+  test('its files are shown before a part begins, and one folder of them can be asked for', async () => {
+    const { build, worker, use } = open();
+    const now = () => build.now!(worker);
+    expect(now()).toBe('Your folder is empty.');
+    await use('write_file', { path: 'src/a.ts', text: '1' });
+    await use('write_file', { path: 'b.ts', text: '2' });
+    expect(now()).toBe('Your folder now:\nb.ts (1 bytes)\nsrc/a.ts (1 bytes)');
+    expect(await use('list_files', { path: 'src' })).toBe('src/a.ts (1 bytes)');
+    expect(await use('list_files', { path: '.' })).toContain('b.ts');
+  });
+
   test('a command that never ends is stopped, and so is what it left running', async () => {
     const { use } = open(400);
     expect(await use('run', { command: 'echo started; sleep 60' })).toBe('It was stopped because it took too long.\nstarted');
@@ -77,6 +88,27 @@ describe.skipIf(!canShut)('building', () => {
     expect(said).toContain('last');
     expect(said).toContain('characters left out');
     expect(said.length).toBeLessThan(6_000);
+  });
+
+  test('a model that goes quiet is spoken to, and one that stays quiet leaves an honest record and the next step', async () => {
+    const heard: string[] = [];
+    let quiet = 0;
+    const model = scripted(async (turns: Turn[], write, _, tools) => {
+      if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Hello', task: 'Build hello', difficulty: 2, needs: ['build'] });
+      if (has(tools, 'plan')) return call('plan', { parts: ['One', 'Two'] });
+      if (!has(tools, 'run')) return write('Half of it is there.');
+      heard.push(String(turns.at(-1)!.content));
+      if (JSON.stringify(turns).includes('Do step 1')) return void quiet++;
+      write('Two is there.');
+    });
+    const home = openWith(model, folder(), { capabilities: [workshop({ folder: folder() })!] });
+    home.say('Build something that says hello.');
+    await home.idle();
+    const [worker] = home.workers.all();
+    expect(worker!.state).toBe('done');
+    expect(quiet).toBe(5);
+    expect(heard[1]).toStartWith('Nothing came from you.');
+    expect(worker!.parts.map(({ text }) => text.split('\n')[0])).toEqual(['This step isn’t finished. The model stopped answering part-way through it.', 'Two is there.']);
   });
 
   test('a worker builds in steps, and its record holds what really ran', async () => {

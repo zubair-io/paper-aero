@@ -31,7 +31,8 @@ const tool = (name: string, description: string, properties: Record<string, obje
 
 const PATH_IN = 'Where it is in your folder, such as src/main.ts';
 const TOOLS = [
-  tool('list_files', 'See every file in your folder.', {}, []),
+  // Some models can't write a call that takes nothing, so this one always takes something.
+  tool('list_files', 'See the files in your folder.', { path: text('Which folder in it. "." for all of it.') }, ['path']),
   tool('read_file', 'Read a file, with line numbers.', { path: text(PATH_IN), from_line: { type: 'integer' } }, ['path']),
   tool('write_file', 'Create a file, or replace all of it.', { path: text(PATH_IN), text: text('All of the file') }, ['path', 'text']),
   tool(
@@ -66,8 +67,9 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS }: WorkshopOptions): C
     const place = placeOf(worker);
     switch (name) {
       case 'list_files': {
-        const files = list(place);
-        return files.length ? files.join('\n') : 'Your folder is empty.';
+        const under = relative(place, resolve(place, asText(input['path']) || '.'));
+        const files = list(place).filter((file) => !under || file.startsWith(under + sep));
+        return files.length ? files.join('\n') : under ? 'There are no files in there.' : 'Your folder is empty.';
       }
       case 'read_file':
         return numbered(read(within(place, input['path'])), Number(input['from_line']) || 1);
@@ -104,13 +106,14 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS }: WorkshopOptions): C
     name: 'build',
     summary: 'write and run code in a folder of its own, to build and test an app, a tool or a script',
     about: `You can write and run code with your tools. You have a folder of your own that stays between parts. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${toolsHere().join(', ') || 'a plain shell'}).
-Build small, then run it, then build on it. Look at what a command printed before you decide it worked. Test with real files that you make yourself, and measure when a number is asked for.`,
+Build small, then run it, then build on it. Look at what a command printed before you decide it worked. Measure when a number is asked for.
+A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.`,
     tools: TOOLS,
     readsOutside: false,
     handsOn: true,
     doing: (input) => {
       if (typeof input['command'] === 'string') return `Running ${input['command'].replace(/\s+/g, ' ').slice(0, 60)}`;
-      if (typeof input['path'] !== 'string') return 'Looking at its files';
+      if (typeof input['path'] !== 'string' || input['path'] === '.') return 'Looking at its files';
       return `${'text' in input || 'new' in input ? 'Writing' : 'Reading'} ${input['path'].slice(0, 60)}`;
     },
     async use(name, input, { worker, signal }) {
@@ -121,6 +124,10 @@ Build small, then run it, then build on it. Look at what a command printed befor
         if (error instanceof Refused) return error.message;
         return `That didn’t work: ${error instanceof Error ? error.message.replaceAll(root, '') : 'unknown reason'}`;
       }
+    },
+    now(worker) {
+      const files = list(placeOf(worker));
+      return files.length ? `Your folder now:\n${files.join('\n')}` : 'Your folder is empty.';
     },
     receipt(worker) {
       const lines = ran.get(worker.id) ?? [];

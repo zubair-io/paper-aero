@@ -18,6 +18,8 @@ export interface Capability {
   doing(input: Record<string, unknown>): string;
   /** True when it makes things instead of writing about them, so its words are a record of what it did. */
   handsOn?: boolean;
+  /** How things stand before a part begins, so it doesn't have to go and look. */
+  now?(worker: Worker): string;
   /** What really happened since the last time this was called, as this program saw it. Added to the worker's own words. */
   receipt?(worker: Worker): string;
   use(tool: string, input: Record<string, unknown>, context: Use): Promise<string>;

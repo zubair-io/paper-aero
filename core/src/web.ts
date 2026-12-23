@@ -148,11 +148,17 @@ interface Result {
   page_age?: string;
 }
 
-async function getJson(url: URL, headers: Record<string, string>, signal: AbortSignal): Promise<unknown> {
+async function getJson(url: URL, headers: Record<string, string>, signal: AbortSignal, tries = 3): Promise<unknown> {
   const response = await fetch(url, {
     headers: { accept: 'application/json', 'user-agent': 'PaperAero/1.0', ...headers },
     signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
   });
+  const wait = Number(response.headers.get('retry-after') ?? 2);
+  if (response.status === 429 && tries > 1 && wait <= 10) {
+    await Bun.sleep(Math.max(1, wait) * 1_000);
+    signal.throwIfAborted();
+    return getJson(url, headers, signal, tries - 1);
+  }
   if (!response.ok) throw new Refused(response.status === 429 ? 'The search service is busy.' : 'The search service didn’t answer.');
   return response.json();
 }
