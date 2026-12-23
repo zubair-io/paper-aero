@@ -52,7 +52,7 @@ export class TalkPage implements OnDestroy {
     ? new Talk(
         this.voice,
         {
-          send: (text) => this.conversation.say(text, [], MAIN, { spoken: true }),
+          send: (text, heard) => this.conversation.say(text, [], MAIN, { spoken: true, heard }),
           reply: (question) => this.replyTo(question),
         },
         (state) => this.state.set(state),
@@ -99,6 +99,11 @@ export class TalkPage implements OnDestroy {
       .messages(MAIN)
       .find(({ replyTo, author }) => replyTo === question && author === 'chat');
     if (!answer) return null;
-    return { text: answer.text, done: !STILL_WRITING.has(answer.state), failed: answer.state === 'failed' };
+    return {
+      id: answer.id,
+      text: answer.text,
+      done: !STILL_WRITING.has(answer.state),
+      failed: answer.state === 'failed',
+    };
   }
 }

@@ -199,6 +199,10 @@ const MIGRATIONS = [
   );
   CREATE INDEX plugin_calls_by_worker ON plugin_calls (worker, plugin);
   `,
+  `
+  ALTER TABLE messages ADD COLUMN spoken INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN heard INTEGER;
+  `,
 ];
 
 export function openDatabase(path: string): Database {

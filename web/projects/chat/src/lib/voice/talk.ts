@@ -5,6 +5,7 @@ export type Mood = 'off' | 'waking' | 'listening' | 'hearing' | 'thinking' | 'sp
 
 /** An answer as far as it has been written. */
 export interface Reply {
+  id: string;
   text: string;
   done: boolean;
   failed: boolean;
@@ -12,10 +13,16 @@ export interface Reply {
 
 /** The conversation, as talking needs it. */
 export interface Talker {
-  /** Sends what was said. Returns the new message's id. */
-  send(text: string): Promise<string>;
+  /** Sends what was said, and how much of the answer it spoke over had been read out. Returns its id. */
+  send(text: string, heard?: Heard): Promise<string>;
   /** The answer to a message, once one has started. */
   reply(question: string): Reply | null;
+}
+
+/** How far into an answer, in characters of its text, the person had heard when they spoke over it. */
+export interface Heard {
+  message: string;
+  upTo: number;
 }
 
 /** Sounds that keep a conversation going without asking for anything. */
@@ -74,8 +81,14 @@ export class Talk {
   private finished = false;
   /** Sentences given to the voice and not yet said in full. */
   private pending: string[] = [];
+  /** Where in the answer each pending sentence ends, for the last sentence of each piece. */
+  private ends: (number | null)[] = [];
   /** Sentences cut off by the person, kept in case it was only an "mm". */
   private held: string[] = [];
+  private heldEnds: (number | null)[] = [];
+  private answer: string | null = null;
+  /** How much of the answer has been read out in full. */
+  private heardUpTo = 0;
   private recent: string[] = [];
   private interrupted = false;
   private quietAt = 0;
@@ -112,8 +125,7 @@ export class Talk {
   end(): void {
     this.voice.end();
     this.question = null;
-    this.pending = [];
-    this.held = [];
+    this.clear();
     this.set({ mood: 'off', saying: '' });
   }
 
@@ -125,9 +137,10 @@ export class Talk {
     const { said, upTo } = reply.failed
       ? { said: [FAILED], upTo: reply.text.length }
       : readyToSpeak(reply.text, this.spokenUpTo, reply.done);
+    this.answer = reply.id;
     this.spokenUpTo = upTo;
     this.finished = reply.done || reply.failed;
-    said.forEach((sentence) => this.speak(sentence));
+    said.forEach((sentence, i) => this.speak(sentence, i === said.length - 1 ? upTo : null));
     if (this.finished && !this.pending.length && this.state.mood === 'thinking')
       this.set({ mood: 'listening' });
   }
@@ -135,11 +148,12 @@ export class Talk {
   /** Says something that isn't part of an answer, such as a worker waiting for a yes on the screen. */
   tell(sentence: string): void {
     if (this.state.mood === 'off' || this.state.mood === 'waking') return;
-    this.speak(sentence);
+    this.speak(sentence, null);
   }
 
-  private speak(sentence: string): void {
+  private speak(sentence: string, end: number | null): void {
     this.pending = [...this.pending, sentence];
+    this.ends = [...this.ends, end];
     this.voice.say(sentence);
     if (this.state.mood !== 'hearing') this.set({ mood: 'speaking', saying: this.pending[0] ?? '' });
   }
@@ -151,7 +165,9 @@ export class Talk {
   private speechHeld(): void {
     if (!this.pending.length) return this.set({ mood: 'hearing' });
     this.held = this.pending;
+    this.heldEnds = this.ends;
     this.pending = [];
+    this.ends = [];
     this.interrupted = true;
     this.voice.hush();
     this.set({ mood: 'hearing', saying: '' });
@@ -166,19 +182,21 @@ export class Talk {
     if (BACKCHANNEL.has(words)) return this.carryOn(wasInterrupted);
     if (HUSH.has(words)) {
       this.voice.hush();
-      this.pending = [];
-      this.held = [];
+      this.clear();
       this.question = null;
       return this.set({ mood: 'listening', heard: text, saying: '' });
     }
+    const cutShort = this.answer !== null && (this.pending.length > 0 || this.held.length > 0);
+    const heard = cutShort ? { message: this.answer!, upTo: this.heardUpTo } : undefined;
     this.voice.hush();
-    this.pending = [];
-    this.held = [];
+    this.clear();
     this.question = null;
     this.set({ mood: 'thinking', heard: text, saying: '' });
     try {
-      const id = await this.talker.send(text);
+      const id = await this.talker.send(text, heard);
       this.question = id;
+      this.answer = null;
+      this.heardUpTo = 0;
       this.spokenUpTo = 0;
       this.finished = false;
       this.refresh();
@@ -191,9 +209,11 @@ export class Talk {
   private carryOn(wasInterrupted: boolean): void {
     if (wasInterrupted && this.held.length) {
       const again = this.held;
+      const againEnds = this.heldEnds;
       this.held = [];
+      this.heldEnds = [];
       this.set({ mood: 'speaking' });
-      again.forEach((sentence) => this.speak(sentence));
+      again.forEach((sentence, i) => this.speak(sentence, againEnds[i] ?? null));
       return;
     }
     const mood = this.pending.length
@@ -206,12 +226,16 @@ export class Talk {
 
   private said(sentence: string): void {
     this.recent = [...this.recent, normalise(sentence)].slice(-REMEMBERED);
+    const end = this.ends[0];
+    if (end != null) this.heardUpTo = end;
     this.pending = this.pending.slice(1);
+    this.ends = this.ends.slice(1);
     if (this.state.mood === 'speaking') this.set({ saying: this.pending[0] ?? '' });
   }
 
   private quiet(): void {
     this.pending = [];
+    this.ends = [];
     this.quietAt = Date.now();
     if (this.state.mood !== 'speaking') return;
     this.set({ mood: this.question && !this.finished ? 'thinking' : 'listening', saying: '' });
@@ -228,6 +252,13 @@ export class Talk {
     );
     const heard = words.split(' ');
     return spoken.size > 0 && heard.filter((word) => spoken.has(word)).length / heard.length >= ECHO_SHARE;
+  }
+
+  private clear(): void {
+    this.pending = [];
+    this.ends = [];
+    this.held = [];
+    this.heldEnds = [];
   }
 
   private set(change: Partial<TalkState>): void {

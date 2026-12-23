@@ -73,12 +73,12 @@ export class Chat {
     }
   }
 
-  say({ spoken, ...input }: { id: string; place?: string; text: string; files: string[]; tz: string; spoken?: boolean }): Message {
+  say(input: Parameters<Store['say']>[0]): Message {
     const { message, run } = this.store.say(input);
     if (run) {
       this.announce({ type: 'message', message });
       // A word can be misheard, so a yes that was spoken doesn't allow anything.
-      if (!spoken) this.answersApproval(message);
+      if (!input.spoken) this.answersApproval(message);
       this.start(run);
       this.notes.read(message.id);
     }

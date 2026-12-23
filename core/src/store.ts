@@ -40,6 +40,10 @@ export interface Message {
   files: FileInfo[];
   /** What was kept from this message. */
   noted: string[];
+  /** Said out loud and written down by speech recognition, so a word may be misheard. */
+  spoken: boolean;
+  /** How much of this answer, in characters, had been read out loud when they spoke over it. */
+  heard: number | null;
 }
 
 export interface Draft {
@@ -66,7 +70,7 @@ export interface Hit {
   snippet: string;
 }
 
-type MessageRow = Omit<Message, 'replyTo' | 'files' | 'noted'> & { reply_to: string | null; notes_read: number };
+type MessageRow = Omit<Message, 'replyTo' | 'files' | 'noted' | 'spoken'> & { reply_to: string | null; notes_read: number; spoken: number };
 
 const COMMON = new Set(
   `about after again all also and any are back because been before being but can could did does doing done for from get
@@ -132,8 +136,9 @@ export class Store {
   private withFiles(rows: MessageRow[]): Message[] {
     const files = this.db.query(`SELECT ${FILE_COLUMNS} FROM files WHERE message = ? ORDER BY position`);
     const notes = this.db.query('SELECT text FROM notes WHERE message = ? ORDER BY at, rowid');
-    return rows.map(({ reply_to, notes_read: _, ...row }) => ({
+    return rows.map(({ reply_to, notes_read: _, spoken, ...row }) => ({
       ...row,
+      spoken: spoken === 1,
       replyTo: reply_to,
       files: row.author === 'me' ? (files.all(row.id) as FileInfo[]) : [],
       noted: row.author === 'me' ? (notes.all(row.id) as { text: string }[]).map(({ text }) => text) : [],
@@ -141,15 +146,28 @@ export class Store {
   }
 
   /** Saves what you said and queues its answer in one step. Sending the same id again changes nothing. */
-  say(input: { id: string; place?: string; text: string; files: string[]; tz: string }): { message: Message; run: Run | null } {
+  say(input: {
+    id: string;
+    place?: string;
+    text: string;
+    files: string[];
+    tz: string;
+    spoken?: boolean;
+    heard?: { message: string; upTo: number };
+  }): { message: Message; run: Run | null } {
     return this.db.transaction(() => {
       const existing = this.message(input.id);
       if (existing) return { message: existing, run: null };
       this.db
         .query(
-          `INSERT INTO messages (id, ord, rev, at, place, author, text, state) VALUES (?, ?, ?, ?, ?, 'me', ?, 'answering')`,
+          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, spoken) VALUES (?, ?, ?, ?, ?, 'me', ?, 'answering', ?)`,
         )
-        .run(input.id, this.next('ord'), this.next('rev'), this.now(), input.place ?? MAIN, input.text);
+        .run(input.id, this.next('ord'), this.next('rev'), this.now(), input.place ?? MAIN, input.text, input.spoken ? 1 : 0);
+      if (input.heard) {
+        this.db
+          .query("UPDATE messages SET heard = ?, rev = ? WHERE id = ? AND author = 'chat' AND place = ?")
+          .run(input.heard.upTo, this.next('rev'), input.heard.message, input.place ?? MAIN);
+      }
       input.files.forEach((file, position) => {
         const claimed = this.db
           .query('UPDATE files SET message = ?, position = ? WHERE id = ? AND message IS NULL')
