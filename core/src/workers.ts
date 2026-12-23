@@ -3,7 +3,7 @@ import { describeTime, privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
 import { asList, asText, fillIn, readArguments, type Fields } from './form.ts';
 import { LATER, SteppedAside } from './lane.ts';
-import { ModelError, type Tool, type Turn } from './model.ts';
+import { ModelError, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
 import { MAIN, type Message, type Store } from './store.ts';
 
@@ -51,6 +51,8 @@ const MOST_AT_ONCE = 10;
 const MOST_PARTS = 8;
 const TOOL_ROUNDS = 12;
 /** Building something takes many small steps. */
+const MOST_UNREAD = 4;
+const UNREAD = 'Your last tool call could not be read, so nothing happened. Make that one call again. If you have nothing left to do, write your answer without a tool.';
 const HANDS_ON_ROUNDS = 40;
 const CHARS_PER_TOKEN = 3;
 const SAVE_EVERY_MS = 400;
@@ -406,6 +408,7 @@ export class Workers {
       }
     };
     const most = handsOn ? HANDS_ON_ROUNDS : TOOL_ROUNDS;
+    let unread = 0;
     try {
       for (let round = 0; ; round++) {
         if (handsOn) {
@@ -415,7 +418,8 @@ export class Workers {
         }
         let raw = '';
         let begun = false;
-        const reply = await this.desk.ask(this.choice(worker), {
+        const before = text;
+        const asking = this.desk.ask(this.choice(worker), {
           purpose: 'worker',
           priority: LATER,
           signal,
@@ -429,6 +433,16 @@ export class Workers {
             begun = true;
           },
         });
+        const reply = await asking.catch((error: unknown): Reply | null => {
+          if (!(error instanceof Unreadable) || ++unread > MOST_UNREAD || round >= most) throw error;
+          return null;
+        });
+        if (!reply) {
+          text = before;
+          this.live.set(key, text);
+          turns.push({ role: 'user', content: UNREAD });
+          continue;
+        }
         const question = reply.toolCalls.find(({ function: { name } }) => name === 'ask_person');
         const asked = question && asText(readArguments(question)['question']);
         if (asked) {

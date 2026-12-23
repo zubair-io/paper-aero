@@ -1,0 +1,66 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { CompatibleModel, Unreadable, withoutCalls, type Tool } from '../src/model.ts';
+import { wholePiece } from '../src/workers.ts';
+import { call, cleanUp, has, openWith, scripted } from './help.ts';
+
+afterEach(cleanUp);
+
+const RUN: Tool = { type: 'function', function: { name: 'run', description: '', parameters: {} } };
+
+describe('a tool call the model wrote wrongly', () => {
+  test('is kept out of the words, however they arrive', () => {
+    for (const size of [1, 2, 3, 7, 200]) {
+      let said = '';
+      const words = withoutCalls(['run'], (text) => (said += text));
+      const whole = 'I go to town, to=work, a < b. to=run.run{"command":"ls"}<|eot|>';
+      for (let at = 0; at < whole.length; at += size) words.write(whole.slice(at, at + size));
+      expect(words.end()).toBe(true);
+      expect(said.trimEnd()).toBe('I go to town, to=work, a < b.');
+    }
+  });
+
+  test('ordinary words lose nothing, not even at the end', () => {
+    let said = '';
+    const words = withoutCalls(['run'], (text) => (said += text));
+    [...'What I want t'].forEach((letter) => words.write(letter));
+    expect(words.end()).toBe(false);
+    expect(said).toBe('What I want t');
+  });
+
+  test('is known by what the provider says about it', async () => {
+    const lines = [
+      { choices: [{ delta: { content: 'Let me look. to=run.run<|eot|>' } }] },
+      { error: { message: 'parse Glimmer call to run.run: missing ATEM function_calls wrapper' } },
+    ];
+    const server = Bun.serve({ port: 0, fetch: () => new Response(lines.map((line) => `data: ${JSON.stringify(line)}\n\n`).join('')) });
+    let said = '';
+    const model = new CompatibleModel(`http://localhost:${server.port}/v1`, undefined, 'test');
+    const asked = model.reply([], [RUN], new AbortController().signal, (text) => (said += text));
+    expect(await asked.catch((error: unknown) => error)).toBeInstanceOf(Unreadable);
+    expect(said).toBe('Let me look.');
+    server.stop(true);
+  });
+
+  test('is asked for again, and leaves nothing behind in the work', async () => {
+    let asks = 0;
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'hand_off')) {
+          return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Lenses', task: 'Compare lenses', difficulty: 2 });
+        }
+        if (has(tools, 'plan')) return call('plan', { parts: ['Lenses'] });
+        if (!has(tools, 'ask_person')) return write('Take the 35.');
+        if (++asks < 3) {
+          write('Half a thought');
+          throw new Unreadable();
+        }
+        expect(JSON.stringify(turns.at(-1))).toContain('could not be read');
+        write('The 35 is sharper.');
+      }),
+    );
+    home.say('Compare my lenses.');
+    await home.idle();
+    expect(home.workers.byNumber(1)!.state).toBe('done');
+    expect(wholePiece(home.workers.byNumber(1)!)).toBe('# Lenses\n\nThe 35 is sharper.');
+  });
+});

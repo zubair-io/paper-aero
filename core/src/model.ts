@@ -47,6 +47,47 @@ export class ModelError extends Error {
   }
 }
 
+/** The model tried to use a tool, but not in a way its provider or we could read. Asking again usually works. */
+export class Unreadable extends ModelError {
+  constructor() {
+    super('The model sent a step I couldn’t read.', true);
+  }
+}
+
+const NOT_READ = /\bpars(e|ing)\b.*\b(call|function|tool)|\b(tool|function)[ _]calls?\b.*\b(pars|malformed|invalid|missing)/i;
+
+/**
+ * Some models write a tool call into their words, as "to=run.run{…}<|eot|>". People should never see that.
+ * Words that could be the start of one are held back until it's clear.
+ */
+export function withoutCalls(tools: string[], onText: (text: string) => void) {
+  const call = new RegExp(`(^|\\s)to=(?:functions\\.)?(?:${tools.join('|') || '(?!)'})\\b`);
+  let held = '';
+  let leaked = false;
+  const send = (text: string) => text && onText(text);
+  return {
+    write(text: string): void {
+      if (leaked) return;
+      held = (held + text).replace(/<\|\w+\|>/g, '');
+      const at = held.search(call);
+      if (at !== -1) {
+        leaked = true;
+        return void send(held.slice(0, at));
+      }
+      const unsure = held.search(/(^|\s)(t|to|to=[\w.]*)$|<(\|\w{0,30}\|?)?$/);
+      const clear = unsure === -1 ? held : held.slice(0, unsure);
+      held = held.slice(clear.length);
+      send(clear);
+    },
+    /** Sends what was held back. Says whether a call was left in the words. */
+    end(): boolean {
+      if (!leaked) send(held);
+      held = '';
+      return leaked;
+    },
+  };
+}
+
 interface Chunk {
   choices?: {
     delta?: {
@@ -105,6 +146,7 @@ export class CompatibleModel implements Model {
       if (!response.ok || !response.body) {
         const said = (await response.text()).slice(0, 500);
         console.error(`Model answered ${response.status}: ${said}`);
+        if (tools.length && response.status !== 429 && NOT_READ.test(said)) throw new Unreadable();
         const usedUp = response.status === 402 || (response.status === 429 && /quota|usage limit|billing|credit/i.test(said));
         throw new ModelError(
           usedUp ? 'The plan for this model has run out for now.' : describeStatus(response.status),
@@ -112,7 +154,7 @@ export class CompatibleModel implements Model {
           usedUp,
         );
       }
-      return await this.read(response.body, onText, heard);
+      return await this.read(response.body, tools, onText, heard);
     } catch (error) {
       if (signal.aborted || error instanceof ModelError) throw error;
       if (silence.signal.aborted) throw new ModelError('The model stopped responding.', true);
@@ -125,10 +167,12 @@ export class CompatibleModel implements Model {
 
   private async read(
     body: ReadableStream<Uint8Array>,
+    tools: Tool[],
     onText: (text: string) => void,
     heard: () => void,
   ): Promise<Reply> {
     const calls: ToolCall[] = [];
+    const words = withoutCalls(tools.map(({ function: { name } }) => name), onText);
     let usage = { tokensIn: 0, tokensOut: 0 };
     let finished = false;
     for await (const data of serverEvents(body)) {
@@ -138,13 +182,18 @@ export class CompatibleModel implements Model {
         break;
       }
       const chunk = JSON.parse(data) as Chunk;
-      if (chunk.error) throw new ModelError(chunk.error.message ?? 'The model reported an error.', false);
+      if (chunk.error) {
+        const said = chunk.error.message ?? '';
+        console.error('Model reported an error:', said);
+        if (tools.length && NOT_READ.test(said)) throw new Unreadable();
+        throw new ModelError(said ? `The model’s provider said: “${said.slice(0, 300)}”` : 'The model reported an error.', false);
+      }
       if (chunk.usage) {
         usage = { tokensIn: chunk.usage.prompt_tokens ?? 0, tokensOut: chunk.usage.completion_tokens ?? 0 };
       }
       const choice = chunk.choices?.[0];
       if (choice?.finish_reason) finished = true;
-      if (choice?.delta?.content) onText(choice.delta.content);
+      if (choice?.delta?.content) words.write(choice.delta.content);
       for (const part of choice?.delta?.tool_calls ?? []) {
         const call = (calls[part.index] ??= { id: '', type: 'function', function: { name: '', arguments: '' } });
         call.id ||= part.id ?? '';
@@ -153,7 +202,9 @@ export class CompatibleModel implements Model {
       }
     }
     if (!finished) throw new ModelError('The answer was cut off.', true);
-    return { toolCalls: calls.filter(Boolean), ...usage };
+    const toolCalls = calls.filter(Boolean);
+    if (words.end() && !toolCalls.length) throw new Unreadable();
+    return { toolCalls, ...usage };
   }
 }
 

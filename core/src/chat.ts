@@ -6,7 +6,7 @@ import { findFollowUp, mayNeedMore } from './follow.ts';
 import { asList, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
-import { ModelError, type ToolCall, type Turn } from './model.ts';
+import { ModelError, Unreadable, type ToolCall, type Turn } from './model.ts';
 import type { Notes } from './notes.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
 import { wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
@@ -183,6 +183,10 @@ export class Chat {
             raw += text;
             show(false);
           },
+        }).catch((error: unknown) => {
+          // What it said stands, and following up does what it promised.
+          if (error instanceof Unreadable && raw.trim()) return { toolCalls: [], tokensIn: 0, tokensOut: 0 };
+          throw error;
         }),
       );
       if (!this.working.has(run.id)) return;
