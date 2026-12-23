@@ -36,6 +36,7 @@ function act(tools: string[], words: string, all: string): Call | Words | null {
         input: {
           notes: [
             { do: 'add', about: 'Transit', other_names: ['Airport'], says: 'Airport has been renamed to Transit.', quote: 'Airport has been renamed to Transit' },
+            { do: 'add', about: 'Transit', says: 'All their applications use the Transit design system.', quote: 'All my applications should use the Transit design system' },
             { do: 'add', about: 'Maple Preview', says: 'Maple Preview opens a RAW in under 250 milliseconds.', quote: 'in under 250 milliseconds' },
           ],
         },

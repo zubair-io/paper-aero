@@ -50,3 +50,8 @@ export class ModelChoices {
     this.all.set(await firstValueFrom(answer));
   }
 }
+
+/** Ollama adds `:latest` to every name, which says nothing. */
+export function shortName(model: string): string {
+  return model.replace(/:latest$/, '');
+}

@@ -75,6 +75,11 @@ export class PaperAero {
     ),
   );
   protected readonly atEnd = signal(true);
+  /** Work whose card you can see says how it's going itself. The rest is listed above the box. */
+  protected readonly outOfSight = computed(() =>
+    this.conversation.busyWorkers().filter(({ id }) => !this.inSight().has(id)),
+  );
+  private readonly inSight = signal<ReadonlySet<string>>(new Set());
   protected readonly marked = signal<string | null>(null);
   /** A page on top of the conversation. */
   protected readonly overlay = computed(() => {
@@ -87,6 +92,20 @@ export class PaperAero {
     this.conversation.start();
     afterRenderEffect(() => {
       this.lines();
+      if (untracked(this.atEnd)) this.toEnd();
+    });
+    afterRenderEffect((onCleanup) => {
+      this.lines();
+      const cards = [...this.scroller().nativeElement.querySelectorAll<HTMLElement>('[data-work]')];
+      const watcher = new IntersectionObserver((seen) => this.noticeCards(seen), {
+        root: this.scroller().nativeElement,
+        threshold: [0, 1],
+      });
+      cards.forEach((card) => watcher.observe(card));
+      onCleanup(() => watcher.disconnect());
+    });
+    afterRenderEffect(() => {
+      this.outOfSight();
       if (untracked(this.atEnd)) this.toEnd();
     });
     // The box is ready to type in the moment a page on top of it closes.
@@ -133,6 +152,18 @@ export class PaperAero {
   protected async edit(id: string): Promise<void> {
     const entry = await this.conversation.takeBack(id);
     if (entry) this.composer().putBack(entry.message.text, entry.files);
+  }
+
+  /** Half a card changes nothing, or the list appearing could push a card out and bring itself back forever. */
+  private noticeCards(seen: IntersectionObserverEntry[]): void {
+    const now = new Set(this.inSight());
+    for (const { target, isIntersecting, intersectionRatio } of seen) {
+      const id = (target as HTMLElement).dataset['work']!;
+      if (intersectionRatio >= 0.99) now.add(id);
+      else if (!isIntersecting) now.delete(id);
+    }
+    if (now.size !== this.inSight().size || [...now].some((id) => !this.inSight().has(id)))
+      this.inSight.set(now);
   }
 
   private async goTo(ord: number): Promise<void> {

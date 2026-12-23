@@ -36,6 +36,7 @@ const startServer = async () => {
     DATA: data,
     MODEL_URL: 'http://127.0.0.1:8799',
     MODEL_NAME: 'scripted',
+    MODEL_FROM: 'At home',
     MODEL_SLOTS: '6',
   });
   await until('server starts', () => server.log.includes('Paper Aero is at'));
@@ -225,14 +226,16 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.getByText('Make the lemon pasta').last().waitFor();
     await say(mac, 'What did we rename the design system to?');
     await mac.getByText('Transit.', { exact: true }).waitFor();
+    await mac.getByText('Investigate how we could achieve this.', { exact: true }).first().waitFor();
+    await until('work shows once', async () => (await going(mac).count()) === 0);
     await mac.screenshot({ path: join(shots, 'mac-5-working.png') });
     await phone.goto(origin);
-    await going(phone).waitFor();
+    await phone.locator('aero-work-card').or(going(phone)).first().waitFor();
     await phone.screenshot({ path: join(shots, 'phone-5-working.png') });
   });
 
   await check('a worker can be opened while it writes, and shows its words as they come', async () => {
-    await going(mac).getByRole('link').click();
+    await mac.locator('aero-work-card a').click();
     await mac.getByRole('heading', { name: 'Fast RAW opening' }).waitFor();
     await mac.getByText('The budget is 250 ms.').first().waitFor();
     await mac.screenshot({ path: join(shots, 'mac-6-worker.png') });
@@ -268,6 +271,7 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.goto(`${origin}/notes`);
     await mac.locator('aero-notes').getByText('Maple Preview opens a RAW in under 200 ms.').waitFor();
     await mac.locator('aero-notes').getByText(/Until .*under 250 milliseconds/).waitFor();
+    await mac.locator('aero-notes').getByText('All their applications use the Transit design system.').waitFor();
     await mac.getByText('also airport').waitFor();
     await mac.screenshot({ path: join(shots, 'mac-10-notes.png') });
     await phone.goto(`${origin}/notes`);
@@ -284,7 +288,8 @@ Investigate how we could achieve this. While you're working, I want to continue 
 
   await check('another provider can be connected, rated and limited', async () => {
     await mac.goto(`${origin}/models`);
-    await mac.getByRole('button', { name: 'Another' }).click();
+    await mac.getByRole('button', { name: 'Something else' }).click();
+    await mac.getByLabel('What to call it').last().fill('The clever plan');
     await mac.getByLabel('Address').fill('http://127.0.0.1:8799/v1');
     await mac.getByRole('button', { name: 'Connect', exact: true }).click();
     await mac.getByRole('button', { name: /more you could use/ }).last().click();

@@ -8,7 +8,10 @@
       <aero-file-card [file]="file" />
     }
     @if (message.text) {
-      <p [class.folded]="long() && !unfolded()">{{ message.text }}</p>
+      <p [class.folded]="long() && !unfolded()" [class.brief]="ask()">{{ message.text }}</p>
+      @if (long() && !unfolded() && ask(); as words) {
+        <p class="ask">{{ words }}</p>
+      }
     }
     @if (long()) {
       <button

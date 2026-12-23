@@ -1,24 +1,37 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  type ElementRef,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
 import { Places } from '../core/host';
-import { ModelChoices } from '../core/models';
+import { ModelChoices, shortName } from '../core/models';
+
+const MORE = 'more';
 
 /** Who you're talking to, and the way to talk to someone else. */
 @Component({
   selector: 'aero-model-picker',
   imports: [RouterLink],
   template: `@if (models.all(); as all) {
-    @if (models.inUse().length > 1) {
+    @if (models.inUse().length) {
       <label>
+        <span aria-hidden="true">Talking to</span>
         <select #box aria-label="Model you talk to" (change)="pick(box.value)">
           @for (model of models.inUse(); track model.id) {
-            <option [value]="model.id" [selected]="model.id === all.defaults.chat">{{ model.name }}</option>
+            <option [value]="model.id" [selected]="model.id === all.defaults.chat">
+              {{ shortName(model.name) }}
+            </option>
           }
+          <option [value]="more">More models…</option>
         </select>
         <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3" /></svg>
       </label>
     } @else {
-      <a [routerLink]="places.to('models')">{{ models.inUse()[0]?.name ?? 'Connect a model' }}</a>
+      <a [routerLink]="places.to('models')">Connect a model</a>
     }
     @if (problem()) {
       <span role="alert">That didn’t change. Try once more.</span>
@@ -38,6 +51,18 @@ import { ModelChoices } from '../core/models';
       align-items: center;
       min-width: 0;
       height: 44px;
+    }
+    label span {
+      display: none;
+      flex: none;
+      margin-right: 6px;
+      font-weight: 400;
+      color: var(--transit-ink-3);
+    }
+    @container aero (min-width: 900px) {
+      label span {
+        display: inline;
+      }
     }
     select {
       min-width: 0;
@@ -83,6 +108,10 @@ import { ModelChoices } from '../core/models';
 export class ModelPicker {
   protected readonly places = inject(Places);
   protected readonly models = inject(ModelChoices);
+  protected readonly shortName = shortName;
+  protected readonly more = MORE;
+  private readonly router = inject(Router);
+  private readonly box = viewChild<ElementRef<HTMLSelectElement>>('box');
   protected readonly problem = signal(false);
 
   constructor() {
@@ -90,6 +119,11 @@ export class ModelPicker {
   }
 
   protected async pick(model: string): Promise<void> {
+    if (model === MORE) {
+      this.box()!.nativeElement.value = this.models.all()!.defaults.chat ?? '';
+      await this.router.navigate(this.places.to('models'));
+      return;
+    }
     this.problem.set(false);
     await this.models.setDefault('chat', model).catch(() => this.problem.set(true));
   }

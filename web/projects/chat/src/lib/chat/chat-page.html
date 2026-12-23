@@ -1,26 +1,30 @@
 <div class="chat" [inert]="overlay() !== null">
   <nav aria-label="Paper Aero">
     <aero-model-picker />
-    <span class="space"></span>
-    <a [routerLink]="places.to('notes')" aria-label="Notes" title="Notes">
+    <i class="space"></i>
+    <a [routerLink]="places.to('notes')">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4-6 4z" /></svg>
+      <span>Notes</span>
     </a>
-    <a [routerLink]="places.to('models')" aria-label="Models" title="Models">
+    <a [routerLink]="places.to('models')">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
         <circle cx="16" cy="7" r="2.6" />
         <circle cx="8" cy="17" r="2.6" />
       </svg>
+      <span>Models</span>
     </a>
-    <a [routerLink]="places.to('search')" aria-label="Search" title="Search">
+    <a [routerLink]="places.to('search')">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="10.5" cy="10.5" r="6.5" />
         <path d="m15.5 15.5 5 5" />
       </svg>
+      <span>Search</span>
     </a>
     @for (link of places.host.links; track link.to) {
-      <a [routerLink]="link.to" [attr.aria-label]="link.name" [title]="link.name">
+      <a [routerLink]="link.to">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="link.icon" /></svg>
+        <span>{{ link.name }}</span>
       </a>
     }
   </nav>
@@ -53,9 +57,9 @@
     @if (!atEnd()) {
       <button type="button" class="latest" (click)="toEnd()">Latest</button>
     }
-    @if (conversation.busyWorkers().length) {
+    @if (outOfSight().length) {
       <ul class="going" aria-label="Work going on">
-        @for (worker of conversation.busyWorkers(); track worker.id) {
+        @for (worker of outOfSight(); track worker.id) {
           <li>
             <a [routerLink]="places.to('work', worker.id)" [class.asks]="worker.state === 'needs_you'">
               <i aria-hidden="true"></i>

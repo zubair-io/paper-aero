@@ -21,7 +21,7 @@ mkdirSync(folder, { recursive: true, mode: 0o700 });
 const home = openHome({
   folder,
   capabilities: [web({ searchKey: env['BRAVE_SEARCH_KEY'] })],
-  connections: url && model ? [{ id: 'env', name: env['MODEL_FROM'] ?? new URL(url).hostname, url, key: key || null, slots: Number(env['MODEL_SLOTS']) || undefined, models: [model] }] : [],
+  connections: url && model ? [{ id: 'env', name: env['MODEL_FROM'] ?? providerAt(url), url, key: key || null, slots: Number(env['MODEL_SLOTS']) || undefined, models: [model] }] : [],
 });
 const setupCode = newSetupCode();
 const auth = withoutSignIn ? null : new Auth(join(folder, 'sign-in.sqlite'), origin, setupCode);
@@ -42,3 +42,10 @@ const server = Bun.serve({
 console.log(`Paper Aero is at ${origin} (listening on ${server.hostname}:${server.port})`);
 if (auth && !auth.isSetUp) console.log(`Setup code: ${setupCode}`);
 if (!home.desk.models().some(({ inUse }) => inUse)) console.log('No model is connected yet. Add one under Models.');
+
+function providerAt(url: string): string {
+  const { hostname, port } = new URL(url);
+  if (port === '11434') return 'Ollama';
+  const known = { 'api.openai.com': 'OpenAI', 'api.anthropic.com': 'Anthropic', 'generativelanguage.googleapis.com': 'Google', 'openrouter.ai': 'OpenRouter' };
+  return known[hostname as keyof typeof known] ?? hostname;
+}

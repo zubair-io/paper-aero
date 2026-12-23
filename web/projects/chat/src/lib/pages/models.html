@@ -11,7 +11,9 @@
           <span>You talk to</span>
           <select #chat (change)="act(defaultsTo('chat', chat.value))">
             @for (model of models.inUse(); track model.id) {
-              <option [value]="model.id" [selected]="model.id === all.defaults.chat">{{ model.name }}</option>
+              <option [value]="model.id" [selected]="model.id === all.defaults.chat">
+                {{ shortName(model.name) }}
+              </option>
             }
           </select>
         </label>
@@ -20,7 +22,7 @@
           <select #worker (change)="act(defaultsTo('worker', worker.value))">
             @for (model of models.inUse(); track model.id) {
               <option [value]="model.id" [selected]="model.id === all.defaults.worker">
-                {{ model.name }}
+                {{ shortName(model.name) }}
               </option>
             }
           </select>
@@ -56,10 +58,10 @@
                   (change)="use(model, false)"
                   [attr.aria-label]="'Use ' + model.name"
                 />
-                <span>{{ model.name }}</span>
+                <span>{{ shortName(model.name) }}</span>
               </label>
               <fieldset>
-                <legend>How clever {{ model.name }} is</legend>
+                <legend>How clever {{ shortName(model.name) }} is</legend>
                 @for (rating of ratings; track rating.value) {
                   <label [title]="rating.means" [class.on]="rating.value <= model.rating">
                     <input
@@ -99,7 +101,7 @@
                       (change)="use(model, true)"
                       [attr.aria-label]="'Use ' + model.name"
                     />
-                    <span>{{ model.name }}</span>
+                    <span>{{ shortName(model.name) }}</span>
                   </label>
                 </li>
               }
@@ -110,6 +112,12 @@
           <details>
             <summary>{{ all.mayConnect ? 'Plan and connection' : 'Plan' }}</summary>
             <form (submit)="$event.preventDefault(); limit(connection, $event)">
+              @if (all.mayConnect && !connection.fromHost) {
+                <label class="name">
+                  <span>What to call it</span>
+                  <input name="name" required maxlength="60" autocomplete="off" [value]="connection.name" />
+                </label>
+              }
               <label>
                 <span>Limit, in millions of tokens</span>
                 <input
@@ -164,11 +172,12 @@
         @if (provider(); as chosen) {
           <form
             class="stack"
-            (submit)="
-              $event.preventDefault();
-              connect(url.value, key.value, model.value, chosen.url ? chosen.name : '')
-            "
+            (submit)="$event.preventDefault(); connect(url.value, key.value, model.value, name.value)"
           >
+            <label>
+              <span>What to call it</span>
+              <input #name required maxlength="60" autocomplete="off" [value]="freeName(chosen.name)" />
+            </label>
             <label>
               <span>Address</span>
               <input #url type="url" required placeholder="https://" [value]="chosen.url" />

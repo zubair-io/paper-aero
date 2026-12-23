@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Places } from '../core/host';
-import { ModelChoices } from '../core/models';
+import { ModelChoices, shortName } from '../core/models';
 import { reason } from '../core/reason';
 import type { Connection, ModelInfo } from '../core/types';
 import { Close } from './close';
@@ -12,7 +12,7 @@ const PROVIDERS = [
   { name: 'Anthropic', url: 'https://api.anthropic.com/v1', key: true },
   { name: 'Google', url: 'https://generativelanguage.googleapis.com/v1beta/openai', key: true },
   { name: 'OpenRouter', url: 'https://openrouter.ai/api/v1', key: true },
-  { name: 'Another', url: '', key: true },
+  { name: 'Something else', url: '', key: true },
 ];
 const RATINGS = [
   { value: 1, means: 'quick and cheap' },
@@ -32,6 +32,7 @@ const RATINGS = [
 })
 export class ModelsPage {
   protected readonly models = inject(ModelChoices);
+  protected readonly shortName = shortName;
   protected readonly connectAt = inject(Places).host.connectAt;
   protected readonly providers = PROVIDERS;
   protected readonly ratings = RATINGS;
@@ -66,6 +67,15 @@ export class ModelsPage {
     return `${Math.round(left * 100)}% left ${now}, of ${short(tokenLimit)} tokens`;
   }
 
+  /** Two plans at the same provider need telling apart. */
+  protected freeName(provider: string): string {
+    const taken = new Set(this.connections().map(({ name }) => name));
+    const wanted = provider === 'Something else' ? '' : provider;
+    if (!taken.has(wanted)) return wanted;
+    const number = [2, 3, 4, 5, 6, 7, 8, 9].find((n) => !taken.has(`${wanted} ${n}`));
+    return number ? `${wanted} ${number}` : wanted;
+  }
+
   protected fold(id: string): void {
     this.unfolded.update(
       (set) => new Set(set.has(id) ? [...set].filter((other) => other !== id) : [...set, id]),
@@ -83,16 +93,21 @@ export class ModelsPage {
   protected limit(connection: Connection, event: Event): void {
     const form = new FormData(event.target as HTMLFormElement);
     const slots = form.get('slots');
+    const name = form.get('name');
     const period = String(form.get('period'));
     const tokenLimit = Math.round(Number(form.get('millions')) * 1_000_000) || null;
     void this.act(async () => {
-      if (slots) await this.models.changeConnection(connection.id, { slots: Number(slots) });
+      if (slots)
+        await this.models.changeConnection(connection.id, {
+          slots: Number(slots),
+          ...(name ? { name: String(name) } : {}),
+        });
       await this.models.setLimit(connection.id, tokenLimit, period);
     });
   }
 
   protected async connect(url: string, key: string, model: string, name: string): Promise<void> {
-    await this.act(() => this.models.connect({ name: name || new URL(url).hostname, url, key, model }));
+    await this.act(() => this.models.connect({ name, url, key, model }));
     if (!this.problem()) this.provider.set(null);
   }
 

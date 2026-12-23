@@ -16,7 +16,7 @@
 @if (line().work.length && line().message.state !== 'writing') {
   <div class="work">
     @for (worker of line().work; track worker.id) {
-      <aero-work-card [worker]="worker" />
+      <aero-work-card [worker]="worker" [attr.data-work]="worker.id" />
     }
   </div>
 }
