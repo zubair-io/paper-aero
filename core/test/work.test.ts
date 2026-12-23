@@ -1025,3 +1025,44 @@ describe('choosing a model', () => {
     expect(home.desk.models()).toEqual([]);
   });
 });
+
+describe('one easy question about something of theirs', () => {
+  const tool = { type: 'function' as const, function: { name: 'find_texts', description: '', parameters: {} } };
+  const texts = { name: 'texts', summary: 'read their texts', about: 'You can read texts.', tools: [tool], readsOutside: false, isPrivate: true, doing: () => '', use: async () => 'Ann, 14:02: running late' };
+
+  /** Which forms and rounds a message costs. */
+  const costs = async (text: string, difficulty: number, more: object = {}, given = texts) => {
+    const asked: string[] = [];
+    const home = openWith(
+      everything(async (turns, write, _, tools) => {
+        const form = ['before_start', 'plan', 'check'].find((name) => has(tools, name));
+        if (form) asked.push(form);
+        if (form === 'plan') return call('plan', { parts: ['Who', 'When', 'What'] });
+        if (form || has(tools, 'keep_notes') || has(tools, 'follow_up')) return;
+        if (has(tools, 'ask_person')) return turns.at(-1)!.role === 'tool' ? write('Ann wrote at 14:02 that she is running late.') : (asked.push('look'), call('find_texts', {}));
+        if (turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off') || JSON.stringify(turns).includes('The work is finished')) return write('Looking.');
+        return call('hand_off', { title: 'Latest text', task: 'Find the latest text', difficulty, needs: ['texts'], ...more });
+      }),
+      folder(),
+      { capabilities: [given] },
+    );
+    home.say(text);
+    await home.idle();
+    return { asked, worker: home.workers.all()[0]! };
+  };
+
+  test('is looked up once, without a plan or a question first', async () => {
+    const { asked, worker } = await costs('What was my latest text?', 1);
+    expect(asked).toEqual(['look']);
+    expect(worker.state).toBe('done');
+    expect(worker.parts.map(({ text }) => text).join()).toContain('running late');
+  });
+
+  test('anything bigger keeps its plan', async () => {
+    const planned = (asked: string[]) => asked.includes('plan') && asked.includes('before_start');
+    expect(planned((await costs('What was my latest text?', 3)).asked)).toBe(true);
+    expect(planned((await costs('What was my latest text? And who writes to me most?', 1)).asked)).toBe(true);
+    expect(planned((await costs('What was my latest text?', 1, {}, { ...texts, readsOutside: true })).asked)).toBe(true);
+    expect(planned((await costs('What was my latest text?', 1, {}, { ...texts, isPrivate: false })).asked)).toBe(true);
+  });
+});

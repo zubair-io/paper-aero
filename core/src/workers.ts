@@ -91,6 +91,9 @@ const ACTIVE = new Set<WorkerState>(['queued', 'working', 'needs_you']);
 const MOST_AT_ONCE = 10;
 const MOST_PARTS = 8;
 const TOOL_ROUNDS = 12;
+/** The hardest that still counts as looking something up. */
+const EASY = 2;
+const THEIR_WORDS = '\n\nTheir own words:\n';
 const MOST_UNREAD = 4;
 /** How often it tries again with half as much to read. */
 const MOST_SQUEEZES = 3;
@@ -597,7 +600,15 @@ export class Workers {
     return Boolean(question);
   }
 
+  /** One easy question about something private of theirs. Looking once answers it, so planning it would only repeat the looking. */
+  isLookup({ can, difficulty, words }: { can: string[]; difficulty: number; words: string }): boolean {
+    const given = this.capabilities.filter(({ name }) => can.includes(name));
+    const kept = given.length > 0 && given.every(({ isPrivate, readsOutside, handsOn }) => isPrivate && !readsOutside && !handsOn);
+    return kept && difficulty <= EASY && isOneQuestion(words);
+  }
+
   private async plan(worker: Worker, signal: AbortSignal): Promise<void> {
+    if (!this.pending(worker.id).length && this.isLookup({ ...worker, words: theirPart(worker.task) })) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]);
     const seen = this.pending(worker.id);
     this.set(worker.id, { state: 'working', doing: 'Planning the work' });
     const fields = await fillIn(
@@ -1041,7 +1052,9 @@ export class Workers {
       ? `Do step ${position + 1} now, "${part.title}", with your tools. ${(await Promise.all(web.map((each) => each.now?.(worker) ?? ''))).join('')}\n\nRun what you make. When the step really works, or you have tried hard and it doesn't, stop using tools.`
       : worker.parts.length > 1
         ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. About 80 to 250 words, and shorter if that says it. A table or code can come on top.`
-        : 'Do the work now. Write only the finished piece.';
+        : this.isLookup({ ...worker, words: theirPart(worker.task) })
+          ? 'Look it up now, and stop looking as soon as you have it. If you find nothing, try once more in another way. Then write only the answer, as short as says it.'
+          : 'Do the work now. Write only the finished piece.';
     const turns: Turn[] = held
       ? [{ role: 'system', content: this.background(worker) }, ...held.turns.slice(1), { role: 'tool', tool_call_id: held.call, content: this.answerFor(held, answers) }]
       : [
@@ -1427,6 +1440,16 @@ export class Workers {
 
 function shown({ id, question, mind, yes, no }: Pending): Approval {
   return { id, question, mind, yes, no };
+}
+
+/** What a worker is told: the model's account of it, and what they really said. */
+export const taskOf = (task: string, words: string): string => `${task}${THEIR_WORDS}${words}`;
+const theirPart = (task: string): string => task.split(THEIR_WORDS).at(-1)!;
+
+/** Asks for one thing, in few words. */
+function isOneQuestion(text: string): boolean {
+  const words = text.trim();
+  return words.length <= 160 && words.split(/[?!]\s+|\.\s+(?=[A-Z])|\n+/).length === 1;
 }
 
 /** Their own plain yes or no, with nothing else in it. Anything more is something to work on, not an answer. */
