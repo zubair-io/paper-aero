@@ -44,7 +44,7 @@
           }
         </section>
       }
-      @if (work.state === 'done' && work.basis) {
+      @if (work.ended && work.basis) {
         <aero-markdown class="quiet" [text]="work.basis" />
       }
     </article>

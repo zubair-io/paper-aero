@@ -6,6 +6,8 @@ export interface Unsent {
   files: string[];
   at: number;
   tz: string;
+  /** Heard, not typed. A misheard yes must never answer an approval. */
+  spoken?: boolean;
 }
 
 export interface UnsentFile {

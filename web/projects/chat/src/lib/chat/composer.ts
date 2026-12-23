@@ -17,6 +17,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Conversation } from '../core/conversation';
 import { keep } from '../core/keep';
+import { RouterLink } from '@angular/router';
 import { Places } from '../core/host';
 import { reason } from '../core/reason';
 import { MAIN, type FileInfo } from '../core/types';
@@ -28,7 +29,7 @@ const LOCAL = 'paper-aero.draft.';
 
 @Component({
   selector: 'aero-composer',
-  imports: [FileCard],
+  imports: [FileCard, RouterLink],
   templateUrl: './composer.html',
   styleUrl: './composer.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -44,6 +45,7 @@ export class Composer {
   private readonly conversation = inject(Conversation);
   private readonly box = viewChild.required<ElementRef<HTMLTextAreaElement>>('box');
   private readonly places = inject(Places);
+  protected readonly talkTo = this.places.host.voice ? this.places.to('talk') : null;
   readonly place = input(MAIN);
   readonly placeholder = input('Say anything');
   readonly label = input('Message');

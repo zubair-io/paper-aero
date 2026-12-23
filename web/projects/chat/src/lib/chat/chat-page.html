@@ -101,6 +101,11 @@
       <aero-models />
     }
   }
+  @case ('plugins') {
+    @defer (on immediate) {
+      <aero-plugins />
+    }
+  }
   @case ('search') {
     @defer (on immediate) {
       <aero-search [words]="here.query['words']" />
@@ -114,6 +119,11 @@
   @case ('photo') {
     @defer (on immediate) {
       <aero-photo [id]="here.id" />
+    }
+  }
+  @case ('talk') {
+    @defer (on immediate) {
+      <aero-talk />
     }
   }
 }

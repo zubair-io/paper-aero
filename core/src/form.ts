@@ -82,3 +82,10 @@ export function asList(value: unknown): unknown[] {
 export function asText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : typeof value === 'number' ? String(value) : '';
 }
+
+/** Asked for a question or nothing, models also write "None needed", or a question without its mark. */
+export function asQuestion(text: string): string {
+  if (text.includes('?')) return text;
+  const asks = /^(who|what|which|where|when|why|how|do|does|did|is|are|can|could|will|would|should|have|has)\b/i.test(text) && text.split(/\s+/).length > 2;
+  return asks ? `${text.replace(/[.\s]+$/, '')}?` : '';
+}

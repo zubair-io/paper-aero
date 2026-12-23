@@ -7,7 +7,9 @@ import { Desk, type Connect, type HostConnection } from './desk.ts';
 import { FileStore } from './files.ts';
 import { createHandler, type Handler } from './handler.ts';
 import { Notes } from './notes.ts';
+import { Plugins } from './plugins.ts';
 import { Store } from './store.ts';
+import { VoiceModels } from './voice-models.ts';
 import { Workers } from './workers.ts';
 
 export interface HomeOptions {
@@ -19,6 +21,8 @@ export interface HomeOptions {
   capabilities?: Capability[];
   /** For tests. */
   connect?: Connect;
+  /** For tests: how speech model files are downloaded. */
+  download?: typeof fetch;
   retryAfter?: number[];
 }
 
@@ -28,6 +32,7 @@ export interface Home extends Handler {
   desk: Desk;
   notes: Notes;
   workers: Workers;
+  plugins: Plugins;
   chat: Chat;
   listen: (listener: (update: Update) => void) => () => void;
   /** Resolves when nothing is being answered, noted or worked on. */
@@ -36,7 +41,7 @@ export interface Home extends Handler {
 }
 
 /** One person's Paper Aero: a conversation, what it knows, and the workers beside it. */
-export function openHome({ folder, connections, capabilities = [], connect, retryAfter }: HomeOptions): Home {
+export function openHome({ folder, connections, capabilities = [], connect, download, retryAfter }: HomeOptions): Home {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const store = new Store(openDatabase(join(folder, 'paper-aero.sqlite')));
   const files = new FileStore(folder);
@@ -57,9 +62,12 @@ export function openHome({ folder, connections, capabilities = [], connect, retr
     },
     retryAfter?.[0],
   );
-  const workers = new Workers(store, desk, notes, capabilities, announce, retryAfter);
-  const chat = new Chat(store, files, desk, notes, workers, capabilities, announce, retryAfter);
-  const handler = createHandler({ store, chat, files, desk, notes, workers, announce, listen });
+  const plugins = new Plugins(store.db);
+  const able = () => [...capabilities, ...plugins.capabilities()];
+  const workers = new Workers(store, desk, notes, able, announce, retryAfter);
+  const chat = new Chat(store, files, desk, notes, workers, able, announce, retryAfter);
+  const voiceModels = new VoiceModels(folder, download, download ? 0 : 1);
+  const handler = createHandler({ store, chat, files, desk, notes, workers, plugins, voiceModels, announce, listen });
 
   chat.resume();
   notes.resume();
@@ -71,6 +79,7 @@ export function openHome({ folder, connections, capabilities = [], connect, retr
     desk,
     notes,
     workers,
+    plugins,
     chat,
     listen,
     ...handler,

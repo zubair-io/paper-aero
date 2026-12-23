@@ -1,3 +1,4 @@
+import { chmodSync, existsSync, renameSync } from 'node:fs';
 import { Database } from 'bun:sqlite';
 
 const MIGRATIONS = [
@@ -164,6 +165,44 @@ const MIGRATIONS = [
   ALTER TABLE workers ADD COLUMN approval TEXT;
   ALTER TABLE changes ADD COLUMN asked TEXT;
   `,
+  `
+  CREATE TABLE plugins (
+    id TEXT PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    about TEXT NOT NULL,
+    url TEXT NOT NULL,
+    key TEXT,
+    at INTEGER NOT NULL,
+    removed INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE plugin_tools (
+    plugin TEXT NOT NULL REFERENCES plugins(id),
+    position INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    schema TEXT NOT NULL,
+    reads_only INTEGER NOT NULL,
+    destroys INTEGER NOT NULL,
+    rule TEXT NOT NULL CHECK (rule IN ('free', 'ask', 'off')),
+    changed INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (plugin, name)
+  );
+  CREATE TABLE plugin_calls (
+    plugin TEXT NOT NULL REFERENCES plugins(id),
+    worker TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    approved INTEGER NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('done', 'failed', 'unknown')),
+    at INTEGER NOT NULL,
+    told INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX plugin_calls_by_worker ON plugin_calls (worker, plugin);
+  `,
+  // A fingerprint of what the call was given, to notice the same one again.
+  `
+  ALTER TABLE plugin_calls ADD COLUMN given TEXT;
+  `,
 ];
 
 export function openDatabase(path: string): Database {
@@ -173,6 +212,7 @@ export function openDatabase(path: string): Database {
   if (version > MIGRATIONS.length) {
     throw new Error(`This database was made by a newer Paper Aero (version ${version}).`);
   }
+  if (version > 0 && version < MIGRATIONS.length) keepCopy(db, `${path}.before-${version}`);
   MIGRATIONS.slice(version).forEach((sql, i) => {
     db.transaction(() => {
       db.exec(sql);
@@ -180,4 +220,13 @@ export function openDatabase(path: string): Database {
     })();
   });
   return db;
+}
+
+/** An older Paper Aero can't open what a newer one changed, so going back needs the database as it was. */
+function keepCopy(db: Database, to: string): void {
+  if (existsSync(to)) return;
+  const partial = `${to}.${crypto.randomUUID()}.part`;
+  db.query('VACUUM INTO ?').run(partial);
+  chmodSync(partial, 0o600);
+  renameSync(partial, to);
 }
