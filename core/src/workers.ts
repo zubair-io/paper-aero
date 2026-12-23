@@ -29,6 +29,8 @@ export interface Worker {
   /** What it's on right now, as this program knows it. Never the model's own claim. */
   doing: string;
   asks: string | null;
+  /** Short answers to what it asks, to pick from. Often none. */
+  replies: string[];
   summary: string | null;
   error: string | null;
   difficulty: number;
@@ -59,7 +61,7 @@ export type WorkerUpdate =
   | { type: 'worker'; worker: Worker }
   | { type: 'part'; worker: string; position: number; from: number; text: string };
 
-type Row = Omit<Worker, 'can' | 'pages' | 'facts' | 'parts' | 'modelName'> & { can: string; pages: string; facts: string | null; checked: number };
+type Row = Omit<Worker, 'can' | 'replies' | 'pages' | 'facts' | 'parts' | 'modelName'> & { can: string; replies: string; pages: string; facts: string | null; checked: number };
 
 const ACTIVE = new Set<WorkerState>(['queued', 'working', 'needs_you']);
 const MOST_AT_ONCE = 10;
@@ -202,7 +204,18 @@ const ASK_PERSON: Tool = {
     name: 'ask_person',
     description:
       'Stop and ask the person one question. Only when a wrong guess would waste the work. Otherwise make a sensible assumption and say which.',
-    parameters: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] },
+    parameters: {
+      type: 'object',
+      properties: {
+        question: { type: 'string' },
+        replies: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'The two or three likeliest answers, each in one to four words, in their words. Leave it out when the answer could be anything.',
+        },
+      },
+      required: ['question'],
+    },
   },
 };
 
@@ -290,7 +303,7 @@ export class Workers {
   /** Passes something on to a worker. It stops what it's writing, works out what that changes, and carries on. */
   tell(id: string, message: Message): void {
     this.db.query('INSERT OR IGNORE INTO changes (message, worker, at) VALUES (?, ?, ?)').run(message.id, id, Date.now());
-    this.set(id, { state: 'queued', doing: 'Reading what changed', asks: null, error: null, ended: null });
+    this.set(id, { state: 'queued', doing: 'Reading what changed', asks: null, replies: '[]', error: null, ended: null });
     const current = this.working.get(id);
     if (current) current.abort(new Changed());
     else this.run(id);
@@ -886,10 +899,11 @@ export class Workers {
           continue;
         }
         const question = reply.toolCalls.find(({ function: { name } }) => name === 'ask_person');
-        const asked = question && asText(readArguments(question)['question']);
+        const input = question ? readArguments(question) : {};
+        const asked = asText(input['question']);
         if (asked) {
           this.savePart(worker.id, position, { text });
-          this.askPerson(worker, asked);
+          this.askPerson(worker, asked, shortReplies(input['replies'], asked));
           return true;
         }
         if (handsOn && !reply.toolCalls.length && !raw.trim()) {
@@ -978,15 +992,15 @@ export class Workers {
     return true;
   }
 
-  private askPerson(worker: Worker, question: string): void {
-    this.set(worker.id, { state: 'needs_you', doing: 'Waiting for your answer', asks: question });
+  private askPerson(worker: Worker, question: string, replies: string[]): void {
+    this.set(worker.id, { state: 'needs_you', doing: 'Waiting for your answer', asks: question, replies: JSON.stringify(replies) });
     this.post(worker, question);
   }
 
   private finish(id: string, state: 'done' | 'failed' | 'stopped', error: string | null = null, summary?: string): void {
     const abort = this.working.get(id);
     this.working.delete(id);
-    this.set(id, { state, error, asks: null, doing: '', ended: Date.now(), ...(summary ? { summary } : {}) });
+    this.set(id, { state, error, asks: null, replies: '[]', doing: '', ended: Date.now(), ...(summary ? { summary } : {}) });
     abort?.abort();
     const worker = this.get(id)!;
     if (state === 'done') this.post(worker, worker.summary!);
@@ -1116,8 +1130,18 @@ export class Workers {
   private describe(row: Row): Worker {
     const parts = this.db.query('SELECT title, text, state, fault FROM parts WHERE worker = ? ORDER BY position').all(row.id);
     const name = this.db.query('SELECT name FROM models WHERE id = ?').get(row.model) as { name: string } | null;
-    return { ...row, can: JSON.parse(row.can) as string[], pages: JSON.parse(row.pages) as string[], facts: row.facts === null ? null : (JSON.parse(row.facts) as Fact[]), modelName: name?.name ?? null, parts: parts as Part[] };
+    return { ...row, can: JSON.parse(row.can) as string[], replies: JSON.parse(row.replies) as string[], pages: JSON.parse(row.pages) as string[], facts: row.facts === null ? null : (JSON.parse(row.facts) as Fact[]), modelName: name?.name ?? null, parts: parts as Part[] };
   }
+}
+
+/** Answers short enough to press. A plain yes-or-no question has two even when the model gives none. */
+export function shortReplies(given: unknown, question: string): string[] {
+  const replies = [...new Set(asList(given).map((each) => asText(each).replace(/\.$/, '')).filter((each) => each && each.length <= 32))].slice(0, 3);
+  if (replies.length > 1) return replies;
+  const asked = question.trim().split(/(?<=[.!?])\s+/).at(-1)!;
+  const open = /\b(or|which|what|who|when|where|how|why)\b|\byou (tell|give|share|send|name|describe|say)\b/i.test(asked);
+  const yesOrNo = /^(is|are|was|were|do|does|did|can|could|will|would|should|shall|may|has|have)\b.*\?$/i.test(asked) && !open;
+  return yesOrNo ? ['Yes', 'No'] : [];
 }
 
 /** The true state of a worker, in words a model can repeat. */

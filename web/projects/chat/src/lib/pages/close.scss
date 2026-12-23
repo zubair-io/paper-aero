@@ -20,3 +20,40 @@
     stroke-linecap: round;
   }
 }
+
+.back {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: var(--column);
+  height: calc(env(safe-area-inset-top) + 56px);
+  margin: 0 auto calc(-56px - env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) var(--edge) 0;
+  background: linear-gradient(var(--transit-base) calc(100% - 12px), transparent);
+  color: var(--transit-ink-2);
+  font: var(--transit-label-font);
+  text-decoration: none;
+
+  svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+}
+@container aero (max-width: 1099.98px) {
+  :host(.named) .close {
+    display: none;
+  }
+}
+@container aero (min-width: 1100px) {
+  .back {
+    display: none;
+  }
+}

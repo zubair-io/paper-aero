@@ -4,8 +4,9 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  DestroyRef,
   effect,
-  type ElementRef,
+  ElementRef,
   inject,
   Injector,
   input,
@@ -33,6 +34,8 @@ import { describeState } from './work-state';
 
 const NEAR_END = 120;
 const NEAR_START = 600;
+/** Wide enough for the conversation to stay next to a worker you opened. */
+const ROOM_FOR_TWO = 1100;
 
 const PAGES: Readonly<Record<string, string>> = {
   work: 'Work',
@@ -62,7 +65,11 @@ const PAGES: Readonly<Record<string, string>> = {
   templateUrl: './chat-page.html',
   styleUrl: './chat-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'paper-aero', '[attr.role]': "places.host.at === '/' ? 'main' : null" },
+  host: {
+    class: 'paper-aero',
+    '[class.beside]': 'beside()',
+    '[attr.role]': "places.host.at === '/' ? 'main' : null",
+  },
 })
 export class PaperAero {
   protected readonly places = inject(Places);
@@ -101,6 +108,8 @@ export class PaperAero {
     const { page } = this.places.here();
     return Object.hasOwn(PAGES, page) ? page : null;
   });
+  private readonly width = signal(0);
+  protected readonly beside = computed(() => this.overlay() === 'work' && this.width() >= ROOM_FOR_TWO);
   private readonly showing = computed(() => {
     const page = this.overlay();
     if (!page) return null;
@@ -112,9 +121,13 @@ export class PaperAero {
 
   constructor() {
     this.conversation.start();
+    const sizes = new ResizeObserver(([entry]) => this.width.set(entry!.contentRect.width));
+    sizes.observe(inject<ElementRef<HTMLElement>>(ElementRef).nativeElement);
+    inject(DestroyRef).onDestroy(() => sizes.disconnect());
     effect(() => this.opened.emit(this.showing()));
     afterRenderEffect(() => {
       this.lines();
+      this.beside();
       if (untracked(this.atEnd)) this.toEnd();
     });
     afterRenderEffect((onCleanup) => {

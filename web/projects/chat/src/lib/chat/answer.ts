@@ -1,11 +1,12 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { Fork } from './fork';
 import { splitLead, type Line } from './lines';
 import { Markdown } from './markdown';
-import { WorkCard } from './work-card';
+import { Replies } from './replies';
 
 @Component({
   selector: 'aero-answer',
-  imports: [Markdown, WorkCard],
+  imports: [Fork, Markdown, Replies],
   templateUrl: './answer.html',
   styleUrl: './answer.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

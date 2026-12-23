@@ -15,6 +15,7 @@ const SCRIPT: Scripted[] = [
   { when: /pasta|cook/i, wait: 400, answer: 'Subject: Dinner\n\nMake the lemon pasta. You have twenty minutes, and it only needs lemon, butter, parmesan and black pepper.' },
   { when: /count slowly/i, wait: 100, pace: 120, answer: `Subject: Counting\n\n${Array.from({ length: 60 }, (_, i) => `line${i + 1}`).join(' ')}` },
   { when: /work is finished/, wait: 100, answer: 'Yes, if you show the preview inside the file first. The biggest risk is files without a full-size preview. Test with ten cameras before building anything else.' },
+  { when: /^Where are we/, wait: 100, answer: 'Subject: Maple Preview\n\nThe speed test is waiting for you.' },
   { when: /original/, wait: 100, answer: 'Subject: Maple Preview\n\nIt was 250 ms. You changed it to 200 ms.' },
   { when: /rename/, wait: 100, answer: 'Subject: Transit\n\nTransit.' },
   { when: /./, wait: 100, answer: 'Subject: Hello\n\nI’m here.' },
@@ -55,6 +56,9 @@ function act(tools: string[], words: string, all: string): Call | Words | null {
   if (tools.includes('before_start')) return { name: 'before_start', input: { thing: 'Maple Preview', kind: 'own_product', role: 'makes_it' } };
   if (tools.includes('plan')) return { name: 'plan', input: { parts: PARTS } };
   if (tools.includes('revise')) return { name: 'revise', input: { rewrite: [1] } };
+  if (tools.includes('ask_person') && /The task, .{0,2}Speed test/.test(all) && !/- .{0,2}Tonight/.test(all)) {
+    return { name: 'ask_person', input: { question: 'It needs your Mac for an hour. When can it run?', replies: ['Tonight', 'Tomorrow'] } };
+  }
   if (tools.includes('ask_person')) {
     const target = /200 ms/.test(all) ? 200 : 250;
     return { wait: 300, pace: 12, answer: `**The budget is ${target} ms.** ${PARAGRAPH.repeat(3)}\n\n- Read only the preview\n- Map the file instead of copying it\n- Draw it before anything else` };
@@ -62,6 +66,9 @@ function act(tools: string[], words: string, all: string): Call | Words | null {
   if (tools.includes('change_work') && /iPad/.test(words)) return { name: 'change_work', input: {} };
   if (tools.includes('hand_off') && /^Remember[\s\S]*Investigate/.test(words)) {
     return { name: 'hand_off', input: { title: 'Fast RAW opening', task: 'How could Maple Preview open a 100 MP RAW in 250 ms?', difficulty: 4 } };
+  }
+  if (tools.includes('hand_off') && /^Time how fast/.test(words)) {
+    return { name: 'hand_off', input: { title: 'Speed test', task: 'Time how fast 20 photos open.', difficulty: 2 } };
   }
   if (tools.includes('tell_worker') && /target to 200 ms/.test(words)) {
     return { name: 'tell_worker', input: { worker: 1, message: 'The target is now 200 ms, not 250 ms.' } };

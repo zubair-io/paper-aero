@@ -1,5 +1,9 @@
 @if (line().message.worker) {
-  <h2>{{ line().message.subject }}</h2>
+  @if (line().work.length) {
+    <aero-fork class="speaker" [workers]="line().work" speaking />
+  } @else {
+    <h2>{{ line().message.subject }}</h2>
+  }
 }
 @if (line().about; as question) {
   <button type="button" class="about" (click)="jump.emit(question.id)">
@@ -14,9 +18,11 @@
   <aero-markdown class="rest" [text]="parts().rest" />
 }
 @if (line().work.length && line().message.state !== 'writing') {
-  <div class="work">
+  @if (line().message.worker) {
     @for (worker of line().work; track worker.id) {
-      <aero-work-card [worker]="worker" [attr.data-work]="worker.id" />
+      <aero-replies class="replies" [worker]="worker" />
     }
-  </div>
+  } @else {
+    <aero-fork [workers]="line().work" />
+  }
 }

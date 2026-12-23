@@ -12,12 +12,20 @@ export interface Line {
   /** The question an answer belongs to, when it isn't directly above. */
   about: Message | null;
   newest: boolean;
-  /** Work this answer started, or this message is about. Each piece shows once, at the last thing it said. */
+  /** Work this answer started, or this message is about. Each piece shows once: at the last thing it said, or where you last asked how it's going. */
   work: Worker[];
   problem: string | null;
 }
 
 const QUIET_MS = 2 * 3600_000;
+const LIVE = new Set<Worker['state']>(['queued', 'working', 'needs_you']);
+const HOW_ITS_GOING =
+  /\b(where are we|where do we stand|how far|status|progress|any (news|updates?)|what(['’]s| is) (going on|happening|left)|(how(['’]s| is| are)|is|are) .{0,60}\b(going|coming( along)?|doing|done|ready|finished))\b/i;
+
+/** "Where are we?" and its like, when that's all there is to the message. */
+export function asksHowItsGoing(text: string): boolean {
+  return text.length < 120 && HOW_ITS_GOING.test(text);
+}
 
 export function toLines(messages: Message[], unsent: NotSent[], workers: Worker[], now: Date): Line[] {
   const waiting = unsent
@@ -28,7 +36,32 @@ export function toLines(messages: Message[], unsent: NotSent[], workers: Worker[
   const started = groupBy(workers, ({ question }) => question);
   const subjects = new Map(messages.flatMap((m) => (m.replyTo && m.subject ? [[m.replyTo, m.subject]] : [])));
   const spoke = new Map(messages.flatMap((m) => (m.worker ? [[m.worker, m.id]] : [])));
+  const told = messages
+    .filter(
+      ({ author, worker, replyTo, state }) =>
+        author === 'chat' &&
+        !worker &&
+        state !== 'writing' &&
+        asksHowItsGoing(byId.get(replyTo ?? '')?.text ?? ''),
+    )
+    .at(-1);
+  const listed = new Set(
+    workers
+      .filter(
+        ({ id, state }) => told && LIVE.has(state) && (byId.get(spoke.get(id) ?? '')?.ord ?? 0) < told.ord,
+      )
+      .map(({ id }) => id),
+  );
   const newest = messages.filter(({ author }) => author === 'chat').at(-1)?.id;
+
+  const workHere = (message: Message): Worker[] => {
+    if (message.id === told?.id) return workers.filter(({ id }) => listed.has(id));
+    const rest = (each: Worker[]) => each.filter(({ id }) => !listed.has(id));
+    if (message.worker)
+      return rest(workers).filter(({ id }) => id === message.worker && spoke.get(id) === message.id);
+    if (message.author !== 'chat' || !message.replyTo) return [];
+    return rest(started.get(message.replyTo) ?? []).filter(({ id }) => !spoke.has(id));
+  };
 
   let subject: string | null = null;
   return all.map(({ message, problem }, i) => {
@@ -43,11 +76,7 @@ export function toLines(messages: Message[], unsent: NotSent[], workers: Worker[
       subject: changed ? own : null,
       about: message.replyTo && previous?.id !== message.replyTo ? (byId.get(message.replyTo) ?? null) : null,
       newest: message.id === newest,
-      work: message.worker
-        ? workers.filter(({ id }) => id === message.worker && spoke.get(id) === message.id)
-        : message.author === 'chat' && message.replyTo
-          ? (started.get(message.replyTo) ?? []).filter(({ id }) => !spoke.has(id))
-          : [],
+      work: workHere(message),
       problem,
     };
   });
@@ -91,7 +120,11 @@ export function describeTime(at: Date, now: Date): string {
 const MERELY_POLITE =
   /^(got it|done|ok(ay)?|sure|noted|understood|will do|thanks|sounds good|i(['’]ll|['’]ve| will| have| passed)|a worker)\b/i;
 
-/** The first sentence of the newest answer is set large when it's a short answer, so that is what you see first. */
+const LONGEST_LEAD = 130;
+/** An answer this short is large as a whole. */
+const SHORT = 110;
+
+/** The start of the newest answer is set large, so that is what you see first. */
 export function splitLead(text: string, finished: boolean): { lead: string; rest: string } {
   const none = { lead: '', rest: text };
   if (/^(#|[-*+] |\d+[.)] |```|\||>)/.test(text)) return none;
@@ -99,8 +132,9 @@ export function splitLead(text: string, finished: boolean): { lead: string; rest
   const ended = /^.{12,}?[.!?](?=\s|$)/.exec(paragraph)?.[0];
   // Until its first sentence ends nobody knows how long it is, and large words shouldn't shrink again.
   if (!ended && !finished && paragraph === text) return none;
-  const sentence = ended ?? paragraph;
-  if (sentence.length > 70 || MERELY_POLITE.test(sentence)) return none;
+  const all = finished && text === paragraph && text.length <= SHORT ? text : null;
+  const sentence = all ?? ended ?? paragraph;
+  if (sentence.length > LONGEST_LEAD || MERELY_POLITE.test(sentence)) return none;
   const unbalanced = (sentence.match(/\*\*|`/g)?.length ?? 0) % 2 === 1;
   return unbalanced ? none : { lead: sentence, rest: text.slice(sentence.length).trimStart() };
 }
