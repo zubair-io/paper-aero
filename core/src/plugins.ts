@@ -65,8 +65,8 @@ const SUMMARY_TOOLS = 12;
 export class Plugins {
   private readonly clients = new Map<string, Mcp>();
   private ready: Capability[] | null = null;
-  /** Repeats a worker was told about, so one that means it can go on. */
-  private readonly told = new Set<string>();
+  /** Repeats a worker was told about, so one that means it can go on. Only within the part it's writing: the next part doing the same again means nothing by it. */
+  private readonly told = new WeakMap<Worker, Set<string>>();
 
   constructor(
     private readonly db: Database,
@@ -161,7 +161,7 @@ export class Plugins {
         if (!tool || tool.rule !== 'ask' || missing(tool, input).length) return null;
         const before = this.doneBefore(row, worker, tool, input);
         // Nothing will happen, so there is nothing to allow.
-        if (before && !this.told.has(before)) return null;
+        if (before && !this.told.get(worker)?.has(before)) return null;
         const what = plainName(tool.name).replace(/[_-]+/g, ' ');
         const brief = Object.entries(input).flatMap(([name, value]) => (value && typeof value !== 'object' ? [`${name}: ${visible(String(value)).slice(0, 80)}`] : []));
         return {
@@ -182,14 +182,14 @@ export class Plugins {
         const lacks = missing(tool, input);
         if (lacks.length) return `That needs ${lacks.join(' and ')} as well. Nothing was done.`;
         const before = this.doneBefore(row, worker, tool, input);
-        if (before && !approved && !this.told.has(before)) {
-          this.told.add(before);
+        if (before && !approved && !this.told.get(worker)?.has(before)) {
+          this.told.set(worker, new Set(this.told.get(worker)).add(before));
           return 'You already did exactly this earlier in this work, and it worked, so it was not done again. Go on as it is. Only if it really has to happen a second time, call it once more.';
         }
         // Whoever calls this has asked already. If something forgot to, it stops here.
         if (tool.rule !== 'free' && !approved) return 'That needs the person’s yes, so nothing was done.';
         const note = (outcome: string) => this.db.query('INSERT INTO plugin_calls (plugin, worker, tool, approved, outcome, at, given) VALUES (?, ?, ?, ?, ?, ?, ?)').run(row.id, worker.id, tool.name, approved ? 1 : 0, outcome, Date.now(), fingerprint(input));
-        if (before) this.told.delete(before);
+        if (before) this.told.get(worker)?.delete(before);
         try {
           const { said, worked } = await this.client(row).call(tool.name, input, signal);
           note(worked ? 'done' : 'failed');
