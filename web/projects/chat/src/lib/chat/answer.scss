@@ -7,7 +7,7 @@
 }
 .lead {
   display: block;
-  font: 300 27px / 35px var(--transit-sans-family);
+  font: var(--lead);
   letter-spacing: -0.005em;
   text-wrap: pretty;
 
@@ -41,20 +41,17 @@
     stroke-width: 1.5;
   }
 }
-.work {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin-top: 20px;
+aero-fork:not(.speaker) {
+  margin-top: 4px;
+}
+.speaker {
+  margin-bottom: 6px;
+}
+.replies {
+  margin-top: 8px;
 }
 h2 {
   margin: 0 0 10px;
   font: var(--transit-label-font);
   color: var(--transit-ink-2);
-}
-@container aero (min-width: 900px) {
-  .lead {
-    font-size: 36px;
-    line-height: 45px;
-  }
 }

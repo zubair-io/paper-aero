@@ -68,7 +68,7 @@ async function check(name, act) {
   const options = { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true };
   const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options });
 
-  const box = (page) => page.getByRole('textbox', { name: 'Message' });
+  const box = (page) => page.getByRole('textbox', { name: 'Message', exact: true });
   const say = async (page, text) => {
     await box(page).fill(text);
     await page.getByRole('button', { name: 'Send' }).click();
@@ -230,12 +230,12 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await until('work shows once', async () => (await going(mac).count()) === 0);
     await mac.screenshot({ path: join(shots, 'mac-5-working.png') });
     await phone.goto(origin);
-    await phone.locator('aero-work-card').or(going(phone)).first().waitFor();
+    await phone.locator('aero-fork').or(going(phone)).first().waitFor();
     await phone.screenshot({ path: join(shots, 'phone-5-working.png') });
   });
 
   await check('a worker can be opened while it writes, and shows its words as they come', async () => {
-    await mac.locator('aero-work-card a').click();
+    await mac.locator('aero-fork a').click();
     await mac.getByRole('heading', { name: 'Fast RAW opening' }).waitFor();
     await mac.getByText('The budget is 250 ms.').first().waitFor();
     await mac.screenshot({ path: join(shots, 'mac-6-worker.png') });
@@ -254,17 +254,53 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.getByText('Yes, if you show the preview').waitFor({ timeout: 60000 });
     await mac.waitForTimeout(200);
     await mac.screenshot({ path: join(shots, 'mac-7-result.png') });
-    await mac.locator('aero-work-card a').last().click();
+    await mac.locator('aero-fork a').last().click();
     await mac.getByText('The budget is 200 ms.').first().waitFor();
     await mac.screenshot({ path: join(shots, 'mac-8-finished.png') });
   });
 
   await check('talking to the worker changes its work', async () => {
-    await mac.getByRole('textbox', { name: 'Talk about this work' }).fill('Cover the iPad too');
+    await mac.getByRole('textbox', { name: 'Message Fast RAW opening' }).fill('Cover the iPad too');
     await mac.keyboard.press('Enter');
     await mac.getByText('I’ll work the iPad in.').waitFor();
     await mac.locator('aero-work').getByText(/^Done/).waitFor({ timeout: 60000 });
     await mac.screenshot({ path: join(shots, 'mac-9-talking.png') });
+  });
+
+  await check('a worker’s question shows in the conversation, and a press answers it', async () => {
+    await mac.goto(origin);
+    await say(mac, 'Time how fast 20 photos open.');
+    await mac.getByRole('group', { name: 'Answer Speed test' }).waitFor();
+    await mac.screenshot({ path: join(shots, 'mac-12-asked.png') });
+    const dinners = mac.getByText('Make the lemon pasta');
+    const before = await dinners.count();
+    await say(mac, 'What can I cook in twenty minutes?');
+    await until('dinner is answered', async () => (await dinners.count()) > before);
+    await quiet(mac);
+    await say(mac, 'Where are we?');
+    const row = mac.locator('aero-answer.newest aero-fork li');
+    await row.getByText('When can it run?').waitFor();
+    assert.equal(await mac.locator('aero-fork').filter({ hasText: 'Speed test' }).count(), 1);
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-13-where-are-we.png') });
+    await phone.goto(origin);
+    await phone.locator('aero-answer.newest aero-fork').waitFor();
+    await phone.waitForTimeout(300);
+    await phone.screenshot({ path: join(shots, 'phone-13-where-are-we.png') });
+    await row.getByRole('link').click();
+    await mac.getByRole('textbox', { name: 'Message Speed test' }).waitFor();
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-14-asking-worker.png') });
+    await phone.goto(mac.url());
+    await phone.getByRole('link', { name: 'Back to Chat' }).waitFor();
+    await phone.waitForTimeout(300);
+    await phone.screenshot({ path: join(shots, 'phone-14-asking-worker.png') });
+    await phone.getByRole('link', { name: 'Back to Chat' }).click();
+    await phone.getByRole('region', { name: 'Conversation' }).getByRole('button', { name: 'Tonight' }).click();
+    await until('the question is gone everywhere', async () => (await mac.getByRole('button', { name: 'Tonight' }).count()) === 0);
+    await until('the worker carries on', () => mac.locator('aero-work').getByText('The budget is').first().isVisible());
+    await mac.goto(origin);
+    await mac.locator('aero-fork').filter({ hasText: 'Done' }).last().waitFor({ timeout: 60000 });
   });
 
   await check('notes show what is true, what was true, and can be fixed and forgotten', async () => {

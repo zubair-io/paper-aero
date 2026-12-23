@@ -15,6 +15,7 @@ import { Answer } from '../chat/answer';
 import { Composer } from '../chat/composer';
 import { describeTime, toLines } from '../chat/lines';
 import { Markdown } from '../chat/markdown';
+import { Replies } from '../chat/replies';
 import { Said } from '../chat/said';
 import { describeState } from '../chat/work-state';
 import { Conversation } from '../core/conversation';
@@ -25,7 +26,7 @@ const NEAR_END = 120;
 /** One worker: what it was asked, what it has written, and a conversation about it. */
 @Component({
   selector: 'aero-work',
-  imports: [Answer, Close, Composer, Markdown, Said],
+  imports: [Answer, Close, Composer, Markdown, Replies, Said],
   templateUrl: './work.html',
   styleUrl: './work.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -49,9 +50,7 @@ export class Work {
   /** The first message is the task, which has a place of its own at the top. */
   protected readonly lines = computed(() => {
     const unsent = this.conversation.unsent().filter(({ message }) => message.place === this.id());
-    return toLines(this.conversation.messages(this.id()), unsent, [], new Date())
-      .slice(1)
-      .map((line) => ({ ...line, newest: false }));
+    return toLines(this.conversation.messages(this.id()), unsent, [], new Date()).slice(1);
   });
   protected readonly gone = signal(false);
   protected readonly copied = signal(false);

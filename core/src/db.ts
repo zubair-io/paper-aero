@@ -156,6 +156,9 @@ const MIGRATIONS = [
   `
   ALTER TABLE workers ADD COLUMN facts TEXT;
   `,
+  `
+  ALTER TABLE workers ADD COLUMN replies TEXT NOT NULL DEFAULT '[]';
+  `,
 ];
 
 export function openDatabase(path: string): Database {

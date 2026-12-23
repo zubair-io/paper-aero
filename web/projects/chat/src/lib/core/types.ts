@@ -46,6 +46,8 @@ export interface Worker {
   state: 'queued' | 'working' | 'needs_you' | 'done' | 'failed' | 'stopped';
   doing: string;
   asks: string | null;
+  /** Short answers to pick from. */
+  replies: string[];
   summary: string | null;
   error: string | null;
   difficulty: number;
