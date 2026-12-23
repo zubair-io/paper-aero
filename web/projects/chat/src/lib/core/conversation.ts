@@ -347,7 +347,9 @@ export class Conversation {
         const part = worker?.parts[update.position];
         if (!worker || !part || part.text.length < update.from) break;
         const text = part.text.slice(0, update.from) + update.text;
-        this.putWorkers([{ ...worker, parts: worker.parts.with(update.position, { ...part, text }) }]);
+        this.putWorkers([
+          { ...worker, parts: worker.parts.map((p) => (p === part ? { ...part, text } : p)) },
+        ]);
         break;
       }
       case 'notes':

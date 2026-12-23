@@ -28,7 +28,7 @@ export function toLines(messages: Message[], unsent: NotSent[], workers: Worker[
   const started = groupBy(workers, ({ question }) => question);
   const subjects = new Map(messages.flatMap((m) => (m.replyTo && m.subject ? [[m.replyTo, m.subject]] : [])));
   const spoke = new Map(messages.flatMap((m) => (m.worker ? [[m.worker, m.id]] : [])));
-  const newest = messages.findLast(({ author }) => author === 'chat')?.id;
+  const newest = messages.filter(({ author }) => author === 'chat').at(-1)?.id;
 
   let subject: string | null = null;
   return all.map(({ message, problem }, i) => {

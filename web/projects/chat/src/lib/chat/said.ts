@@ -34,7 +34,8 @@ export class Said {
       .split(/(?<=[.!?])\s+|\n{2,}/)
       .slice(1);
     const ask =
-      hidden.find((sentence) => ASKS.test(sentence.trim())) ?? hidden.findLast((s) => s.trim().endsWith('?'));
+      hidden.find((sentence) => ASKS.test(sentence.trim())) ??
+      hidden.filter((s) => s.trim().endsWith('?')).at(-1);
     return ask && ask.length < 240 ? ask.trim().replace(/\s+/g, ' ') : null;
   });
   protected readonly long = computed(() => {
