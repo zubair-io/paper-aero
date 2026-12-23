@@ -1,17 +1,18 @@
 //! The main conversation window: everything said so far, kept live from the home.
 use crate::composer::Composer;
 use crate::conversation::{
-    Conversation, DetailKind, Line, Taken, describe, detail_lines, split_lead,
+    Conversation, DetailKind, Line, News, Taken, describe, detail_lines, split_lead,
 };
 use crate::home::{self, Author, Client, Event, MAIN, MessageState, Resync, Worker, WorkerState};
-use crate::markdown::{self, Block, Mark, Text};
+use crate::markdown::{self, Block};
+use crate::pages::{self, Go, OpenPage, Page};
+use crate::prose;
 use crate::theme::{LIGHT, MONO, SANS, Theme};
 use futures::StreamExt;
 use gpui::{
-    AnyElement, App, Bounds, ClipboardItem, Context, Entity, Focusable, FollowMode, FontStyle,
-    FontWeight, HighlightStyle, InteractiveText, IntoElement, ListAlignment, ListState,
-    ParentElement, Pixels, Render, Role, SharedString, StrikethroughStyle, Styled, StyledText,
-    UnderlineStyle, Window, canvas, div, list, prelude::*, px,
+    AnyElement, App, Bounds, ClipboardItem, Context, Entity, Focusable, FollowMode, FontWeight,
+    IntoElement, ListAlignment, ListState, ParentElement, Pixels, Render, Role, SharedString,
+    Styled, Window, canvas, div, list, prelude::*, px,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -34,7 +35,8 @@ enum Status {
 pub struct Chat {
     theme: Theme,
     address: String,
-    conversation: Conversation,
+    conversation: Entity<Conversation>,
+    page: Option<OpenPage>,
     lines: Vec<Line>,
     list: ListState,
     status: Status,
@@ -87,7 +89,8 @@ impl Chat {
         Self {
             theme: Theme::dark(),
             address,
-            conversation: Conversation::default(),
+            conversation: cx.new(|_| Conversation::default()),
+            page: None,
             lines: Vec::new(),
             list,
             status: Status::Connecting,
@@ -109,8 +112,12 @@ impl Chat {
                 self.composer.update(cx, |composer, cx| {
                     composer.take_draft(&draft.text, &draft.files, draft.rev, "", cx)
                 });
-                self.conversation.open(opened);
-                self.lines = self.conversation.lines();
+                self.conversation.update(cx, |conversation, cx| {
+                    conversation.open(opened);
+                    cx.emit(News::NotesChanged);
+                    cx.notify();
+                });
+                self.lines = self.conversation.read(cx).lines();
                 self.list.reset(self.lines.len());
                 self.list.scroll_to_end();
                 self.status = Status::Live;
@@ -124,8 +131,19 @@ impl Chat {
             }
             Event::Update(update) => {
                 let now = matches!(update, home::Update::Now { .. });
-                match self.conversation.take(update) {
-                    Taken::Changed => self.refresh(),
+                let notes = matches!(update, home::Update::Notes);
+                let taken = self.conversation.update(cx, |conversation, cx| {
+                    let taken = conversation.take(update);
+                    if notes {
+                        cx.emit(News::NotesChanged);
+                    }
+                    if taken == Taken::Changed {
+                        cx.notify();
+                    }
+                    taken
+                });
+                match taken {
+                    Taken::Changed => self.refresh(cx),
                     Taken::Unchanged => {}
                     Taken::Behind(rev) => {
                         let _ = self.resync.send(Resync(rev));
@@ -143,8 +161,8 @@ impl Chat {
     }
 
     /// Redraws only from the first line that changed.
-    fn refresh(&mut self) {
-        let lines = self.conversation.lines();
+    fn refresh(&mut self, cx: &App) {
+        let lines = self.conversation.read(cx).lines();
         let first = self
             .lines
             .iter()
@@ -156,6 +174,56 @@ impl Chat {
                 .splice(first..self.lines.len(), lines.len() - first);
         }
         self.lines = lines;
+    }
+
+    pub fn go(&mut self, go: Go, window: &mut Window, cx: &mut Context<Self>) {
+        if let Go::Message { place, ord } = go {
+            if place != MAIN {
+                return self.go(Go::Page(Page::Work(place)), window, cx);
+            }
+            self.go(Go::Close, window, cx);
+            if let Some(index) = self.lines.iter().position(|line| line.message.ord == ord) {
+                self.list.scroll_to_reveal_item(index);
+            }
+            return;
+        }
+        self.page = match go {
+            Go::Message { .. } | Go::Close => {
+                let focus = self.composer.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+                None
+            }
+            Go::Page(page) => {
+                let (client, conversation) = (self.client.clone(), self.conversation.clone());
+                Some(pages::open(page, client, conversation, window, cx))
+            }
+        };
+        cx.notify();
+    }
+
+    fn render_nav(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        div()
+            .id("nav")
+            .role(Role::Navigation)
+            .aria_label("Pages")
+            .flex()
+            .flex_none()
+            .gap(px(24.0))
+            .children(pages::NAV.iter().map(|(name, page)| {
+                div()
+                    .id(*name)
+                    .role(Role::Link)
+                    .cursor_pointer()
+                    .text_size(px(15.0))
+                    .text_color(theme.ink_2)
+                    .hover(|link| link.text_color(theme.ink))
+                    .child(*name)
+                    .on_click(cx.listener(move |chat, _, window, cx| {
+                        chat.go(Go::Page(page.clone()), window, cx)
+                    }))
+            }))
+            .into_any_element()
     }
 
     fn status_words(&self) -> Option<String> {
@@ -175,7 +243,7 @@ impl Chat {
     }
 
     /// Work still going whose line you can't see. It is listed above the box instead.
-    fn out_of_sight(&self) -> Vec<Worker> {
+    fn out_of_sight(&self, cx: &App) -> Vec<Worker> {
         let mut seen = self.seen.borrow_mut();
         if std::mem::take(&mut seen.painted) {
             seen.placed = std::mem::take(&mut seen.placing);
@@ -193,6 +261,7 @@ impl Chat {
             .flat_map(|(_, line)| line.work.iter().map(|w| w.id.as_str()))
             .collect();
         self.conversation
+            .read(cx)
             .busy()
             .into_iter()
             .filter(|w| !in_sight.contains(w.id.as_str()))
@@ -581,13 +650,15 @@ impl Chat {
                         .when(!rest.is_empty(), |lead| lead.mb(px(16.0)))
                         .children(markdown::parse(lead).into_iter().next().map(
                             |block| match block {
-                                Block::Paragraph(text) => self.rich(format!("{id}-lead"), text),
+                                Block::Paragraph(text) => {
+                                    prose::rich(theme, format!("{id}-lead"), text)
+                                }
                                 _ => lead.to_string().into_any_element(),
                             },
                         )),
                 )
             })
-            .child(self.render_markdown(&id, rest))
+            .child(prose::markdown(theme, &id, rest))
             .when(message.state == MessageState::Failed, |column| {
                 column.child(
                     div()
@@ -769,134 +840,6 @@ impl Chat {
             })
             .into_any_element()
     }
-
-    fn render_markdown(&self, id: &str, text: &str) -> AnyElement {
-        let theme = &self.theme;
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .text_size(px(17.0))
-            .line_height(px(26.0))
-            .children(
-                markdown::parse(text)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, block)| {
-                        let key = format!("{id}-{index}");
-                        match block {
-                            Block::Paragraph(text) => self.rich(key, text).into_any_element(),
-                            Block::Heading(text) => div()
-                                .mt(px(8.0))
-                                .text_size(px(20.0))
-                                .line_height(px(26.0))
-                                .child(self.rich(key, text))
-                                .into_any_element(),
-                            Block::Item {
-                                depth,
-                                number,
-                                text,
-                            } => div()
-                                .flex()
-                                .pl(px(depth as f32 * 20.0))
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .min_w(px(16.0))
-                                        .text_color(theme.ink_3)
-                                        .child(number.map_or("•".to_string(), |n| format!("{n}."))),
-                                )
-                                .child(div().flex_1().child(self.rich(key, text)))
-                                .into_any_element(),
-                            Block::Quote(text) => div()
-                                .pl(px(14.0))
-                                .border_l_2()
-                                .border_color(theme.line)
-                                .text_color(theme.ink_2)
-                                .child(self.rich(key, text))
-                                .into_any_element(),
-                            Block::Code(code) => div()
-                                .bg(theme.raised)
-                                .rounded(px(8.0))
-                                .p(px(12.0))
-                                .font_family(MONO)
-                                .text_size(px(13.0))
-                                .line_height(px(19.0))
-                                .text_color(theme.ink)
-                                .child(code)
-                                .into_any_element(),
-                            Block::Rule => div().h(px(1.0)).bg(theme.line).into_any_element(),
-                        }
-                    }),
-            )
-            .into_any_element()
-    }
-
-    fn rich(&self, key: String, text: Text) -> AnyElement {
-        let theme = &self.theme;
-        let highlights: Vec<_> = text
-            .marks
-            .iter()
-            .map(|(range, mark)| {
-                let style = match mark {
-                    Mark::Strong => HighlightStyle {
-                        font_weight: Some(FontWeight::BOLD),
-                        ..Default::default()
-                    },
-                    Mark::Emphasis => HighlightStyle {
-                        font_style: Some(FontStyle::Italic),
-                        ..Default::default()
-                    },
-                    Mark::Code => HighlightStyle {
-                        background_color: Some(theme.raised),
-                        ..Default::default()
-                    },
-                    Mark::Strike => HighlightStyle {
-                        strikethrough: Some(StrikethroughStyle {
-                            thickness: px(1.0),
-                            color: None,
-                        }),
-                        ..Default::default()
-                    },
-                    Mark::Link(_) => HighlightStyle {
-                        underline: Some(UnderlineStyle {
-                            thickness: px(1.0),
-                            color: Some(theme.ink_3),
-                            wavy: false,
-                        }),
-                        ..Default::default()
-                    },
-                };
-                (range.clone(), style)
-            })
-            .collect();
-        let links: Vec<(std::ops::Range<usize>, String)> = text
-            .marks
-            .iter()
-            .filter_map(|(range, mark)| match mark {
-                Mark::Link(index) => text
-                    .links
-                    .get(*index)
-                    .map(|url| (range.clone(), url.clone())),
-                _ => None,
-            })
-            .collect();
-        let styled = StyledText::new(text.text).with_highlights(highlights);
-        if links.is_empty() {
-            return styled.into_any_element();
-        }
-        let ranges = links.iter().map(|(range, _)| range.clone()).collect();
-        InteractiveText::new(SharedString::from(key), styled)
-            .on_click(ranges, move |index, _, cx: &mut App| {
-                if let Some((_, url)) = links.get(index)
-                    && (url.starts_with("https://") || url.starts_with("http://"))
-                {
-                    cx.open_url(url);
-                }
-            })
-            .into_any_element()
-    }
 }
 
 impl Render for Chat {
@@ -904,7 +847,7 @@ impl Render for Chat {
         let theme = &self.theme;
         let status = self.status_words();
         let empty = self.lines.is_empty() && self.status == Status::Live;
-        let going = self.out_of_sight();
+        let going = self.out_of_sight(cx);
         let top = if cfg!(target_os = "macos") {
             36.0
         } else {
@@ -920,6 +863,16 @@ impl Render for Chat {
             .bg(theme.base)
             .text_color(theme.ink)
             .font_family(SANS)
+            .relative()
+            .key_context("Chat")
+            .on_action(cx.listener(|chat, _: &pages::Close, window, cx| {
+                if chat.page.is_some() {
+                    chat.go(Go::Close, window, cx)
+                }
+            }))
+            .on_action(cx.listener(|chat, _: &pages::OpenSearch, window, cx| {
+                chat.go(Go::Page(Page::Search), window, cx)
+            }))
             .child(
                 div()
                     .flex()
@@ -933,7 +886,6 @@ impl Render for Chat {
                             .max_w(px(COLUMN))
                             .flex()
                             .items_baseline()
-                            .justify_between()
                             .gap(px(16.0))
                             .child(
                                 div()
@@ -951,11 +903,14 @@ impl Render for Chat {
                                         .id("status")
                                         .role(Role::Status)
                                         .aria_label(SharedString::from(status.clone()))
+                                        .min_w_0()
                                         .text_size(px(13.0))
                                         .text_color(theme.ink_3)
                                         .child(status),
                                 )
-                            }),
+                            })
+                            .child(div().flex_1())
+                            .child(self.render_nav(cx)),
                     ),
             )
             .child(if empty {
@@ -1022,5 +977,13 @@ impl Render for Chat {
                             .child(self.composer.clone()),
                     ),
             )
+            .children(self.page.as_ref().map(|page| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .bg(theme.base)
+                    .child(page.view.clone())
+            }))
     }
 }

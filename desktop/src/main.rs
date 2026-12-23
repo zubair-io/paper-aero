@@ -6,6 +6,9 @@ mod conversation;
 mod editing;
 mod home;
 mod markdown;
+mod pages;
+mod prose;
+mod text_box;
 mod theme;
 #[allow(dead_code)]
 mod transit_tokens;
@@ -53,7 +56,9 @@ fn main() {
             eprintln!("could not load Lato: {error}");
         }
         cx.on_action(|_: &Quit, cx| cx.quit());
+        text_box::bind_keys(cx);
         composer::bind_keys(cx);
+        pages::bind_keys(cx);
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("ctrl-q", Quit, None),

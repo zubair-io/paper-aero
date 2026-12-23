@@ -1,4 +1,5 @@
 //! The home Paper Aero talks to: the core's HTTP API, the same one the web app uses.
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -128,7 +129,7 @@ pub struct Draft {
     pub rev: i64,
 }
 
-/// News from the home as it happens. Kinds this app doesn't show yet (drafts, notes) are `Other`.
+/// News from the home as it happens. Kinds this app doesn't know are `Other`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Update {
@@ -155,6 +156,8 @@ pub enum Update {
         /// The window that wrote it, so a window doesn't take back its own words.
         device: String,
     },
+    /// The notes changed: read them again.
+    Notes,
     Now {
         rev: i64,
     },
@@ -198,6 +201,48 @@ impl Client {
             origin,
             agent,
         }
+    }
+
+    /// Reads something. `path` starts after `/api`; `what` starts the sentence if it fails.
+    pub fn read<T: DeserializeOwned>(&self, path: &str, what: &str) -> Result<T, String> {
+        self.agent
+            .get(format!("{}{path}", self.api))
+            .call()
+            .map_err(|error| refusal(error, what))?
+            .body_mut()
+            .read_json::<T>()
+            .map_err(|error| format!("{what}: {error}"))
+    }
+
+    /// Asks for a change, and gives back what the home answers (`None` for an empty answer).
+    pub fn change<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: &impl Serialize,
+        what: &str,
+    ) -> Result<Option<T>, String> {
+        let body = serde_json::to_string(body).map_err(|error| error.to_string())?;
+        let request = ureq::http::Request::builder()
+            .method(method)
+            .uri(format!("{}{path}", self.api))
+            .header("origin", &self.origin)
+            .header("content-type", "application/json")
+            .body(body)
+            .map_err(|error| error.to_string())?;
+        let answer = self
+            .agent
+            .run(request)
+            .map_err(|error| refusal(error, what))?
+            .body_mut()
+            .read_to_string()
+            .map_err(|error| error.to_string())?;
+        if answer.is_empty() {
+            return Ok(None);
+        }
+        serde_json::from_str(&answer)
+            .map(Some)
+            .map_err(|error| format!("{what}: {error}"))
     }
 
     /// Says something in `place`: the main conversation or a worker's id.
@@ -490,7 +535,7 @@ mod tests {
             matches!(draft, Update::Draft { draft, device } if draft.text == "hi" && device == "w1")
         );
         let notes: Update = serde_json::from_str(r#"{"type":"notes"}"#).unwrap();
-        assert!(matches!(notes, Update::Other));
+        assert!(matches!(notes, Update::Notes));
         let worker: Update = serde_json::from_str(
             r#"{"type":"worker","worker":{"id":"w","number":1,"rev":4,"title":"Window","task":"","question":"q","state":"needs_you","doing":"","asks":"Tonight?","replies":["Yes","Not tonight"],"summary":null,"error":null,"difficulty":2,"model":null,"modelName":null,"why":"","at":0,"ended":null,"basis":"","parts":[{"title":"A","text":"x","state":"done"}]}}"#,
         )

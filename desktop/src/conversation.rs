@@ -8,6 +8,13 @@ pub struct Conversation {
     workers: Vec<Worker>,
 }
 
+/// News for the pages on top of the conversation. Any other change is a plain `notify`.
+pub enum News {
+    NotesChanged,
+}
+
+impl gpui::EventEmitter<News> for Conversation {}
+
 /// What taking an update did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Taken {
@@ -82,7 +89,9 @@ impl Conversation {
                     _ => Taken::Unchanged,
                 }
             }
-            Update::Draft { .. } | Update::Now { .. } | Update::Other => Taken::Unchanged,
+            Update::Draft { .. } | Update::Notes | Update::Now { .. } | Update::Other => {
+                Taken::Unchanged
+            }
         }
     }
 

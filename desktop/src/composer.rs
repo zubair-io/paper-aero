@@ -1,124 +1,27 @@
 //! The message box: words you type, paste or attach, sent with Enter and kept as a draft on the home.
-use crate::editing::Editing;
 use crate::home::{Client, DraftSave, FileInfo, MAIN, Said};
+use crate::text_box::{self, LINE, TextBox, TextBoxEvent};
 use crate::theme::Theme;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, PathPromptOptions, Pixels, Point, Role,
-    SharedString, Style, Task, TextAlign, TextRun, UTF16Selection, Window, WrappedLine, actions,
-    div, fill, point, prelude::*, px, relative, size,
+    App, Context, Entity, FocusHandle, Focusable, KeyBinding, PathPromptOptions, Role,
+    SharedString, Subscription, Task, Window, actions, div, prelude::*, px,
 };
-use std::ops::Range;
 use std::time::Duration;
 
-actions!(
-    composer,
-    [
-        Backspace,
-        Delete,
-        DeleteWordBack,
-        Left,
-        Right,
-        SelectLeft,
-        SelectRight,
-        WordLeft,
-        WordRight,
-        SelectWordLeft,
-        SelectWordRight,
-        Up,
-        Down,
-        SelectUp,
-        SelectDown,
-        LineStart,
-        LineEnd,
-        SelectLineStart,
-        SelectLineEnd,
-        SelectAll,
-        Copy,
-        Cut,
-        Paste,
-        Undo,
-        Redo,
-        Send,
-        Newline,
-        Attach,
-    ]
-);
+actions!(composer, [Attach]);
 
-const CONTEXT: &str = "Composer";
-const SIZE: f32 = 17.0;
-const LINE: f32 = 26.0;
 /// Pastes longer than this become a document, as in the web app.
 const DOCUMENT_CHARACTERS: usize = 2_000;
 const DOCUMENT_LINES: usize = 25;
 const SAVE_AFTER: Duration = Duration::from_millis(800);
 
 pub fn bind_keys(cx: &mut App) {
-    let context = Some(CONTEXT);
-    let mac = cfg!(target_os = "macos");
-    let word = |on_mac: &'static str, elsewhere: &'static str| if mac { on_mac } else { elsewhere };
-    let mut keys = vec![
-        KeyBinding::new("backspace", Backspace, context),
-        KeyBinding::new("delete", Delete, context),
-        KeyBinding::new(
-            word("alt-backspace", "ctrl-backspace"),
-            DeleteWordBack,
-            context,
-        ),
-        KeyBinding::new("left", Left, context),
-        KeyBinding::new("right", Right, context),
-        KeyBinding::new("shift-left", SelectLeft, context),
-        KeyBinding::new("shift-right", SelectRight, context),
-        KeyBinding::new(word("alt-left", "ctrl-left"), WordLeft, context),
-        KeyBinding::new(word("alt-right", "ctrl-right"), WordRight, context),
-        KeyBinding::new(
-            word("alt-shift-left", "ctrl-shift-left"),
-            SelectWordLeft,
-            context,
-        ),
-        KeyBinding::new(
-            word("alt-shift-right", "ctrl-shift-right"),
-            SelectWordRight,
-            context,
-        ),
-        KeyBinding::new("up", Up, context),
-        KeyBinding::new("down", Down, context),
-        KeyBinding::new("shift-up", SelectUp, context),
-        KeyBinding::new("shift-down", SelectDown, context),
-        KeyBinding::new("home", LineStart, context),
-        KeyBinding::new("end", LineEnd, context),
-        KeyBinding::new("shift-home", SelectLineStart, context),
-        KeyBinding::new("shift-end", SelectLineEnd, context),
-        KeyBinding::new("enter", Send, context),
-        KeyBinding::new("shift-enter", Newline, context),
-    ];
-    if !mac {
-        keys.extend([
-            KeyBinding::new("ctrl-a", SelectAll, context),
-            KeyBinding::new("ctrl-c", Copy, context),
-            KeyBinding::new("ctrl-x", Cut, context),
-            KeyBinding::new("ctrl-v", Paste, context),
-            KeyBinding::new("ctrl-z", Undo, context),
-            KeyBinding::new("ctrl-shift-z", Redo, context),
-            KeyBinding::new("ctrl-o", Attach, context),
-        ]);
+    let attach = if cfg!(target_os = "macos") {
+        "cmd-o"
     } else {
-        keys.extend([
-            KeyBinding::new("cmd-left", LineStart, context),
-            KeyBinding::new("cmd-right", LineEnd, context),
-            KeyBinding::new("cmd-shift-left", SelectLineStart, context),
-            KeyBinding::new("cmd-shift-right", SelectLineEnd, context),
-            KeyBinding::new("cmd-a", SelectAll, context),
-            KeyBinding::new("cmd-c", Copy, context),
-            KeyBinding::new("cmd-x", Cut, context),
-            KeyBinding::new("cmd-v", Paste, context),
-            KeyBinding::new("cmd-z", Undo, context),
-            KeyBinding::new("cmd-shift-z", Redo, context),
-            KeyBinding::new("cmd-o", Attach, context),
-        ]);
-    }
-    cx.bind_keys(keys);
+        "ctrl-o"
+    };
+    cx.bind_keys([KeyBinding::new(attach, Attach, Some(text_box::CONTEXT))]);
 }
 
 /// A file on its way to the home, or there.
@@ -131,79 +34,41 @@ struct Attached {
 
 pub struct Composer {
     theme: Theme,
-    focus: FocusHandle,
-    editing: Editing,
+    text_box: Entity<TextBox>,
+    _listening: Subscription,
     files: Vec<Attached>,
     place: String,
-    placeholder: SharedString,
     problem: Option<String>,
     client: Client,
     /// Names this window to the home, so its own draft updates come back as already known.
     window_id: String,
     rev: i64,
     saving: Option<Task<()>>,
-    selecting: bool,
-    layout: Option<Layout>,
-}
-
-/// The box's words as last drawn, for the mouse, the arrow keys and input methods.
-struct Layout {
-    lines: Vec<(usize, WrappedLine)>,
-    bounds: Bounds<Pixels>,
-}
-
-impl Layout {
-    fn position(&self, offset: usize) -> Point<Pixels> {
-        let line_height = px(LINE);
-        let mut top = px(0.0);
-        for (start, line) in &self.lines {
-            let end = start + line.len();
-            if offset <= end {
-                let at = line
-                    .position_for_index(offset - start, line_height)
-                    .unwrap_or_default();
-                return self.bounds.origin + point(at.x, top + at.y);
-            }
-            top += line.size(line_height).height;
-        }
-        self.bounds.origin
-    }
-
-    fn offset(&self, position: Point<Pixels>) -> usize {
-        let line_height = px(LINE);
-        let local = position - self.bounds.origin;
-        let mut top = px(0.0);
-        for (index, (start, line)) in self.lines.iter().enumerate() {
-            let height = line.size(line_height).height;
-            if local.y < top + height || index + 1 == self.lines.len() {
-                let inside = point(local.x, (local.y - top).max(px(0.0)).min(height - px(1.0)));
-                let found = line
-                    .closest_index_for_position(inside, line_height)
-                    .unwrap_or_else(|nearest| nearest);
-                return start + found;
-            }
-            top += height;
-        }
-        0
-    }
 }
 
 impl Composer {
     pub fn new(client: Client, window_id: String, cx: &mut Context<Self>) -> Self {
+        let text_box = cx.new(|cx| {
+            TextBox::new("Message Paper Aero", cx)
+                .many_lines()
+                .holding_pastes()
+        });
+        let listening = cx.subscribe(&text_box, |composer, _, event, cx| match event {
+            TextBoxEvent::Changed => composer.changed(cx),
+            TextBoxEvent::Submitted => composer.send(cx),
+            TextBoxEvent::Pasted(text) => composer.pasted(text, cx),
+        });
         Self {
             theme: Theme::dark(),
-            focus: cx.focus_handle(),
-            editing: Editing::default(),
+            text_box,
+            _listening: listening,
             files: Vec::new(),
             place: MAIN.into(),
-            placeholder: "Message Paper Aero".into(),
             problem: None,
             client,
             window_id,
             rev: 0,
             saving: None,
-            selecting: false,
-            layout: None,
         }
     }
 
@@ -220,7 +85,8 @@ impl Composer {
             return;
         }
         self.rev = rev;
-        self.editing.set_text(text);
+        self.text_box
+            .update(cx, |field, cx| field.set_text(text, cx));
         self.files = files
             .iter()
             .map(|file| Attached {
@@ -236,7 +102,7 @@ impl Composer {
         self.problem = None;
         cx.notify();
         let draft = DraftSave {
-            text: self.editing.text.clone(),
+            text: self.text_box.read(cx).text().to_string(),
             files: self
                 .files
                 .iter()
@@ -262,16 +128,13 @@ impl Composer {
         }));
     }
 
-    fn send(&mut self, _: &Send, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing.marked.is_some() {
-            return;
-        }
+    fn send(&mut self, cx: &mut Context<Self>) {
         if self.files.iter().any(|f| !f.arrived) {
             self.problem = Some("Wait for the files to finish adding.".into());
             cx.notify();
             return;
         }
-        let text = self.editing.text.trim().to_string();
+        let text = self.text_box.read(cx).text().trim().to_string();
         if text.is_empty() && self.files.is_empty() {
             return;
         }
@@ -283,19 +146,21 @@ impl Composer {
             files: files.iter().map(|f| f.id.clone()).collect(),
             tz: iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".into()),
         };
-        self.editing.clear();
+        self.text_box.update(cx, |field, cx| field.clear(cx));
         self.saving = None;
         self.problem = None;
         cx.notify();
         let client = self.client.clone();
-        cx.spawn_in(window, async move |composer, cx| {
+        cx.spawn(async move |composer, cx| {
             let sent = cx
                 .background_executor()
                 .spawn(async move { client.say(&said) })
                 .await;
             if let Err(problem) = sent {
                 let _ = composer.update(cx, |composer, cx| {
-                    composer.editing.set_text(&text);
+                    composer
+                        .text_box
+                        .update(cx, |field, cx| field.set_text(&text, cx));
                     composer.files = files;
                     composer.problem = Some(problem);
                     cx.notify();
@@ -332,23 +197,14 @@ impl Composer {
         .detach();
     }
 
-    fn edit(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Editing)) {
-        let before = self.editing.text.clone();
-        change(&mut self.editing);
-        if self.editing.text != before {
-            self.changed(cx);
-        } else {
-            cx.notify();
-        }
-    }
-
-    fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
+    fn pasted(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         if text.chars().count() > DOCUMENT_CHARACTERS || text.lines().count() > DOCUMENT_LINES {
             self.attach_text(text, cx);
             return;
         }
-        self.edit(cx, |editing| editing.replace_selected(&text));
+        self.text_box
+            .update(cx, |field, cx| field.insert(&text, cx));
     }
 
     fn attach_text(&mut self, text: String, cx: &mut Context<Self>) {
@@ -424,46 +280,6 @@ impl Composer {
         self.changed(cx);
     }
 
-    fn vertical(&mut self, lines: f32, select: bool, cx: &mut Context<Self>) {
-        let Some(layout) = &self.layout else { return };
-        let here = layout.position(self.editing.caret());
-        let target = point(here.x, here.y + px(LINE * lines + LINE / 2.0));
-        let to = if target.y < layout.bounds.top() {
-            0
-        } else if target.y > layout.bounds.bottom() {
-            self.editing.text.len()
-        } else {
-            layout.offset(target)
-        };
-        self.editing.move_to(to, select);
-        cx.notify();
-    }
-
-    fn on_mouse_down(
-        &mut self,
-        event: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        window.focus(&self.focus, cx);
-        let Some(layout) = &self.layout else { return };
-        let offset = layout.offset(event.position);
-        self.selecting = true;
-        self.editing.move_to(offset, event.modifiers.shift);
-        cx.notify();
-    }
-
-    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selecting {
-            return;
-        }
-        if let Some(layout) = &self.layout {
-            let offset = layout.offset(event.position);
-            self.editing.move_to(offset, true);
-            cx.notify();
-        }
-    }
-
     fn render_files(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
@@ -502,7 +318,7 @@ impl Composer {
 impl Render for Composer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &self.theme;
-        let ready = !self.editing.text.trim().is_empty() || !self.files.is_empty();
+        let ready = !self.text_box.read(cx).text().trim().is_empty() || !self.files.is_empty();
         div()
             .flex()
             .flex_col()
@@ -510,96 +326,14 @@ impl Render for Composer {
             .child(
                 div()
                     .id("composer")
-                    .role(Role::TextInput)
-                    .aria_label(self.placeholder.clone())
-                    .key_context(CONTEXT)
-                    .track_focus(&self.focus)
-                    .cursor(CursorStyle::IBeam)
-                    .on_action(
-                        cx.listener(|c, _: &Backspace, _, cx| c.edit(cx, Editing::backspace)),
-                    )
-                    .on_action(cx.listener(|c, _: &Delete, _, cx| c.edit(cx, Editing::delete)))
-                    .on_action(cx.listener(|c, _: &DeleteWordBack, _, cx| {
-                        c.edit(cx, Editing::delete_word_back)
-                    }))
-                    .on_action(cx.listener(|c, _: &Left, _, cx| c.edit(cx, |e| e.left(false))))
-                    .on_action(cx.listener(|c, _: &Right, _, cx| c.edit(cx, |e| e.right(false))))
-                    .on_action(cx.listener(|c, _: &SelectLeft, _, cx| c.edit(cx, |e| e.left(true))))
-                    .on_action(
-                        cx.listener(|c, _: &SelectRight, _, cx| c.edit(cx, |e| e.right(true))),
-                    )
-                    .on_action(
-                        cx.listener(|c, _: &WordLeft, _, cx| c.edit(cx, |e| e.word_left(false))),
-                    )
-                    .on_action(
-                        cx.listener(|c, _: &WordRight, _, cx| c.edit(cx, |e| e.word_right(false))),
-                    )
-                    .on_action(
-                        cx.listener(|c, _: &SelectWordLeft, _, cx| {
-                            c.edit(cx, |e| e.word_left(true))
-                        }),
-                    )
-                    .on_action(cx.listener(|c, _: &SelectWordRight, _, cx| {
-                        c.edit(cx, |e| e.word_right(true))
-                    }))
-                    .on_action(cx.listener(|c, _: &Up, _, cx| c.vertical(-1.0, false, cx)))
-                    .on_action(cx.listener(|c, _: &Down, _, cx| c.vertical(1.0, false, cx)))
-                    .on_action(cx.listener(|c, _: &SelectUp, _, cx| c.vertical(-1.0, true, cx)))
-                    .on_action(cx.listener(|c, _: &SelectDown, _, cx| c.vertical(1.0, true, cx)))
-                    .on_action(
-                        cx.listener(|c, _: &LineStart, _, cx| c.edit(cx, |e| e.line_start(false))),
-                    )
-                    .on_action(
-                        cx.listener(|c, _: &LineEnd, _, cx| c.edit(cx, |e| e.line_end(false))),
-                    )
-                    .on_action(cx.listener(|c, _: &SelectLineStart, _, cx| {
-                        c.edit(cx, |e| e.line_start(true))
-                    }))
-                    .on_action(
-                        cx.listener(|c, _: &SelectLineEnd, _, cx| c.edit(cx, |e| e.line_end(true))),
-                    )
-                    .on_action(
-                        cx.listener(|c, _: &SelectAll, _, cx| c.edit(cx, Editing::select_all)),
-                    )
-                    .on_action(cx.listener(|c, _: &Undo, _, cx| c.edit(cx, Editing::undo)))
-                    .on_action(cx.listener(|c, _: &Redo, _, cx| c.edit(cx, Editing::redo)))
-                    .on_action(
-                        cx.listener(|c, _: &Newline, _, cx| {
-                            c.edit(cx, |e| e.replace_selected("\n"))
-                        }),
-                    )
-                    .on_action(cx.listener(|c, _: &Copy, _, cx| {
-                        if !c.editing.selected.is_empty() {
-                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                c.editing.selected_text().to_string(),
-                            ));
-                        }
-                    }))
-                    .on_action(cx.listener(|c, _: &Cut, _, cx| {
-                        if !c.editing.selected.is_empty() {
-                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                c.editing.selected_text().to_string(),
-                            ));
-                            c.edit(cx, |e| e.replace_selected(""));
-                        }
-                    }))
-                    .on_action(cx.listener(|c, _: &Paste, _, cx| {
-                        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                            c.insert(&text, cx);
-                        }
-                    }))
-                    .on_action(cx.listener(Self::send))
                     .on_action(cx.listener(Self::attach))
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|c, _, _, _| c.selecting = false),
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|c, _, window, cx| {
+                            let focus = c.focus_handle(cx);
+                            window.focus(&focus, cx);
+                        }),
                     )
-                    .on_mouse_up_out(
-                        MouseButton::Left,
-                        cx.listener(|c, _, _, _| c.selecting = false),
-                    )
-                    .on_mouse_move(cx.listener(Self::on_mouse_move))
                     .w_full()
                     .flex()
                     .flex_col()
@@ -616,21 +350,7 @@ impl Render for Composer {
                             .flex()
                             .items_end()
                             .gap(px(12.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .max_h(px(LINE * 12.0))
-                                    .overflow_hidden()
-                                    .text_size(px(SIZE))
-                                    .line_height(px(LINE))
-                                    .child(ComposerText {
-                                        composer: cx.entity(),
-                                        ink: theme.ink,
-                                        hint: theme.ink_3,
-                                        caret: theme.accent,
-                                        selection: theme.accent_fill.opacity(0.35),
-                                    }),
-                            )
+                            .child(div().flex_1().min_w_0().child(self.text_box.clone()))
                             .child(
                                 div()
                                     .id("attach")
@@ -661,9 +381,7 @@ impl Render for Composer {
                                         .justify_center()
                                         .text_color(theme.ink)
                                         .child("↑")
-                                        .on_click(cx.listener(|c, _, window, cx| {
-                                            c.send(&Send, window, cx)
-                                        })),
+                                        .on_click(cx.listener(|c, _, _, cx| c.send(cx))),
                                 )
                             }),
                     ),
@@ -683,314 +401,8 @@ impl Render for Composer {
 }
 
 impl Focusable for Composer {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
-    }
-}
-
-impl EntityInputHandler for Composer {
-    fn text_for_range(
-        &mut self,
-        range: Range<usize>,
-        adjusted: &mut Option<Range<usize>>,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<String> {
-        let range = self.editing.range_from_utf16(&range);
-        adjusted.replace(self.editing.range_to_utf16(&range));
-        Some(self.editing.text[range].to_string())
-    }
-
-    fn selected_text_range(
-        &mut self,
-        _: bool,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<UTF16Selection> {
-        Some(UTF16Selection {
-            range: self.editing.range_to_utf16(&self.editing.selected),
-            reversed: self.editing.reversed,
-        })
-    }
-
-    fn set_selected_text_range(
-        &mut self,
-        range: Range<usize>,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.editing.selected = self.editing.range_from_utf16(&range);
-        self.editing.reversed = false;
-        cx.notify();
-    }
-
-    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.editing
-            .marked
-            .as_ref()
-            .map(|range| self.editing.range_to_utf16(range))
-    }
-
-    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
-        self.editing.marked = None;
-    }
-
-    fn replace_text_in_range(
-        &mut self,
-        range: Option<Range<usize>>,
-        text: &str,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let range = range
-            .map(|range| self.editing.range_from_utf16(&range))
-            .or(self.editing.marked.clone())
-            .unwrap_or(self.editing.selected.clone());
-        self.edit(cx, |editing| editing.replace(range, text));
-    }
-
-    fn replace_and_mark_text_in_range(
-        &mut self,
-        range: Option<Range<usize>>,
-        text: &str,
-        selected: Option<Range<usize>>,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let range = range
-            .map(|range| self.editing.range_from_utf16(&range))
-            .or(self.editing.marked.clone())
-            .unwrap_or(self.editing.selected.clone());
-        let selected = selected.map(|within| {
-            let inserted = Editing::with_text(text);
-            inserted.range_from_utf16(&within)
-        });
-        self.edit(cx, |editing| editing.compose(range, text, selected));
-    }
-
-    fn bounds_for_range(
-        &mut self,
-        range: Range<usize>,
-        _: Bounds<Pixels>,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<Bounds<Pixels>> {
-        let layout = self.layout.as_ref()?;
-        let range = self.editing.range_from_utf16(&range);
-        let start = layout.position(range.start);
-        let end = layout.position(range.end);
-        Some(Bounds::from_corners(
-            start,
-            point(end.x.max(start.x + px(1.0)), end.y + px(LINE)),
-        ))
-    }
-
-    fn character_index_for_point(
-        &mut self,
-        position: Point<Pixels>,
-        _: &mut Window,
-        _: &mut Context<Self>,
-    ) -> Option<usize> {
-        let layout = self.layout.as_ref()?;
-        Some(self.editing.offset_to_utf16(layout.offset(position)))
-    }
-}
-
-/// Draws the box's words, caret and selection, wrapped to the box's width.
-struct ComposerText {
-    composer: Entity<Composer>,
-    ink: gpui::Hsla,
-    hint: gpui::Hsla,
-    caret: gpui::Hsla,
-    selection: gpui::Hsla,
-}
-
-struct Drawn {
-    lines: Vec<(usize, WrappedLine)>,
-}
-
-impl ComposerText {
-    fn shape(&self, width: Pixels, window: &mut Window, cx: &App) -> Vec<(usize, WrappedLine)> {
-        let composer = self.composer.read(cx);
-        let empty = composer.editing.text.is_empty();
-        let text: SharedString = if empty {
-            composer.placeholder.clone()
-        } else {
-            composer.editing.text.clone().into()
-        };
-        let style = window.text_style();
-        let run = TextRun {
-            len: text.len(),
-            font: style.font(),
-            color: if empty { self.hint } else { self.ink },
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let runs = match (&composer.editing.marked, empty) {
-            (Some(marked), false) => vec![
-                TextRun {
-                    len: marked.start,
-                    ..run.clone()
-                },
-                TextRun {
-                    len: marked.len(),
-                    underline: Some(gpui::UnderlineStyle {
-                        color: Some(self.ink),
-                        thickness: px(1.0),
-                        wavy: false,
-                    }),
-                    ..run.clone()
-                },
-                TextRun {
-                    len: text.len() - marked.end,
-                    ..run
-                },
-            ],
-            _ => vec![run],
-        };
-        let lines = window
-            .text_system()
-            .shape_text(text.clone(), px(SIZE), &runs, Some(width), None)
-            .unwrap_or_default();
-        let mut start = 0;
-        lines
-            .into_iter()
-            .map(|line| {
-                let at = start;
-                start += line.len() + 1;
-                (if empty { 0 } else { at }, line)
-            })
-            .collect()
-    }
-}
-
-impl Element for ComposerText {
-    type RequestLayoutState = ();
-    type PrepaintState = Drawn;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        _: &mut App,
-    ) -> (LayoutId, ()) {
-        let mut style = Style::default();
-        style.size.width = relative(1.).into();
-        let measure = ComposerText {
-            composer: self.composer.clone(),
-            ink: self.ink,
-            hint: self.hint,
-            caret: self.caret,
-            selection: self.selection,
-        };
-        let layout = window.request_measured_layout(style, move |known, available, window, cx| {
-            let width = known.width.unwrap_or(match available.width {
-                gpui::AvailableSpace::Definite(width) => width,
-                _ => px(600.0),
-            });
-            let lines = measure.shape(width, window, cx);
-            let height = lines
-                .iter()
-                .map(|(_, line)| line.size(px(LINE)).height)
-                .fold(px(0.0), |sum, height| sum + height)
-                .max(px(LINE));
-            size(width, height)
-        });
-        (layout, ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Drawn {
-        Drawn {
-            lines: self.shape(bounds.size.width, window, cx),
-        }
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        drawn: &mut Drawn,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let composer = self.composer.read(cx);
-        let focus = composer.focus.clone();
-        let selected = composer.editing.selected.clone();
-        let caret = composer.editing.caret();
-        let empty = composer.editing.text.is_empty();
-        window.handle_input(
-            &focus,
-            ElementInputHandler::new(bounds, self.composer.clone()),
-            cx,
-        );
-        let layout = Layout {
-            lines: std::mem::take(&mut drawn.lines),
-            bounds,
-        };
-        if !selected.is_empty() && !empty {
-            let start = layout.position(selected.start);
-            let end = layout.position(selected.end);
-            let row = px(LINE);
-            let mut top = start.y;
-            while top <= end.y {
-                let left = if top == start.y {
-                    start.x
-                } else {
-                    bounds.left()
-                };
-                let right = if top == end.y { end.x } else { bounds.right() };
-                window.paint_quad(fill(
-                    Bounds::from_corners(point(left, top), point(right, top + row)),
-                    self.selection,
-                ));
-                top += row;
-            }
-        }
-        let mut top = bounds.top();
-        for (_, line) in &layout.lines {
-            let _ = line.paint(
-                point(bounds.left(), top),
-                px(LINE),
-                TextAlign::Left,
-                Some(bounds),
-                window,
-                cx,
-            );
-            top += line.size(px(LINE)).height;
-        }
-        if focus.is_focused(window) {
-            let at = if empty {
-                bounds.origin
-            } else {
-                layout.position(caret)
-            };
-            window.paint_quad(fill(
-                Bounds::new(point(at.x, at.y + px(3.0)), size(px(2.0), px(LINE - 6.0))),
-                self.caret,
-            ));
-        }
-        self.composer
-            .update(cx, |composer, _| composer.layout = Some(layout));
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.text_box.read(cx).focus_handle(cx)
     }
 }
 
