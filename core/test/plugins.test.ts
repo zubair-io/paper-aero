@@ -246,6 +246,32 @@ describe('a worker with one', () => {
     expect(home.workers.get(first.id)!.state).toBe('done');
   });
 
+  test('something small in two parts isn’t gone over again, and something long is', async () => {
+    const server = calendar();
+    const checksOf = async (words: string) => {
+      let checks = 0;
+      const home = openWith(
+        scripted(async (turns, write, _, tools) => {
+          if (has(tools, 'plan')) return call('plan', { parts: ['The day', 'The evening'] });
+          if (has(tools, 'compare')) return call('compare', { clashes: [] });
+          if (all(turns).includes('The work is finished')) return write('It is done.');
+          if (has(tools, 'ask_person')) return write(words);
+          if (!has(tools, 'hand_off')) return void checks++;
+          if (turns.at(-1)!.role === 'tool') return write('A worker has it.');
+          return call('hand_off', { title: 'My day', task: 'Look after the day', difficulty: 2, needs: ['plugin:calendar'] });
+        }),
+        folder(),
+      );
+      await connect(home, server.url);
+      home.say('What is on today?');
+      await home.idle();
+      expect(home.workers.all()[0]!.state).toBe('done');
+      return checks;
+    };
+    expect(await checksOf('Dentist at ten.')).toBe(0);
+    expect(await checksOf('Dentist at ten. '.repeat(60))).toBeGreaterThan(0);
+  });
+
   test('a no means nothing happens', async () => {
     const server = calendar();
     const home = withCalendar((turns, _, write) => (turns.at(-1)!.role === 'tool' ? write('Left it.') : call('calendar__add_event', { title: 'Tea' })));
