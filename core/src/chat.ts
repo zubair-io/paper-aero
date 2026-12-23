@@ -265,10 +265,13 @@ export class Chat {
     if (!starting || this.questionsInARow(question) >= MOST_QUESTIONS) return null;
     const title = asText(readArguments(starting)['title']);
     const notes = this.notes.forText(`${title} ${words}`).map((note) => describeNote(note));
-    return findUnsaid(this.desk, { title, words, notes }, signal).catch((error: unknown) => {
+    const before = this.store.before(question.ord, 80, question.place);
+    const said = before.filter(({ author }) => author === 'me').slice(-10).map(({ text }) => text.slice(0, 400));
+    const ask = await findUnsaid(this.desk, { title, words, notes, said }, signal).catch((error: unknown) => {
       if (signal.aborted) throw error;
       return null;
     });
+    return ask && before.some(({ author, text }) => author === 'chat' && text.toLowerCase().includes(ask.toLowerCase())) ? null : ask;
   }
 
   /** What was said just before, newest first: every answer that was a question, with the message it was about. */

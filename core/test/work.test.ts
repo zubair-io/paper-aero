@@ -350,6 +350,10 @@ describe('workers', () => {
     await home.idle();
     expect(home.workers.all()).toHaveLength(1);
     expect(forms[1]).toContain('(They were asked: Do you make Birch yourself, or only use it?)');
+    home.say('Investigate why Birch needs so much memory.');
+    await home.idle();
+    expect(forms[2]).toContain('- "I make it."');
+    expect(home.workers.all()).toHaveLength(2);
   });
 
   test('it never asks a third question in a row', async () => {

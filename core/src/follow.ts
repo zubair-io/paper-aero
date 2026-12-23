@@ -105,7 +105,7 @@ const BEFORE = `Work is about to start for a person. Fill in what they have said
  * The question to ask before work starts on something only the person knows. Advice for someone who makes a thing is
  * useless to someone who uses it, and smaller models don't notice that nobody said which.
  */
-export async function findUnsaid(desk: Desk, work: { title: string; words: string; notes: string[] }, signal: AbortSignal): Promise<string | null> {
+export async function findUnsaid(desk: Desk, work: { title: string; words: string; notes: string[]; said: string[] }, signal: AbortSignal): Promise<string | null> {
   const fields = await fillIn(
     desk,
     desk.forChat(),
@@ -132,7 +132,7 @@ export async function findUnsaid(desk: Desk, work: { title: string; words: strin
         { role: 'system', content: BEFORE },
         {
           role: 'user',
-          content: [`The work: ${work.title}`, `Their words:\n"""\n${work.words.slice(0, 6_000)}\n"""`, `Notes:\n${work.notes.map((note) => `- ${note}`).join('\n') || 'None.'}`, 'Call before_start.'].join('\n\n'),
+          content: [`The work: ${work.title}`, `Their words:\n"""\n${work.words.slice(0, 6_000)}\n"""`, `Notes:\n${work.notes.map((note) => `- ${note}`).join('\n') || 'None.'}`, `What they said earlier:\n${work.said.map((text) => `- ${JSON.stringify(text)}`).join('\n') || 'Nothing.'}`, 'Call before_start.'].join('\n\n'),
         },
       ],
     },
