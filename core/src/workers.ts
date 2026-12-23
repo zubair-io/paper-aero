@@ -129,6 +129,8 @@ const DOUBT = `The piece is written. Before the person reads it, go through it a
 const LOOK_UP = `Look up the facts that matter most, before anything else. You may remember them wrongly, so being sure is no reason to skip one. Start with those the advice depends on, and the names and formats. Search in general words, never with anything about the person or their project, then open the page that would settle it. Stop when the important ones are settled.`;
 const NOT_YET = `Not yet: you haven't read a page. Search for the one fact the whole answer rests on most, compare it with what the piece says, and then call check.`;
 const VERDICT = `That wasn't a call of check. Write what you found as JSON and nothing else: {"problems": [{"part": 1, "kind": "fact", "wrong": "…", "instead": "…", "source": "…"}], "confirmed": [{"part": 1, "words": "…", "source": "…"}]}. Empty lists if everything holds.`;
+/** Up to here, an easy piece made with their own things has nothing to be checked against, and is sooner read than checked. */
+const SHORT_WORDS = 250;
 /** How often a check may come back as talk before the piece goes out marked as unchecked. */
 const MOST_TALK = 2;
 const UNCHECKED = MOST_CHECKS + 1;
@@ -694,7 +696,7 @@ export class Workers {
 
   /** Building is checked by running it, and a short piece by whoever reads it. */
   private isChecked(worker: Worker): boolean {
-    return this.timesChecked(worker) >= MOST_CHECKS || worker.parts.length === 1 || this.handsOn(worker);
+    return this.timesChecked(worker) >= MOST_CHECKS || worker.parts.length === 1 || this.handsOn(worker) || (this.usesPrivate(worker) && isShort(worker));
   }
 
   /**
@@ -775,9 +777,13 @@ export class Workers {
     return apartIn(fields, worker.parts);
   }
 
+  private usesPrivate(worker: Worker): boolean {
+    return this.capabilities.some(({ name, isPrivate }) => isPrivate && worker.can.includes(name));
+  }
+
   /** What it may look things up with on its own accord. Someone who sees something private mustn't put it in a search. */
   private outside(worker: Worker): Capability[] {
-    if (this.capabilities.some(({ name, isPrivate }) => isPrivate && worker.can.includes(name))) return [];
+    if (this.usesPrivate(worker)) return [];
     return this.capabilities.filter(({ readsOutside, isPrivate }) => readsOutside && !isPrivate);
   }
 
@@ -1442,6 +1448,11 @@ export function apartIn(fields: Fields | null, parts: Part[]): Fields[] {
     return has(part, words) ? [{ part, kind: 'sum', wrong: `${JSON.stringify(asText(words))} takes something for granted that they never said.`, instead: 'say "if", and what to do when it isn’t so' }] : [];
   });
   return [...clashes, ...unsaid].slice(0, MOST_FINDINGS / 2);
+}
+
+/** Looking up a day and adding something to it, say, in however many parts it was planned. */
+export function isShort({ difficulty, parts }: Pick<Worker, 'difficulty' | 'parts'>): boolean {
+  return difficulty <= 2 && parts.flatMap(({ text }) => text.split(/\s+/).filter(Boolean)).length <= SHORT_WORDS;
 }
 
 /** The finished piece as one document. */
