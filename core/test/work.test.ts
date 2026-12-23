@@ -4,7 +4,7 @@ import { mayNeedMore } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
 import { Unreadable } from '../src/model.ts';
 import { lastQuestion } from '../src/chat.ts';
-import { corrected, describeWorker, isOnPage, oneLinkEach, titleNow, wholePiece } from '../src/workers.ts';
+import { apartIn, corrected, describeWorker, isOnPage, oneLinkEach, renumbered, titleNow, wholePiece, withoutUnread } from '../src/workers.ts';
 import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
 
 afterEach(cleanUp);
@@ -403,6 +403,45 @@ describe('workers', () => {
     const [worker] = home.workers.all();
     expect(worker).toMatchObject({ title: 'Birch speed', state: 'done' });
     expect(worker!.task).toEndWith(`Their own words:\nInvestigate why Birch is slow.\n\n(They were asked: ${question})\n\nI make it.`);
+  });
+
+  test('a link to a page it never opened is taken away', () => {
+    const read = 'https://en.wikipedia.org/wiki/Wi-Fi_7';
+    const unread = 'https://en.wikipedia.org/wiki/RawTherapee';
+    const clean = (text: string, theirs = '') => withoutUnread(text, [read], theirs);
+    expect(clean(`It is fast ([source](${read})), and small ([source](${unread})).`)).toBe(`It is fast ([source](${read})), and small.`);
+    expect(clean(`Use the **embedded preview first** [RawTherapee](${unread}), then the rest.`)).toBe('Use the **embedded preview first**, then the rest.');
+    expect(clean(`Use an app such as [RawTherapee](${unread}).`)).toBe('Use an app such as RawTherapee.');
+    expect(clean(`[RawTherapee](${unread}) reads them.`)).toBe('RawTherapee reads them.');
+    expect(clean(`See [this](${unread}).`, `Read ${unread} for me`)).toContain(unread);
+    expect(clean(`\`\`\`\n[a](${unread})\n\`\`\``)).toContain(unread);
+  });
+
+  test('parts that disagree, and things nobody said, are sent back only where the words are really there', () => {
+    const parts = ['Sync the changes, never whole files.', 'Sync one JSON file for each note. Import your existing JSON first.'].map((text) => ({ title: '', text, state: 'done' as const, fault: '' }));
+    const found = apartIn(
+      {
+        clashes: [
+          { part: 2, words: 'Sync one JSON file for each note', other_part: 1, other_words: 'Sync the changes, never whole files', instead: 'Sync the changes.' },
+          { part: 2, words: 'Sync one JSON file for each note', other_part: 1, other_words: 'Always sync whole files', instead: 'x' },
+        ],
+        unsaid: [{ part: 2, words: 'Import your existing JSON first' }, { part: 1, words: 'Import your existing JSON first' }],
+      },
+      parts,
+    );
+    expect(found).toHaveLength(2);
+    const [one, two] = corrected(parts, { problems: found }, new Set(), true);
+    expect(one!.fault).toBe('');
+    expect(two!.fault).toContain('part 1 says "Sync the changes, never whole files"');
+    expect(two!.fault).toContain('takes something for granted');
+  });
+
+  test('a title takes the new number of a note that changed, and no other', () => {
+    const target = { text: 'It opens a 100-megapixel RAW in under 200 milliseconds.', before: [{ text: 'It opens a 100-megapixel RAW in under 250 milliseconds.', at: 0, until: 0 }] };
+    const drive = { text: 'The drive is Wi-Fi 7.', before: [{ text: 'The drive is wired at 2.5 gigabit.', at: 0, until: 0 }] };
+    expect(renumbered('Maple Preview 250ms RAW', [target])).toBe('Maple Preview 200ms RAW');
+    expect(renumbered('100 megapixel RAW', [target])).toBe('100 megapixel RAW');
+    expect(renumbered('Photos over 2.5 gigabit', [drive])).toBe('Photos over 2.5 gigabit');
   });
 
   test('a source is linked once in a part', () => {

@@ -65,7 +65,7 @@ function mainTools(capabilities: Capability[], workers: Worker[]): Tool[] {
             description:
               'The one question whose answer would turn the work into different work, when neither this conversation nor the notes answer it. Check above all how they stand to the thing they name: someone who makes it can change it, someone who only uses it can’t. Empty when you know enough, which is most of the time.',
           },
-          title: { type: 'string', description: 'Two to five words' },
+          title: { type: 'string', description: 'Two to five words: what it is about, without targets or numbers, because those change' },
           task: {
             type: 'string',
             description:

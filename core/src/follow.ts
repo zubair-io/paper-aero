@@ -53,7 +53,7 @@ export async function findFollowUp(
       required: ['does'],
       fields: {
         does: { type: 'string', enum: ['nothing', 'work', 'tell'] },
-        title: { type: 'string', description: 'For "work": what it is, in two to five words' },
+        title: { type: 'string', description: 'For "work": what it is, in two to five words, without targets or numbers' },
         difficulty: { type: 'integer', description: 'For "work": 1 trivial, 3 normal, 5 needs the very best model' },
         ...(capabilities.length
           ? {

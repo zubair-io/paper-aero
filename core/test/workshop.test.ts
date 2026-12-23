@@ -31,8 +31,8 @@ describe.skipIf(!canShut)('building', () => {
     expect(await use('change_file', { path: 'src/add.ts', old: '1 + 1', new: '$& + 40' })).toBe('Changed src/add.ts.');
     expect(await use('read_file', { path: 'src/add.ts' })).toContain('1: console.log($& + 40);');
     expect(await use('run', { command: 'exit 4' })).toBe('It failed with 4.\n(It printed nothing.)');
-    expect(build.receipt!(worker)).toBe(`What it ran:\n\n- \`bun src/add.ts\` worked\n- \`exit 4\` failed with 4\n\n1 file in \`${place}\`.`);
-    expect(build.receipt!(worker)).toContain('It ran nothing in this part.');
+    expect(build.receipt!(worker)).toBe(`<details>\n<summary>What it ran: 2 commands, 1 failed</summary>\n\n- \`bun src/add.ts\` worked\n- \`exit 4\` failed with 4\n\n1 file in \`${place}\`.\n\n</details>`);
+    expect(build.receipt!(worker)).toContain('It ran nothing in this part');
   });
 
   test('nothing outside its folder can be read, changed or reached', async () => {
@@ -115,7 +115,7 @@ describe.skipIf(!canShut)('building', () => {
     expect(quiet).toBe(5);
     expect(heard[1]).toStartWith('Nothing came from you.');
     expect(worker!.parts.map(({ text }) => text.split('\n')[0])).toEqual(['This step isn’t finished. The model stopped answering part-way through it.', 'Two is there. Run it with bun.']);
-    expect(short).toContain('Some steps were never finished.');
+    expect(short).toContain('Some steps were never finished');
   });
 
   test('a file written in words is saved, for a model whose long calls come out broken', async () => {
@@ -166,7 +166,7 @@ describe.skipIf(!canShut)('building', () => {
     const [worker] = home.workers.all();
     expect(worker!.state).toBe('done');
     const piece = wholePiece(worker!);
-    expect(piece).toStartWith('# Hello\n\nIt prints hello.\n\nWhat it ran:\n\n- `bun hello.ts` worked');
+    expect(piece).toStartWith('# Hello\n\nIt prints hello.\n\n<details>\n<summary>What it ran: 1 command</summary>\n\n- `bun hello.ts` worked');
     expect(piece).not.toContain('Let me write it');
     expect(piece).not.toContain('typo');
   });

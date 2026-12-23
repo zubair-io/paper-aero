@@ -4,7 +4,7 @@ import type { Choice, Desk } from './desk.ts';
 import { asList, asText, fillIn, findObject, readArguments, type Fields } from './form.ts';
 import { LATER, SteppedAside } from './lane.ts';
 import { ModelError, TooLong, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
-import { describeNote, type Notes } from './notes.ts';
+import { describeNote, type Note, type Notes } from './notes.ts';
 import { MAIN, type Message, type Store } from './store.ts';
 
 export type WorkerState = 'queued' | 'working' | 'needs_you' | 'done' | 'failed' | 'stopped';
@@ -72,11 +72,16 @@ const UNREAD = 'Your last tool call could not be read, so nothing happened. Make
 const NOTHING_CAME = 'Nothing came from you. You have what you need: make the next tool call now, a different one from the last, or write the record of this step.';
 const RECORD = `Now write the record of this step for someone who wasn't there and wants to use it, in under 100 words: what there is, how to run it, what it did when you ran it, and what doesn't work or wasn't tried. Leave out how you got there, your own test mistakes and the code.`;
 const SHORT = `Write what the person reads first, in under 100 words and with no heading:
-1. The answer, in one to three plain sentences.
+1. The answer, in one to three plain sentences. If they are choosing between things, the first sentence says which one you'd take for what they described, and the next one what would change that.
 2. A line starting "**Do first:**" with the one thing to do first.
 3. A line starting "**Not sure:**" with what the answer rests on that you guessed or couldn't check.
 Leave out a line that has nothing to say. They can open the full piece from here, so don't describe it.`;
-const NOT_ALL = 'Some steps were never finished. Open with whether there is something that works. Say in plain words what exists and what doesn’t, and make "Do first" the next step you suggest.';
+const SHORT_BUILT = `Write what the person reads first, in under 100 words and with no heading:
+1. A line starting "**Works:**" with what they can use now and how to run it. Only what was run and seen to work.
+2. A line starting "**Doesn’t yet:**" with each thing they asked for that isn't there, failed or was never tried.
+3. A line starting "**Do first:**" with the one next step you suggest.
+Leave out a line that has nothing to say.`;
+const NOT_ALL = 'Some steps were never finished, so say so.';
 const UNFINISHED = 'This step isn’t finished. The model stopped answering part-way through it.';
 /** Building something takes many small steps. */
 const HANDS_ON_ROUNDS = 40;
@@ -169,6 +174,13 @@ const CHECK: Tool = {
     },
   },
 };
+
+const AGREE = `You wrote this piece in parts, one at a time. Read it once as a whole, for two things only.
+
+- clashes: two places that can't both be right, or advice in one part that breaks a rule in another. Look for a different number for the same thing, "never do X" beside a plan that does X, and two different first steps. Different wording for the same thing is no clash.
+- unsaid: something the piece takes as known about what the person has, uses or does, that neither the task nor their messages say. "Import your existing files" is one, if nobody said there are any. General facts about the world don't belong here.
+
+Copy the words exactly. Empty lists if there are none.`;
 
 /** Something new was said to this worker, so what it's writing may already be out of date. */
 class Changed extends Error {}
@@ -481,7 +493,21 @@ export class Workers {
     this.savePlan(worker.id, next.length ? next : worker.parts);
     const title = asText(fields?.['title']).slice(0, 80);
     this.set(worker.id, { checked: 0, ...(title ? { title } : {}) });
+    this.renumber(worker.id);
     this.applied(changes);
+  }
+
+  /** A title with an old number in it is the first thing they see, and a model asked to rename it often doesn't. */
+  private renumber(id: string): void {
+    const { title, task, parts } = this.get(id)!;
+    const about = `${title} ${task}`.toLowerCase();
+    const notes = this.notes.forText(about).filter((note) => note.before.length && [note.about, ...note.alsoKnownAs].some((name) => about.includes(name.toLowerCase())));
+    const now = renumbered(title, notes);
+    if (now !== title) this.set(id, { title: now });
+    parts.forEach((part, i) => {
+      const next = renumbered(part.title, notes);
+      if (next !== part.title) this.savePart(id, i, { title: next });
+    });
   }
 
   private timesChecked({ id }: Worker): number {
@@ -515,12 +541,60 @@ export class Workers {
       },
       signal,
     );
+    const apart = await this.compare(worker, signal);
     this.db.transaction(() => {
       const checked = this.timesChecked(worker);
-      const parts = corrected(worker.parts, found, new Set(this.get(worker.id)!.pages), checked > 0);
+      const all = found || apart.length ? { ...found, problems: [...apart, ...asList(found?.['problems'])] } : null;
+      const parts = corrected(worker.parts, all, new Set(this.get(worker.id)!.pages), checked > 0);
       this.savePlan(worker.id, parts);
       this.set(worker.id, { checked: !found ? UNCHECKED : parts.some(({ fault }) => fault) ? checked + 1 : MOST_CHECKS });
     })();
+  }
+
+  /** Parts are written one at a time, so two can say opposite things and each still be fine on its own. */
+  private async compare(worker: Worker, signal: AbortSignal): Promise<Fields[]> {
+    this.set(worker.id, { doing: 'Checking that its parts agree' });
+    const words = { type: 'string', description: 'Copied exactly from the part' };
+    const fields = await fillIn(
+      this.desk,
+      this.choice(worker),
+      {
+        name: 'compare',
+        description: 'Where the piece disagrees with itself, and what it takes for granted.',
+        required: ['clashes'],
+        fields: {
+          clashes: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                part: { type: 'integer', description: 'The part that has to change' },
+                words,
+                other_part: { type: 'integer', description: 'The part it disagrees with' },
+                other_words: words,
+                instead: { type: 'string', description: 'What the part that has to change should say' },
+              },
+              required: ['part', 'words', 'other_part', 'other_words', 'instead'],
+            },
+          },
+          unsaid: { type: 'array', items: { type: 'object', properties: { part: { type: 'integer' }, words }, required: ['part', 'words'] } },
+        },
+      },
+      {
+        purpose: 'worker',
+        priority: LATER,
+        signal,
+        effort: 'medium',
+        turns: [
+          { role: 'system', content: this.background(worker) },
+          { role: 'user', content: `${this.written(worker, -1)}\n\n${AGREE}\n\nCall compare.` },
+        ],
+      },
+    ).catch((error: unknown) => {
+      if (error instanceof Unreadable || error instanceof TooLong) return null;
+      throw error;
+    });
+    return apartIn(fields, worker.parts);
   }
 
   private outside(): Capability[] {
@@ -865,7 +939,7 @@ export class Workers {
       }
       if (!text.trim()) throw new ModelError('The model stopped answering.', true);
       const title = titleNow(text, part.title);
-      this.savePart(worker.id, position, { title, text: [oneLinkEach(withoutTitle(text, title)), ...web.flatMap((each) => each.receipt?.(worker) ?? [])].join('\n\n'), state: 'done', fault: '' });
+      this.savePart(worker.id, position, { title, text: [oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), ...web.flatMap((each) => each.receipt?.(worker) ?? [])].join('\n\n'), state: 'done', fault: '' });
       this.tellEveryone(worker.id);
       return false;
     } catch (error) {
@@ -876,8 +950,10 @@ export class Workers {
     }
   }
 
-  private async summarise(worker: Worker, signal: AbortSignal): Promise<boolean> {
-    this.set(worker.id, { state: 'working', doing: 'Writing the short version' });
+  private async summarise({ id }: Worker, signal: AbortSignal): Promise<boolean> {
+    this.renumber(id);
+    this.set(id, { state: 'working', doing: 'Writing the short version' });
+    const worker = this.get(id)!;
     let summary = '';
     const unfinished = worker.parts.some(({ text }) => text.startsWith(UNFINISHED)) ? ` ${NOT_ALL}` : '';
     const choice = this.choice(worker);
@@ -890,13 +966,13 @@ export class Workers {
         { role: 'system', content: this.background(worker) },
         {
           role: 'user',
-          content: `${this.written(worker, -1)}\n\nThe work is finished. ${SHORT}${unfinished}${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
+          content: `${this.written(worker, -1)}\n\nThe work is finished. ${this.handsOn(worker) ? SHORT_BUILT : SHORT}${unfinished}${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
         },
       ],
       onText: (text) => (summary += text),
     });
     if (this.pending(worker.id).length) return false;
-    const text = summary.trim() || worker.parts[0]!.text.split('\n\n')[0]!;
+    const text = this.onlyOpened(worker, summary.trim()) || worker.parts[0]!.text.split('\n\n')[0]!;
     if (!this.handsOn(worker)) this.set(worker.id, { basis: [describeBasis(this.get(worker.id)!), this.timesChecked(worker) === UNCHECKED && 'The model didn’t manage to check this piece.'].filter(Boolean).join(' ') });
     this.finish(worker.id, 'done', null, text);
     return true;
@@ -998,6 +1074,11 @@ export class Workers {
     if (!pages.includes(link)) this.db.query('UPDATE workers SET pages = ? WHERE id = ?').run(JSON.stringify([...pages, link]), id);
   }
 
+  private onlyOpened(worker: Worker, text: string): string {
+    const theirs = [worker.task, ...this.store.before(Number.MAX_SAFE_INTEGER, 40, worker.id).filter(({ author }) => author !== 'chat').map((message) => message.text)].join(' ');
+    return withoutUnread(text, this.get(worker.id)!.pages, theirs);
+  }
+
   private savePlan(id: string, parts: Part[]): void {
     this.db.transaction(() => {
       this.db.query('DELETE FROM parts WHERE worker = ?').run(id);
@@ -1067,6 +1148,35 @@ export function titleNow(text: string, title: string): string {
   const first = text.trim().split('\n')[0]!.replace(/^[#*\s]*(\d+[.:)]\s+)?|[*:\s]+$/g, '');
   const shape = (words: string) => words.toLowerCase().replace(/\d+/g, '0');
   return shape(first) === shape(title) ? first : title;
+}
+
+/** Brings a number in a title up to date with a note that replaced it: the old one is in what the note said before, the new one in what it says now. */
+export function renumbered(title: string, notes: Pick<Note, 'text' | 'before'>[]): string {
+  const measures = (text: string) => [...text.matchAll(/(\d+(?:[.,]\d+)*)[ -]?([a-z%])/gi)].map(([, number, unit]) => ({ number: number!, unit: unit!.toLowerCase() }));
+  return notes.reduce((now, { text, before }) => {
+    const current = measures(text);
+    const old = before.flatMap((each) => measures(each.text)).filter((one) => !current.some((other) => other.number === one.number));
+    const fresh = current.filter((one) => !before.some((each) => measures(each.text).some((other) => other.number === one.number && other.unit === one.unit)));
+    return now.replace(/(\d+(?:[.,]\d+)*)([ -]?)([a-z%])/gi, (whole, number: string, gap: string, unit: string) => {
+      const next = fresh.filter((one) => one.unit === unit.toLowerCase());
+      return next.length === 1 && old.some((one) => one.number === number && one.unit === unit.toLowerCase()) ? `${next[0]!.number}${gap}${unit}` : whole;
+    });
+  }, title);
+}
+
+/** What disagrees, as things to put right. Only where the words really are in those parts, so nobody chases a clash that isn't there. */
+export function apartIn(fields: Fields | null, parts: Part[]): Fields[] {
+  const has = (part: unknown, words: unknown) => isOnPage(asText(words), parts[Number(part) - 1]?.text ?? '');
+  const clashes = asList(fields?.['clashes']).flatMap((each) => {
+    const { part, words, other_part: other, other_words: others, instead } = (each ?? {}) as Fields;
+    if (!has(part, words) || !has(other, others) || asText(words) === asText(others)) return [];
+    return [{ part, kind: 'sum', wrong: `It says ${JSON.stringify(asText(words))}, and part ${Number(other)} says ${JSON.stringify(asText(others))}. Both can't be right.`, instead }];
+  });
+  const unsaid = asList(fields?.['unsaid']).flatMap((each) => {
+    const { part, words } = (each ?? {}) as Fields;
+    return has(part, words) ? [{ part, kind: 'sum', wrong: `${JSON.stringify(asText(words))} takes something for granted that they never said.`, instead: 'say "if", and what to do when it isn’t so' }] : [];
+  });
+  return [...clashes, ...unsaid].slice(0, MOST_FINDINGS / 2);
 }
 
 /** The finished piece as one document. */
@@ -1182,6 +1292,30 @@ export function corrected(parts: Part[], found: Fields | null, opened: Set<strin
     return fault ? { ...part, text: oneLinkEach(text), fault, state: 'waiting' } : { ...part, text: oneLinkEach(text) };
   });
 }
+
+/** Takes away links to pages it never opened: they look like proof and are none. Links the person gave stay. */
+export function withoutUnread(text: string, opened: string[], theirs: string): string {
+  const known = new Set(opened.map(decoded));
+  const isKnown = (link: string) => known.has(decoded(link)) || theirs.includes(link);
+  const link = String.raw`\[([^\]\n]*)\]\((https?:[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)`;
+  return text
+    .split(/(^```[\s\S]*?^```)/m)
+    .map((piece) =>
+      piece.startsWith('```')
+        ? piece
+        : piece
+            .replace(new RegExp(String.raw`[ \t]*\(${link}\)`, 'g'), (whole, _label, to: string) => (isKnown(to) ? whole : ''))
+            .replace(new RegExp(`([^\\s]*[ \\t]?)${link}(?=([.,;:)|]|\\s*$)?)`, 'gm'), (whole, before: string, label: string, to: string, end?: string) => {
+              if (isKnown(to)) return whole;
+              const isSource = /^(source|sources|\d+)$/i.test(label) || label === nameOfPage(to);
+              const isSentence = !/[\p{L}\p{N}*_)%.]\s?$/u.test(before) || LEADS_ON.test(before.trim());
+              return isSource && end !== undefined && !isSentence ? before.trimEnd() : `${before}${label}`;
+            }),
+    )
+    .join('');
+}
+
+const LEADS_ON = /^(as|like|and|or|with|in|on|to|the|a|an|of|by|from|use|using|uses|via|see|is|are|than|for)$/i;
 
 /** The same source after every sentence is noise. The first one in a part says it for the rest. */
 export function oneLinkEach(text: string): string {
