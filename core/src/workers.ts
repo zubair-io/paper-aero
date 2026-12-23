@@ -72,7 +72,7 @@ const UNREAD = 'Your last tool call could not be read, so nothing happened. Make
 const NOTHING_CAME = 'Nothing came from you. You have what you need: make the next tool call now, a different one from the last, or write the record of this step.';
 const RECORD = `Now write the record of this step for someone who wasn't there and wants to use it, in under 100 words: what there is, how to run it, what it did when you ran it, and what doesn't work or wasn't tried. Leave out how you got there, your own test mistakes and the code.`;
 const SHORT = `Write what the person reads first, in under 100 words and with no heading:
-1. The answer, in one to three plain sentences.
+1. The answer, in one to three plain sentences. If they are choosing between things, the first sentence says which one you'd take for what they described, and the next one what would change that.
 2. A line starting "**Do first:**" with the one thing to do first.
 3. A line starting "**Not sure:**" with what the answer rests on that you guessed or couldn't check.
 Leave out a line that has nothing to say. They can open the full piece from here, so don't describe it.`;
