@@ -642,6 +642,7 @@ export class Workers {
     let read = 0;
     let sentBack = false;
     let askedAgain = false;
+    let inPlainWords = false;
     let room = this.room(worker);
     let squeezed = 0;
     let unread = 0;
@@ -653,22 +654,25 @@ export class Workers {
     for (let round = 0; round < CHECK_ROUNDS; round++) {
       const last = round === CHECK_ROUNDS - 1;
       let raw = '';
-      const reply = await this.desk
+      const reply: Reply | null = await this.desk
         .ask(this.choice(worker), {
           purpose: 'worker',
           priority: LATER,
           signal,
           effort: 'medium',
           turns: fitted(turns, room),
-          tools: last ? [form] : [...outside.flatMap(({ tools }) => tools), form],
+          // Without tools there is no call that can break.
+          tools: inPlainWords ? [] : last ? [form] : [...outside.flatMap(({ tools }) => tools), form],
           onText: (words) => (raw += words),
         })
         .catch((error: unknown): Reply | null => {
           if (error instanceof TooLong && ++squeezed <= MOST_SQUEEZES) return null;
           if (!(error instanceof Unreadable) || ++unread > MOST_UNREAD) throw error;
-          turns.push({ role: 'user', content: UNREAD });
+          inPlainWords = unread > 1;
+          turns.push({ role: 'user', content: inPlainWords ? inWords : UNREAD });
           return null;
         });
+      inPlainWords &&= !reply;
       if (!reply) {
         room = this.room(worker) / 2 ** squeezed;
         continue;

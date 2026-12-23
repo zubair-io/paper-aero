@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { Capability } from '../src/capability.ts';
 import { mayNeedMore } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
+import { Unreadable } from '../src/model.ts';
 import { lastQuestion } from '../src/chat.ts';
 import { corrected, describeWorker, isOnPage, oneLinkEach, titleNow, wholePiece } from '../src/workers.ts';
 import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
@@ -322,6 +323,23 @@ describe('workers', () => {
     expect(planned).toContain(`From ${page}\n- It weighs 300 g.`);
     expect(isOnPage('about 4 minutes … near Luxor', 'It lasts about 4 minutes, 38 seconds. Longest near Luxor.')).toBe(true);
     expect(isOnPage('about 4 minutes 3', 'It lasts about 4 minutes, 38 seconds.')).toBe(false);
+  });
+
+  test('a check whose calls keep breaking is asked for without any', async () => {
+    let broken = 0;
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Sums', task: 'Do sums', difficulty: 2 });
+        if (has(tools, 'plan')) return call('plan', { parts: ['Add', 'Take away'] });
+        if (has(tools, 'check')) throw (broken++, new Unreadable());
+        if (last(turns).includes('as JSON')) return write('{"problems": []}');
+        return write('2 and 2 is 4.');
+      }),
+    );
+    home.say('Investigate my sums.');
+    await home.idle();
+    expect(broken).toBe(2);
+    expect(home.workers.byNumber(1)!.basis).not.toContain('didn’t manage');
   });
 
   test('a change never adds a part that is already there', async () => {
