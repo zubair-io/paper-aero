@@ -8,6 +8,7 @@ import {
   type ElementRef,
   inject,
   Injector,
+  input,
   output,
   signal,
   untracked,
@@ -73,6 +74,10 @@ export class PaperAero {
   private readonly composer = viewChild.required(Composer);
   /** The name of the page on top of the conversation, for an app that shows where you are. */
   readonly opened = output<string | null>();
+  /** Words typed elsewhere in the app, put in the box for the person to send. A draft that's there stays below them. */
+  readonly words = input<string | null>(null);
+  /** The words are in the box, so the app can let go of them. */
+  readonly tookWords = output<void>();
 
   /** A place in the conversation to open at, from search: /?at=120 */
   protected readonly at = computed(() => (this.overlay() ? undefined : this.places.here().query['at']));
@@ -129,6 +134,16 @@ export class PaperAero {
     // The box is ready to type in the moment a page on top of it closes.
     afterRenderEffect(() => {
       if (!this.overlay()) this.composer().focus();
+    });
+    // After the page is drawn, when the box has its draft back.
+    afterRenderEffect(() => {
+      const words = this.words()?.trim();
+      const composer = this.composer();
+      if (!words || !this.conversation.opened() || !composer.restored()) return;
+      untracked(() => {
+        composer.putBack(words, []);
+        this.tookWords.emit();
+      });
     });
     effect(() => {
       const ord = Number(this.at());

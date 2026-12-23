@@ -59,9 +59,14 @@ export class Composer {
   private readonly touch = matchMedia('(pointer: coarse)').matches;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private unsaved = false;
+  /** What this browser kept from last time is back in the box. */
+  readonly restored = signal(false);
 
   constructor() {
-    afterNextRender(() => this.restore());
+    afterNextRender(() => {
+      this.restore();
+      this.restored.set(true);
+    });
     effect(() => {
       const draft = this.conversation.draft(this.place());
       if (!draft.from || draft.from === this.conversation.window) return;
