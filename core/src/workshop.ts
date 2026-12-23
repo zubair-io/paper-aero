@@ -142,10 +142,14 @@ A test you made with the same numbers and beliefs as the code proves nothing, be
       ran.delete(worker.id);
       const files = list(placeOf(worker)).length;
       const shown = lines.slice(-8);
-      const earlier = lines.length - shown.length;
+      const failed = lines.filter((line) => !line.endsWith(' worked')).length;
+      const count = `${lines.length} ${lines.length === 1 ? 'command' : 'commands'}${failed ? `, ${failed} failed` : ''}`;
       return [
-        shown.length ? `What it ran${earlier ? ` (the last ${shown.length} of ${lines.length})` : ''}:\n\n${shown.join('\n')}` : 'It ran nothing in this part.',
+        `<details>\n<summary>${lines.length ? `What it ran: ${count}` : 'It ran nothing in this part'}</summary>`,
+        ...(shown.length < lines.length ? [`The last ${shown.length}:`] : []),
+        ...(shown.length ? [shown.join('\n')] : []),
         `${files} ${files === 1 ? 'file' : 'files'} in \`${placeOf(worker)}\`.`,
+        '</details>',
       ].join('\n\n');
     },
   };

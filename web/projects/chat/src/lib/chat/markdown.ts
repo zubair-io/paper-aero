@@ -8,8 +8,11 @@ const marked = new Marked({
     image({ href, text }) {
       return `<a href="${escape(href)}">${escape(text || href)}</a>`;
     },
+    /** Only a fold gets through, for what a worker ran. Everything else is shown as it was typed. */
     html({ text }) {
-      return escape(text);
+      const fold = /^\s*<details>\s*<summary>([^<]*)<\/summary>\s*$/.exec(text);
+      if (fold) return `<details><summary>${escape(fold[1]!)}</summary>`;
+      return /^\s*<\/details>\s*$/.test(text) ? '</details>' : escape(text);
     },
   },
 });
