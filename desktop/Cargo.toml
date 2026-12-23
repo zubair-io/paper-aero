@@ -18,5 +18,8 @@ unicode-segmentation = "1"
 uuid = { version = "1", features = ["v4"] }
 iana-time-zone = "0.1"
 
+[build-dependencies]
+embed-resource = "3"
+
 [profile.release]
 debug = "line-tables-only"

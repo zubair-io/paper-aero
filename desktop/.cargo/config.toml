@@ -1,0 +1,3 @@
+# The Windows app starts on a PC without the Visual C++ runtime installed.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

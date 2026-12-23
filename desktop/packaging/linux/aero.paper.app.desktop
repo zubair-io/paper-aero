@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Paper Aero
+Comment=One conversation, on all your devices
+Exec=paper-aero-desktop
+Icon=aero.paper.app
+Terminal=false
+Categories=Network;InstantMessaging;
+StartupWMClass=aero.paper.app
+StartupNotify=true

@@ -1,4 +1,5 @@
 //! Paper Aero for the desktop: the one conversation, drawn with GPUI, talking to a home.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod chat;
 mod composer;
 mod conversation;
@@ -40,6 +41,10 @@ fn home_address() -> String {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("paper-aero-desktop {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     env_logger::init();
     let address = home_address();
     gpui_platform::application().run(move |cx: &mut App| {

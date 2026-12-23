@@ -3610,6 +3610,7 @@ dependencies = [
 name = "paper-aero-desktop"
 version = "0.1.0"
 dependencies = [
+ "embed-resource",
  "env_logger",
  "futures",
  "gpui",
