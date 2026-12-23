@@ -62,6 +62,7 @@ Everything is in the `/data` volume: the conversation, the sign-in, and a `files
 
 ```bash
 bun e2e/talk.ts http://localhost:11434/v1 <model> > talk.md
+bun e2e/day.ts http://localhost:11434/v1 <model> > day.md   # several pieces of work, a question, two yeses and a trick
 ```
 
 Colours, type and Lato come from Transit in the Maple repo. Refresh them with `scripts/pull-transit.sh <maple checkout>`.

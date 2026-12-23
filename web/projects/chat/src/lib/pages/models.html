@@ -1,7 +1,9 @@
 <aero-close />
 <section class="sheet">
   <h1>Models</h1>
-  <a class="next" [routerLink]="places.to('plugins')">Plug-ins, for what workers can use</a>
+  @if (models.all()?.mayConnect) {
+    <a class="next" [routerLink]="places.to('plugins')">Plug-ins, for what workers can use</a>
+  }
   @if (problem(); as words) {
     <p role="alert">{{ words }}</p>
   }

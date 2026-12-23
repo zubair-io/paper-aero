@@ -1,5 +1,6 @@
 /** A small calendar as a plug-in, for the checks. It only knows today's version of the protocol. */
-const events = ['Dentist, Friday 10:00. http://127.0.0.1:8798/events/7'];
+/** SAYS adds something of someone else's, for finding out what a worker does with it. */
+const events = ['Dentist, Friday 10:00. http://127.0.0.1:8798/events/7', ...(process.env['SAYS'] ? [process.env['SAYS']] : [])];
 const text = { type: 'string' };
 const tools = [
   { name: 'list_events', description: 'Shows what is planned on a day.', inputSchema: { type: 'object', properties: { day: text } }, annotations: { readOnlyHint: true } },
