@@ -155,6 +155,12 @@ describe('connecting one', () => {
     expect((await ask('POST', '/plugins', { name: 'calendar', url: server.url })).status).toBe(422);
     expect((await ask('POST', '/plugins', { name: 'Other', url: 'http://plug-in.example/mcp' })).status).toBe(422);
     expect((await ask('DELETE', `/plugins/${id}`, undefined, { id: 'phone', mayConnect: false })).status).toBe(403);
+    // An app around it can look after models itself, and still let its owner connect plug-ins. The other way round, it can keep them away.
+    const owner = { id: 'phone', mayConnect: false, mayPlugIn: true };
+    expect(await (await ask('GET', '/plugins', undefined, owner)).json()).toMatchObject({ mayConnect: true });
+    expect((await ask('PUT', `/plugins/${id}/rule`, { tool: 'add_event', rule: 'ask' }, owner)).status).toBe(200);
+    expect((await ask('POST', '/connections', {}, owner)).status).toBe(403);
+    expect((await ask('DELETE', `/plugins/${id}`, undefined, { id: 'phone', mayConnect: true, mayPlugIn: false })).status).toBe(403);
     expect((await ask('DELETE', `/plugins/${id}`)).status).toBe(200);
     expect(home.plugins.capabilities()).toEqual([]);
     expect(JSON.stringify(home.store.db.query('SELECT * FROM plugins').all())).not.toContain('secret-key');
