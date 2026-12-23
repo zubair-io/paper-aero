@@ -142,8 +142,15 @@ export async function findUnsaid(desk: Desk, work: { title: string; words: strin
   return `Do you make ${thing} yourself, or only use it?`;
 }
 
+/** What comes before the work itself: "Can you have a worker look into". */
+const HOW_IT_WAS_ASKED = /^\W*((please|now|also|then|and|can you|could you|would you|will you|i want you to|i['’]?d like you to|let['’]?s|(have|get|ask) (a |another |some )?workers?( to)?|look(ing)? into|find out|investigate|research)\b[\s,:]*)+/i;
+const LEFT_HANGING = /(\s+(a|an|the|and|or|of|to|for|by|in|on|at|with|my|from|that|is|if))+$/i;
+
 /** The start of the sentence that asks for the work, rather than whatever the message opens with. */
-function nameOf(text: string): string {
+export function nameOf(text: string): string {
   const asks = text.split(/(?<=[.!?])\s+|\n{2,}/).find((sentence) => ASKS_FOR_WORK.test(sentence)) ?? text;
-  return asks.trim().split(/\s+/).slice(0, 6).join(' ').slice(0, 80);
+  const about = asks.trim().replace(HOW_IT_WAS_ASKED, '') || asks.trim();
+  // A target in a title is out of date as soon as it changes.
+  const name = about.split(/\s+/).slice(0, 8).join(' ').replace(/^((?:\S+\s+){3,}?)\S*\d.*$/, '$1').trim().replace(LEFT_HANGING, '').replace(/[.!?,:;]+$/, '').slice(0, 80);
+  return name.charAt(0).toUpperCase() + name.slice(1);
 }

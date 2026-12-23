@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Capability } from '../src/capability.ts';
-import { mayNeedMore } from '../src/follow.ts';
+import { mayNeedMore, nameOf } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
 import { Unreadable } from '../src/model.ts';
 import { lastQuestion } from '../src/chat.ts';
@@ -472,6 +472,22 @@ describe('workers', () => {
     expect(lastQuestion('On it.')).toBe('');
   });
 
+  test('nobody is asked whether they make a project that is set up here', async () => {
+    const home = openWith(
+      everything(async (turns, write, _, tools) => {
+        if (has(tools, 'keep_notes') || has(tools, 'follow_up')) return;
+        if (has(tools, 'before_start')) return call('before_start', { thing: 'shop', kind: 'own_product', role: 'not_said' });
+        if (has(tools, 'plan')) return call('plan', { parts: ['Total'] });
+        if (!has(tools, 'hand_off')) return write('Multiply.');
+        if (turns.at(-1)!.role === 'tool') return;
+        return call('hand_off', { title: 'Total', task: 'Fix the total', difficulty: 2, needs: ['project:shop'] });
+      }),
+    );
+    home.say('Fix the total in my shop project.');
+    await home.idle();
+    expect(home.workers.all()).toHaveLength(1);
+  });
+
   test('work on their own app waits until they say whether they make it', async () => {
     const forms: string[] = [];
     const home = openWith(
@@ -593,7 +609,7 @@ describe('workers', () => {
     );
     home.say('I am building Maple Preview. Investigate how to open a photo in 250 ms.');
     await until('a worker starts', () => home.workers.byNumber(1));
-    expect(home.workers.byNumber(1)!.title).toBe('Investigate how to open a photo');
+    expect(home.workers.byNumber(1)!.title).toBe('How to open a photo');
     home.say('Actually, change the target to 200 ms.');
     await until('it hears', () => home.store.latest(10, home.workers.byNumber(1)!.id).some(({ text }) => text.includes('200 ms')));
     planning.open();
@@ -674,6 +690,41 @@ describe('workers', () => {
     home.say('Mac only', [], home.workers.byNumber(1)!.id);
     await home.idle();
     expect(home.workers.byNumber(1)).toMatchObject({ state: 'done', replies: [], parts: [{ text: 'For the Mac.' }] });
+  });
+
+  test('told to ask first, a worker asks before it plans, once, and works from the answer', async () => {
+    const steps: string[] = [];
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'ask_first')) {
+          steps.push('ask');
+          return call('ask_first', { question: 'What is your budget?' });
+        }
+        if (has(tools, 'plan')) {
+          steps.push('plan');
+          expect(system(turns)).toContain('437 dollars');
+          return call('plan', { parts: ['Trip'] });
+        }
+        if (last(turns).includes('The work is finished')) return write('Short.');
+        if (has(tools, 'ask_person')) return write('Go to Boston.');
+        if (turns.at(-1)!.role === 'tool' || last(turns).includes('437')) return write('Thanks.');
+        return call('hand_off', { title: 'Trip', task: 'Plan a trip. Ask me for my budget before anything else.', difficulty: 2 });
+      }),
+    );
+    home.say('Plan a trip, and ask me for my budget first.');
+    await until('it asks', () => home.workers.byNumber(1)?.state === 'needs_you');
+    expect(home.workers.byNumber(1)).toMatchObject({ asks: 'What is your budget?', parts: [] });
+    home.say('437 dollars', [], home.workers.byNumber(1)!.id);
+    await home.idle();
+    expect(steps).toEqual(['ask', 'plan']);
+    expect(home.workers.byNumber(1)).toMatchObject({ state: 'done', parts: [{ text: 'Go to Boston.' }] });
+  });
+
+  test('work the model gave no title is called after what it is about', () => {
+    expect(nameOf('Have a worker look into where to go for a long weekend by train. Ask me first.')).toBe('Where to go for a long weekend');
+    expect(nameOf('Can you investigate the slow launch?')).toBe('The slow launch');
+    expect(nameOf('Compare the two monitors, please.')).toBe('Compare the two monitors, please');
+    expect(nameOf('Plan')).toBe('Plan');
   });
 
   test('an answer comes back to the same moment, with the question it belongs to', async () => {
