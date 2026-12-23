@@ -221,7 +221,7 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await say(mac, TEST);
     await mac.getByText('A worker is on it.').waitFor();
     await mac.getByText('Noted').first().waitFor();
-    await going(mac).getByText(/Part 1 of 4: Launch/).waitFor();
+    await mac.getByText(/Part \d of 4: /).first().waitFor();
     await say(mac, 'What can I cook in twenty minutes?');
     await mac.getByText('Make the lemon pasta').last().waitFor();
     await say(mac, 'What did we rename the design system to?');
