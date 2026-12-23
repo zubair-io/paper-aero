@@ -87,7 +87,7 @@ export class Work {
     const short = state === 'done' && summary && parts.length > 1 ? [summary] : [];
     const body = parts.map((part) => (parts.length > 1 ? `## ${part.title}\n\n${part.text}` : part.text));
     await navigator.clipboard.writeText(
-      [`# ${title}`, ...short, ...body, ...(basis ? [`*${basis}*`] : [])].join('\n\n'),
+      [`# ${title}`, ...short, ...body, ...(basis ? [`---\n\n${basis}`] : [])].join('\n\n'),
     );
     this.copied.set(true);
     setTimeout(() => this.copied.set(false), 2_000);

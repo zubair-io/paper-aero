@@ -35,6 +35,7 @@ const MOST_PAGES = 20;
 const MOST_HOPS = 5;
 const MOST_BYTES = 2_000_000;
 const PAGE_CHARS = 14_000;
+const FIRST_CHARS = 6_000;
 const TIMEOUT_MS = 12_000;
 const URLS = /https?:\/\/[^\s<>"'`)\]]+/g;
 const PERSONAL = /[\w.+-]+@[\w-]+\.\w{2,}|(?:\d[ -]?){12,}|\+\d[\d ()-]{8,}/;
@@ -82,7 +83,11 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
       visits.set(worker.id, visit);
       (worker.task.match(URLS) ?? []).forEach((link) => visit.links.add(tidy(link)));
       try {
-        if (tool === 'web_search') return await find(asText(input['words']), visit, signal);
+        if (tool === 'web_search') {
+          const words = asText(input['words']);
+          const { said, first } = await find(words, visit, signal);
+          return first ? `${said}\n\n${await readFirst(first, words, visit, signal, opened)}`.trim() : said;
+        }
         const link = asText(input['link']);
         const page = await read(link, asText(input['look_for']), visit, signal);
         opened?.(link);
@@ -94,19 +99,31 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
     },
   };
 
-  async function find(words: string, visit: Visit, signal: AbortSignal): Promise<string> {
+  /** Smaller models take the two lines under a result for the page itself, so the first page comes with the results. */
+  async function readFirst(link: string, words: string, visit: Visit, signal: AbortSignal, opened?: (link: string) => void): Promise<string> {
+    try {
+      const page = await read(link, words, visit, signal, FIRST_CHARS);
+      opened?.(link);
+      return `The first of these, already opened for you. ${page}`;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return '';
+    }
+  }
+
+  async function find(words: string, visit: Visit, signal: AbortSignal): Promise<{ said: string; first?: string }> {
     if (!words) throw new Refused('Say what to search for.');
     if (PERSONAL.test(words)) throw new Refused('That search has personal details in it. Leave them out.');
     if (++visit.searches > MOST_SEARCHES) throw new Refused('No searches left. Work with what you have.');
     if (maySearch && !(await maySearch())) throw new Refused('No searches left for today. Work with what you have.');
     const results = (searchKey ? await askBrave(words, searchKey, signal) : await askWikipedia(words, signal)).filter(({ url }) => url && URL.canParse(url));
-    if (!results.length) return 'Nothing found.';
+    if (!results.length) return { said: 'Nothing found.' };
     results.forEach(({ url: link }) => visit.links.add(tidy(link!)));
     const lines = results.map(
       ({ title, url: link, description, page_age: age }) =>
         `${link}\n${plain(title ?? '')}${age ? ` (${age.slice(0, 10)})` : ''}\n${plain(description ?? '')}`,
     );
-    return fenced(`Search results for ${JSON.stringify(words)}`, lines.join('\n\n'));
+    return { said: fenced(`Search results for ${JSON.stringify(words)}`, lines.join('\n\n')), first: results[0]!.url! };
   }
 
   async function askBrave(words: string, key: string, signal: AbortSignal): Promise<Result[]> {
@@ -128,15 +145,15 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
     }));
   }
 
-  async function read(link: string, lookFor: string, visit: Visit, signal: AbortSignal): Promise<string> {
+  async function read(link: string, lookFor: string, visit: Visit, signal: AbortSignal, most = PAGE_CHARS): Promise<string> {
     if (!visit.links.has(tidy(link))) {
       throw new Refused('You can only open a link you were shown, copied exactly. Search for it, or say it’s missing.');
     }
     if (++visit.pages > MOST_PAGES) throw new Refused('No pages left. Work with what you have.');
     const { page, at } = await fetchPage(link, mayOpen, AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]));
     page.links.forEach((each) => visit.links.add(tidy(each)));
-    const links = page.links.length ? `\n\nLinks on this page:\n${page.links.slice(0, 40).join('\n')}` : '';
-    const text = page.text.length > PAGE_CHARS ? passages(page.text, lookFor) : page.text;
+    const links = page.links.length && most === PAGE_CHARS ? `\n\nLinks on this page:\n${page.links.slice(0, 40).join('\n')}` : '';
+    const text = page.text.length > most ? passages(page.text, lookFor, most) : page.text;
     return fenced(`${page.title || 'A page'} at ${at}`, `${text || 'There is no text on this page.'}${links}`);
   }
 }
@@ -164,9 +181,9 @@ async function getJson(url: URL, headers: Record<string, string>, signal: AbortS
 }
 
 /** The start of a long page, and the lines that have the words looked for, each with its neighbours. */
-function passages(text: string, lookFor: string): string {
+function passages(text: string, lookFor: string, most: number): string {
   const words = [...new Set(lookFor.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])];
-  if (!words.length) return `${text.slice(0, PAGE_CHARS)}… [shortened]`;
+  if (!words.length) return `${text.slice(0, most)}… [shortened]`;
   const lines = text.split('\n').filter(Boolean);
   const score = (line: string) => words.filter((word) => line.toLowerCase().includes(word)).length;
   const best = lines
@@ -174,7 +191,7 @@ function passages(text: string, lookFor: string): string {
     .filter((each) => each.score)
     .sort((a, b) => b.score - a.score || a.i - b.i);
   const kept = new Set<number>();
-  let room = PAGE_CHARS - 2_000;
+  let room = most - 2_000;
   for (const { i } of best) {
     if (room <= 0) break;
     for (const at of [i - 1, i, i + 1]) {

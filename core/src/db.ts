@@ -150,6 +150,9 @@ const MIGRATIONS = [
   ALTER TABLE workers ADD COLUMN basis TEXT NOT NULL DEFAULT '';
   ALTER TABLE parts ADD COLUMN fault TEXT NOT NULL DEFAULT '';
   `,
+  `
+  ALTER TABLE workers ADD COLUMN pages TEXT NOT NULL DEFAULT '[]';
+  `,
 ];
 
 export function openDatabase(path: string): Database {

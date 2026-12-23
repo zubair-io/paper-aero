@@ -61,6 +61,6 @@ describe('a tool call the model wrote wrongly', () => {
     home.say('Compare my lenses.');
     await home.idle();
     expect(home.workers.byNumber(1)!.state).toBe('done');
-    expect(wholePiece(home.workers.byNumber(1)!)).toBe('# Lenses\n\nThe 35 is sharper.');
+    expect(wholePiece(home.workers.byNumber(1)!)).toStartWith('# Lenses\n\nThe 35 is sharper.\n\n---');
   });
 });

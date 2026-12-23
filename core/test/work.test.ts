@@ -142,7 +142,7 @@ describe('workers', () => {
     await home.idle();
     const done = home.workers.byNumber(1)!;
     expect(done).toMatchObject({ state: 'done', question: asked.id, title: 'Fast opening', summary: 'Decode the embedded preview first.' });
-    expect(wholePiece(done)).toStartWith('# Fast opening\n\nDecode the embedded preview first.\n\n## Launch\n\nAbout 1, for 250 ms.\n\n## Memory\n\nAbout 2, for 250 ms.\n\n*Nothing here was looked up.');
+    expect(wholePiece(done)).toStartWith('# Fast opening\n\nDecode the embedded preview first.\n\n## Launch\n\nAbout 1, for 250 ms.\n\n## Memory\n\nAbout 2, for 250 ms.\n\n---\n\nNothing here was looked up.');
     expect(home.store.latest(10).filter(({ worker }) => worker)).toMatchObject([{ text: 'Decode the embedded preview first.', subject: 'Fast opening' }]);
     expect(home.store.latest(10, done.id).map(({ author }) => author)).toEqual(['main']);
   });
@@ -193,6 +193,8 @@ describe('workers', () => {
   test('it doubts its own work, looks facts up, and only a page it opened settles one', async () => {
     const page = 'https://example.com/lenses';
     let fixing = '';
+    let checks = 0;
+    let told = '';
     const lookUp: Capability = {
       name: 'web',
       summary: 'read pages',
@@ -207,7 +209,14 @@ describe('workers', () => {
         if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Lenses', task: 'Compare lenses', difficulty: 2 });
         if (has(tools, 'plan')) return call('plan', { parts: ['Weight', 'Price'] });
         if (has(tools, 'check')) {
-          if (turns.at(-1)!.role !== 'tool') return call('open_page', { link: page });
+          const heard = String(turns.at(-1)!.content);
+          if (checks > 0) return checks++, call('check', { problems: [] });
+          if (turns.at(-1)!.role !== 'tool') return call('check', { problems: [] });
+          if (heard.startsWith('Not yet')) {
+            told = heard;
+            return call('open_page', { link: page });
+          }
+          checks++;
           return call('check', {
             problems: [
               { part: 2, kind: 'fact', wrong: 'It says 900.', instead: '700', source: 'https://made.up/' },
@@ -225,6 +234,10 @@ describe('workers', () => {
           fixing = last(turns);
           return write('The price is not known. 2 and 2 is 4.');
         }
+        if (/Write part 1/.test(last(turns)) && turns.at(-1)!.role !== 'tool') {
+          write('Rewriting part 1, first checking a source…');
+          return call('open_page', { link: page });
+        }
         return write(/Write part 1/.test(last(turns)) ? 'The 35 weighs 300 g. It is black.' : 'It costs 900. 2 and 2 is 5.');
       }),
       folder(),
@@ -235,8 +248,11 @@ describe('workers', () => {
     const piece = wholePiece(home.workers.byNumber(1)!);
     expect(piece).toContain(`The 35 weighs 300 g ([source](${page})). It is black.\n`);
     expect(piece).toContain('The price is not known. 2 and 2 is 4.');
-    expect(piece).toContain('*Checked against 1 page');
+    expect(piece).toContain(`Read for this: [example.com](${page}).`);
     expect(fixing).toContain('It says 900. Nobody could look this up.');
+    expect(piece).not.toContain('Rewriting');
+    expect(told).toContain('you haven\'t read a page');
+    expect(checks).toBeGreaterThan(1);
     expect(fixing).not.toContain('700');
     expect(fixing).toContain('2 and 2 is not 5. Right is: 4');
   });

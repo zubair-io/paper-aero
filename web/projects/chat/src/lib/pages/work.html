@@ -43,7 +43,7 @@
         </section>
       }
       @if (work.state === 'done' && work.basis) {
-        <p class="quiet">{{ work.basis }}</p>
+        <aero-markdown class="quiet" [text]="work.basis" />
       }
     </article>
     @if (lines().length) {

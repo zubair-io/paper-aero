@@ -41,6 +41,8 @@ export interface Worker {
   ended: number | null;
   /** What its facts rest on, as this program counted it. Never the model's own claim. */
   basis: string;
+  /** Every page it really read. */
+  pages: string[];
   parts: Part[];
 }
 
@@ -48,7 +50,7 @@ export type WorkerUpdate =
   | { type: 'worker'; worker: Worker }
   | { type: 'part'; worker: string; position: number; from: number; text: string };
 
-type Row = Omit<Worker, 'can' | 'parts' | 'modelName'> & { can: string; checked: number };
+type Row = Omit<Worker, 'can' | 'pages' | 'parts' | 'modelName'> & { can: string; pages: string; checked: number };
 
 const ACTIVE = new Set<WorkerState>(['queued', 'working', 'needs_you']);
 const MOST_AT_ONCE = 10;
@@ -69,6 +71,10 @@ const UNFINISHED = 'This step isn’t finished. The model stopped answering part
 const HANDS_ON_ROUNDS = 40;
 const CHECK_ROUNDS = 30;
 const MOST_FINDINGS = 12;
+/** Putting something right can bring in a new mistake, so that is read once more too. */
+const MOST_CHECKS = 2;
+/** Words this short before a look-up are "let me check", not part of the piece. */
+const ASIDE_CHARS = 400;
 const CHARS_PER_TOKEN = 3;
 const SAVE_EVERY_MS = 400;
 const RETRY_AFTER_MS = [5_000, 20_000, 60_000, 180_000];
@@ -79,6 +85,7 @@ const DOUBT = `The piece is written. Before the person reads it, go through it a
 - assumption: something the whole answer rests on, where the likeliest way it fails isn't dealt with.
 - missing: something the task asked for that isn't there, or that a later message changed.`;
 const LOOK_UP = `Look up the facts that matter most, before anything else. You may remember them wrongly, so being sure is no reason to skip one. Start with those the advice depends on, and the names and formats. Search in general words, never with anything about the person or their project, then open the page that would settle it. Stop when the important ones are settled.`;
+const NOT_YET = `Not yet: you haven't read a page. Search for the one fact the whole answer rests on most, compare it with what the piece says, and then call check.`;
 const FINISH = `Then call check. In "problems", only what would mislead them, worst first. In "confirmed", the facts a page you opened bears out. Give the page's link as "source" for both. Leave style alone.`;
 
 const CHECK: Tool = {
@@ -127,7 +134,7 @@ class Changed extends Error {}
 const RULES = `You are a worker. You were handed one piece of work by an assistant that is talking to a person. You work on it alone, in the background, one part at a time. The person can read your work and talk to you.
 
 - Do the real work. Be specific: numbers, names, steps, trade-offs.
-- Never let a guess read like a fact. A number you worked out or remember is "about 40 ms, my estimate" or "from memory", said once for a whole table when it covers all of it. "Measured" is only for what you ran yourself.
+- Never let a guess read like a fact. Mark a number you worked out or remember with "(estimate)" or "(not checked)", once for a whole table when it covers all of it. Never write "I recall" or "from memory" in a sentence. "Measured" is only for what you ran yourself.
 - Work out how they stand to each thing they name. Someone who makes it needs to know what to change in it. Someone who uses it needs to know what to do with it.
 - Write plainly, in Markdown. Lead with what matters. No introductions, no "in this section", no repeating of other parts.
 - Never claim to have measured, run, built or looked up something you didn't. If something needs measuring, say how to measure it.
@@ -434,7 +441,7 @@ export class Workers {
   /** Building is checked by running it, and a short piece by whoever reads it. */
   private isChecked(worker: Worker): boolean {
     const { checked } = this.db.query('SELECT checked FROM workers WHERE id = ?').get(worker.id) as { checked: number };
-    return checked === 1 || worker.parts.length === 1 || this.handsOn(worker);
+    return checked >= MOST_CHECKS || worker.parts.length === 1 || this.handsOn(worker);
   }
 
   /**
@@ -445,7 +452,12 @@ export class Workers {
     const doing = 'Checking its own work';
     this.set(worker.id, { state: 'working', doing });
     const outside = this.capabilities.filter(({ readsOutside }) => readsOutside);
-    const opened = new Set<string>();
+    let read = 0;
+    let sentBack = false;
+    const opened = (link: string) => {
+      read++;
+      this.opened(worker.id, link);
+    };
     const turns: Turn[] = [
       { role: 'system', content: this.background(worker, outside) },
       { role: 'user', content: [this.written(worker, -1), DOUBT, outside.length ? LOOK_UP : '', FINISH].filter(Boolean).join('\n\n') },
@@ -474,6 +486,11 @@ export class Workers {
         continue;
       }
       const verdict = reply.toolCalls.find(({ function: { name } }) => name === 'check');
+      if (verdict && outside.length && !read && !sentBack && !last) {
+        sentBack = true;
+        turns.push({ role: 'assistant', content: raw, tool_calls: [verdict] }, { role: 'tool', tool_call_id: verdict.id, content: NOT_YET });
+        continue;
+      }
       if (verdict) found = readArguments(verdict);
       else if (!reply.toolCalls.length) break;
       if (found) break;
@@ -482,13 +499,15 @@ export class Workers {
         const input = readArguments(call);
         const capability = outside.find(({ tools }) => tools.some((tool) => tool.function.name === call.function.name));
         if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(input)}` });
-        const content = capability ? await capability.use(call.function.name, input, { worker, signal, opened: (link) => opened.add(link) }) : 'You can’t use that here.';
+        const content = capability ? await capability.use(call.function.name, input, { worker, signal, opened }) : 'You can’t use that here.';
         turns.push({ role: 'tool', tool_call_id: call.id, content });
       }
     }
     this.db.transaction(() => {
-      this.savePlan(worker.id, corrected(worker.parts, found, opened));
-      this.set(worker.id, { checked: 1, basis: describeBasis(opened.size) });
+      const { checked } = this.db.query('SELECT checked FROM workers WHERE id = ?').get(worker.id) as { checked: number };
+      const parts = corrected(worker.parts, found, new Set(this.get(worker.id)!.pages));
+      this.savePlan(worker.id, parts);
+      this.set(worker.id, { checked: parts.some(({ fault }) => fault) ? checked + 1 : MOST_CHECKS });
     })();
   }
 
@@ -525,7 +544,7 @@ export class Workers {
     } else if (part.text && part.fault) {
       turns.push({
         role: 'user',
-        content: `You wrote this part already:\n"""\n${part.text}\n"""\n\nChecking it found this:\n${part.fault}\n\nWrite the part again with that put right, and keep everything else as it is, links included. Put the link beside a fact that came with one. Don't mention the checking.`,
+        content: `You wrote this part already:\n"""\n${part.text}\n"""\n\nChecking it found this:\n${part.fault}\n\nWrite the part again with that put right, and keep everything else as it is, links included. ${outside ? 'Look up anything new you put in. ' : ''}Put the link beside a fact that came with one. Don't mention the checking.`,
       });
     } else if (part.text) {
       turns.push({
@@ -610,12 +629,16 @@ export class Workers {
           continue;
         }
         if (!reply.toolCalls.length) break;
+        if (!handsOn && raw.trim().length < ASIDE_CHARS) {
+          text = before;
+          this.live.set(key, text);
+        }
         turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls });
         for (const call of reply.toolCalls) {
           const capability = web.find((c) => c.tools.some((tool) => tool.function.name === call.function.name));
           if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(readArguments(call))}` });
           const content = capability
-            ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened: () => {} })
+            ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened: (link) => this.opened(worker.id, link) })
             : outside
               ? 'You can’t use that here.'
               : useTool(this.store, call, null);
@@ -656,6 +679,7 @@ export class Workers {
     });
     if (this.pending(worker.id).length) return false;
     const text = summary.trim() || worker.parts[0]!.text.split('\n\n')[0]!;
+    if (!this.handsOn(worker)) this.set(worker.id, { basis: describeBasis(this.get(worker.id)!.pages) });
     this.finish(worker.id, 'done', null, text);
     return true;
   }
@@ -748,6 +772,11 @@ export class Workers {
     changes.forEach(({ id }) => this.db.query('UPDATE changes SET applied = 1 WHERE message = ?').run(id));
   }
 
+  private opened(id: string, link: string): void {
+    const { pages } = this.get(id)!;
+    if (!pages.includes(link)) this.db.query('UPDATE workers SET pages = ? WHERE id = ?').run(JSON.stringify([...pages, link]), id);
+  }
+
   private savePlan(id: string, parts: Part[]): void {
     this.db.transaction(() => {
       this.db.query('DELETE FROM parts WHERE worker = ?').run(id);
@@ -784,7 +813,7 @@ export class Workers {
   private describe(row: Row): Worker {
     const parts = this.db.query('SELECT title, text, state, fault FROM parts WHERE worker = ? ORDER BY position').all(row.id);
     const name = this.db.query('SELECT name FROM models WHERE id = ?').get(row.model) as { name: string } | null;
-    return { ...row, can: JSON.parse(row.can) as string[], modelName: name?.name ?? null, parts: parts as Part[] };
+    return { ...row, can: JSON.parse(row.can) as string[], pages: JSON.parse(row.pages) as string[], modelName: name?.name ?? null, parts: parts as Part[] };
   }
 }
 
@@ -813,8 +842,9 @@ export function describeWorker(worker: Worker, now = Date.now()): string {
 
 /** The finished piece as one document. */
 export function wholePiece({ title, parts, basis, state, summary }: Worker): string {
-  if (parts.length === 1) return `# ${title}\n\n${parts[0]!.text}`;
-  return [`# ${title}`, ...(state === 'done' && summary ? [summary] : []), ...parts.map((part) => `## ${part.title}\n\n${part.text}`), ...(basis ? [`*${basis}*`] : [])].join('\n\n');
+  const rests = basis ? [`---\n\n${basis}`] : [];
+  if (parts.length === 1) return [`# ${title}`, parts[0]!.text, ...rests].join('\n\n');
+  return [`# ${title}`, ...(state === 'done' && summary ? [summary] : []), ...parts.map((part) => `## ${part.title}\n\n${part.text}`), ...rests].join('\n\n');
 }
 
 function whatIsKept({ parts }: Worker): string {
@@ -832,10 +862,21 @@ export function isAlike(one: string, other: string): boolean {
   return shared > 0 && shared / Math.max(a.size, b.size) > 0.6;
 }
 
-function describeBasis(pages: number): string {
+function describeBasis(pages: string[]): string {
   const rest = 'come from what the model remembers or works out, so check one before you rely on it.';
-  if (!pages) return `Nothing here was looked up. Its facts and numbers ${rest}`;
-  return `Checked against ${pages} ${pages === 1 ? 'page' : 'pages'}, linked beside what they bear out. Facts and numbers without a link ${rest}`;
+  if (!pages.length) return `Nothing here was looked up. Its facts and numbers ${rest}`;
+  return `Read for this: ${pages.map((page) => `[${nameOfPage(page)}](${page})`).join(', ')}. Facts and numbers without a link beside them ${rest}`;
+}
+
+function nameOfPage(link: string): string {
+  const { hostname, pathname } = new URL(link);
+  const article = hostname.endsWith('wikipedia.org') && /^\/wiki\/(.+)$/.exec(pathname)?.[1];
+  if (!article) return hostname;
+  try {
+    return decodeURIComponent(article).replaceAll('_', ' ').replace(/[[\]]/g, '');
+  } catch {
+    return hostname;
+  }
 }
 
 /** Links what was borne out, and sends back the parts with something wrong. A link counts only if that page was opened. */
