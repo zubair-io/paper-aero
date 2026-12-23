@@ -134,6 +134,8 @@ describe('workers', () => {
     home.say('Where are we?');
     await home.chat.idle();
     const [, , , status] = home.store.latest(10);
+    expect(home.store.answerTo(asked.id)!.subject).toBe('Fast opening');
+    expect(status!.subject).toBeNull();
     expect(status!.text).toContain('Right now: Part 1 of 2: Launch. No part is finished yet. Still to do: Memory.');
     hold.open();
     await home.idle();

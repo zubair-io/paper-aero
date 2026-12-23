@@ -88,7 +88,8 @@ export function describeTime(at: Date, now: Date): string {
   return `${date}, ${time}`;
 }
 
-const MERELY_POLITE = /^(got it|done|ok(ay)?|sure|noted|understood|will do|thanks|sounds good|i(['’]ll|['’]ve| will| have| passed)|a worker)\b/i;
+const MERELY_POLITE =
+  /^(got it|done|ok(ay)?|sure|noted|understood|will do|thanks|sounds good|i(['’]ll|['’]ve| will| have| passed)|a worker)\b/i;
 
 /** The first sentence of the newest answer is set large when it's a short answer, so that is what you see first. */
 export function splitLead(text: string, finished: boolean): { lead: string; rest: string } {

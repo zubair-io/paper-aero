@@ -262,6 +262,14 @@ export class Store {
     })();
   }
 
+  /** Gives an answer its subject when the model left it out. One that has a subject keeps it. */
+  nameAnswer(id: string, subject: string): Message | null {
+    const named = this.db
+      .query('UPDATE messages SET subject = ?, rev = ? WHERE id = ? AND subject IS NULL')
+      .run(subject, this.next('rev'), id);
+    return named.changes ? this.message(id) : null;
+  }
+
   writeAnswer(id: string, text: string): void {
     this.db.query('UPDATE messages SET text = ?, rev = ? WHERE id = ?').run(text, this.next('rev'), id);
   }

@@ -33,11 +33,11 @@ const RECENT_NOTES = 30;
 const TRIES = 4;
 const AGREED = /\b(yes|yep|yeah|ok|okay|sure|agreed?|correct|exactly|right|perfect|good|great|do it|go with|let'?s|use that|first|second|both)\b/i;
 const ONLY_ASKS = /^[^.!\n]{0,160}\?\s*$/;
-const TELLS = /\b(remember|forget|rename|renamed|call|called|change|actually|instead|prefer|always|never|my|mine|our|i'?m|i am|we'?re|we are|i have|i use|i like|i hate|allergic)\b/i;
+const TELLS = /\b(remember|forget|rename|renamed|call|called|change|actually|instead|prefer|always|never|my|mine|our|i'?m|i am|we'?re|we are|i have|i use|i like|i hate|allergic|assume|only|scrap|final|no longer|after all)\b/i;
 
 const READER = `You keep notes for one person, from a conversation they have with an assistant. The notes are how the assistant still knows things months later.
 
-Keep only what will still matter in a month and what they said themselves: names and renames, decisions, targets and numbers, preferences, rules, facts about them, their people and their projects. Don't keep questions, passing requests, feelings of the moment, or things the assistant said.
+Keep only what will still matter in a month and what they said themselves: names and renames, decisions, targets and numbers, preferences, rules, facts about them, their people and their projects. What they tell you to assume for a piece of work is a fact about it. Don't keep questions, passing requests, feelings of the moment, or things the assistant said.
 
 For each thing worth keeping:
 - "about" is the thing it's about, by its current name: "Transit", "Maple Preview", "You" for the person.

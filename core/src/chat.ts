@@ -149,6 +149,7 @@ export class Chat {
     const used = { model: choice.model.name, tokensIn: 0, tokensOut: 0 };
     let fallback = '';
     let acted = false;
+    let about: string | undefined;
 
     for (let round = 0; ; round++) {
       let raw = '';
@@ -186,7 +187,8 @@ export class Chat {
       used.tokensOut += reply.tokensOut;
       if (!reply.toolCalls.length) break;
       const results = reply.toolCalls.map((call): Turn => {
-        const { said, content } = this.act(call, question, run.tz);
+        const { said, content, title } = this.act(call, question, run.tz);
+        about ??= title;
         fallback ||= said ?? '';
         acted ||= said !== undefined;
         return { role: 'tool', tool_call_id: call.id, content };
@@ -200,6 +202,7 @@ export class Chat {
       this.write(working, '', fallback);
     }
     if (!working.text.trim()) throw new ModelError('The model had nothing to say.', true);
+    if (about && working.answer) this.store.nameAnswer(working.answer, about);
     const follow = !acted && !worker && mayNeedMore(question.text, working.text, this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
     this.end(run, 'done', used);
@@ -219,6 +222,9 @@ export class Chat {
         if (this.workers.all().some((each) => each.question === question.id)) return;
         this.workers.start({ title, task: question.text, question, difficulty, can: this.known(needs), tz });
       } else this.passOn(next.worker, question.text);
+      const answered = this.store.answerTo(question.id);
+      const named = answered && this.store.nameAnswer(answered.id, next.does === 'work' ? next.title : next.worker.title);
+      if (named) this.announce({ type: 'message', message: named });
     } catch (error) {
       if (!abort.signal.aborted) console.error('Follow-up failed:', error instanceof ModelError ? error.message : error);
     } finally {
@@ -238,7 +244,7 @@ export class Chat {
   }
 
   /** Does what the model asked for. `said` is what to tell them if the model then says nothing itself. */
-  private act(call: ToolCall, question: Message, tz: string): { content: string; said?: string } {
+  private act(call: ToolCall, question: Message, tz: string): { content: string; said?: string; title?: string } {
     const input = readArguments(call);
     const number = Number(input['worker']);
     switch (call.function.name) {
@@ -260,6 +266,7 @@ export class Chat {
         return {
           content: `Started. This is worker ${worker.number}, "${title}". Now tell them in one or two sentences, and answer anything else in their message.`,
           said: `A worker has started on “${title}”.`,
+          title,
         };
       }
       case 'tell_worker': {
@@ -270,6 +277,7 @@ export class Chat {
         return {
           content: `Worker ${number} has it and is working out what it changes.`,
           said: `I passed that on to the worker on “${worker.title}”.`,
+          title: worker.title,
         };
       }
       case 'change_work': {
