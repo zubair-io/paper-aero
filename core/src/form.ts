@@ -55,7 +55,7 @@ export function readArguments(call: ToolCall): Fields {
   }
 }
 
-function findObject(text: string): Fields | null {
+export function findObject(text: string): Fields | null {
   const from = text.indexOf('{');
   const to = text.lastIndexOf('}');
   if (from === -1 || to <= from) return null;

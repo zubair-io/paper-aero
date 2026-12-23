@@ -1,7 +1,7 @@
 import type { Capability } from './capability.ts';
 import { describeTime, privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
-import { asList, asText, fillIn, readArguments, type Fields } from './form.ts';
+import { asList, asText, fillIn, findObject, readArguments, type Fields } from './form.ts';
 import { LATER, SteppedAside } from './lane.ts';
 import { ModelError, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
@@ -86,6 +86,10 @@ const DOUBT = `The piece is written. Before the person reads it, go through it a
 - missing: something the task asked for that isn't there, or that a later message changed.`;
 const LOOK_UP = `Look up the facts that matter most, before anything else. You may remember them wrongly, so being sure is no reason to skip one. Start with those the advice depends on, and the names and formats. Search in general words, never with anything about the person or their project, then open the page that would settle it. Stop when the important ones are settled.`;
 const NOT_YET = `Not yet: you haven't read a page. Search for the one fact the whole answer rests on most, compare it with what the piece says, and then call check.`;
+const VERDICT = `That wasn't a call of check. Write what you found as JSON and nothing else: {"problems": [{"part": 1, "kind": "fact", "wrong": "…", "instead": "…", "source": "…"}], "confirmed": [{"part": 1, "words": "…", "source": "…"}]}. Empty lists if everything holds.`;
+/** How often a check may come back as talk before the piece goes out marked as unchecked. */
+const MOST_TALK = 2;
+const UNCHECKED = MOST_CHECKS + 1;
 const FINISH = `Then call check. In "problems", only what would mislead them, worst first. In "confirmed", the facts a page you opened bears out. Give the page's link as "source" for both. Leave style alone.`;
 
 const CHECK: Tool = {
@@ -439,10 +443,13 @@ export class Workers {
     this.applied(changes);
   }
 
+  private timesChecked({ id }: Worker): number {
+    return (this.db.query('SELECT checked FROM workers WHERE id = ?').get(id) as { checked: number }).checked;
+  }
+
   /** Building is checked by running it, and a short piece by whoever reads it. */
   private isChecked(worker: Worker): boolean {
-    const { checked } = this.db.query('SELECT checked FROM workers WHERE id = ?').get(worker.id) as { checked: number };
-    return checked >= MOST_CHECKS || worker.parts.length === 1 || this.handsOn(worker);
+    return this.timesChecked(worker) >= MOST_CHECKS || worker.parts.length === 1 || this.handsOn(worker);
   }
 
   /**
@@ -465,6 +472,7 @@ export class Workers {
     ];
     let found: Fields | null = null;
     let unread = 0;
+    let talk = 0;
     for (let round = 0; !found && round < CHECK_ROUNDS; round++) {
       const last = round === CHECK_ROUNDS - 1;
       let raw = '';
@@ -493,7 +501,15 @@ export class Workers {
         continue;
       }
       if (verdict) found = readArguments(verdict);
-      else if (!reply.toolCalls.length) break;
+      else if (!reply.toolCalls.length) {
+        const inWords = findObject(raw);
+        if (inWords && ('problems' in inWords || 'confirmed' in inWords)) found = inWords;
+        else if (++talk > MOST_TALK) break;
+        else {
+          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: VERDICT });
+          continue;
+        }
+      }
       if (found) break;
       turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls });
       for (const call of reply.toolCalls) {
@@ -505,10 +521,10 @@ export class Workers {
       }
     }
     this.db.transaction(() => {
-      const { checked } = this.db.query('SELECT checked FROM workers WHERE id = ?').get(worker.id) as { checked: number };
+      const checked = this.timesChecked(worker);
       const parts = corrected(worker.parts, found, new Set(this.get(worker.id)!.pages), checked > 0);
       this.savePlan(worker.id, parts);
-      this.set(worker.id, { checked: parts.some(({ fault }) => fault) ? checked + 1 : MOST_CHECKS });
+      this.set(worker.id, { checked: !found ? UNCHECKED : parts.some(({ fault }) => fault) ? checked + 1 : MOST_CHECKS });
     })();
   }
 
@@ -692,7 +708,7 @@ export class Workers {
     });
     if (this.pending(worker.id).length) return false;
     const text = summary.trim() || worker.parts[0]!.text.split('\n\n')[0]!;
-    if (!this.handsOn(worker)) this.set(worker.id, { basis: describeBasis(this.get(worker.id)!) });
+    if (!this.handsOn(worker)) this.set(worker.id, { basis: [describeBasis(this.get(worker.id)!), this.timesChecked(worker) === UNCHECKED && 'The model didn’t manage to check this piece.'].filter(Boolean).join(' ') });
     this.finish(worker.id, 'done', null, text);
     return true;
   }

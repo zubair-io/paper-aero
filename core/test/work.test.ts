@@ -258,6 +258,24 @@ describe('workers', () => {
     expect(fixing).toContain('2 and 2 is not 5. Right is: 4');
   });
 
+  test('a check that comes back as talk is asked for in words, and a piece nobody checked says so', async () => {
+    for (const inWords of [true, false]) {
+      const home = openWith(
+        scripted(async (turns, write, _, tools) => {
+          if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Sums', task: 'Do sums', difficulty: 2 });
+          if (has(tools, 'plan')) return call('plan', { parts: ['Add', 'Take away'] });
+          if (has(tools, 'check')) return write(inWords && last(turns).includes('as JSON') ? '```json\n{"problems": [{"part": 1, "kind": "sum", "wrong": "2 and 2 is not 5"}]}\n```' : 'It all looks fine.');
+          return write(last(turns).includes('Checking it found this') ? '2 and 2 is 4.' : '2 and 2 is 5.');
+        }),
+      );
+      home.say('Investigate my sums.');
+      await home.idle();
+      const { parts, basis } = home.workers.byNumber(1)!;
+      expect(parts[0]!.text).toBe(inWords ? '2 and 2 is 4.' : '2 and 2 is 5.');
+      expect(basis.includes('didn’t manage to check')).toBe(!inWords);
+    }
+  });
+
   test('a change never adds a part that is already there', async () => {
     const hold = gate();
     const home = openWith(worker({ part: () => hold.opened, revise: { rewrite: [], add: ['memory', 'Batteries', 'batteries'] } }));
