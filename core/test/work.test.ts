@@ -51,14 +51,14 @@ describe('notes', () => {
           ? keep(
               { do: 'add', about: 'Them', says: 'They live in Paris.', quote: 'I live in Paris' },
               { do: 'add', about: 'Them', says: 'They have 3 cats.', quote: 'I have cats' },
-              { do: 'add', about: 'Them', says: 'They have cats.', quote: 'I have cats' },
+              { do: 'add', about: 'Them', says: 'You have cats.', quote: 'I have cats' },
             )
           : write('Lovely.'),
       ),
     );
     home.say('I have cats.');
     await home.idle();
-    expect(home.notes.current().map(({ text }) => text)).toEqual(['They have cats.']);
+    expect(home.notes.current()).toMatchObject([{ about: 'You', text: 'You have cats.' }]);
   });
 
   test('agreeing to a suggestion keeps the suggestion', async () => {
@@ -142,6 +142,39 @@ describe('workers', () => {
     expect(wholePiece(done)).toBe('# Fast opening\n\n## Launch\n\nAbout 1, for 250 ms.\n\n## Memory\n\nAbout 2, for 250 ms.');
     expect(home.store.latest(10).filter(({ worker }) => worker)).toMatchObject([{ text: 'Decode the embedded preview first.', subject: 'Fast opening' }]);
     expect(home.store.latest(10, done.id).map(({ author }) => author)).toEqual(['main']);
+  });
+
+  test('what it said before using a tool is not said twice', async () => {
+    let heard = '';
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+        if (turns.at(-1)!.role === 'tool') {
+          heard = String(turns.at(-1)!.content);
+          write('(nothing');
+          return write(' to add)');
+        }
+        if (!last(turns).startsWith('Investigate')) return write('Done.');
+        write('I’ll hand that to a worker.');
+        return call('hand_off', { title: 'Fast opening', task: 'Open in 250 ms', difficulty: 4 });
+      }),
+    );
+    home.say('Investigate fast opening');
+    await home.idle();
+    expect(heard).toContain('They have already read this from you: "I’ll hand that to a worker."');
+    expect(home.store.latest(10).filter(({ author, worker }) => author === 'chat' && !worker).map(({ text }) => text)).toEqual(['I’ll hand that to a worker.']);
+  });
+
+  test('a changed number leaves the titles too', async () => {
+    const hold = gate();
+    const home = openWith(worker({ part: () => hold.opened, revise: { rewrite: [1], rename: [{ part: 1, title: 'Launch in 200 ms' }, { part: 9, title: 'No such part' }] } }));
+    home.say('Investigate fast opening');
+    await until('the first part starts', () => home.workers.byNumber(1)?.doing.startsWith('Part 1'));
+    home.say('Actually, change the target to 200 ms.');
+    await until('it hears', () => home.workers.byNumber(1)!.doing === 'Reading what changed');
+    hold.open();
+    await home.idle();
+    expect(home.workers.byNumber(1)!.parts.map(({ title }) => title)).toEqual(['Launch in 200 ms', 'Memory']);
   });
 
   test('a model that promises work and hands nothing off still gets a worker started, once', async () => {

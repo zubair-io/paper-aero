@@ -40,8 +40,8 @@ const READER = `You keep notes for one person, from a conversation they have wit
 Keep only what will still matter in a month and what they said themselves: names and renames, decisions, targets and numbers, preferences, rules, facts about them, their people and their projects. Don't keep questions, passing requests, feelings of the moment, or things the assistant said.
 
 For each thing worth keeping:
-- "about" is the thing it's about, by its current name: "Transit", "Maple Preview", "Them" for the person.
-- "says" is one short, complete sentence that makes sense on its own later. Say exactly what they said and nothing more.
+- "about" is the thing it's about, by its current name: "Transit", "Maple Preview", "You" for the person.
+- "says" is one short, complete sentence that makes sense on its own later. Say exactly what they said and nothing more. They read these notes themselves, so write to them: "You live in Paris.", "All your apps are written in Swift."
 - "quote" is copied word for word from their message.
 - If it changes or contradicts a note you have, use "replace" with that note's number. Never keep two notes that disagree.
 - If something was renamed, put the old name in "other_names".
@@ -218,7 +218,7 @@ export class Notes {
     }
     const says = capital(asText(change['says']).replace(/^(please )?remember( that)?[:,]? /i, '')).slice(0, 400);
     const quote = asText(change['quote']).slice(0, 1_000);
-    const about = asText(change['about']).slice(0, 80);
+    const about = asText(change['about']).replace(/^(them|they|the person|the user|me)$/i, 'You').slice(0, 80);
     if (!says || !about || plain(quote).length < 3 || says.endsWith('?') || quote.endsWith('?')) return false;
     const theirs = holds(message.text, quote);
     const agreed = !theirs && answer !== null && holds(answer.text, quote) && message.text.length < 300 && AGREED.test(message.text);

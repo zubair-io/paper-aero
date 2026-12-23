@@ -1,7 +1,7 @@
 import type { Capability } from './capability.ts';
 import { describeTime, privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
-import { asList, asText, fillIn, readArguments } from './form.ts';
+import { asList, asText, fillIn, readArguments, type Fields } from './form.ts';
 import { LATER, SteppedAside } from './lane.ts';
 import { ModelError, type Tool, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
@@ -313,6 +313,11 @@ export class Workers {
           rewrite: { type: 'array', items: { type: 'integer' }, description: 'Numbers of written parts that are now wrong or incomplete' },
           add: { type: 'array', items: { type: 'string' }, description: 'Titles of new parts it needs' },
           remove: { type: 'array', items: { type: 'integer' }, description: 'Numbers of parts no longer wanted' },
+          rename: {
+            type: 'array',
+            items: { type: 'object', properties: { part: { type: 'integer' }, title: { type: 'string' } }, required: ['part', 'title'] },
+            description: 'New titles for parts, written or not, whose title says something that is no longer true, such as an old number',
+          },
         },
       },
       {
@@ -324,7 +329,7 @@ export class Workers {
           { role: 'system', content: this.background(worker) },
           {
             role: 'user',
-            content: `They just said:\n${changes.map(({ text }) => JSON.stringify(text)).join('\n')}\n\nYour parts so far:\n${parts.join('\n')}\n\nCall revise. List every written part whose conclusions, numbers or advice depend on what changed. Leave parts alone that are still right. Send empty lists if nothing changes.`,
+            content: `They just said:\n${changes.map(({ text }) => JSON.stringify(text)).join('\n')}\n\nYour parts so far:\n${parts.join('\n')}\n\nCall revise. List every written part whose conclusions, numbers or advice depend on what changed. Leave parts alone that are still right. Rename every part whose title names something that changed. Send empty lists if nothing changes.`,
           },
         ],
       },
@@ -332,8 +337,14 @@ export class Workers {
     const numbers = (value: unknown) => new Set(asList(value).map((n) => Number(n) - 1));
     const remove = numbers(fields?.['remove']);
     const rewrite = fields ? numbers(fields['rewrite']) : new Set(worker.parts.keys());
+    const renamed = new Map(
+      asList(fields?.['rename']).map((each) => {
+        const { part, title } = (each ?? {}) as Fields;
+        return [Number(part) - 1, asText(title).slice(0, 80)] as const;
+      }),
+    );
     const kept = worker.parts
-      .map((part, i): Part => ({ ...part, state: rewrite.has(i) || part.state === 'writing' ? 'waiting' : part.state }))
+      .map((part, i): Part => ({ ...part, title: renamed.get(i) || part.title, state: rewrite.has(i) || part.state === 'writing' ? 'waiting' : part.state }))
       .filter((_, i) => !remove.has(i));
     const added = asList(fields?.['add']).map(asText).filter(Boolean).map((title): Part => ({ title: title.slice(0, 80), text: '', state: 'waiting' }));
     const next = [...kept, ...added].slice(0, MOST_PARTS + 4);
@@ -507,7 +518,7 @@ export class Workers {
       RULES,
       web.length ? web.map(({ about }) => about).join('\n') : "You can't open web pages or run anything. You work from what you know and what is in the conversation.",
       `It is ${describeTime(new Date(), worker.tz)}.`,
-      notes.length ? `What the person has told the assistant before:\n${notes.map((note) => `- ${describeNote(note)}`).join('\n')}` : '',
+      notes.length ? `What the person has told the assistant before ("you" in these means the person):\n${notes.map((note) => `- ${describeNote(note)}`).join('\n')}` : '',
       `The task, "${worker.title}":\n${worker.task}`,
       said.length ? `Said since the work started, oldest first. This overrules the task:\n${said.map(({ text }) => `- ${JSON.stringify(text)}`).join('\n')}` : '',
     ]

@@ -29,6 +29,8 @@ interface Working {
 const SAVE_EVERY_MS = 250;
 const TOOL_ROUNDS = 6;
 const RETRY_AFTER_MS = [1_000, 4_000];
+/** What a model sends after using a tool when it has already said everything. Never shown. */
+const NOTHING_TO_ADD = '(nothing to add)';
 
 /** Answers messages. Each one is answered on its own, so a new message never waits for the last. */
 export class Chat {
@@ -144,6 +146,7 @@ export class Chat {
       const show = (complete: boolean) => {
         const header = readHeader(raw, complete);
         if (!header || !header.body) return;
+        if (before && NOTHING_TO_ADD.startsWith(header.body.trim().toLowerCase())) return;
         if (!working.answer) {
           this.absorb(header.alsoAnswers.flatMap((n) => open[n - 1] ?? []));
           const message = this.store.beginAnswer(run, header.subject, choice.model.name);
@@ -178,7 +181,7 @@ export class Chat {
         acted ||= said !== undefined;
         return { role: 'tool', tool_call_id: call.id, content };
       });
-      turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...results);
+      turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...afterSaying(readHeader(raw, true)!.body, results));
     }
     if (!working.text.trim() && fallback) {
       const message = working.answer ?? this.store.beginAnswer(run, null, choice.model.name).id;
@@ -330,4 +333,11 @@ export class Chat {
     const changed = this.store.endRun(run, { state, ...(working.answer ? { text: working.text } : {}), ...detail });
     changed.forEach((message) => this.announce({ type: 'message', message }));
   }
+}
+
+/** Models like to say what they're about to do, do it, and then say it again. */
+function afterSaying(said: string, results: Turn[]): Turn[] {
+  if (!said.trim()) return results;
+  const reminder = `They have already read this from you: ${JSON.stringify(said.trim())} Don't say any of it again in other words. Add only what it leaves out. If that's nothing, send only "${NOTHING_TO_ADD}".`;
+  return results.map((turn, i) => (i === results.length - 1 ? { ...turn, content: `${turn.content}\n\n${reminder}` } : turn));
 }

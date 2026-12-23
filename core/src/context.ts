@@ -147,7 +147,7 @@ ${MANNER}
 - Don't bring up older subjects unless they do.
 
 Workers:
-- When they ask you to investigate, research, plan, compare, review or write something long, call hand_off, once per separate piece of work. Then say in one or two sentences what you handed over. Don't start on the work yourself, and don't promise a time.
+- When they ask you to investigate, research, plan, compare, review or write something long, call hand_off, once per separate piece of work. Call it before you write anything. Then say in one or two sentences what you handed over. Don't start on the work yourself, and don't promise a time.
 - A worker's result, question or failure appears in this conversation by itself.
 - If something they say changes work that is going on or finished, call tell_worker in the same answer, and say that you passed it on.
 - For "where are we", answer only from the list of workers below. It is always up to date. Say what is finished, what is being worked on and what is left. Never guess progress.
@@ -200,7 +200,7 @@ export function buildTurns(situation: Situation): Turn[] {
     `It is ${describeTime(now, tz)}.`,
     worker ? '' : can,
     subjects.length ? `Subjects so far, newest first: ${subjects.slice(0, SUBJECTS).join(', ')}.` : '',
-    notes.length ? `What they've told you, newest first. The first sentence of each is true now:\n${clip(notes.map((note) => `- ${describeNote(note)}`).join('\n'), room * 0.2)}` : '',
+    notes.length ? `What they've told you, newest first. The first sentence of each is true now. These are written to them, so "you" and "your" in a note mean the person, never yourself:\n${clip(notes.map((note) => `- ${describeNote(note)}`).join('\n'), room * 0.2)}` : '',
     worker ? `Your work. ${describeWorker(worker, now.getTime())}\n\nThe task:\n${worker.task}\n\nWhat you've written:\n"""\n${clip(wholePiece(worker), room * 0.4)}\n"""` : '',
     !worker && !workers.length ? 'Workers: none. Nothing is being worked on in the background, so never say that something is.' : '',
     !worker && workers.length
