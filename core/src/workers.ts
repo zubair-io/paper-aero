@@ -109,7 +109,7 @@ Decide which facts about the world the answer would change with: which one, when
 
 Then call facts, with the exact words of the page for each. If the work rests on nothing that can be looked up, call facts with an empty list.`;
 const NOT_READ = `You haven't read a page. If anything in this work rests on a fact about the world, search for it now. If nothing does, call facts again with an empty list.`;
-const STILL_MISSING = `Those are kept. Now go through what the work will compare or recommend: each place, date, product or option, and each number it will have to give for one. Which of them aren't in your facts yet? Look those up: open the page you have again with look_for set to their names, because long pages were shortened, or search for them. Then call facts with only the new ones, or with an empty list if nothing is missing.`;
+const STILL_MISSING = `Those are kept. Now go through what the work will compare or recommend: each place, date, product or option, and each number it will have to give for one. Which of them aren't in your facts yet? Look those up: long pages were shortened, so open the page you have again with look_for set to their names or to the table that would list them, or search for them. Then call facts with only the new ones, or with an empty list if nothing is missing.`;
 const FACTS_IN_WORDS = `That wasn't a call of facts. Write what you found as JSON and nothing else: {"facts": [{"fact": "…", "words": "copied exactly from the page", "source": "the page's link"}]}. An empty list if you found nothing.`;
 const MOST_FACTS = 20;
 

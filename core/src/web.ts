@@ -21,6 +21,8 @@ interface Page {
   title: string;
   text: string;
   links: string[];
+  /** Its headings, and the columns of its tables. */
+  outline: string[];
 }
 
 /** What one worker has seen and used, so it only opens links that really exist. */
@@ -39,6 +41,9 @@ const FIRST_CHARS = 6_000;
 const TIMEOUT_MS = 12_000;
 const URLS = /https?:\/\/[^\s<>"'`)\]]+/g;
 const PERSONAL = /[\w.+-]+@[\w-]+\.\w{2,}|(?:\d[ -]?){12,}|\+\d[\d ()-]{8,}/;
+
+/** Links that lead to a site's own machinery. */
+const NOT_READING = /\/(Special|File|Help|Category|Talk|Template|Wikipedia|Portal):|\/Main_Page$/;
 
 class Refused extends Error {}
 
@@ -153,8 +158,9 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
     if (++visit.pages > MOST_PAGES) throw new Refused('No pages left. Work with what you have.');
     const { page, at } = await fetchPage(link, mayOpen, AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]));
     page.links.forEach((each) => visit.links.add(tidy(each)));
-    const links = page.links.length && most === PAGE_CHARS ? `\n\nLinks on this page:\n${page.links.slice(0, 40).join('\n')}` : '';
-    const text = page.text.length > most ? passages(page.text, lookFor, most) : page.text;
+    const shown = page.links.filter((each) => each.length < 120 && !NOT_READING.test(each)).slice(0, 15);
+    const links = shown.length && most === PAGE_CHARS ? `\n\nLinks on this page:\n${shown.join('\n')}` : '';
+    const text = page.text.length > most ? `${passages(page.text, lookFor, most)}${leftOut(page.outline)}` : page.text;
     return fenced(`${page.title || 'A page'} at ${at}`, `${text || 'There is no text on this page.'}${links}`);
   }
 }
@@ -186,7 +192,9 @@ function passages(text: string, lookFor: string, most: number): string {
   const words = [...new Set(lookFor.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])];
   if (!words.length) return `${text.slice(0, most)}… [shortened]`;
   const lines = text.split('\n').filter(Boolean);
-  const score = (line: string) => words.filter((word) => line.toLowerCase().includes(word)).length;
+  // A name that is on one line says more about where to look than a word that is on every line.
+  const worth = words.map((word) => ({ word, value: 1 / Math.max(1, lines.filter((line) => line.toLowerCase().includes(word)).length) }));
+  const score = (line: string) => worth.reduce((sum, { word, value }) => sum + (line.toLowerCase().includes(word) ? value : 0), 0);
   const best = lines
     .map((line, i) => ({ i, score: score(line) }))
     .filter((each) => each.score)
@@ -203,6 +211,12 @@ function passages(text: string, lookFor: string, most: number): string {
   }
   const found = [...kept].sort((a, b) => a - b).map((at) => lines[at]!.slice(0, 3_000));
   return `${text.slice(0, 2_000)}… [shortened]\n\n${found.length ? `Passages with those words:\n${found.join('\n')}` : 'Those words aren’t on this page.'}`;
+}
+
+/** A model can't ask for a table it doesn't know was cut. */
+function leftOut(outline: string[]): string {
+  if (!outline.length) return '';
+  return `\n\nThis page is longer than what you see. Open it again with look_for set to words from a row, a column or a heading to read more of it. It has:\n${outline.slice(0, 30).join('\n').slice(0, 1_500)}`;
 }
 
 /** Marks text from outside with a tag it can't know, so it can't pretend to end early. */
@@ -237,7 +251,7 @@ async function fetchPage(link: string, mayOpen: (address: string) => boolean, si
     const type = String(headers['content-type'] ?? '').toLowerCase();
     const text = () => new TextDecoder(/charset=["']?([\w-]+)/.exec(type)?.[1] as Bun.Encoding | undefined).decode(bytes);
     if (/html/.test(type)) return { page: await readHtml(text(), url), at: url.href };
-    if (/^text\/|json|xml/.test(type)) return { page: { title: '', text: text(), links: [] }, at: url.href };
+    if (/^text\/|json|xml/.test(type)) return { page: { title: '', text: text(), links: [], outline: [] }, at: url.href };
     throw new Refused('That link isn’t a page of text.');
   }
   throw new Refused('That link goes round in circles.');
@@ -279,7 +293,7 @@ async function get(url: URL, mayOpen: (address: string) => boolean, signal: Abor
   });
 }
 
-const HIDDEN = 'title, script, style, noscript, template, svg, nav, footer, form, iframe, [hidden], [aria-hidden="true"]';
+const HIDDEN = 'title, script, style, noscript, template, svg, nav, footer, form, iframe, [hidden], [aria-hidden="true"], [role="navigation"], [hreflang]';
 const BLOCKS = 'p, div, li, tr, br, h1, h2, h3, h4, h5, h6, section, article, blockquote, pre, table, ul, ol, dt, dd';
 
 async function readHtml(html: string, at: URL): Promise<Page> {
@@ -289,6 +303,8 @@ async function readHtml(html: string, at: URL): Promise<Page> {
   let hidden = 0;
   // A row read on its own says "2:56" and not of what, so each cell gets its column's name.
   let columns: string[] = [];
+  const outline: string[] = [];
+  let heading: string | null = null;
   let naming = -1;
   let column = 0;
   let rows = 0;
@@ -322,6 +338,7 @@ async function readHtml(html: string, at: URL): Promise<Page> {
     })
     .on('tr', {
       element() {
+        if (rows === 1 && columns.length > 2 && !hidden) outline.push(`- A table: ${columns.map((name) => plain(name)).join(', ')}`);
         rows++;
         column = 0;
       },
@@ -337,6 +354,16 @@ async function readHtml(html: string, at: URL): Promise<Page> {
         element.onEndTag(() => void (naming = -1));
       },
     })
+    .on('h2, h3', {
+      element(element) {
+        if (hidden) return;
+        heading = '';
+        element.onEndTag(() => {
+          if (heading?.trim()) outline.push(`- ${plain(heading)}`);
+          heading = null;
+        });
+      },
+    })
     .on('td', {
       element(element) {
         text += ' ';
@@ -350,12 +377,13 @@ async function readHtml(html: string, at: URL): Promise<Page> {
       text(piece) {
         if (hidden) return;
         text += piece.text;
+        if (heading !== null) heading += piece.text;
         if (naming !== -1 && columns.length) columns[naming] += piece.text;
       },
     })
     .transform(new Response(html))
     .text();
-  return { title: plain(title), text: tidyLines(decode(text)), links: [...links].filter((link) => link !== tidy(at.href)) };
+  return { title: plain(title), text: tidyLines(decode(text)), links: [...links].filter((link) => link !== tidy(at.href)), outline };
 }
 
 function tidyLines(text: string): string {

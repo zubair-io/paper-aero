@@ -17,6 +17,7 @@ const server: Bun.Server<undefined> = Bun.serve({
     if (pathname === '/w/api.php') return Response.json({ query: { search: [{ title: 'Raw image format', snippet: 'A <b>raw</b> file' }] } });
     if (pathname === '/wiki/Raw_image_format') {
       const lines = Array.from({ length: 900 }, (_, i) => `<p>${i === 700 ? 'Cameras by Example write EXR3 files.' : `Line ${i} about something else entirely.`}</p>`);
+      lines.splice(500, 0, '<h2>Which cameras</h2><table><tr><th>Camera</th><th>Pixels</th><th>Format</th></tr><tr><td>A</td><td>100</td><td>EXR3</td></tr></table>');
       return new Response(lines.join(''), { headers: { 'content-type': 'text/html' } });
     }
     if (pathname === '/table') {
@@ -80,6 +81,8 @@ describe('the web', () => {
     expect(await reader.use('web_search', { words: 'EXR3 image' }, context)).toContain('already opened for you. ' );
     expect(opened).toEqual([link, link]);
     const page = await reader.use('open_page', { link, look_for: 'EXR3 Example' }, context);
+    expect(page).toContain('- Which cameras\n- A table: Camera, Pixels, Format');
+    expect(page).toContain('| Camera: A | Pixels: 100 | Format: EXR3');
     expect(page).toContain('Line 699 about something else entirely.\nCameras by Example write EXR3 files.\nLine 701');
     expect(await reader.use('open_page', { link: 'https://elsewhere.example/' }, context)).toContain('only open a link you were shown');
     expect(opened).toEqual([link, link, link]);
