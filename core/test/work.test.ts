@@ -3,7 +3,7 @@ import type { Capability } from '../src/capability.ts';
 import { mayNeedMore } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
 import { lastQuestion } from '../src/chat.ts';
-import { describeWorker, oneLinkEach, wholePiece } from '../src/workers.ts';
+import { corrected, describeWorker, oneLinkEach, titleNow, wholePiece } from '../src/workers.ts';
 import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
 
 afterEach(cleanUp);
@@ -325,6 +325,20 @@ describe('workers', () => {
     expect(oneLinkEach(`One ${link('a_(b)')}. Two ${link('a_(b)')}. Three ${link('c')}, four [there](https://example.com/c).`)).toBe(
       `One ${link('a_(b)')}. Two. Three ${link('c')}, four [there](https://example.com/c).`,
     );
+  });
+
+  test('a second look sends back only what can be shown to be wrong', () => {
+    const page = 'https://example.com/a';
+    const parts = ['One', 'Two', 'Three'].map((title) => ({ title, text: `${title}.`, state: 'done' as const, fault: '' }));
+    const found = { problems: [{ part: 1, kind: 'fact', wrong: 'A guess' }, { part: 2, kind: 'fact', wrong: 'Not so', source: page }, { part: 3, kind: 'sum', wrong: '2 + 2 = 5' }] };
+    const waiting = (again: boolean) => corrected(parts, found, new Set([page]), again).map(({ state }) => state === 'waiting');
+    expect(waiting(false)).toEqual([true, true, true]);
+    expect(waiting(true)).toEqual([false, true, true]);
+  });
+
+  test('a title takes on the new number its part was rewritten for, and nothing else', () => {
+    expect(titleNow('1. 200ms Budget Breakdown\n\nRead 40 ms.', '250ms Budget Breakdown')).toBe('200ms Budget Breakdown');
+    expect(titleNow('Read 40 ms first.', '250ms Budget Breakdown')).toBe('250ms Budget Breakdown');
   });
 
   test('a question is shown whole, examples and all', () => {

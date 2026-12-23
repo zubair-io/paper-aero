@@ -71,7 +71,7 @@ const UNFINISHED = 'This step isn’t finished. The model stopped answering part
 const HANDS_ON_ROUNDS = 40;
 const CHECK_ROUNDS = 30;
 const MOST_FINDINGS = 12;
-/** Putting something right can bring in a new mistake, so that is read once more too. */
+/** Putting something right can bring in a new mistake, so that is read once more too, for what can be shown to be wrong. */
 const MOST_CHECKS = 2;
 /** Words this short before a look-up are "let me check", not part of the piece. */
 const ASIDE_CHARS = 400;
@@ -506,7 +506,7 @@ export class Workers {
     }
     this.db.transaction(() => {
       const { checked } = this.db.query('SELECT checked FROM workers WHERE id = ?').get(worker.id) as { checked: number };
-      const parts = corrected(worker.parts, found, new Set(this.get(worker.id)!.pages));
+      const parts = corrected(worker.parts, found, new Set(this.get(worker.id)!.pages), checked > 0);
       this.savePlan(worker.id, parts);
       this.set(worker.id, { checked: parts.some(({ fault }) => fault) ? checked + 1 : MOST_CHECKS });
     })();
@@ -659,7 +659,8 @@ export class Workers {
         this.set(worker.id, { doing });
       }
       if (!text.trim()) throw new ModelError('The model stopped answering.', true);
-      this.savePart(worker.id, position, { text: [oneLinkEach(withoutTitle(text, part.title)), ...web.flatMap((each) => each.receipt?.(worker) ?? [])].join('\n\n'), state: 'done', fault: '' });
+      const title = titleNow(text, part.title);
+      this.savePart(worker.id, position, { title, text: [oneLinkEach(withoutTitle(text, title)), ...web.flatMap((each) => each.receipt?.(worker) ?? [])].join('\n\n'), state: 'done', fault: '' });
       this.tellEveryone(worker.id);
       return false;
     } catch (error) {
@@ -805,6 +806,7 @@ export class Workers {
     if (change.text !== undefined) {
       this.db.query('UPDATE parts SET text = ? WHERE worker = ? AND position = ?').run(change.text, id, position);
     }
+    if (change.title) this.db.query('UPDATE parts SET title = ? WHERE worker = ? AND position = ?').run(change.title, id, position);
     if (change.fault !== undefined) this.db.query('UPDATE parts SET fault = ? WHERE worker = ? AND position = ?').run(change.fault, id, position);
     if (change.state) this.db.query('UPDATE parts SET state = ? WHERE worker = ? AND position = ?').run(change.state, id, position);
   }
@@ -850,6 +852,13 @@ export function describeWorker(worker: Worker, now = Date.now()): string {
   ]
     .filter(Boolean)
     .join(' ');
+}
+
+/** A part rewritten for a new number often opens with its title brought up to date. */
+export function titleNow(text: string, title: string): string {
+  const first = text.trim().split('\n')[0]!.replace(/^[#*\s]*(\d+[.:)]\s+)?|[*:\s]+$/g, '');
+  const shape = (words: string) => words.toLowerCase().replace(/\d+/g, '0');
+  return shape(first) === shape(title) ? first : title;
 }
 
 /** The finished piece as one document. */
@@ -898,7 +907,7 @@ function decoded(link: string): string {
 }
 
 /** Links what was borne out, and sends back the parts with something wrong. A link counts only if that page was opened. */
-export function corrected(parts: Part[], found: Fields | null, opened: Set<string>): Part[] {
+export function corrected(parts: Part[], found: Fields | null, opened: Set<string>, again = false): Part[] {
   const faults = new Map<number, string[]>();
   for (const each of asList(found?.['problems']).slice(0, MOST_FINDINGS)) {
     const { part, kind, wrong, instead, source } = (each ?? {}) as Fields;
@@ -907,6 +916,8 @@ export function corrected(parts: Part[], found: Fields | null, opened: Set<strin
     if (!parts[at] || !what) continue;
     const right = asText(instead).slice(0, 600);
     const link = asText(source);
+    // One guess doubting another settles nothing, and the first check has already asked for guesses to be marked.
+    if (again && !opened.has(link) && (kind === 'fact' || kind === 'assumption')) continue;
     const put =
       kind === 'fact' && !opened.has(link)
         ? 'Nobody could look this up. Leave it out, or say plainly that you are not sure. Don’t swap it for another fact from memory.'
@@ -951,7 +962,8 @@ function wholeParagraphs(text: string): string {
 function withoutTitle(text: string, title: string): string {
   const [first = '', ...rest] = text.trim().split('\n');
   const plain = (value: string) => value.toLowerCase().replace(/^[#*\s\d.:)-]+|[*:\s]+$/g, '');
-  return /^(#|\*\*)/.test(first) && plain(first).includes(plain(title)) ? rest.join('\n').trim() : text.trim();
+  const isTitle = plain(first) === plain(title) || (/^(#|\*\*)/.test(first) && plain(first).includes(plain(title)));
+  return isTitle ? rest.join('\n').trim() : text.trim();
 }
 
 const FORGOTTEN = '[Left out to save space. Look again if you need it.]';
