@@ -1,0 +1,105 @@
+:host {
+  --node: 14px;
+  --stroke: 3px;
+  --turn: 26px;
+  display: block;
+  min-width: 0;
+}
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+li {
+  position: relative;
+  padding-left: 48px;
+
+  /* The curve from the line to this worker, and the line carrying on to the next one. */
+  &::before,
+  &:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    left: 6px;
+    top: 0;
+    border-left: var(--stroke) solid var(--transit-ink-1);
+  }
+  &::before {
+    width: 20px;
+    height: calc(var(--turn) + var(--stroke) / 2);
+    border-bottom: var(--stroke) solid var(--transit-ink-1);
+    border-bottom-left-radius: 18px;
+  }
+  &:not(:last-child)::after {
+    bottom: 0;
+  }
+}
+a {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 60px;
+  padding: 14px 0 6px;
+  color: inherit;
+  text-decoration: none;
+}
+i {
+  position: absolute;
+  z-index: 1;
+  left: 24px;
+  top: calc(var(--turn) - var(--node) / 2);
+  width: var(--node);
+  height: var(--node);
+  border: var(--stroke) solid var(--transit-ink-1);
+  border-radius: 50%;
+  background: var(--transit-base);
+}
+.done i,
+.stopped i {
+  background: var(--transit-ink-1);
+}
+.needs_you i,
+.failed i {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+}
+.words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  font: var(--transit-caption-font);
+  color: var(--transit-ink-2);
+  overflow-wrap: anywhere;
+}
+b {
+  font: 700 16px / 22px var(--transit-sans-family);
+  color: var(--transit-ink-1);
+}
+.needs_you .words > span,
+.failed .words > span {
+  color: var(--accent);
+}
+svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 4px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+:host(.speaking) {
+  li {
+    padding-left: 26px;
+
+    &::before {
+      content: none;
+    }
+  }
+  i {
+    left: 0;
+    top: 18px;
+  }
+}

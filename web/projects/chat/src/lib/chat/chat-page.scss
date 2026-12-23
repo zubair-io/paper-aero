@@ -5,6 +5,10 @@
   overflow: hidden;
   container: aero / inline-size;
 }
+.chat,
+aero-work {
+  --lead: 300 27px / 35px var(--transit-sans-family);
+}
 .chat {
   position: relative;
   height: 100%;
@@ -172,7 +176,35 @@ footer {
     opacity: 0.3;
   }
 }
+:host(.beside) {
+  --side: clamp(340px, 34%, 440px);
+
+  .chat {
+    --lead: var(--transit-body-font);
+    width: var(--side);
+    border-right: 1px solid var(--transit-line);
+  }
+  aero-work {
+    left: var(--side);
+  }
+  nav,
+  footer {
+    display: none;
+  }
+  h2 {
+    margin: calc(env(safe-area-inset-top) + 20px) var(--edge) 12px;
+    font: var(--transit-title-font);
+    color: var(--transit-ink-2);
+  }
+  section {
+    padding-top: 0;
+  }
+}
 @container aero (min-width: 900px) {
+  .chat,
+  aero-work {
+    --lead: 300 36px / 45px var(--transit-sans-family);
+  }
   nav a {
     flex-direction: row;
     gap: 8px;

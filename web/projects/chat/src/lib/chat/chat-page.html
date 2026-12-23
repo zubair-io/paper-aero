@@ -1,5 +1,8 @@
-<div class="chat" [inert]="overlay() !== null">
-  <nav aria-label="Paper Aero">
+<div class="chat">
+  @if (beside()) {
+    <h2>Chat</h2>
+  }
+  <nav aria-label="Paper Aero" [inert]="overlay() !== null">
     <aero-model-picker />
     <i class="space"></i>
     <a [routerLink]="places.to('notes')">
@@ -31,6 +34,7 @@
   <section
     aria-label="Conversation"
     #scroller
+    [inert]="overlay() !== null && !beside()"
     (scroll)="scrolled()"
     [class.empty]="conversation.opened() && !lines().length"
   >
@@ -58,7 +62,7 @@
       }
     </div>
   </section>
-  <footer>
+  <footer [inert]="overlay() !== null">
     @if (!atEnd()) {
       <button type="button" class="latest" (click)="toEnd()">Latest</button>
     }
@@ -69,20 +73,22 @@
             <a [routerLink]="places.to('work', worker.id)" [class.asks]="worker.state === 'needs_you'">
               <i aria-hidden="true"></i>
               <b>{{ worker.title }}</b>
-              <span>{{ describe(worker) }}</span>
+              <span>{{ worker.asks ?? describe(worker) }}</span>
             </a>
           </li>
         }
       </ul>
     }
-    <aero-composer (said)="said()" (resized)="resized()" />
+    <aero-composer placeholder="Message Paper Aero" (said)="said()" (resized)="resized()" />
   </footer>
 </div>
 @let here = places.here();
 @switch (overlay()) {
   @case ('work') {
     @defer (on immediate) {
-      <aero-work [id]="here.id" [at]="here.query['at']" />
+      @for (id of [here.id]; track id) {
+        <aero-work [id]="id" [at]="here.query['at']" />
+      }
     }
   }
   @case ('notes') {

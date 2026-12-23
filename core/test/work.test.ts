@@ -4,7 +4,7 @@ import { mayNeedMore } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
 import { Unreadable } from '../src/model.ts';
 import { lastQuestion } from '../src/chat.ts';
-import { apartIn, corrected, describeWorker, isOnPage, oneLinkEach, renumbered, titleNow, wholePiece, withoutUnread } from '../src/workers.ts';
+import { apartIn, corrected, describeWorker, isOnPage, oneLinkEach, renumbered, shortReplies, titleNow, wholePiece, withoutUnread } from '../src/workers.ts';
 import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
 
 afterEach(cleanUp);
@@ -661,7 +661,7 @@ describe('workers', () => {
         if (has(tools, 'ask_person')) {
           if (asked) return write(system(turns).includes('Mac only') ? 'For the Mac.' : 'Lost it.');
           asked = true;
-          return call('ask_person', { question: 'Mac or iPhone?' });
+          return call('ask_person', { question: 'Mac or iPhone?', replies: ['Mac.', 'iPhone', 'iPhone'] });
         }
         if (turns.at(-1)!.role === 'tool' || last(turns) === 'Mac only') return write('Thanks.');
         return call('hand_off', { title: 'App', task: 'Plan it', difficulty: 2 });
@@ -670,9 +670,18 @@ describe('workers', () => {
     home.say('Plan an app');
     await until('it asks', () => home.workers.byNumber(1)?.state === 'needs_you');
     expect(home.store.latest(1)[0]).toMatchObject({ text: 'Mac or iPhone?', worker: home.workers.byNumber(1)!.id });
+    expect(home.workers.byNumber(1)!.replies).toEqual(['Mac', 'iPhone']);
     home.say('Mac only', [], home.workers.byNumber(1)!.id);
     await home.idle();
-    expect(home.workers.byNumber(1)).toMatchObject({ state: 'done', parts: [{ text: 'For the Mac.' }] });
+    expect(home.workers.byNumber(1)).toMatchObject({ state: 'done', replies: [], parts: [{ text: 'For the Mac.' }] });
+  });
+
+  test('a plain yes-or-no question can be answered with a press, an open one cannot', () => {
+    expect(shortReplies(undefined, 'I need your Mac for an hour. Can it run tonight?')).toEqual(['Yes', 'No']);
+    expect(shortReplies(['Tonight', 'Tomorrow'], 'When can it run?')).toEqual(['Tonight', 'Tomorrow']);
+    expect(shortReplies(undefined, 'Is it for the Mac or the iPhone?')).toEqual([]);
+    expect(shortReplies(undefined, 'Can you tell me the budget?')).toEqual([]);
+    expect(shortReplies(['Whatever you think is the most sensible thing to do here'], 'Which camera is it?')).toEqual([]);
   });
 
   test('a restart carries on with the part it was on', async () => {
