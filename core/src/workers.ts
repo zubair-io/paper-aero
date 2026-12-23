@@ -1320,7 +1320,8 @@ export class Workers {
 
   private background(worker: Worker, more: Capability[] = []): string {
     const said = this.store.before(Number.MAX_SAFE_INTEGER, 40, worker.id).filter(({ author }) => author !== 'chat').slice(1);
-    const notes = this.notes.forText(`${worker.title} ${worker.task}`);
+    const topic = `${worker.title} ${worker.task}`;
+    const notes = this.carriesOut(worker.can) ? this.notes.inTheirWords(topic) : this.notes.forText(topic).map((note) => describeNote(note));
     const web = [...new Set([...this.having(worker), ...more])];
     return [
       RULES,
@@ -1329,7 +1330,7 @@ export class Workers {
       worker.facts?.length
         ? `Read on real pages for this work. Build on these. Where you remember something else, these are right. A number for one of these things that isn't here is a guess. Put the page's link beside the first fact you use from it, as ([source](link)).\n${describeFacts(worker.facts, this.room(worker) / 4)}`
         : '',
-      notes.length ? `What the person has told the assistant before ("you" in these means the person):\n${notes.map((note) => `- ${describeNote(note)}`).join('\n')}` : '',
+      notes.length ? `What the person has told the assistant before ("you" in these means the person):\n${notes.map((note) => `- ${note}`).join('\n')}` : '',
       `The task, "${worker.title}":\n${worker.task}`,
       said.length ? `Said since the work started, oldest first. This overrules the task:\n${said.map((message) => `- ${this.withQuestion(message)}`).join('\n')}` : '',
     ]

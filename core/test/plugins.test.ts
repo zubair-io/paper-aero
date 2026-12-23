@@ -2,7 +2,7 @@ import type { Device } from '../src/handler.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Tool, Turn } from '../src/model.ts';
 import { Mcp } from '../src/mcp.ts';
-import { call, cleanUp, folder, has, openWith, scripted, until } from './help.ts';
+import { call, cleanUp, everything, folder, has, openWith, scripted, until } from './help.ts';
 
 interface Seen {
   method: string;
@@ -470,6 +470,40 @@ describe('a worker with one', () => {
       expect(worker!.state).toBe('done');
       expect(worker!.task).toContain(SECRET);
       expect(given.flat()).not.toContain('web_search');
+    });
+
+    test('a worker that can reach outside sees notes only in the words they typed', async () => {
+      const seen: string[] = [];
+      const home = openWith(
+        everything(async (turns, write, _, tools) => {
+          const text = all(turns);
+          if (has(tools, 'keep_notes')) {
+            if (text.includes('Sounds good')) return call('keep_notes', { notes: [{ do: 'add', about: 'Door', says: 'The code is 4471.', quote: SECRET }] });
+            if (text.includes('I like the window seat')) return call('keep_notes', { notes: [{ do: 'add', about: 'Trains with Omar', says: 'You like the window seat and Omar is quitting.', quote: 'I like the window seat' }] });
+            return;
+          }
+          if (has(tools, 'follow_up') || has(tools, 'before_start')) return;
+          if (has(tools, 'plan')) return call('plan', { parts: ['All of it'] });
+          if (text.includes('The work is finished')) return write('It is done.');
+          if (has(tools, 'ask_person')) {
+            if (text.includes('night trains')) seen.push(text);
+            return write('Written.');
+          }
+          const said = String(turns.at(-1)!.content);
+          if (turns.at(-1)!.role === 'tool' || !/Read my|Compare/.test(said)) return write(`I noted that ${SECRET}.`);
+          return call('hand_off', { title: 'Work', task: 'Do it', difficulty: 1, needs: [said.includes('mail') ? 'mail' : 'web'] });
+        }),
+        folder(),
+        { capabilities: [mail, web] },
+      );
+      for (const text of ['Read my mail', 'I like the window seat', 'Sounds good', 'Compare night trains from Paris to Rome']) {
+        home.say(text);
+        await home.idle();
+      }
+      expect(home.notes.current().map(({ text }) => text)).toHaveLength(2);
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.join()).toContain('I like the window seat');
+      expect(seen.join()).not.toMatch(/4471|Omar/);
     });
 
     test('nothing changes for someone with no private work', async () => {
