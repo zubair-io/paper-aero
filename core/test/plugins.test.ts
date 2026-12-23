@@ -1,3 +1,4 @@
+import type { Device } from '../src/handler.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Tool, Turn } from '../src/model.ts';
 import { Mcp } from '../src/mcp.ts';
@@ -141,7 +142,7 @@ describe('connecting one', () => {
     const server = calendar();
     server.state.key = 'secret-key';
     const home = openWith(null);
-    const ask = (method: string, path: string, body?: object, device = phone) => home.handle(new Request(`http://home${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }), path, device);
+    const ask = (method: string, path: string, body?: object, device: Device = phone) => home.handle(new Request(`http://home${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }), path, device);
     const added = await ask('POST', '/plugins', { name: 'Calendar', url: `${server.url}?token=hidden`, key: 'secret-key' });
     const text = await added.text();
     expect(text).not.toMatch(/secret-key|hidden/);
