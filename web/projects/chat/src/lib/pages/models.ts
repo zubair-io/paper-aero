@@ -36,7 +36,8 @@ const ROOMY = 16_000;
 export class ModelsPage {
   protected readonly models = inject(ModelChoices);
   protected readonly shortName = shortName;
-  protected readonly connectAt = inject(Places).host.connectAt;
+  protected readonly places = inject(Places);
+  protected readonly connectAt = this.places.host.connectAt;
   protected readonly providers = PROVIDERS;
   protected readonly ratings = RATINGS;
   protected readonly roomy = ROOMY;

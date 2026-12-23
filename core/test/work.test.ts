@@ -738,7 +738,7 @@ describe('workers', () => {
       expect(home.workers.all()[0]!.state).toBe('done');
     }
     expect(done).toEqual([{ to: 'on' }]);
-    expect(heard[0]).toBe('They said yes, and it was done. The lamp is on.');
+    expect(heard[0]).toBe('They said yes. This came back: The lamp is on.');
     expect(heard[1]).toContain('They said no');
   });
 

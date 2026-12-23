@@ -1,0 +1,102 @@
+<aero-close />
+<section class="sheet">
+  <h1>Plug-ins</h1>
+  @if (all(); as all) {
+    @if (!all.plugins.length) {
+      <p class="quiet explain">
+        A plug-in lets workers use something else you have, like a calendar or a list of tasks. Anything that
+        speaks MCP at a web address can be one.
+      </p>
+    }
+    @for (plugin of all.plugins; track plugin.id) {
+      <section [attr.aria-label]="plugin.name">
+        <h2>{{ plugin.name }}</h2>
+        <p class="plan">{{ use(plugin) }}</p>
+        <ul>
+          @for (tool of plugin.tools; track tool.name) {
+            <li>
+              <div>
+                <b>{{ inWords(tool.name) }}</b>
+                @if (firstLine(tool.description); as words) {
+                  <span>{{ words }}</span>
+                }
+                @if (tool.changed) {
+                  <span class="changed">It changed since you let it go ahead, so it asks again.</span>
+                }
+              </div>
+              <select
+                #rule
+                [disabled]="!all.mayConnect"
+                [attr.aria-label]="inWords(tool.name)"
+                (change)="this.rule(plugin, tool, rule.value)"
+              >
+                @for (each of rules; track each.value) {
+                  <option [value]="each.value" [selected]="each.value === tool.rule">{{ each.name }}</option>
+                }
+              </select>
+            </li>
+          }
+        </ul>
+        @if (all.mayConnect) {
+          <details>
+            <summary>Name and connection</summary>
+            <form #form (submit)="$event.preventDefault(); change(plugin, form)">
+              <label>
+                <span>What to call it</span>
+                <input name="name" required maxlength="40" autocomplete="off" [value]="plugin.name" />
+              </label>
+              <label>
+                <span>What it’s for</span>
+                <input name="about" maxlength="200" autocomplete="off" [value]="plugin.about" />
+              </label>
+              <button type="submit">Save</button>
+            </form>
+            <p class="address">{{ plugin.url }}</p>
+            <div class="buttons">
+              <button type="button" (click)="look(plugin)">Look for changes</button>
+              <button type="button" (click)="remove(plugin)">Disconnect</button>
+            </div>
+          </details>
+        }
+      </section>
+    }
+    @if (all.mayConnect) {
+      <section class="add">
+        <h2>{{ all.plugins.length ? 'Connect another' : 'Connect one' }}</h2>
+        <form #form class="stack" (submit)="$event.preventDefault(); add(form)">
+          <label>
+            <span>What to call it</span>
+            <input name="name" required maxlength="40" autocomplete="off" placeholder="Calendar" />
+          </label>
+          <label>
+            <span>What it’s for</span>
+            <input name="about" maxlength="200" autocomplete="off" placeholder="What I have planned" />
+          </label>
+          <label>
+            <span>Address</span>
+            <input name="url" type="url" required autocomplete="off" placeholder="https://" />
+          </label>
+          <label>
+            <span>Key, if it needs one</span>
+            <input name="key" type="password" autocomplete="off" />
+          </label>
+          <button type="submit" class="go" [disabled]="busy()">{{ busy() ? 'Looking…' : 'Connect' }}</button>
+          @if (problem(); as words) {
+            <p role="alert">{{ words }}</p>
+          }
+        </form>
+        <p class="quiet explain">
+          What only reads goes ahead by itself, by what the plug-in says of it. The rest asks you each time. A
+          worker with a plug-in can’t search the web or look through this conversation.
+        </p>
+      </section>
+    } @else {
+      <p class="quiet explain">Plug-ins can’t be connected from this app.</p>
+      @if (problem(); as words) {
+        <p role="alert">{{ words }}</p>
+      }
+    }
+  } @else if (problem()) {
+    <p role="alert">{{ problem() }}</p>
+  }
+</section>

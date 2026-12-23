@@ -22,12 +22,19 @@ export interface Capability {
   now?(worker: Worker): string | Promise<string>;
   /** What really happened since the last time this was called, as this program saw it. Added to the worker's own words. */
   receipt?(worker: Worker): string;
+  /** Whether it was used in this work, so the work can say where it came from. */
+  used?(worker: Worker): boolean;
+  /** What the person calls it. */
+  label?: string;
   /** How to do in plain words what a call keeps failing at, for a model whose calls get lost. */
   inWords?: string;
   /** The steps it wrote that way. */
   fromWords?(said: string): { tool: string; input: Record<string, unknown> }[];
   use(tool: string, input: Record<string, unknown>, context: Use): Promise<string>;
-  /** True when it shows a worker something private, so that worker can never also reach outside. */
+  /**
+   * True when it shows a worker something private, so that worker can never also reach outside. One that is private and
+   * reads outside, like a calendar others can write in, is only ever used by a worker it was given to.
+   */
   isPrivate?: boolean;
   /** What to ask before this call may happen, or null when it's free to. */
   needsYes?(tool: string, input: Record<string, unknown>, worker: Worker): Promise<Ask | null>;
@@ -60,6 +67,10 @@ export interface After {
 export interface Use {
   worker: Worker;
   signal: AbortSignal;
+  /** Set only when the person said yes to this very call. */
+  approved?: boolean;
+  /** Told about links that came up, so the worker may show them. */
+  linked?: (links: string[]) => void;
   /**
    * Told about each page that was really read, so nothing else can be given as a source. What it answers stands in for
    * the page. `more` reads other passages of the same page.

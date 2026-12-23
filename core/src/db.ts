@@ -164,6 +164,40 @@ const MIGRATIONS = [
   ALTER TABLE workers ADD COLUMN approval TEXT;
   ALTER TABLE changes ADD COLUMN asked TEXT;
   `,
+  `
+  CREATE TABLE plugins (
+    id TEXT PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    about TEXT NOT NULL,
+    url TEXT NOT NULL,
+    key TEXT,
+    at INTEGER NOT NULL,
+    removed INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE plugin_tools (
+    plugin TEXT NOT NULL REFERENCES plugins(id),
+    position INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    schema TEXT NOT NULL,
+    reads_only INTEGER NOT NULL,
+    destroys INTEGER NOT NULL,
+    rule TEXT NOT NULL CHECK (rule IN ('free', 'ask', 'off')),
+    changed INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (plugin, name)
+  );
+  CREATE TABLE plugin_calls (
+    plugin TEXT NOT NULL REFERENCES plugins(id),
+    worker TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    approved INTEGER NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('done', 'failed', 'unknown')),
+    at INTEGER NOT NULL,
+    told INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX plugin_calls_by_worker ON plugin_calls (worker, plugin);
+  `,
 ];
 
 export function openDatabase(path: string): Database {

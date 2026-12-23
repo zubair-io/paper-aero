@@ -4,6 +4,7 @@ import { MAX_FILE_BYTES, UnreadableFile, type FileStore } from './files.ts';
 import type { Chat, Update } from './chat.ts';
 import { ModelError } from './model.ts';
 import type { Notes } from './notes.ts';
+import { isRule, PluginProblem, type Plugins } from './plugins.ts';
 import { MAIN, MissingFile, type Store } from './store.ts';
 import type { Workers } from './workers.ts';
 
@@ -15,7 +16,7 @@ const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Who is asking. The app around Paper Aero has already checked that they're the owner of this home. */
 export interface Device {
   id: string;
-  /** Whether this device may add or change connections to models. */
+  /** Whether this device may add or change connections to models, and plug-ins. */
   mayConnect: boolean;
 }
 
@@ -26,6 +27,7 @@ export interface Parts {
   desk: Desk;
   notes: Notes;
   workers: Workers;
+  plugins: Plugins;
   announce: (update: Update) => void;
   listen: (listener: (update: Update) => void) => () => void;
 }
@@ -46,7 +48,7 @@ export interface Handler {
   disconnect(device: string): void;
 }
 
-export function createHandler({ store, chat, files, desk, notes, workers, announce, listen }: Parts): Handler {
+export function createHandler({ store, chat, files, desk, notes, workers, plugins, announce, listen }: Parts): Handler {
   const streams = new Map<string, Set<() => void>>();
   return {
     disconnect: (device) => streams.get(device)?.forEach((close) => close()),
@@ -61,6 +63,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, announ
         if (error instanceof Bad) return Response.json({ error: error.message }, { status: error.status });
         if (error instanceof MissingFile) return Response.json({ error: error.message, file: error.file }, { status: 409 });
         if (error instanceof UnreadableFile) return Response.json({ error: error.message }, { status: 415 });
+        if (error instanceof PluginProblem) return Response.json({ error: error.message }, { status: 422 });
         if (error instanceof ModelError) return Response.json({ error: error.message }, { status: 502 });
         console.error(`${key} failed:`, error);
         return Response.json({ error: 'Something went wrong on the server.' }, { status: 500 });
@@ -125,7 +128,38 @@ export function createHandler({ store, chat, files, desk, notes, workers, announ
     if (/^\w+ \/notes/.test(key)) return aboutNotes(request, key);
     if (/^\w+ \/workers/.test(key)) return aboutWorkers(request, key);
     if (/^\w+ \/(models|connections|defaults)/.test(key)) return aboutModels(request, key, device);
+    if (/^\w+ \/plugins/.test(key)) return aboutPlugins(request, key, device);
     throw new Bad('There is nothing here.', 404);
+  }
+
+  async function aboutPlugins(request: Request, key: string, device: Device): Promise<Response> {
+    const answer = () =>
+      Response.json({
+        plugins: plugins.all().map((plugin) => ({ ...plugin, url: device.mayConnect ? plugin.url : '' })),
+        mayConnect: device.mayConnect,
+      });
+    if (key === 'GET /plugins') return answer();
+    if (!device.mayConnect) throw new Bad('Plug-ins are looked after in the settings of the app around this one.', 403);
+    if (key === 'POST /plugins') {
+      const body = await json(request);
+      await plugins.add({ name: line(body['name']).slice(0, 40), about: about(body['about']), url: address(body['url']), key: words(body['key'] ?? '').trim() || null });
+      return answer();
+    }
+    const one = /^(PATCH|DELETE|POST|PUT) \/plugins\/([^/]+)(\/look|\/rule)?$/.exec(key);
+    if (!one) throw new Bad('There is nothing here.', 404);
+    const id = identifier(one[2]);
+    const how = `${one[1]}${one[3] ?? ''}`;
+    if (how === 'DELETE') plugins.remove(id);
+    else if (how === 'POST/look') await plugins.look(id);
+    else if (how === 'PATCH') {
+      const body = await json(request);
+      plugins.change(id, { ...(body['name'] === undefined ? {} : { name: line(body['name']).slice(0, 40) }), ...(body['about'] === undefined ? {} : { about: about(body['about']) }) });
+    } else if (how === 'PUT/rule') {
+      const { tool, rule } = await json(request);
+      if (typeof tool !== 'string' || !isRule(rule)) throw new Bad("That request didn't make sense.");
+      plugins.setRule(id, tool, rule);
+    } else throw new Bad('There is nothing here.', 404);
+    return answer();
   }
 
   async function aboutNotes(request: Request, key: string): Promise<Response> {
@@ -342,6 +376,10 @@ function line(value: unknown): string {
   const text = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
   if (!text) throw new Bad('That needs a name.');
   return text;
+}
+
+function about(value: unknown): string {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
 }
 
 function address(value: unknown): string {

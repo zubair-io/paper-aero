@@ -141,3 +141,26 @@ export interface Models {
   defaults: { chat: string | null; worker: string | null };
   mayConnect: boolean;
 }
+
+/** Whether a worker may just do it, has to ask each time, or can't at all. */
+export type Rule = 'free' | 'ask' | 'off';
+
+export interface PluginTool {
+  name: string;
+  description: string;
+  readsOnly: boolean;
+  destroys: boolean;
+  rule: Rule;
+  changed: boolean;
+}
+
+export interface Plugin {
+  id: string;
+  name: string;
+  about: string;
+  url: string;
+  hasKey: boolean;
+  tools: PluginTool[];
+  used: number;
+  lastUsed: number | null;
+}

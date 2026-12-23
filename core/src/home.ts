@@ -7,6 +7,7 @@ import { Desk, type Connect, type HostConnection } from './desk.ts';
 import { FileStore } from './files.ts';
 import { createHandler, type Handler } from './handler.ts';
 import { Notes } from './notes.ts';
+import { Plugins } from './plugins.ts';
 import { Store } from './store.ts';
 import { Workers } from './workers.ts';
 
@@ -28,6 +29,7 @@ export interface Home extends Handler {
   desk: Desk;
   notes: Notes;
   workers: Workers;
+  plugins: Plugins;
   chat: Chat;
   listen: (listener: (update: Update) => void) => () => void;
   /** Resolves when nothing is being answered, noted or worked on. */
@@ -57,9 +59,11 @@ export function openHome({ folder, connections, capabilities = [], connect, retr
     },
     retryAfter?.[0],
   );
-  const workers = new Workers(store, desk, notes, capabilities, announce, retryAfter);
-  const chat = new Chat(store, files, desk, notes, workers, capabilities, announce, retryAfter);
-  const handler = createHandler({ store, chat, files, desk, notes, workers, announce, listen });
+  const plugins = new Plugins(store.db);
+  const able = () => [...capabilities, ...plugins.capabilities()];
+  const workers = new Workers(store, desk, notes, able, announce, retryAfter);
+  const chat = new Chat(store, files, desk, notes, workers, able, announce, retryAfter);
+  const handler = createHandler({ store, chat, files, desk, notes, workers, plugins, announce, listen });
 
   chat.resume();
   notes.resume();
@@ -71,6 +75,7 @@ export function openHome({ folder, connections, capabilities = [], connect, retr
     desk,
     notes,
     workers,
+    plugins,
     chat,
     listen,
     ...handler,

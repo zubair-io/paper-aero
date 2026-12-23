@@ -7,6 +7,15 @@ h2 {
   margin: 0;
   font: var(--transit-title-font);
 }
+.next {
+  text-decoration: none;
+  display: inline-block;
+  min-height: 44px;
+  margin-bottom: 20px;
+  font: var(--transit-label-font);
+  line-height: 44px;
+  color: var(--accent);
+}
 .defaults {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
