@@ -9,6 +9,8 @@ import type { Tool } from './model.ts';
 export interface WebOptions {
   /** A Brave Search key. Without one a worker can still open links it was given. */
   searchKey?: string | undefined;
+  /** Counts a search against whatever the app around this one allows. False when there are none left. */
+  maySearch?: () => Promise<boolean>;
   /** For tests: which addresses may be opened. */
   mayOpen?: (address: string) => boolean;
   searchAt?: string;
@@ -39,7 +41,7 @@ const PERSONAL = /[\w.+-]+@[\w-]+\.\w{2,}|(?:\d[ -]?){12,}|\+\d[\d ()-]{8,}/;
 class Refused extends Error {}
 
 /** Lets workers search the web and read pages. Pages are only ever read as text: nothing in them runs. */
-export function web({ searchKey, mayOpen = isPublic, searchAt = 'https://api.search.brave.com/res/v1/web/search' }: WebOptions = {}): Capability {
+export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'https://api.search.brave.com/res/v1/web/search' }: WebOptions = {}): Capability {
   const visits = new Map<string, Visit>();
   const search: Tool = {
     type: 'function',
@@ -87,6 +89,7 @@ export function web({ searchKey, mayOpen = isPublic, searchAt = 'https://api.sea
     if (!words) throw new Refused('Say what to search for.');
     if (PERSONAL.test(words)) throw new Refused('That search has personal details in it. Leave them out.');
     if (++visit.searches > MOST_SEARCHES) throw new Refused('No searches left. Work with what you have.');
+    if (maySearch && !(await maySearch())) throw new Refused('No searches left for today. Work with what you have.');
     const url = new URL(searchAt);
     url.searchParams.set('q', words.slice(0, 380));
     url.searchParams.set('count', '8');

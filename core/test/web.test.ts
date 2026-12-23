@@ -45,6 +45,8 @@ describe('the web', () => {
   test('opens links from the task, follows them, and never leaves the public web', async () => {
     const reader = web({ mayOpen: here });
     expect(reader.tools).toHaveLength(1);
+    const usedUp = web({ searchKey: 'k', maySearch: async () => false, searchAt: `${server.url}search` });
+    expect(await usedUp.use('web_search', { words: 'raw' }, { worker: worker(''), signal })).toContain('left for today');
     const context = { worker: worker(`Read ${server.url}moved, ${server.url}home and ${server.url}photo. Also http://192.168.0.1/`), signal };
     expect(await reader.use('open_page', { link: `${server.url}moved` }, context)).toContain('Previews');
     expect(await reader.use('open_page', { link: `${server.url}home` }, context)).toContain('public web');
