@@ -30,6 +30,7 @@ export const VOICE_MODELS: Readonly<Record<string, { revision: string; files: re
 };
 
 const MOST_WAIT_S = 10;
+const MOST_TRIES = 4;
 const TYPES: Readonly<Record<string, string>> = {
   json: 'application/json',
   onnx: 'application/octet-stream',
@@ -82,10 +83,11 @@ export class VoiceModels {
 
   /** Hugging Face turns away bursts of requests, and a browser loading a model asks for several files at once. */
   private async downloadPatiently(url: string): Promise<Response> {
-    const response = await this.download(url, { redirect: 'follow' });
-    if (response.status !== 429 && response.status < 500) return response;
-    const wait = Math.min(Number(response.headers.get('retry-after')) || 2, MOST_WAIT_S);
-    await Bun.sleep(wait * 1000 * this.patience);
-    return this.download(url, { redirect: 'follow' });
+    for (let tries = 1; ; tries++) {
+      const response = await this.download(url, { redirect: 'follow' });
+      if (tries === MOST_TRIES || (response.status !== 429 && response.status < 500)) return response;
+      const wait = Math.min(Number(response.headers.get('retry-after')) || 2 ** tries, MOST_WAIT_S);
+      await Bun.sleep(wait * 1000 * this.patience);
+    }
   }
 }

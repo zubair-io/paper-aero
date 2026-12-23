@@ -5,6 +5,8 @@ import type { Voice, VoiceEvents } from './voice';
 
 const RATE = 16_000;
 const FRAME = 512;
+/** What all the speech models come to, about. They arrive in turns, so what has been asked for so far says too little. */
+const ALL_MODELS_BYTES = 74_500_000;
 
 export interface BrowserVoiceFiles {
   /** Where the app serves the speech runtime it copied from `onnxruntime-web/dist`: `/voice/` */
@@ -46,7 +48,9 @@ class BrowserVoice implements Voice {
     this.events = events;
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser has no microphone to offer.');
     if (!('speechSynthesis' in window)) throw new Error('This browser can’t speak.');
-    speechSynthesis.cancel();
+    // An iPhone only speaks once something was spoken straight from a tap, and stays silent without an
+    // error otherwise. The first answer comes long after the tap, so this has to happen before any wait.
+    speechSynthesis.speak(new SpeechSynthesisUtterance(''));
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
@@ -165,7 +169,7 @@ class BrowserVoice implements Voice {
   private share(): number {
     const all = [...this.arriving.values()];
     const total = all.reduce((sum, { total }) => sum + total, 0);
-    return total ? all.reduce((sum, { loaded }) => sum + loaded, 0) / total : 0;
+    return Math.min(1, all.reduce((sum, { loaded }) => sum + loaded, 0) / Math.max(total, ALL_MODELS_BYTES));
   }
 
   private tell(message: ToListener, transfer: Transferable[] = []): void {
