@@ -326,6 +326,32 @@ describe('workers', () => {
     );
   });
 
+  test('work on their own app waits until they say whether they make it', async () => {
+    const forms: string[] = [];
+    const home = openWith(
+      everything(async (turns, write, _, tools) => {
+        if (has(tools, 'keep_notes') || has(tools, 'follow_up')) return;
+        if (has(tools, 'before_start')) {
+          forms.push(last(turns));
+          return call('before_start', { thing: 'Birch', kind: 'own_product', role: /I make it/.test(last(turns)) ? 'makes_it' : 'not_said' });
+        }
+        if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+        if (!has(tools, 'hand_off')) return write('Load less.');
+        if (turns.at(-1)!.role === 'tool') return;
+        write('I’ll hand that over now.');
+        return call('hand_off', { ask_first: '', title: 'Birch speed', task: 'Why is Birch slow', difficulty: 3 });
+      }),
+    );
+    const asked = home.say('Investigate why Birch, my app, is slow.');
+    await home.idle();
+    expect(home.store.answerTo(asked.id)!.text).toBe('Do you make Birch yourself, or only use it?');
+    expect(home.workers.all()).toHaveLength(0);
+    home.say('I make it.');
+    await home.idle();
+    expect(home.workers.all()).toHaveLength(1);
+    expect(forms[1]).toContain('(They were asked: Do you make Birch yourself, or only use it?)');
+  });
+
   test('it never asks a third question in a row', async () => {
     const home = openWith(
       scripted(async (turns, write, _, tools) => {

@@ -99,6 +99,49 @@ export async function findFollowUp(
   return CORRECTS.test(question.text) && workers.length === 1 ? { does: 'tell', worker: workers[0]! } : null;
 }
 
+const BEFORE = `Work is about to start for a person. Fill in what they have said about the thing it is about. Go only by their words and the notes. Don't guess.`;
+
+/**
+ * The question to ask before work starts on something only the person knows. Advice for someone who makes a thing is
+ * useless to someone who uses it, and smaller models don't notice that nobody said which.
+ */
+export async function findUnsaid(desk: Desk, work: { title: string; words: string; notes: string[] }, signal: AbortSignal): Promise<string | null> {
+  const fields = await fillIn(
+    desk,
+    desk.forChat(),
+    {
+      name: 'before_start',
+      description: 'What is known about the thing the work is about.',
+      required: ['thing', 'kind', 'role'],
+      fields: {
+        thing: { type: 'string', description: 'The name of the app, device, place or other thing the work is about' },
+        kind: {
+          type: 'string',
+          enum: ['own_product', 'well_known', 'not_a_product'],
+          description: '"own_product": an app, site, device or tool they call theirs, or that you have never heard of. "well_known": a product anyone can read about. "not_a_product": a subject, an event, a place, a choice, or something still to be made',
+        },
+        role: { type: 'string', enum: ['makes_it', 'uses_it', 'not_said'], description: 'What they said. "My app" doesn’t say: it can be one they make or one they use' },
+      },
+    },
+    {
+      purpose: 'chat',
+      priority: NOW,
+      effort: 'none',
+      signal,
+      turns: [
+        { role: 'system', content: BEFORE },
+        {
+          role: 'user',
+          content: [`The work: ${work.title}`, `Their words:\n"""\n${work.words.slice(0, 6_000)}\n"""`, `Notes:\n${work.notes.map((note) => `- ${note}`).join('\n') || 'None.'}`, 'Call before_start.'].join('\n\n'),
+        },
+      ],
+    },
+  );
+  const thing = asText(fields?.['thing']);
+  if (fields?.['kind'] !== 'own_product' || fields['role'] !== 'not_said' || !thing || thing.length > 60) return null;
+  return `Do you make ${thing} yourself, or only use it?`;
+}
+
 /** The start of the sentence that asks for the work, rather than whatever the message opens with. */
 function nameOf(text: string): string {
   const asks = text.split(/(?<=[.!?])\s+|\n{2,}/).find((sentence) => ASKS_FOR_WORK.test(sentence)) ?? text;

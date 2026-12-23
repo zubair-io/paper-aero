@@ -32,7 +32,7 @@ export function scripted(script: Script): Model {
   return {
     name: 'scripted',
     async reply(turns, tools, signal, onText) {
-      const quiet = tools.some(({ function: { name } }) => name === 'keep_notes' || name === 'follow_up');
+      const quiet = tools.some(({ function: { name } }) => name === 'keep_notes' || name === 'follow_up' || name === 'before_start');
       const reply = quiet ? {} : await script(turns, onText, signal, tools);
       return { toolCalls: [], tokensIn: 1, tokensOut: 1, ...reply };
     },

@@ -52,6 +52,7 @@ function act(tools: string[], words: string, all: string): Call | Words | null {
       },
     };
   }
+  if (tools.includes('before_start')) return { name: 'before_start', input: { thing: 'Maple Preview', kind: 'own_product', role: 'makes_it' } };
   if (tools.includes('plan')) return { name: 'plan', input: { parts: PARTS } };
   if (tools.includes('revise')) return { name: 'revise', input: { rewrite: [1] } };
   if (tools.includes('ask_person')) {

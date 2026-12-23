@@ -2,12 +2,12 @@ import type { Capability } from './capability.ts';
 import { buildTurns, toolsFor, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
-import { findFollowUp, mayNeedMore } from './follow.ts';
+import { findFollowUp, findUnsaid, mayNeedMore } from './follow.ts';
 import { asList, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
 import { ModelError, Unreadable, type ToolCall, type Turn } from './model.ts';
-import type { Notes } from './notes.ts';
+import { describeNote, type Notes } from './notes.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
 import { wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
 
@@ -201,8 +201,10 @@ export class Chat {
       used.tokensOut += reply.tokensOut;
       if (!reply.toolCalls.length) break;
       let failed = false;
+      const unsaid = asks ? null : await this.unsaid(reply.toolCalls, question, words, abort.signal);
+      if (!this.working.has(run.id)) return;
       const results = reply.toolCalls.map((call): Turn => {
-        const { said, content, title, asked } = this.act(call, question, run.tz, words, asks);
+        const { said, content, title, asked } = this.act(call, question, run.tz, words, asks, unsaid);
         asks ||= asked ?? '';
         about ??= title;
         failed ||= title === undefined;
@@ -223,6 +225,8 @@ export class Chat {
     if (!working.text.trim()) throw new ModelError('The model had nothing to say.', true);
     const answer = working.text.slice(lookingUp.length).trim();
     if (lookingUp && answer) working.text = [withoutPromise(lookingUp), answer].filter(Boolean).join('\n\n');
+    // Whatever it said about starting isn't true yet, and the question is what they need to see.
+    if (asks && !/\?\W*$/.test(working.text)) working.text = asks;
     if (about && working.answer) this.store.nameAnswer(working.answer, about);
     const follow = !acted && !worker && mayNeedMore(words, working.text, this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
@@ -253,6 +257,18 @@ export class Chat {
       this.following.delete(abort);
       if (!abort.signal.aborted) this.store.saveSetting(TO_FOLLOW + question.id, null);
     }
+  }
+
+  /** Asked as a separate small form, because a model that is busy handing work off doesn't stop to wonder. */
+  private async unsaid(calls: ToolCall[], question: Message, words: string, signal: AbortSignal): Promise<string | null> {
+    const starting = calls.find(({ function: { name } }) => name === 'hand_off');
+    if (!starting || this.questionsInARow(question) >= MOST_QUESTIONS) return null;
+    const title = asText(readArguments(starting)['title']);
+    const notes = this.notes.forText(`${title} ${words}`).map((note) => describeNote(note));
+    return findUnsaid(this.desk, { title, words, notes }, signal).catch((error: unknown) => {
+      if (signal.aborted) throw error;
+      return null;
+    });
   }
 
   /** What was said just before, newest first: every answer that was a question, with the message it was about. */
@@ -289,7 +305,7 @@ export class Chat {
   }
 
   /** Does what the model asked for. `said` is what to tell them if the model then says nothing itself. */
-  private act(call: ToolCall, question: Message, tz: string, words: string, asked: string): { content: string; said?: string; title?: string; asked?: string } {
+  private act(call: ToolCall, question: Message, tz: string, words: string, asked: string, unsaid: string | null): { content: string; said?: string; title?: string; asked?: string } {
     const input = readArguments(call);
     const number = Number(input['worker']);
     switch (call.function.name) {
@@ -299,7 +315,7 @@ export class Chat {
         if (!title || !task) return { content: 'A worker needs a title and a task.' };
         const already = this.workers.all().find((w) => w.question === question.id && w.title === title);
         if (already) return { content: `Worker ${already.number} is already on that.` };
-        const first = asQuestion(asText(input['ask_first']));
+        const first = unsaid ?? asQuestion(asText(input['ask_first']));
         if (asked) return { content: 'Not started. Wait for their answer to your question.', said: asked, title };
         if (first && this.questionsInARow(question) < MOST_QUESTIONS) {
           return { content: `Not started, because you need their answer first. Ask them now, in one sentence, and nothing else: ${first}`, said: first, title, asked: first };
