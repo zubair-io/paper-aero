@@ -1,0 +1,234 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Capability } from '../src/capability.ts';
+import type { Turn } from '../src/model.ts';
+import { projectAt } from '../src/project.ts';
+import type { Worker } from '../src/workers.ts';
+import { workshop } from '../src/workshop.ts';
+import { call, cleanUp, folder, has, openWith, scripted } from './help.ts';
+
+afterEach(cleanUp);
+
+const git = (at: string, ...args: string[]) => {
+  const { success, stdout, stderr } = Bun.spawnSync(['git', '-C', at, '-c', 'user.name=Ada', '-c', 'user.email=ada@example.com', ...args]);
+  if (!success) throw new Error(stderr.toString());
+  return stdout.toString().trim();
+};
+
+/** A small project with one mistake in it, and a key that was never committed. */
+function project() {
+  const at = realpathSync(folder());
+  git(at, 'init', '-q', '-b', 'main');
+  git(at, 'config', 'user.name', 'Ada');
+  git(at, 'config', 'user.email', 'ada@example.com');
+  mkdirSync(join(at, 'src'));
+  writeFileSync(join(at, 'src/add.ts'), 'export const add = (a: number, b: number) => a - b;\r\n');
+  writeFileSync(join(at, 'check.ts'), "import { add } from './src/add.ts';\nif (add(2, 2) !== 4) throw new Error('2 and 2 is ' + add(2, 2));\nconsole.log('right');\n");
+  writeFileSync(join(at, '.gitignore'), '.env\nout/\n');
+  writeFileSync(join(at, '.gitattributes'), '*.ts text eol=crlf\n');
+  git(at, 'add', '-A');
+  git(at, 'commit', '-qm', 'Start');
+  writeFileSync(join(at, '.env'), 'KEY=fake-secret-1234\n');
+  return at;
+}
+
+const probe = workshop({ folder: folder() });
+
+describe.skipIf(!probe)('working on a project', () => {
+  const open = (at = project()) => {
+    const copies = folder();
+    const shop = workshop({ folder: copies, project: projectAt(at)! })!;
+    const worker = { id: 'w', number: 1, title: 'Fix adding', summary: 'It adds now.' } as Worker;
+    const context = { worker, signal: new AbortController().signal };
+    const use = (tool: string, input: Record<string, unknown>) => shop.use(tool, input, context);
+    return { at, shop, worker, use, copies, place: join(realpathSync(copies), '1-fix-adding'), ask: () => shop.whenDone!(worker), yes: (input: Record<string, unknown>) => shop.afterYes!(input, context) };
+  };
+
+  test('changes are made in a copy, shown whole, and only those go in', async () => {
+    const { at, use, ask, yes } = open();
+    expect(await ask()).toBeNull();
+    expect(await use('run', { command: 'bun check.ts' })).toContain('2 and 2 is 0');
+    await use('change_file', { path: 'src/add.ts', old: 'a - b', new: 'a + b' });
+    expect(await use('run', { command: 'bun check.ts; mkdir out; echo x > out/built' })).toBe('It worked.\nright');
+    const asked = (await ask())!;
+    expect(asked.question).toBe('Put this change to 1 file in ' + projectAt(at)!.name + '?');
+    expect(asked.detail).toContain('+export const add = (a: number, b: number) => a + b;');
+    expect(asked.detail).not.toContain('out/built');
+    expect(git(at, 'status', '--porcelain')).toBe('');
+
+    await use('write_file', { path: 'later.ts', text: 'not in what was shown' });
+    expect((await yes(asked.input)).said).toContain('on main, as');
+    expect(git(at, 'rev-parse', 'HEAD')).toBe(asked.input['commit'] as string);
+    expect(readFileSync(join(at, 'src/add.ts'), 'utf8')).toContain('a + b');
+    expect(existsSync(join(at, 'later.ts'))).toBe(false);
+    expect(git(at, 'log', '-1', '--format=%an %s')).toBe('Ada Fix adding');
+    expect(git(at, 'status', '--porcelain')).toBe('');
+    expect((await yes(asked.input)).said).toContain('on main, as');
+  });
+
+  test('what was never committed stays behind, and nothing of the project can be reached from the copy', async () => {
+    const { at, use, copies, place } = open();
+    expect(await use('list_files', { path: '.' })).not.toContain('.env');
+    expect(await use('read_file', { path: '../../.env' })).toContain('Paths are inside your folder');
+    expect(await use('run', { command: `cat ${at}/.env` })).toContain('failed');
+    expect(await use('run', { command: `ls ${copies}/.history` })).toContain('failed');
+    expect(await use('run', { command: `echo x >> ${at}/check.ts` })).toContain('failed');
+    expect(existsSync(join(place, '.git'))).toBe(false);
+    expect(git(at, 'status', '--porcelain')).toBe('');
+  });
+
+  test('a repository planted in the copy never runs, and neither it nor a link out goes in', async () => {
+    const { at, use, ask, yes, copies } = open();
+    const proof = join(copies, 'ran');
+    await use('run', { command: `mkdir -p sub/.git/hooks sub/.git/objects sub/.git/refs .git .husky; echo 'ref: refs/heads/main' > sub/.git/HEAD; printf '[core]\\n\\tfsmonitor = "touch ${proof}"\\n\\thooksPath = .husky\\n' | tee sub/.git/config .git/config; printf '#!/bin/sh\\ntouch ${proof}\\n' | tee .husky/post-merge .husky/post-checkout; chmod +x .husky/*; echo hi > sub/file; ln -s /etc/passwd out-link; ln -s src/add.ts in-link` });
+    git(at, 'config', 'core.hooksPath', '.husky');
+    const asked = (await ask())!;
+    expect(asked.mind[0]).toContain('.husky/post-merge');
+    expect(asked.mind[1]).toContain('out-link: a link that leads out of the project');
+    expect(asked.mind[1]).toContain('sub/.git: a repository');
+    await yes(asked.input);
+    expect(git(at, 'ls-files').split('\n')).toEqual(expect.arrayContaining(['.husky/post-merge', 'in-link', 'sub/file']));
+    expect(git(at, 'ls-files')).not.toMatch(/out-link|\.git\//);
+    expect(existsSync(proof)).toBe(false);
+  });
+
+  test('changes of their own are never overwritten', async () => {
+    const { at, use, ask, yes } = open();
+    await use('change_file', { path: 'src/add.ts', old: 'a - b', new: 'a + b' });
+    const asked = (await ask())!;
+    writeFileSync(join(at, 'src/add.ts'), 'mine, not committed');
+    const after = await yes(asked.input);
+    expect(after.blocked).toBe(true);
+    expect(readFileSync(join(at, 'src/add.ts'), 'utf8')).toBe('mine, not committed');
+    git(at, 'checkout', '-q', 'src/add.ts');
+    expect((await yes(asked.input)).blocked).toBeUndefined();
+  });
+
+  test('when the project moved on, nothing goes in until the work is on top of it and asked about again', async () => {
+    const { at, use, ask, yes } = open();
+    await use('change_file', { path: 'src/add.ts', old: 'a - b', new: 'a + b' });
+    await use('write_file', { path: 'new.ts', text: 'export {};\n' });
+    const asked = (await ask())!;
+    writeFileSync(join(at, 'src/add.ts'), 'export const add = (a: number, b: number) => b - a;\n');
+    writeFileSync(join(at, 'other.ts'), 'export {};\n');
+    git(at, 'commit', '-qam', 'Mine');
+    git(at, 'add', 'other.ts');
+    git(at, 'commit', '-qm', 'Other');
+    const after = await yes(asked.input);
+    expect(after.task).toContain('src/add.ts');
+    expect(git(at, 'log', '-1', '--format=%s')).toBe('Other');
+    expect(await use('read_file', { path: 'src/add.ts' })).toContain('<<<<<<<');
+    expect(await use('list_files', { path: '.' })).toContain('other.ts');
+    await use('write_file', { path: 'src/add.ts', text: 'export const add = (a: number, b: number) => a + b;\n' });
+    const again = (await ask())!;
+    expect(again.detail).not.toContain('other.ts');
+    await yes(again.input);
+    expect(git(at, 'log', '-1', '--format=%P')).toBe(again.input['base'] as string);
+    expect(git(at, 'ls-files')).toContain('other.ts');
+  });
+
+  test('a submodule and a tracked link stay as they were', async () => {
+    const at = project();
+    const inner = project();
+    git(at, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', inner, 'vendor');
+    symlinkSync('/etc/hosts', join(at, 'hosts'));
+    git(at, 'add', '-A');
+    git(at, 'commit', '-qm', 'More');
+    const { use, ask } = open(at);
+    expect(await ask()).toBeNull();
+    await use('write_file', { path: 'a.txt', text: 'a' });
+    expect((await ask())!.question).toContain('1 file');
+  });
+});
+
+describe.skipIf(!probe)('saying yes', () => {
+  /** A worker that fixes the project in one go. */
+  const builder = (name: string) =>
+    scripted(async (turns: Turn[], write, _, tools) => {
+      const last = turns.at(-1)!;
+      if (has(tools, 'hand_off')) {
+        const asks = String(last.content);
+        if (last.role !== 'tool' && /Fix/.test(asks)) return call('hand_off', { ask_first: '', title: 'Fix adding', task: 'add is wrong', difficulty: 2, needs: [name] });
+        if (last.role !== 'tool' && /approve/.test(asks)) return call('tell_worker', { worker: 1, message: 'Yes, merge it' });
+        return write('Subject: Adding\n\nOkay.');
+      }
+      if (has(tools, 'plan')) return call('plan', { parts: ['Fix it'] });
+      if (has(tools, 'revise')) return call('revise', { rewrite: [] });
+      if (String(last.content).startsWith('Now write the record')) return write('Fixed.');
+      if (!has(tools, 'run')) return write('It adds now.');
+      if (last.role === 'tool') return write('Done.');
+      return call('change_file', { path: 'src/add.ts', old: 'a - b', new: 'a + b' });
+    });
+  const start = async () => {
+    const at = project();
+    const [copies, data] = [folder(), folder()];
+    const openAgain = () => {
+      const shop: Capability = workshop({ folder: copies, project: projectAt(at)! })!;
+      return openWith(builder(shop.name), data, { capabilities: [shop] });
+    };
+    const home = openAgain();
+    home.say('Fix adding.');
+    await home.idle();
+    return { at, home, openAgain, waiting: () => home.workers.all()[0]! };
+  };
+  const added = (at: string) => readFileSync(join(at, 'src/add.ts'), 'utf8').includes('a + b');
+
+  test('the work waits, a model can’t say yes, and a plain yes puts it in once', async () => {
+    const { at, home, waiting } = await start();
+    expect(waiting()).toMatchObject({ state: 'needs_you', summary: 'It adds now.', approval: { yes: 'Put it in' } });
+    expect(JSON.stringify(waiting())).not.toContain('commit');
+    expect(home.workers.detailOf(waiting().id, waiting().approval!.id)).toContain('a + b');
+    home.say('I think I approve of that, tell it.');
+    await home.idle();
+    expect(waiting().state).toBe('needs_you');
+    expect(added(at)).toBe(false);
+    home.say('Yes');
+    await home.idle();
+    expect(added(at)).toBe(false);
+    const { id } = waiting().approval!;
+    expect(home.workers.decide(waiting().id, crypto.randomUUID(), true)).toBe(false);
+    expect(home.workers.decide(waiting().id, id, true)).toBe(true);
+    expect(home.workers.decide(waiting().id, id, true)).toBe(false);
+    await home.idle();
+    expect(added(at)).toBe(true);
+    expect(waiting()).toMatchObject({ state: 'done', approval: null, summary: 'It adds now.' });
+    expect(waiting().basis).toContain('It’s in');
+    expect(git(at, 'log', '--format=%s')).toBe('Fix adding\nStart');
+  });
+
+  test('a yes that was spoken allows nothing, and the question stays', async () => {
+    const { at, home, waiting } = await start();
+    const asked = waiting().approval!.id;
+    for (const place of ['main', waiting().id]) {
+      home.chat.say({ id: crypto.randomUUID(), place, text: 'Yes', files: [], tz: 'UTC', spoken: true });
+      await home.idle();
+    }
+    expect(waiting().approval!.id).toBe(asked);
+    expect(added(at)).toBe(false);
+  });
+
+  test('a yes typed right after the question counts, and a no leaves everything as it was', async () => {
+    const one = await start();
+    one.home.say('yes, go ahead');
+    await one.home.idle();
+    expect(added(one.at)).toBe(true);
+    const two = await start();
+    two.home.say('Not now.');
+    await two.home.idle();
+    expect(added(two.at)).toBe(false);
+    expect(two.waiting()).toMatchObject({ state: 'done' });
+    expect(two.waiting().basis).toContain('nothing went in');
+  });
+
+  test('a yes that was given just before the server stopped is carried out after it starts', async () => {
+    const { at, home, openAgain, waiting } = await start();
+    home.workers.decide(waiting().id, waiting().approval!.id, true);
+    home.close();
+    expect(added(at)).toBe(false);
+    const next = openAgain();
+    await next.idle();
+    expect(added(at)).toBe(true);
+    expect(next.workers.all()[0]).toMatchObject({ state: 'done', approval: null });
+  });
+});

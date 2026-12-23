@@ -1,14 +1,17 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import type { Capability } from './capability.ts';
+import type { After, Ask, Capability, Use } from './capability.ts';
 import { asText } from './form.ts';
 import type { Tool } from './model.ts';
+import { Copy, type Offer, type Project } from './project.ts';
 import type { Worker } from './workers.ts';
 
 export interface WorkshopOptions {
   /** Each worker that builds gets a folder of its own in here, and can touch nothing else. */
   folder: string;
   timeoutMs?: number;
+  /** Work on this project, in a copy of its own, instead of starting from nothing. */
+  project?: Project;
 }
 
 /** The command line that runs `command` shut in to one folder. */
@@ -54,7 +57,7 @@ const TOOLS = [
  * Lets a worker write and run code. Commands are shut in by the operating system: they can change only
  * the worker's folder, can't read the person's files, and have no network. Null where there's no way to do that.
  */
-export function workshop({ folder, timeoutMs = TIMEOUT_MS }: WorkshopOptions): Capability | null {
+export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOptions): Capability | null {
   const shut = findShut();
   if (!shut) return null;
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -69,7 +72,22 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS }: WorkshopOptions): C
     return path;
   };
 
+  const copies = new Map<string, { copy: Copy; opened: Promise<void> }>();
+  const copyFor = async (worker: Worker): Promise<Copy> => {
+    const place = placeOf(worker);
+    const known = copies.get(worker.id);
+    const copy = known?.copy ?? new Copy(project!, join(root, '.history', basename(place)), place);
+    const opened = known?.opened ?? copy.open();
+    copies.set(worker.id, { copy, opened });
+    await opened.catch((error: unknown) => {
+      copies.delete(worker.id);
+      throw error;
+    });
+    return copy;
+  };
+
   const act = async (name: string, input: Record<string, unknown>, worker: Worker, signal: AbortSignal): Promise<string> => {
+    if (project) await copyFor(worker);
     const place = placeOf(worker);
     switch (name) {
       case 'list_files': {
@@ -109,14 +127,17 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS }: WorkshopOptions): C
   };
 
   return {
-    name: 'build',
-    summary: 'write and run code in a folder of its own, to build and test an app, a tool or a script',
-    about: `You can write and run code with your tools. You have a folder of your own that stays between parts. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${toolsHere().join(', ') || 'a plain shell'}).
+    name: project ? `project:${project.name}` : 'build',
+    summary: project
+      ? `change the code of ${project.name}, in a copy. The person sees the changes and says yes before any go in`
+      : 'write and run code in a folder of its own, to build and test an app, a tool or a script',
+    about: `${project ? `You work on ${project.name}. Your folder holds a copy of it, made from its last commit. When your work is done, the person is shown every change you made to it and decides whether it goes in, so leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${toolsHere().join(', ') || 'a plain shell'}).
 Build small, then run it, then build on it. Look at what a command printed before you decide it worked. Measure when a number is asked for.
 A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.`,
     tools: TOOLS,
     readsOutside: false,
     handsOn: true,
+    isPrivate: project !== undefined,
     doing: (input) => {
       if (typeof input['command'] === 'string') return `Running ${input['command'].replace(/\s+/g, ' ').slice(0, 60)}`;
       if (typeof input['path'] !== 'string' || input['path'] === '.') return 'Looking at its files';
@@ -133,7 +154,8 @@ A test you made with the same numbers and beliefs as the code proves nothing, be
         return `That didn’t work: ${error instanceof Error ? error.message.replaceAll(root, '') : 'unknown reason'}`;
       }
     },
-    now(worker) {
+    async now(worker) {
+      if (project) await copyFor(worker);
       const files = list(placeOf(worker));
       return files.length ? `Your folder now:\n${files.join('\n')}` : 'Your folder is empty.';
     },
@@ -152,6 +174,39 @@ A test you made with the same numbers and beliefs as the code proves nothing, be
         '</details>',
       ].join('\n\n');
     },
+    ...(project && {
+      async whenDone(worker: Worker): Promise<Ask | null> {
+        const copy = await copyFor(worker);
+        const offer = await copy.offer(worker.title, worker.summary ?? '');
+        return offer && asking(project, offer);
+      },
+      async afterYes(input: Record<string, unknown>, { worker }: Use): Promise<After> {
+        const copy = await copyFor(worker);
+        const { commit, base, branch } = input as Pick<Offer, 'commit' | 'base' | 'branch'>;
+        const merged = await copy.merge({ commit, base, branch });
+        if (merged.went === 'in') return { said: `It’s in ${project.name}${branch && `, on ${branch}`}, as ${commit.slice(0, 8)}.` };
+        if (merged.went === 'blocked') return { said: `Nothing was changed. Git wouldn’t put it in: ${merged.why}`, blocked: true };
+        const clashes = await copy.catchUp();
+        return {
+          said: `${project.name} changed since I asked, so nothing went in yet. I’m bringing my work up to date and will ask again.`,
+          task: `${project.name} changed while you worked. Your folder now holds the newest version with your changes on top. ${clashes.length ? `Both changed these, and they now hold both versions between <<<<<<< and >>>>>>> marks. Keep what each was for and take the marks out: ${clashes.join(', ')}.` : 'Nothing clashed.'} Run the tests again and put right what broke.`,
+        };
+      },
+    }),
+  };
+}
+
+function asking(project: Project, { commit, base, branch, files, diff, runs, left }: Offer): Ask {
+  return {
+    question: `Put ${files === 1 ? 'this change to 1 file' : `these changes to ${files} files`} in ${project.name}?`,
+    detail: diff,
+    mind: [
+      ...(runs.length ? [`These can run commands by themselves on this computer once they’re in: ${runs.slice(0, 8).join(', ')}${runs.length > 8 ? ` and ${runs.length - 8} more` : ''}`] : []),
+      ...(left.length ? [`Left out. ${left.slice(0, 8).join('; ')}`] : []),
+    ],
+    yes: 'Put it in',
+    no: 'Not now',
+    input: { commit, base, branch },
   };
 }
 

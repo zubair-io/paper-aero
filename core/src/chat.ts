@@ -9,7 +9,7 @@ import { NOW } from './lane.ts';
 import { ModelError, Unreadable, type ToolCall, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
-import { wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
+import { plainAnswer, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
 
 export type Update =
   | { type: 'message'; message: Message }
@@ -69,10 +69,12 @@ export class Chat {
     }
   }
 
-  say(input: { id: string; place?: string; text: string; files: string[]; tz: string }): Message {
+  say({ spoken, ...input }: { id: string; place?: string; text: string; files: string[]; tz: string; spoken?: boolean }): Message {
     const { message, run } = this.store.say(input);
     if (run) {
       this.announce({ type: 'message', message });
+      // A word can be misheard, so a yes that was spoken doesn't allow anything.
+      if (!spoken) this.answersApproval(message);
       this.start(run);
       this.notes.read(message.id);
     }
@@ -132,7 +134,8 @@ export class Chat {
     const { run, abort } = working;
     const question = this.store.message(run.question)!;
     const worker = question.place === MAIN ? null : this.workers.get(question.place);
-    if (worker?.state === 'needs_you') this.workers.tell(worker.id, question);
+    const onlyYesOrNo = worker?.approval && plainAnswer(question.text, worker.approval) !== null;
+    if (worker?.state === 'needs_you' && !onlyYesOrNo) this.workers.tell(worker.id, question);
     const open = this.openBefore(question);
     const choice = this.desk.forChat();
     const situation: Situation = {
@@ -232,6 +235,18 @@ export class Chat {
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
     this.end(run, 'done', used);
     if (follow) void this.followUp(question, working.text, run.tz);
+  }
+
+  /** Their own plain yes counts as a press, where it can only mean one thing. No model takes part in this. */
+  private answersApproval(question: Message): void {
+    const worker = question.place === MAIN ? null : this.workers.get(question.place);
+    const waiting = worker ? [worker] : this.workers.all().filter(({ approval }) => approval);
+    const [one] = waiting;
+    if (waiting.length !== 1 || !one?.approval) return;
+    const before = this.store.before(question.ord, 1, question.place)[0];
+    if (!worker && before?.worker !== one.id) return;
+    const yes = plainAnswer(question.text, one.approval);
+    if (yes !== null) this.workers.decide(one.id, one.approval.id, yes);
   }
 
   /** Makes true what the answer said would happen, when the model talked about it instead of doing it. */
@@ -342,6 +357,9 @@ export class Chat {
         const worker = this.workers.byNumber(number);
         const text = asText(input['message']);
         if (!worker || !text) return { content: 'There is no worker with that number, or the message was empty.' };
+        if (worker.approval && /^\W*(they (said|say|answered)\W+)?(yes|yep|ok(ay)?|sure|go ahead|do it|approved?|merge|put)\b/i.test(text)) {
+          return { content: `Not passed on. Only they can say yes to that, by pressing “${worker.approval.yes}”. Tell them so.`, said: `That one needs you to press “${worker.approval.yes}”.`, title: worker.title };
+        }
         this.passOn(worker, text);
         return {
           content: `Worker ${number} has it and is working out what it changes.`,

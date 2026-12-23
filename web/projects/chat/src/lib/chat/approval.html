@@ -1,0 +1,25 @@
+@if (open(); as approval) {
+  @for (mind of approval.mind; track mind) {
+    <p>{{ mind }}</p>
+  }
+  <div class="answers">
+    <button type="button" class="yes" (click)="say(true)">{{ approval.yes }}</button>
+    <button type="button" (click)="say(false)">{{ approval.no }}</button>
+    <button type="button" [attr.aria-expanded]="shown()?.id === approval.id" (click)="look()">
+      {{ shown()?.id === approval.id ? 'Hide the details' : 'Show the details' }}
+    </button>
+  </div>
+  @if (shown(); as detail) {
+    @if (detail.id === approval.id) {
+      <pre
+        #box
+        tabindex="0"
+        aria-label="Exactly what would happen"
+      >@for (line of detail.lines; track $index) {<span [class]="line.kind">{{ line.text }}
+</span>}</pre>
+    }
+  }
+  @if (problem()) {
+    <p role="alert">{{ problem() }}</p>
+  }
+}
