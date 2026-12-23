@@ -1,3 +1,4 @@
+import { chmodSync, existsSync, renameSync } from 'node:fs';
 import { Database } from 'bun:sqlite';
 
 const MIGRATIONS = [
@@ -207,6 +208,7 @@ export function openDatabase(path: string): Database {
   if (version > MIGRATIONS.length) {
     throw new Error(`This database was made by a newer Paper Aero (version ${version}).`);
   }
+  if (version > 0 && version < MIGRATIONS.length) keepCopy(db, `${path}.before-${version}`);
   MIGRATIONS.slice(version).forEach((sql, i) => {
     db.transaction(() => {
       db.exec(sql);
@@ -214,4 +216,13 @@ export function openDatabase(path: string): Database {
     })();
   });
   return db;
+}
+
+/** An older Paper Aero can't open what a newer one changed, so going back needs the database as it was. */
+function keepCopy(db: Database, to: string): void {
+  if (existsSync(to)) return;
+  const partial = `${to}.${crypto.randomUUID()}.part`;
+  db.query('VACUUM INTO ?').run(partial);
+  chmodSync(partial, 0o600);
+  renameSync(partial, to);
 }
