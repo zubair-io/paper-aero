@@ -6,6 +6,7 @@ import { openDatabase } from './db.ts';
 import { Desk, type Connect, type HostConnection } from './desk.ts';
 import { FileStore } from './files.ts';
 import { createHandler, type Handler } from './handler.ts';
+import { Lock } from './lock.ts';
 import { Notes } from './notes.ts';
 import { Plugins } from './plugins.ts';
 import { Store } from './store.ts';
@@ -17,6 +18,11 @@ export interface HomeOptions {
   folder: string;
   /** Models the app around Paper Aero already has. */
   connections?: HostConnection[];
+  /**
+   * Locks the keys of models and plug-ins, so a copy of the folder holds none that can be read. At least 32 characters
+   * that nobody can guess, kept outside the folder. With another one, or none, those keys have to be put in again.
+   */
+  secret?: string;
   /** What workers can do beyond thinking. */
   capabilities?: Capability[];
   /** For tests. */
@@ -41,9 +47,11 @@ export interface Home extends Handler {
 }
 
 /** One person's Paper Aero: a conversation, what it knows, and the workers beside it. */
-export function openHome({ folder, connections, capabilities = [], connect, download, retryAfter }: HomeOptions): Home {
+export function openHome({ folder, connections, secret, capabilities = [], connect, download, retryAfter }: HomeOptions): Home {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const store = new Store(openDatabase(join(folder, 'paper-aero.sqlite')));
+  const lock = new Lock(secret);
+  lock.closeAll(store.db);
   const files = new FileStore(folder);
   const listeners = new Set<(update: Update) => void>();
   const announce = (update: Update) => listeners.forEach((listener) => listener(update));
@@ -51,7 +59,7 @@ export function openHome({ folder, connections, capabilities = [], connect, down
     listeners.add(listener);
     return () => listeners.delete(listener);
   };
-  const desk = new Desk(store, connect);
+  const desk = new Desk(store, connect, Date.now, lock);
   if (connections) desk.keepInStep(connections);
   const notes = new Notes(
     store,
@@ -62,7 +70,7 @@ export function openHome({ folder, connections, capabilities = [], connect, down
     },
     retryAfter?.[0],
   );
-  const plugins = new Plugins(store.db);
+  const plugins = new Plugins(store.db, lock);
   const able = () => [...capabilities, ...plugins.capabilities()];
   const workers = new Workers(store, desk, notes, able, announce, retryAfter);
   const chat = new Chat(store, files, desk, notes, workers, able, announce, retryAfter);
