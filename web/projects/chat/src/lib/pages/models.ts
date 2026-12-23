@@ -22,6 +22,9 @@ const RATINGS = [
   { value: 5, means: 'the cleverest, costs the most' },
 ];
 
+/** With less than this many tokens, a few pages of reading don't fit any more. */
+const ROOMY = 16_000;
+
 /** Which models you've connected, how clever each one is, and how much of each plan is left. */
 @Component({
   selector: 'aero-models',
@@ -36,6 +39,7 @@ export class ModelsPage {
   protected readonly connectAt = inject(Places).host.connectAt;
   protected readonly providers = PROVIDERS;
   protected readonly ratings = RATINGS;
+  protected readonly roomy = ROOMY;
   protected readonly provider = signal<(typeof PROVIDERS)[number] | null>(null);
   protected readonly unfolded = signal<ReadonlySet<string>>(new Set());
   protected readonly busy = signal(false);
@@ -65,6 +69,10 @@ export class ModelsPage {
     if (!tokenLimit) return used ? `${short(used)} tokens used this month` : 'No limit set';
     const now = period === 'day' ? 'today' : `this ${period}`;
     return `${Math.round(left * 100)}% left ${now}, of ${short(tokenLimit)} tokens`;
+  }
+
+  protected wordsIn(tokens: number): string {
+    return (Math.round((tokens * 0.75) / 500) * 500).toLocaleString();
   }
 
   /** Two plans at the same provider need telling apart. */

@@ -76,6 +76,13 @@
                   </label>
                 }
               </fieldset>
+              @if (model.context && model.context < roomy) {
+                <p class="cramped">
+                  This model is loaded with room for only about {{ wordsIn(model.context) }} words at a time,
+                  so workers read less and get more wrong. Raise its context length in Ollama to 32,000 or
+                  more if the computer it runs on has the memory.
+                </p>
+              }
             </li>
           }
           @if (connection.rest.length) {

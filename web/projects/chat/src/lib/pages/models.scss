@@ -80,6 +80,12 @@ li {
   justify-content: space-between;
   min-height: 52px;
 }
+.cramped {
+  width: calc(100% - 34px);
+  margin: 4px 0 12px 34px;
+  font: var(--transit-callout-font);
+  color: var(--transit-ink-2);
+}
 .use {
   display: flex;
   align-items: center;

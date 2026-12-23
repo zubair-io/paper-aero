@@ -118,6 +118,8 @@ export interface ModelInfo {
   name: string;
   inUse: boolean;
   rating: number;
+  /** How many tokens it was loaded for, when that is known. */
+  context: number | null;
 }
 
 export interface Models {
