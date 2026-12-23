@@ -307,7 +307,12 @@ async function readHtml(html: string, at: URL): Promise<Page> {
         if (!hidden && URL.canParse(href, at.href) && /^https?:$/.test(new URL(href, at).protocol)) links.add(tidy(new URL(href, at).href));
       },
     })
-    .on(BLOCKS, { element: () => void (text += '\n') })
+    .on(BLOCKS, {
+      element() {
+        text += '\n';
+        if (naming !== -1 && columns.length) columns[naming] += '\n';
+      },
+    })
     .on('table', {
       element(element) {
         columns = [];
