@@ -569,7 +569,10 @@ impl Render for WorkPage {
             .relative()
             .flex()
             .flex_col()
-            .track_focus(&self.focus)
+            // With a box to type in, a click elsewhere must not take the keyboard from it.
+            .when(self.composer.is_none(), |page| {
+                page.track_focus(&self.focus)
+            })
             .on_action(cx.listener(|page, _: &PageUp, _, cx| page.scroll(-PAGE, cx)))
             .on_action(cx.listener(|page, _: &PageDown, _, cx| page.scroll(PAGE, cx)))
             .child(if self.rows.is_empty() {

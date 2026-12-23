@@ -193,8 +193,9 @@ impl Editing {
 
     /// Takes words from elsewhere (another device's draft), keeping the caret where it can.
     pub fn set_text(&mut self, text: &str) {
-        let caret = self.caret().min(text.len());
-        let caret = (0..=caret)
+        let at_end = self.caret() == self.text.len();
+        let caret = if at_end { usize::MAX } else { self.caret() };
+        let caret = (0..=caret.min(text.len()))
             .rev()
             .find(|at| text.is_char_boundary(*at))
             .unwrap_or(0);
@@ -299,6 +300,19 @@ mod tests {
         editing.move_to(0, true);
         assert_eq!(editing.selected_text(), "one ");
         assert!(editing.reversed);
+    }
+
+    #[test]
+    fn other_words_keep_the_caret_at_the_end() {
+        let mut editing = Editing::default();
+        editing.set_text("half a thought");
+        assert_eq!(editing.caret(), 14);
+        editing.left(false);
+        editing.set_text("half");
+        assert_eq!(editing.caret(), 4);
+        editing.left(false);
+        editing.set_text("half a thought");
+        assert_eq!(editing.caret(), 3);
     }
 
     #[test]
