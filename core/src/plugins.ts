@@ -206,8 +206,7 @@ export class Plugins {
           return `${fenced(`${row.name} didn’t do it`, error.message)}${doubt}`;
         }
       },
-      receipt: (worker) => this.receipt(row, worker),
-      used: ({ id }) => this.db.query("SELECT 1 FROM plugin_calls WHERE plugin = ? AND worker = ? AND outcome = 'done'").get(row.id, id) !== null,
+      used: (worker) => this.usesOf(row, worker),
       label: row.name,
     };
   }
@@ -220,13 +219,11 @@ export class Plugins {
     return done ? [row.id, worker.id, tool.name, given].join(' ') : null;
   }
 
-  /** What was really asked of it since the last part, from the record and not from what the model says it did. */
-  private receipt(row: Row, worker: Worker): string {
-    const calls = this.db.query('SELECT tool, approved, outcome FROM plugin_calls WHERE plugin = ? AND worker = ? AND told = 0 ORDER BY rowid').all(row.id, worker.id) as { tool: string; approved: number; outcome: string }[];
-    if (!calls.length) return '';
-    this.db.query('UPDATE plugin_calls SET told = 1 WHERE plugin = ? AND worker = ?').run(row.id, worker.id);
+  /** What was really asked of it, from the record and not from what the model says it did. A part written again changes nothing here. */
+  private usesOf(row: Row, worker: Worker): string {
+    const calls = this.db.query('SELECT tool, approved, outcome FROM plugin_calls WHERE plugin = ? AND worker = ? ORDER BY rowid').all(row.id, worker.id) as { tool: string; approved: number; outcome: string }[];
     const said = calls.map(({ tool, approved, outcome }) => `${plainName(tool)}${approved ? ', with your yes' : ''}${outcome === 'done' ? '' : outcome === 'failed' ? ', which didn’t work' : ', which may or may not have happened'}`);
-    return `*Used ${row.name}: ${[...new Set(said)].map((each) => `${each}${times(said.filter((other) => other === each).length)}`).join('; ')}.*`;
+    return [...new Set(said)].map((each) => `${each}${times(said.filter((other) => other === each).length)}`).join('; ');
   }
 
   private rows(): Row[] {

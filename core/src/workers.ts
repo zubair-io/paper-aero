@@ -130,7 +130,7 @@ const LOOK_UP = `Look up the facts that matter most, before anything else. You m
 const NOT_YET = `Not yet: you haven't read a page. Search for the one fact the whole answer rests on most, compare it with what the piece says, and then call check.`;
 const VERDICT = `That wasn't a call of check. Write what you found as JSON and nothing else: {"problems": [{"part": 1, "kind": "fact", "wrong": "…", "instead": "…", "source": "…"}], "confirmed": [{"part": 1, "words": "…", "source": "…"}]}. Empty lists if everything holds.`;
 /** Up to here, an easy piece made with their own things has nothing to be checked against, and is sooner read than checked. */
-const SHORT_WORDS = 250;
+const SHORT_WORDS = 600;
 /** How often a check may come back as talk before the piece goes out marked as unchecked. */
 const MOST_TALK = 2;
 const UNCHECKED = MOST_CHECKS + 1;
@@ -1184,7 +1184,7 @@ export class Workers {
     });
     if (this.pending(worker.id).length) return false;
     const text = this.onlyOpened(worker, summary.trim()) || worker.parts[0]!.text.split('\n\n')[0]!;
-    if (!this.handsOn(worker)) this.set(worker.id, { basis: [describeBasis(this.get(worker.id)!, this.having(worker).flatMap((each) => (each.label && each.used?.(worker) ? [each.label] : []))), this.timesChecked(worker) === UNCHECKED && 'The model didn’t manage to check this piece.'].filter(Boolean).join(' ') });
+    if (!this.handsOn(worker)) this.set(worker.id, { basis: [describeBasis(this.get(worker.id)!, this.usesOf(worker)), this.timesChecked(worker) === UNCHECKED && 'The model didn’t manage to check this piece.'].filter(Boolean).join(' ') });
     const finished = { ...this.get(worker.id)!, summary: text };
     for (const capability of this.having(worker)) {
       const ask = await capability.whenDone?.(finished);
@@ -1199,6 +1199,14 @@ export class Workers {
     return true;
   }
 
+  /** "Calendar (list_events; add_event, with your yes)", for everything of theirs it really used. */
+  private usesOf(worker: Worker): string[] {
+    return this.having(worker).flatMap((each) => {
+      const uses = each.used?.(worker);
+      return each.label && uses ? [`${each.label} (${uses})`] : [];
+    });
+  }
+
   private askPerson(worker: Worker, question: string, replies: string[]): void {
     this.set(worker.id, { state: 'needs_you', doing: 'Waiting for your answer', asks: question, replies: JSON.stringify(replies) });
     this.post(worker, question);
@@ -1208,7 +1216,8 @@ export class Workers {
     const abort = this.working.get(id);
     this.working.delete(id);
     // What came of a yes or a no goes under the work. Its short version stays what it was.
-    const said = says ? (basis === undefined ? { summary: says } : { basis }) : {};
+    const uses = state === 'done' ? [] : this.usesOf(this.get(id)!);
+    const said = says ? (basis === undefined ? { summary: says } : { basis }) : uses.length ? { basis: `Before it stopped, it used ${uses.join(' and ')}.` } : {};
     this.set(id, { state, error, asks: null, replies: '[]', approval: null, doing: '', ended: Date.now(), ...said });
     abort?.abort();
     const worker = this.get(id)!;
@@ -1390,14 +1399,16 @@ export function shortReplies(given: unknown, question: string): string[] {
 
 /** The true state of a worker, in words a model can repeat. */
 export function describeWorker(worker: Worker, now = Date.now()): string {
-  const { number, title, state, doing, parts, asks, summary, error, at, ended, approval } = worker;
+  const { number, title, state, doing, parts, asks, summary, error, at, ended, approval, can, basis } = worker;
   const minutes = Math.max(1, Math.round((now - at) / 60_000));
   const done = parts.filter((part) => part.state === 'done').map((part) => part.title);
   const left = parts.filter((part) => part.state === 'waiting').map((part) => part.title);
   const words = parts.reduce((sum, { text }) => sum + (text.match(/\S+/g)?.length ?? 0), 0);
   const name = `Worker ${number}, "${title}"`;
   const ago = ended ? `${Math.max(1, Math.round((now - ended) / 60_000))} min ago` : '';
-  if (state === 'done') return `${name}: finished ${ago}. Its short version: ${JSON.stringify(summary)}`;
+  // A project's short version was written before their yes or no, so what came of that goes with it.
+  const since = can.some((each) => each.startsWith('project:')) && basis ? ` What came of it after that, which counts over the short version: ${JSON.stringify(basis)}` : '';
+  if (state === 'done') return `${name}: finished ${ago}. Its short version: ${JSON.stringify(summary)}${since}`;
   if (state === 'failed') return `${name}: failed ${ago}. ${error}`;
   if (state === 'stopped') return `${name}: stopped by them ${ago}.`;
   if (state === 'needs_you' && approval) {
@@ -1522,7 +1533,7 @@ export function isAlike(one: string, other: string): boolean {
 function describeBasis({ pages, parts }: Worker, asked: string[]): string {
   const used = pages.filter((page) => parts.some(({ text }) => text.includes(`](${page})`) || text.includes(`](${decoded(page)})`)));
   const rest = 'come from what the model remembers or works out, so check one before you rely on it.';
-  if (asked.length) return `Made with ${asked.join(' and ')}, and each part says what for. Anything ${asked.length > 1 ? 'they' : 'it'} didn’t give ${rest.replace(/^come/, 'comes').replace('check one', 'check it')}`;
+  if (asked.length) return `Made with ${asked.join(' and ')}. Anything ${asked.length > 1 ? 'they' : 'it'} didn’t give ${rest.replace(/^come/, 'comes').replace('check one', 'check it')}`;
   if (!pages.length) return `Nothing here was looked up. Its facts and numbers ${rest}`;
   if (!used.length) return `It opened ${pages.length} ${pages.length === 1 ? 'page' : 'pages'}, and none is linked to anything here. Its facts and numbers ${rest}`;
   return `Backed by ${used.map((page) => `[${nameOfPage(page)}](${page})`).join(', ')}. Facts and numbers without a link beside them ${rest}`;

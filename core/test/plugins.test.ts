@@ -191,8 +191,7 @@ describe('a worker with one', () => {
     expect(worker!.state).toBe('done');
     expect(worker!.parts[0]!.text).toContain('[here](https://calendar.example/events/7)');
     expect(worker!.parts[0]!.text).not.toContain('evil.example');
-    expect(worker!.parts[0]!.text).toContain('*Used Calendar: list_events.*');
-    expect(worker!.basis).toStartWith('Made with Calendar');
+    expect(worker!.basis).toStartWith('Made with Calendar (list_events). Anything it didn’t give');
     expect(home.plugins.all()[0]).toMatchObject({ used: 1 });
   });
 
@@ -215,7 +214,7 @@ describe('a worker with one', () => {
     expect(home.workers.decide(id, approval!.id, true)).toBe(false);
     await home.idle();
     expect(server.events).toHaveLength(1);
-    expect(home.workers.get(id)!.parts[0]!.text).toContain('*Used Calendar: add_event, with your yes.*');
+    expect(home.workers.get(id)!.basis).toStartWith('Made with Calendar (add_event, with your yes).');
   });
 
   test('does the same thing a second time only when it insists, and says so when it asks', async () => {
@@ -269,7 +268,22 @@ describe('a worker with one', () => {
       return checks;
     };
     expect(await checksOf('Dentist at ten.')).toBe(0);
-    expect(await checksOf('Dentist at ten. '.repeat(60))).toBeGreaterThan(0);
+    expect(await checksOf('Dentist at ten. '.repeat(120))).toBeGreaterThan(0);
+  });
+
+  test('work that was stopped still says what it used', async () => {
+    const server = calendar();
+    const home = withCalendar((turns, _, write) => {
+      if (turns.at(-1)!.role === 'tool') return call('ask_person', { question: 'Which day?' });
+      return all(turns).includes('ask_person') ? write('Fine.') : call('calendar__list_events', {});
+    });
+    await connect(home, server.url);
+    home.say('What is on?');
+    await until('it asks', () => home.workers.all()[0]?.asks);
+    await home.idle();
+    const { id } = home.workers.all()[0]!;
+    home.workers.stop(id);
+    expect(home.workers.get(id)).toMatchObject({ state: 'stopped', basis: 'Before it stopped, it used Calendar (list_events).' });
   });
 
   test('a no means nothing happens', async () => {
