@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import type { Capability } from './capability.ts';
+import { Lock } from './lock.ts';
 import { Mcp, McpError, type McpTool } from './mcp.ts';
 import type { Worker } from './workers.ts';
 import { cleaned, fenced, isPublic, URLS } from './web.ts';
@@ -70,6 +71,7 @@ export class Plugins {
 
   constructor(
     private readonly db: Database,
+    private readonly lock = new Lock(),
     private readonly open = (url: string, key: string | null) => new Mcp(url, key),
   ) {}
 
@@ -94,7 +96,7 @@ export class Plugins {
     const tools = await this.toolsOf(client);
     const id = crypto.randomUUID();
     this.db.transaction(() => {
-      this.db.query('INSERT INTO plugins (id, slug, name, about, url, key, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, this.freeSlug(name), name, about, url, key, Date.now());
+      this.db.query('INSERT INTO plugins (id, slug, name, about, url, key, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, this.freeSlug(name), name, about, this.lock.close(url, `plugins.url.${id}`), key === null ? null : this.lock.close(key, `plugins.key.${id}`), Date.now());
       tools.forEach((tool, i) => this.saveTool(id, i, tool));
     })();
     this.clients.set(id, client);
@@ -197,6 +199,7 @@ export class Plugins {
           const words = said.length > MOST_WORDS ? `${said.slice(0, MOST_WORDS)}… [shortened. Ask for less at a time to see the rest]` : said;
           return `${worked ? '' : 'It didn’t work. '}${fenced(`What ${row.name} gave back`, words || '(Nothing.)')}`;
         } catch (error) {
+          if (error instanceof PluginProblem) return `Nothing was done. ${error.message}`;
           if (!(error instanceof McpError)) {
             if (signal.aborted) note('unknown');
             throw error;
@@ -227,7 +230,11 @@ export class Plugins {
   }
 
   private rows(): Row[] {
-    return this.db.query('SELECT id, slug, name, about, url, key FROM plugins WHERE removed = 0 ORDER BY at, rowid').all() as Row[];
+    const rows = this.db.query('SELECT id, slug, name, about, url, key FROM plugins WHERE removed = 0 ORDER BY at, rowid').all() as Row[];
+    return rows.map((row) => {
+      const [url, key] = [this.lock.open(row.url, `plugins.url.${row.id}`), row.key && this.lock.open(row.key, `plugins.key.${row.id}`)];
+      return url === null || (row.key && key === null) ? { ...row, url: '', key: null } : { ...row, url, key };
+    });
   }
 
   private row(id: string): Row {
@@ -261,6 +268,7 @@ export class Plugins {
   }
 
   private client(row: Row): Mcp {
+    if (!row.url) throw new PluginProblem(`The address and key of ${row.name} can’t be read here any more. Remove it and connect it again.`);
     const client = this.clients.get(row.id) ?? this.open(row.url, row.key);
     this.clients.set(row.id, client);
     return client;
@@ -287,6 +295,7 @@ function checkAddress(url: string): void {
 
 /** Some services put the key in the address. */
 function withoutSecrets(url: string): string {
+  if (!url) return '';
   const { origin, pathname, search } = new URL(url);
   return `${origin}${pathname}${search ? '?…' : ''}`;
 }

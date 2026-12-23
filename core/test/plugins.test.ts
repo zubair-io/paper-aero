@@ -2,6 +2,9 @@ import type { Device } from '../src/handler.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { standsAlone } from '../src/follow.ts';
 import type { Tool, Turn } from '../src/model.ts';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { openHome } from '../src/home.ts';
 import { Mcp } from '../src/mcp.ts';
 import { call, cleanUp, everything, folder, has, openWith, scripted, until } from './help.ts';
 
@@ -379,6 +382,41 @@ describe('a worker with one', () => {
     expect(await given(['plugin:calendar', 'web'])).toEqual(['calendar__list_events', 'calendar__add_event']);
     expect((await given(['plugin:calendar', 'project:x'])).filter((name) => /__|file/.test(name))).toEqual(['read_file']);
     expect((await given([])).some((name) => name.startsWith('calendar__'))).toBe(false);
+  });
+
+  test('with a secret, nothing in the folder shows its key or address, and it still works after opening again', async () => {
+    const server = calendar();
+    server.state.key = 'calendar-key-1234';
+    const at = folder();
+    const secret = 'a'.repeat(20) + 'nobody-can-guess';
+    const readable = () => readdirSync(at).some((name) => /sqlite/.test(name) && ['calendar-key-1234', 'token=5678', 'model-key-91011'].some((words) => readFileSync(join(at, name)).includes(words)));
+    const open = (more: { secret?: string }) => openHome({ folder: at, retryAfter: [1, 1], connect: () => scripted(async () => {}), ...more });
+
+    const plain = open({});
+    await plain.plugins.add({ name: 'Calendar', about: '', url: `${server.url}?token=5678`, key: 'calendar-key-1234' });
+    plain.desk.saveConnection({ id: 'mine', name: 'Mine', url: 'http://localhost:1/v1', key: 'model-key-91011' });
+    plain.close();
+    expect(readable()).toBe(true);
+
+    const locked = open({ secret });
+    expect(readable()).toBe(false);
+    await locked.plugins.add({ name: 'Second', about: '', url: `${server.url}?token=5678`, key: 'calendar-key-1234' });
+    locked.desk.saveConnection({ id: 'other', name: 'Other', url: 'http://localhost:1/v1', key: 'model-key-91011' });
+    expect(readable()).toBe(false);
+    locked.close();
+
+    const again = open({ secret });
+    for (const { id } of again.plugins.all()) await again.plugins.look(id);
+    expect(again.desk.connections().map(({ key }) => key)).toEqual(['model-key-91011', 'model-key-91011']);
+    again.close();
+
+    const wrong = open({ secret: 'b'.repeat(40) });
+    const [first] = wrong.plugins.all();
+    expect(first!.url).toBe('');
+    expect(wrong.plugins.look(first!.id)).rejects.toThrow('connect it again');
+    expect(wrong.desk.connections()[0]!.key).toBeNull();
+    wrong.close();
+    expect(() => open({ secret: 'short' })).toThrow('32 characters');
   });
 
   describe('after something private came in', () => {

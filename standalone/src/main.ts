@@ -29,6 +29,7 @@ const projects = (env['PROJECTS'] ?? '').split(':').filter(Boolean).flatMap((pat
 });
 const home = openHome({
   folder,
+  ...(env['SECRET'] ? { secret: env['SECRET'] } : {}),
   capabilities: [...(env['LOOK_UP'] === 'no' ? [] : [web({ searchKey: env['BRAVE_SEARCH_KEY'] })]), ...(build ? [build] : []), ...projects],
   connections: url && model ? [{ id: 'env', name: env['MODEL_FROM'] ?? providerAt(url), url, key: key || null, slots: Number(env['MODEL_SLOTS']) || undefined, models: [model] }] : [],
 });
