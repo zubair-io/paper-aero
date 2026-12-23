@@ -245,6 +245,45 @@ impl Client {
             .map_err(|error| format!("{what}: {error}"))
     }
 
+    /// Like `read` (without a `body`) and `change`, but a refusal comes back in the home's own words.
+    /// `otherwise` is what to say when it gave none.
+    pub fn ask<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&impl Serialize>,
+        otherwise: &str,
+    ) -> Result<T, String> {
+        #[derive(Deserialize)]
+        struct Refusal {
+            error: String,
+        }
+        let failed = || otherwise.to_string();
+        let request = ureq::http::Request::builder()
+            .method(method)
+            .uri(format!("{}{path}", self.api));
+        let answer = match body {
+            None => request.body(()).map(|request| {
+                let request = self.agent.configure_request(request);
+                self.agent.run(request.http_status_as_error(false).build())
+            }),
+            Some(body) => request
+                .header("origin", &self.origin)
+                .header("content-type", "application/json")
+                .body(serde_json::to_string(body).map_err(|_| failed())?)
+                .map(|request| {
+                    let request = self.agent.configure_request(request);
+                    self.agent.run(request.http_status_as_error(false).build())
+                }),
+        };
+        let mut answer = answer.map_err(|_| failed())?.map_err(|_| failed())?;
+        if !answer.status().is_success() {
+            let refusal = answer.body_mut().read_json::<Refusal>();
+            return Err(refusal.map_or_else(|_| failed(), |refusal| refusal.error));
+        }
+        answer.body_mut().read_json::<T>().map_err(|_| failed())
+    }
+
     /// Says something in `place`: the main conversation or a worker's id.
     pub fn say(&self, said: &Said) -> Result<(), String> {
         self.agent
@@ -521,6 +560,48 @@ fn rev_of(update: &Update) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A home that gives one answer, and the request it got.
+    fn home_answering(status: &str, body: &str) -> (Client, thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let answer = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let heard = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_millis(300)))
+                .unwrap();
+            let mut heard = Vec::new();
+            let _ = stream.read_to_end(&mut heard);
+            stream.write_all(answer.as_bytes()).unwrap();
+            String::from_utf8(heard).unwrap()
+        });
+        (Client::new(&address), heard)
+    }
+
+    #[test]
+    fn a_refusal_is_in_the_homes_own_words() {
+        let (client, _) = home_answering("409 Conflict", r#"{"error":"That model is gone."}"#);
+        let refused = client.ask::<i64>("PUT", "/defaults", Some(&1), "That didn’t work.");
+        assert_eq!(refused, Err("That model is gone.".into()));
+        let (client, _) = home_answering("502 Bad Gateway", "<html>");
+        let refused = client.ask::<i64>("GET", "/models", None::<&()>, "That didn’t work.");
+        assert_eq!(refused, Err("That didn’t work.".into()));
+    }
+
+    #[test]
+    fn asking_sends_the_body_and_reads_the_answer() {
+        let (client, heard) = home_answering("200 OK", "7");
+        let answer = client.ask::<i64>("PATCH", "/models/a", Some(&[1, 2]), "No.");
+        assert_eq!(answer, Ok(7));
+        let heard = heard.join().unwrap();
+        assert!(heard.starts_with("PATCH /api/models/a HTTP/1.1"));
+        assert!(heard.contains("origin: http://127.0.0.1") && heard.ends_with("[1,2]"));
+    }
 
     #[test]
     fn reads_the_updates_the_core_sends() {

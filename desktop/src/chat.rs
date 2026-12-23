@@ -5,6 +5,7 @@ use crate::conversation::{
 };
 use crate::home::{self, Author, Client, Event, MAIN, MessageState, Resync, Worker, WorkerState};
 use crate::markdown::{self, Block};
+use crate::model_picker::ModelPicker;
 use crate::pages::{self, Go, OpenPage, Page};
 use crate::prose;
 use crate::theme::{LIGHT, MONO, SANS, Theme};
@@ -12,7 +13,7 @@ use futures::StreamExt;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Context, Entity, Focusable, FollowMode, FontWeight,
     IntoElement, ListAlignment, ListState, ParentElement, Pixels, Render, Role, SharedString,
-    Styled, Window, canvas, div, list, prelude::*, px,
+    Styled, Subscription, Window, canvas, div, list, prelude::*, px,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -43,6 +44,8 @@ pub struct Chat {
     resync: mpsc::Sender<Resync>,
     unfolded: HashSet<String>,
     composer: Entity<Composer>,
+    picker: Entity<ModelPicker>,
+    _picking: Subscription,
     seen: Rc<RefCell<Seen>>,
     client: Client,
     /// Approvals answered here, which go away before the home says so.
@@ -73,6 +76,10 @@ impl Chat {
         let composer = cx.new(|cx| Composer::new(client.clone(), window_id, cx));
         let focus = composer.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
+        let picker = cx.new(|cx| ModelPicker::new(client.clone(), window, cx));
+        let picking = cx.subscribe_in(&picker, window, |chat, _, go: &Go, window, cx| {
+            chat.go(go.clone(), window, cx)
+        });
         let (events, mut incoming) = futures::channel::mpsc::unbounded();
         let (resync, resyncs) = mpsc::channel();
         home::follow(address.clone(), events, resyncs);
@@ -98,6 +105,8 @@ impl Chat {
             unfolded: HashSet::new(),
             seen: Rc::default(),
             composer,
+            picker,
+            _picking: picking,
             client,
             answered: HashSet::new(),
             details: HashMap::new(),
@@ -121,6 +130,7 @@ impl Chat {
                 self.list.reset(self.lines.len());
                 self.list.scroll_to_end();
                 self.status = Status::Live;
+                self.picker.update(cx, |picker, cx| picker.load(cx));
             }
             Event::Update(home::Update::Draft { draft, device }) => {
                 if draft.place == MAIN {
@@ -195,7 +205,8 @@ impl Chat {
             }
             Go::Page(page) => {
                 let (client, conversation) = (self.client.clone(), self.conversation.clone());
-                Some(pages::open(page, client, conversation, window, cx))
+                let models = self.picker.read(cx).models.clone();
+                Some(pages::open(page, client, models, conversation, window, cx))
             }
         };
         cx.notify();
@@ -209,7 +220,10 @@ impl Chat {
             .aria_label("Pages")
             .flex()
             .flex_none()
+            .items_center()
             .gap(px(24.0))
+            // Under a page it would still take the keyboard.
+            .children(self.page.is_none().then(|| self.picker.clone()))
             .children(pages::NAV.iter().map(|(name, page)| {
                 div()
                     .id(*name)
@@ -872,6 +886,16 @@ impl Render for Chat {
             }))
             .on_action(cx.listener(|chat, _: &pages::OpenSearch, window, cx| {
                 chat.go(Go::Page(Page::Search), window, cx)
+            }))
+            .on_action(cx.listener(|chat, _: &pages::NextStop, window, cx| {
+                if chat.page.is_none() {
+                    window.focus_next(cx)
+                }
+            }))
+            .on_action(cx.listener(|chat, _: &pages::PreviousStop, window, cx| {
+                if chat.page.is_none() {
+                    window.focus_prev(cx)
+                }
             }))
             .child(
                 div()

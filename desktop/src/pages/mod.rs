@@ -7,13 +7,14 @@ mod work;
 use crate::chat::Chat;
 use crate::conversation::Conversation;
 use crate::home::Client;
+use crate::models::ModelChoices;
 use crate::theme::{LIGHT, Theme};
 use gpui::{
-    AnyElement, AnyView, App, Context, Entity, EventEmitter, KeyBinding, Role, SharedString,
-    Subscription, Window, actions, div, prelude::*, px,
+    AnyElement, AnyView, App, Context, Entity, EventEmitter, FocusHandle, KeyBinding, Role,
+    ScrollHandle, SharedString, Subscription, Window, actions, div, prelude::*, px,
 };
 
-actions!(pages, [Close, OpenSearch]);
+actions!(pages, [Close, OpenSearch, NextStop, PreviousStop]);
 
 pub const COLUMN: f32 = 760.0;
 
@@ -58,12 +59,32 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", Close, Some("Chat")),
         KeyBinding::new(find, OpenSearch, Some("Chat")),
+        KeyBinding::new("tab", NextStop, Some("Chat")),
+        KeyBinding::new("shift-tab", PreviousStop, Some("Chat")),
     ]);
+}
+
+/// Moves the keyboard to the next or previous thing in `page`, passing over the conversation that
+/// lies under it.
+pub fn step(page: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
+    let start = window.focused(cx);
+    loop {
+        if back {
+            window.focus_prev(cx)
+        } else {
+            window.focus_next(cx)
+        }
+        let now = window.focused(cx);
+        if now.is_none() || now == start || page.contains_focused(window, cx) {
+            return;
+        }
+    }
 }
 
 pub fn open(
     page: Page,
     client: Client,
+    models: Entity<ModelChoices>,
     conversation: Entity<Conversation>,
     window: &mut Window,
     cx: &mut Context<Chat>,
@@ -78,7 +99,7 @@ pub fn open(
             opened(view, window, cx)
         }
         Page::Models => {
-            let view = cx.new(|cx| models::ModelsPage::new(client, window, cx));
+            let view = cx.new(|cx| models::ModelsPage::new(models, window, cx));
             opened(view, window, cx)
         }
         Page::Search => {
@@ -110,6 +131,17 @@ pub fn sheet<V: Render + EventEmitter<Go>>(
     body: impl IntoElement,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    scrolled_sheet(theme, title, body, None, cx)
+}
+
+/// A `sheet` whose scrolling the page can follow and change.
+pub fn scrolled_sheet<V: Render + EventEmitter<Go>>(
+    theme: &Theme,
+    title: Option<SharedString>,
+    body: impl IntoElement,
+    scroll: Option<&ScrollHandle>,
+    cx: &mut Context<V>,
+) -> AnyElement {
     div()
         .size_full()
         .relative()
@@ -118,6 +150,7 @@ pub fn sheet<V: Render + EventEmitter<Go>>(
                 .id("sheet")
                 .size_full()
                 .overflow_y_scroll()
+                .when_some(scroll, |sheet, scroll| sheet.track_scroll(scroll))
                 .flex()
                 .flex_col()
                 .items_center()
