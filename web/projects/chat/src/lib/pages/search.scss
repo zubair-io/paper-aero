@@ -1,0 +1,41 @@
+@use './overlay';
+
+input {
+  width: 100%;
+  margin-bottom: 20px;
+  padding: 0 0 10px;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  border-bottom: 1px solid var(--transit-ink-4);
+  background: none;
+  font: var(--transit-title-font);
+  appearance: none;
+
+  &::-webkit-search-cancel-button {
+    display: none;
+  }
+  &:focus {
+    border-color: var(--accent);
+  }
+  &::placeholder {
+    color: var(--transit-ink-3);
+  }
+}
+a {
+  display: block;
+  padding: 14px 0;
+  color: var(--transit-ink-2);
+  text-decoration: none;
+}
+small {
+  display: block;
+  margin-bottom: 2px;
+  font: var(--transit-caption-font);
+  color: var(--transit-ink-3);
+}
+mark {
+  background: none;
+  color: var(--transit-ink-1);
+  font-weight: 700;
+}

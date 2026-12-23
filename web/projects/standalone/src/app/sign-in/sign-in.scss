@@ -1,0 +1,47 @@
+main {
+  min-height: 100dvh;
+  max-width: 440px;
+  margin: auto;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 32px;
+}
+h1 {
+  margin: 0;
+  font: 300 52px / 60px var(--transit-sans-family);
+  letter-spacing: -0.01em;
+}
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+label {
+  font: var(--transit-callout-font);
+  color: var(--transit-ink-2);
+}
+input:not([hidden]) {
+  height: 52px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--yours);
+}
+button {
+  height: 52px;
+  padding: 0 24px;
+  text-align: center;
+  font: 700 16px / 20px var(--transit-sans-family);
+  background: var(--accent-fill);
+  color: #fff;
+  border-radius: 10px;
+
+  &:disabled {
+    opacity: 0.6;
+  }
+}
+p {
+  margin: 0;
+}

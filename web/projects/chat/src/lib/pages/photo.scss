@@ -1,0 +1,9 @@
+@use './overlay';
+
+:host {
+  background: var(--transit-photo);
+}
+aero-picture {
+  height: 100%;
+  --picture-height: 100%;
+}

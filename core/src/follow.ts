@@ -1,0 +1,149 @@
+import type { Capability } from './capability.ts';
+import type { Desk } from './desk.ts';
+import { asList, asText, fillIn } from './form.ts';
+import { NOW } from './lane.ts';
+import type { Message } from './store.ts';
+import { describeWorker, type Worker } from './workers.ts';
+
+export type FollowUp =
+  | { does: 'work'; title: string; difficulty: number; needs: string[] }
+  | { does: 'tell'; worker: Worker };
+
+const ASKS_FOR_WORK =
+  /\b(investigate|research|look into|find out|compare|review|analy[sz]e|evaluate|assess|plan|propose|design|draft|write|summari[sz]e|report|build|code|program|implement)\b/i;
+/** A correction reaches the only worker even when the model sees nothing to do: it's cheap to hear and costly to miss. */
+const CORRECTS = /^\W*(actually|instead|correction|change|make (it|that)|no,|wait|i meant)\b/i;
+const PROMISES =
+  /\b(worker|in the background|keep you (posted|updated|informed)|get back to you|pass(ed)? (it|that|this) on|(i['’]?ll|i will|let me|i['’]?m going to|i['’]?m|i['’]?ve) (now )?(start|begin|begun|started|investigat\w*|research\w*|look\w* into|work\w* on|adjust\w*|updat\w*|continu\w*|need to research))\b/i;
+
+const JUDGE = `You check that an assistant did what its answer says. The assistant can only talk. Longer work is done by workers in the background, and it forgot to say whether one is needed.
+
+Choose what "does" should be:
+- "work": the person asked for an investigation, research, a plan, a comparison, a review, something long to be written or something to be built, and no worker listed below is on it yet.
+- "tell": the person changed, corrected or added something that a worker listed below needs to know.
+- "nothing": everything else. Questions, small talk, quick facts, short advice, things to remember, and asking how work is going are all "nothing".`;
+
+/** Whether it's worth asking. Most messages are plainly just talk, and cost nothing here. */
+export function mayNeedMore(question: string, answer: string, workers: Worker[]): boolean {
+  const isShortQuestion = /\?\s*$/.test(question) && question.length < 160;
+  const onlyAsks = isShortQuestion && !/\b(can|could|would|will) you\b/i.test(question);
+  if (onlyAsks) return false;
+  if (ASKS_FOR_WORK.test(question)) return true;
+  return PROMISES.test(answer) || workers.length > 0;
+}
+
+/**
+ * Smaller models say they'll look into something and then don't call for a worker. This asks once more,
+ * as a form, so that what the answer promised really happens.
+ */
+export async function findFollowUp(
+  desk: Desk,
+  question: Message,
+  answer: string,
+  workers: Worker[],
+  capabilities: Capability[],
+  signal: AbortSignal,
+): Promise<FollowUp | null> {
+  const fields = await fillIn(
+    desk,
+    desk.forChat(),
+    {
+      name: 'follow_up',
+      description: 'What has to happen now that the assistant has answered.',
+      required: ['does'],
+      fields: {
+        does: { type: 'string', enum: ['nothing', 'work', 'tell'] },
+        title: { type: 'string', description: 'For "work": what it is, in two to five words' },
+        difficulty: { type: 'integer', description: 'For "work": 1 trivial, 3 normal, 5 needs the very best model' },
+        ...(capabilities.length
+          ? {
+              needs: {
+                type: 'array',
+                items: { type: 'string', enum: capabilities.map(({ name }) => name) },
+                description: `For "work": what it takes. ${capabilities.map(({ name, summary }) => `${name}: ${summary}`).join('. ')}`,
+              },
+            }
+          : {}),
+        worker: { type: 'integer', description: 'For "tell": the number of the worker' },
+      },
+    },
+    {
+      purpose: 'chat',
+      // Ahead of the next answer, so "where are we?" already knows about the work.
+      priority: NOW,
+      effort: 'none',
+      signal,
+      turns: [
+        { role: 'system', content: JUDGE },
+        {
+          role: 'user',
+          content: [
+            `Workers:\n${workers.map((worker) => `- ${describeWorker(worker)}`).join('\n') || 'None.'}`,
+            `The person wrote:\n"""\n${question.text.slice(0, 6_000)}\n"""`,
+            `The assistant answered:\n"""\n${answer.slice(0, 1_500)}\n"""`,
+            'Call follow_up.',
+          ].join('\n\n'),
+        },
+      ],
+    },
+  );
+  const waitsForThem = /\?\W*$/.test(answer) && !PROMISES.test(answer);
+  if (fields?.['does'] === 'work' && !waitsForThem && ASKS_FOR_WORK.test(question.text)) {
+    const title = asText(fields['title']).slice(0, 80) || nameOf(question.text);
+    return { does: 'work', title, difficulty: Math.min(5, Math.max(1, Math.round(Number(fields['difficulty'])) || 3)), needs: asList(fields['needs']).map(asText) };
+  }
+  if (fields?.['does'] === 'tell') {
+    const worker = workers.find(({ number }) => number === Number(fields['worker'])) ?? (workers.length === 1 ? workers[0] : null);
+    if (worker) return { does: 'tell', worker };
+  }
+  return CORRECTS.test(question.text) && workers.length === 1 ? { does: 'tell', worker: workers[0]! } : null;
+}
+
+const BEFORE = `Work is about to start for a person. Fill in what they have said about the thing it is about. Go only by their words and the notes. Don't guess.`;
+
+/**
+ * The question to ask before work starts on something only the person knows. Advice for someone who makes a thing is
+ * useless to someone who uses it, and smaller models don't notice that nobody said which.
+ */
+export async function findUnsaid(desk: Desk, work: { title: string; words: string; notes: string[]; said: string[] }, signal: AbortSignal): Promise<string | null> {
+  const fields = await fillIn(
+    desk,
+    desk.forChat(),
+    {
+      name: 'before_start',
+      description: 'What is known about the thing the work is about.',
+      required: ['thing', 'kind', 'role'],
+      fields: {
+        thing: { type: 'string', description: 'The name of the app, device, place or other thing the work is about' },
+        kind: {
+          type: 'string',
+          enum: ['own_product', 'well_known', 'not_a_product'],
+          description: '"own_product": an app, site, device or tool they call theirs, or that you have never heard of. "well_known": a product anyone can read about. "not_a_product": a subject, an event, a place, a choice, or something still to be made',
+        },
+        role: { type: 'string', enum: ['makes_it', 'uses_it', 'not_said'], description: 'What they said. "My app" doesn’t say: it can be one they make or one they use' },
+      },
+    },
+    {
+      purpose: 'chat',
+      priority: NOW,
+      effort: 'none',
+      signal,
+      turns: [
+        { role: 'system', content: BEFORE },
+        {
+          role: 'user',
+          content: [`The work: ${work.title}`, `Their words:\n"""\n${work.words.slice(0, 6_000)}\n"""`, `Notes:\n${work.notes.map((note) => `- ${note}`).join('\n') || 'None.'}`, `What they said earlier:\n${work.said.map((text) => `- ${JSON.stringify(text)}`).join('\n') || 'Nothing.'}`, 'Call before_start.'].join('\n\n'),
+        },
+      ],
+    },
+  );
+  const thing = asText(fields?.['thing']);
+  if (fields?.['kind'] !== 'own_product' || fields['role'] !== 'not_said' || !thing || thing.length > 60) return null;
+  return `Do you make ${thing} yourself, or only use it?`;
+}
+
+/** The start of the sentence that asks for the work, rather than whatever the message opens with. */
+function nameOf(text: string): string {
+  const asks = text.split(/(?<=[.!?])\s+|\n{2,}/).find((sentence) => ASKS_FOR_WORK.test(sentence)) ?? text;
+  return asks.trim().split(/\s+/).slice(0, 6).join(' ').slice(0, 80);
+}

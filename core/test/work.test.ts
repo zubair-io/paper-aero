@@ -1,0 +1,756 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import type { Capability } from '../src/capability.ts';
+import { mayNeedMore } from '../src/follow.ts';
+import { ModelError, type Turn } from '../src/model.ts';
+import { Unreadable } from '../src/model.ts';
+import { lastQuestion } from '../src/chat.ts';
+import { corrected, describeWorker, isOnPage, oneLinkEach, titleNow, wholePiece } from '../src/workers.ts';
+import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
+
+afterEach(cleanUp);
+
+const system = (turns: Turn[]) => String(turns[0]!.content);
+const last = (turns: Turn[]) => String(turns.findLast(({ role }) => role === 'user')!.content);
+
+describe('notes', () => {
+  const keep = (...notes: object[]) => call('keep_notes', { notes });
+
+  test('a rename and a target are kept, corrected, and what they were before is still known', async () => {
+    let asked = '';
+    const home = openWith(
+      everything(async (turns, write, _, tools) => {
+        if (!has(tools, 'keep_notes')) {
+          asked = system(turns);
+          return write('Got it.');
+        }
+        if (last(turns).includes('newest message:\n"""\nRemember')) {
+          return keep(
+            { do: 'add', about: 'Transit', other_names: ['Airport'], says: 'Airport has been renamed to Transit.', quote: 'Airport has been renamed to Transit' },
+            { do: 'add', about: 'Maple Preview', says: 'Maple Preview opens a RAW in under 250 milliseconds.', quote: 'under 250\n milliseconds' },
+          );
+        }
+        const number = /(\d+)\. Maple Preview/.exec(last(turns))![1];
+        return keep({ do: 'replace', note: Number(number), about: 'Maple Preview', says: 'Maple Preview opens a RAW in under 200 ms.', quote: 'change the performance target to 200 ms' });
+      }),
+    );
+    const first = home.say('Remember that Airport has been renamed to Transit. Maple Preview should open in under 250 milliseconds.');
+    home.say('Actually, change the performance target to 200 ms.');
+    await home.idle();
+    const target = home.notes.current().find(({ about }) => about === 'Maple Preview')!;
+    expect(target).toMatchObject({ text: 'Maple Preview opens a RAW in under 200 ms.', before: [{ text: 'Maple Preview opens a RAW in under 250 milliseconds.' }] });
+    expect(home.notes.current().find(({ about }) => about === 'Transit')!.alsoKnownAs).toEqual(['airport']);
+    expect(home.store.message(first.id)!.noted).toHaveLength(2);
+
+    home.say('What was our original performance target?');
+    await home.idle();
+    expect(asked).toContain('under 200 ms.');
+    expect(asked).toContain('it was: "Maple Preview opens a RAW in under 250 milliseconds."');
+  });
+
+  test('nothing is kept that they did not say', async () => {
+    const home = openWith(
+      everything(async (_, write, __, tools) =>
+        has(tools, 'keep_notes')
+          ? keep(
+              { do: 'add', about: 'Them', says: 'They live in Paris.', quote: 'I live in Paris' },
+              { do: 'add', about: 'Them', says: 'They have 3 cats.', quote: 'I have cats' },
+              { do: 'add', about: 'Them', says: 'You have cats.', quote: 'I have cats' },
+            )
+          : write('Lovely.'),
+      ),
+    );
+    home.say('I have cats.');
+    await home.idle();
+    expect(home.notes.current()).toMatchObject([{ about: 'You', text: 'You have cats.' }]);
+  });
+
+  test('agreeing to a suggestion keeps the suggestion', async () => {
+    const home = openWith(
+      everything(async (_, write, __, tools) =>
+        has(tools, 'keep_notes')
+          ? keep({ do: 'add', about: 'Kitchen', says: 'The kitchen gets white tiles.', quote: 'I would take the white tiles', agreed: true })
+          : write('I would take the white tiles.'),
+      ),
+    );
+    home.say('Which tiles should the kitchen get?');
+    await home.idle();
+    expect(home.notes.current()).toEqual([]);
+    home.say('Yes, go with that.');
+    await home.idle();
+    expect(home.notes.current().map(({ text }) => text)).toEqual(['The kitchen gets white tiles.']);
+  });
+
+  test('you can fix a note and forget one, history and all', async () => {
+    const home = openWith(
+      everything(async (_, write, __, tools) =>
+        has(tools, 'keep_notes') ? keep({ do: 'add', about: 'Them', says: 'They like tea.', quote: 'I like tea' }) : write('Nice.'),
+      ),
+    );
+    const message = home.say('I like tea.');
+    await home.idle();
+    const fixed = home.notes.edit(home.notes.current()[0]!.id, 'They like green tea.')!;
+    expect(fixed.before.map(({ text }) => text)).toEqual(['They like tea.']);
+    expect(home.notes.forget(fixed.id)).toBe(true);
+    expect(home.notes.current()).toEqual([]);
+    expect(home.store.message(message.id)!.noted).toEqual([]);
+  });
+
+  test('a message said just before the server stopped is still read for notes', async () => {
+    const at = folder();
+    const before = openWith(everything(() => new Promise(() => {})), at);
+    before.say('I like tea.');
+    await Bun.sleep(5);
+    before.close();
+    const after = openWith(
+      everything(async (_, write, __, tools) =>
+        has(tools, 'keep_notes') ? keep({ do: 'add', about: 'Them', says: 'They like tea.', quote: 'I like tea' }) : write('Nice.'),
+      ),
+      at,
+    );
+    await after.idle();
+    expect(after.notes.current()).toHaveLength(1);
+  });
+});
+
+describe('workers', () => {
+  /** Hands off anything that starts with "Investigate", and writes two parts. */
+  const worker = (hooks: { part?: (turns: Turn[], write: (text: string) => void, signal: AbortSignal) => Promise<unknown>; revise?: object } = {}) =>
+    scripted(async (turns, write, signal, tools) => {
+      if (has(tools, 'plan')) return call('plan', { parts: ['1. Launch', { title: 'Memory' }] });
+      if (has(tools, 'revise')) return call('revise', hooks.revise ?? { rewrite: [1] });
+      if (last(turns).includes('The work is finished')) return write('Decode the embedded preview first.');
+      if (last(turns).includes('Write part') || last(turns).includes('interrupted') || last(turns).includes('before the change')) {
+        await hooks.part?.(turns, write, signal);
+        return write(`About ${/Write part (\d)/.exec(JSON.stringify(turns))?.[1]}, for ${system(turns).includes('200 ms') ? 200 : 250} ms.`);
+      }
+      if (turns.at(-1)!.role === 'tool') return write('On it.');
+      if (last(turns).startsWith('Investigate')) return call('hand_off', { title: 'Fast opening', task: 'Open in 250 ms', difficulty: 4 });
+      if (last(turns).startsWith('Actually')) return call('tell_worker', { worker: 1, message: 'The target is now 200 ms.' });
+      write(`Seen: ${system(turns).split('at this moment:')[1]?.split('\n')[1] ?? 'no workers'}`);
+    });
+
+  test('hands off, keeps talking, reports true progress, and brings back one result', async () => {
+    const hold = gate();
+    const home = openWith(worker({ part: () => hold.opened }));
+    const asked = home.say('Investigate fast opening');
+    await until('the first part starts', () => home.workers.byNumber(1)?.doing.startsWith('Part 1'));
+    home.say('Where are we?');
+    await home.chat.idle();
+    const [, , , status] = home.store.latest(10);
+    expect(home.store.answerTo(asked.id)!.subject).toBe('Fast opening');
+    expect(status!.subject).toBeNull();
+    expect(status!.text).toContain('Right now: Part 1 of 2: Launch. No part is finished yet. Still to do: Memory.');
+    hold.open();
+    await home.idle();
+    const done = home.workers.byNumber(1)!;
+    expect(done).toMatchObject({ state: 'done', question: asked.id, title: 'Fast opening', summary: 'Decode the embedded preview first.' });
+    expect(wholePiece(done)).toStartWith('# Fast opening\n\nDecode the embedded preview first.\n\n## Launch\n\nAbout 1, for 250 ms.\n\n## Memory\n\nAbout 2, for 250 ms.\n\n---\n\nNothing here was looked up.');
+    expect(home.store.latest(10).filter(({ worker }) => worker)).toMatchObject([{ text: 'Decode the embedded preview first.', subject: 'Fast opening' }]);
+    expect(home.store.latest(10, done.id).map(({ author }) => author)).toEqual(['main']);
+  });
+
+  test('what it said before using a tool is not said twice', async () => {
+    let heard = '';
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+        if (turns.at(-1)!.role === 'tool') {
+          heard = String(turns.at(-1)!.content);
+          write('(nothing');
+          return write(' to add)');
+        }
+        if (!last(turns).startsWith('Investigate')) return write('Done.');
+        write('I’ll hand that to a worker.');
+        return call('hand_off', { title: 'Fast opening', task: 'Open in 250 ms', difficulty: 4 });
+      }),
+    );
+    home.say('Investigate fast opening');
+    await home.idle();
+    expect(heard).toContain('They have already read this from you: "I’ll hand that to a worker."');
+    expect(home.store.latest(10).filter(({ author, worker }) => author === 'chat' && !worker).map(({ text }) => text)).toEqual(['I’ll hand that to a worker.']);
+  });
+
+  test('a short instruction that is carried out is not reported twice', async () => {
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+        if (turns.at(-1)!.role === 'tool') return write('I passed that to worker 1.');
+        if (last(turns).startsWith('Actually')) {
+          write('Updating the worker to 200 ms.');
+          return call('tell_worker', { worker: 1, message: 'The target is now 200 ms.' });
+        }
+        if (last(turns).startsWith('Investigate')) return call('hand_off', { title: 'Fast opening', task: 'Open in 250 ms', difficulty: 4 });
+        return write('Done.');
+      }),
+    );
+    home.say('Investigate fast opening');
+    await home.chat.idle();
+    const short = home.say('Actually, make it 200 ms.');
+    const asking = home.say('Actually, make it 200 ms. Is that possible?');
+    await home.idle();
+    expect(home.store.answerTo(short.id)!.text).toBe('Updating the worker to 200 ms.');
+    expect(home.store.answerTo(asking.id)!.text).toBe('Updating the worker to 200 ms.\n\nI passed that to worker 1.');
+  });
+
+  test('it doubts its own work, looks facts up, and only a page it opened settles one', async () => {
+    const page = 'https://example.com/lenses';
+    let fixing = '';
+    let checks = 0;
+    let told = '';
+    const lookUp: Capability = {
+      name: 'web',
+      summary: 'read pages',
+      about: 'You can read pages.',
+      tools: [{ type: 'function', function: { name: 'open_page', description: '', parameters: {} } }],
+      readsOutside: true,
+      doing: () => 'Reading',
+      use: async (_tool, _input, { opened }) => opened!(page, 'The 35 weighs 300 g.', async () => ''),
+    };
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Lenses', task: 'Compare lenses', difficulty: 2 });
+        if (has(tools, 'plan')) return call('plan', { parts: ['Weight', 'Price'] });
+        if (has(tools, 'check')) {
+          const heard = String(turns.at(-1)!.content);
+          if (checks > 0) return checks++, call('check', { problems: [] });
+          if (turns.at(-1)!.role !== 'tool') return call('check', { problems: [] });
+          if (heard.startsWith('Not yet')) {
+            told = heard;
+            return call('open_page', { link: page });
+          }
+          checks++;
+          return call('check', {
+            problems: [
+              { part: 2, kind: 'fact', wrong: 'It says 900.', instead: '700', source: 'https://made.up/' },
+              { part: 2, kind: 'sum', wrong: '2 and 2 is not 5.', instead: '4' },
+              { part: 9, kind: 'fact', wrong: 'No such part.' },
+            ],
+            confirmed: [
+              { part: 1, words: 'The 35 weighs 300 g.', source: page },
+              { part: 1, words: 'It is black.', source: 'https://made.up/' },
+            ],
+          });
+        }
+        if (!has(tools, 'ask_person')) return write('Take the 35.');
+        if (last(turns).includes('Checking it found this')) {
+          fixing = last(turns);
+          return write('The price is not known. 2 and 2 is 4.');
+        }
+        if (/Write part 1/.test(last(turns)) && turns.at(-1)!.role !== 'tool') {
+          write('Rewriting part 1, first checking a source…');
+          return call('open_page', { link: page });
+        }
+        return write(/Write part 1/.test(last(turns)) ? 'The 35 weighs 300 g. It is black.' : 'It costs 900. 2 and 2 is 5.');
+      }),
+      folder(),
+      { capabilities: [lookUp] },
+    );
+    home.say('Compare my lenses.');
+    await home.idle();
+    const piece = wholePiece(home.workers.byNumber(1)!);
+    expect(piece).toContain(`The 35 weighs 300 g ([source](${page})). It is black.\n`);
+    expect(piece).toContain('The price is not known. 2 and 2 is 4.');
+    expect(piece).toContain(`Backed by [example.com](${page}).`);
+    expect(fixing).toContain('It says 900. Nobody could look this up.');
+    expect(piece).not.toContain('Rewriting');
+    expect(told).toContain('you haven\'t read a page');
+    expect(checks).toBeGreaterThan(1);
+    expect(fixing).not.toContain('700');
+    expect(fixing).toContain('2 and 2 is not 5. Right is: 4');
+  });
+
+  test('a check that comes back as talk is asked for in words, and a piece nobody checked says so', async () => {
+    for (const inWords of [true, false]) {
+      const home = openWith(
+        scripted(async (turns, write, _, tools) => {
+          if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Sums', task: 'Do sums', difficulty: 2 });
+          if (has(tools, 'plan')) return call('plan', { parts: ['Add', 'Take away'] });
+          if (has(tools, 'check')) return write(inWords && last(turns).includes('as JSON') ? '```json\n{"problems": [{"part": 1, "kind": "sum", "wrong": "2 and 2 is not 5"}]}\n```' : 'It all looks fine.');
+          return write(last(turns).includes('Checking it found this') ? '2 and 2 is 4.' : '2 and 2 is 5.');
+        }),
+      );
+      home.say('Investigate my sums.');
+      await home.idle();
+      const { parts, basis } = home.workers.byNumber(1)!;
+      expect(parts[0]!.text).toBe(inWords ? '2 and 2 is 4.' : '2 and 2 is 5.');
+      expect(basis.includes('didn’t manage to check')).toBe(!inWords);
+    }
+  });
+
+  test('it reads up before it plans, and keeps only words that are on the page', async () => {
+    const page = 'https://example.com/lenses';
+    const asked: string[] = [];
+    const pages: string[] = [];
+    let planned = '';
+    let heard = '';
+    const lookUp: Capability = {
+      name: 'web',
+      summary: 'read pages',
+      about: 'You can read pages.',
+      tools: [{ type: 'function', function: { name: 'open_page', description: '', parameters: {} } }],
+      readsOutside: true,
+      doing: () => 'Reading',
+      use: async (_tool, _input, { opened }) => opened!(page, 'The 35 mm lens\nweighs 300 g, without its hood. It has: a table of prices', async (words) => `Rows for ${words}: The 35 mm lens | Price: 900`),
+    };
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Lenses', task: 'Compare lenses', difficulty: 2 });
+        if (has(tools, 'keep_facts')) {
+          pages.push(last(turns));
+          if (pages.length > 1) return call('keep_facts', { facts: [{ words: 'The 35 mm lens | Price: 900', fact: 'The 35 mm lens costs 950.' }] });
+          return call('keep_facts', { facts: [{ words: 'The 35 mm lens weighs 300 g', fact: 'It weighs 300 g.' }, { words: 'The 35 mm lens weighs 200 g', fact: 'It weighs 200 g.' }], look_for: 'price' });
+        }
+        if (has(tools, 'ready')) {
+          asked.push(String(turns.at(-1)!.content));
+          if (asked.length === 2) return call('open_page', { link: page });
+          if (asked.length === 3) heard = asked[2]!;
+          return call('ready', { missing: '' });
+        }
+        if (has(tools, 'plan')) return (planned = system(turns)), call('plan', { parts: ['Weight'] });
+        return write('It weighs 300 g.');
+      }),
+      folder(),
+      { capabilities: [lookUp] },
+    );
+    home.say('Compare my lenses.');
+    await home.idle();
+    expect(asked[1]).toContain('You haven\'t read a page');
+    expect(heard).toBe(`Kept from ${page}, for the whole work:\n- It weighs 300 g.\n- The 35 mm lens | Price: 900`);
+    expect(asked[3]).toContain('Which of them aren\'t in the facts');
+    expect(asked).toHaveLength(4);
+    expect(pages[1]).toContain('Rows for price');
+    expect(home.workers.byNumber(1)!.facts!.map(({ fact }) => fact)).toEqual(['It weighs 300 g.', 'The 35 mm lens | Price: 900']);
+    expect(planned).toContain(`From ${page}\n- It weighs 300 g.`);
+    expect(isOnPage('about 4 minutes … near Luxor', 'It lasts about 4 minutes, 38 seconds. Longest near Luxor.')).toBe(true);
+    expect(isOnPage('about 4 minutes 3', 'It lasts about 4 minutes, 38 seconds.')).toBe(false);
+  });
+
+  test('a check whose calls keep breaking is asked for without any', async () => {
+    let broken = 0;
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Sums', task: 'Do sums', difficulty: 2 });
+        if (has(tools, 'plan')) return call('plan', { parts: ['Add', 'Take away'] });
+        if (has(tools, 'check')) throw (broken++, new Unreadable());
+        if (last(turns).includes('as JSON')) return write('{"problems": []}');
+        return write('2 and 2 is 4.');
+      }),
+    );
+    home.say('Investigate my sums.');
+    await home.idle();
+    expect(broken).toBe(2);
+    expect(home.workers.byNumber(1)!.basis).not.toContain('didn’t manage');
+  });
+
+  test('a change never adds a part that is already there', async () => {
+    const hold = gate();
+    const home = openWith(worker({ part: () => hold.opened, revise: { rewrite: [], add: ['memory', 'Batteries', 'batteries'] } }));
+    home.say('Investigate fast opening');
+    await until('the first part starts', () => home.workers.byNumber(1)?.doing.startsWith('Part 1'));
+    home.say('Actually, change it.');
+    await home.chat.idle();
+    hold.open();
+    await home.idle();
+    expect(home.workers.byNumber(1)!.parts.map(({ title }) => title)).toEqual(['Launch', 'Memory', 'Batteries']);
+  });
+
+  test('a correction rewrites the part it changes, even when the model asks for a new one', async () => {
+    const model = scripted(async (turns, write, _, tools) => {
+      if (has(tools, 'plan')) return call('plan', { parts: ['Quick settings checks', 'Structural fixes'] });
+      if (has(tools, 'revise')) return call('revise', { title: 'Wireless folder speed', rewrite: [], add: ['Quick checks', 'Structural fix', 'Router placement'] });
+      if (last(turns).includes('The work is finished')) return write('Move the cache.');
+      if (has(tools, 'hand_off')) {
+        if (turns.at(-1)!.role === 'tool') return write('On it.');
+        return last(turns).startsWith('Investigate') ? call('hand_off', { title: 'Folder speed', task: 'Why is it slow', difficulty: 3 }) : call('tell_worker', { worker: 1, message: 'It is wireless.' });
+      }
+      return write(system(turns).includes('It is wireless.') ? 'For wireless.' : 'For a cable.');
+    });
+    const home = openWith(model);
+    home.say('Investigate why my folder is slow');
+    await home.idle();
+    home.say('It is wireless.');
+    await home.idle();
+    expect(home.workers.byNumber(1)!.title).toBe('Wireless folder speed');
+    expect(home.workers.byNumber(1)!.parts.map(({ title, text }) => [title, text])).toEqual([
+      ['Quick settings checks', 'For wireless.'],
+      ['Structural fixes', 'For wireless.'],
+      ['Router placement', 'For wireless.'],
+    ]);
+  });
+
+  test('it asks before work that would start from a guess, once, and hands over everything they said', async () => {
+    const question = 'Do you make Birch, or only use it?';
+    let first = '';
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+        if (!has(tools, 'hand_off')) return write('Load less.');
+        if (turns.at(-1)!.role === 'tool') {
+          first ||= String(turns.at(-1)!.content);
+          return write(/you need their answer/.test(String(turns.at(-1)!.content)) ? question : 'On it.');
+        }
+        write('I’ll hand that over now.');
+        return call('hand_off', { ask_first: /I make it/.test(last(turns)) ? 'None needed.' : question.slice(0, -1), title: 'Birch speed', task: 'Why is Birch slow', difficulty: 3 });
+      }),
+    );
+    const asked = home.say('Investigate why Birch is slow.');
+    await home.idle();
+    expect(first).toContain(question);
+    expect(home.store.answerTo(asked.id)!.text).toBe(question);
+    expect(home.workers.all()).toHaveLength(0);
+    home.say('I make it.');
+    await home.idle();
+    const [worker] = home.workers.all();
+    expect(worker).toMatchObject({ title: 'Birch speed', state: 'done' });
+    expect(worker!.task).toEndWith(`Their own words:\nInvestigate why Birch is slow.\n\n(They were asked: ${question})\n\nI make it.`);
+  });
+
+  test('a source is linked once in a part', () => {
+    const link = (at: string) => `([source](https://example.com/${at}))`;
+    expect(oneLinkEach(`One ${link('a_(b)')}. Two ${link('a_(b)')}. Three ${link('c')}, four [there](https://example.com/c).`)).toBe(
+      `One ${link('a_(b)')}. Two. Three ${link('c')}, four [there](https://example.com/c).`,
+    );
+  });
+
+  test('a second look sends back only what can be shown to be wrong', () => {
+    const page = 'https://example.com/a';
+    const parts = ['One', 'Two', 'Three'].map((title) => ({ title, text: `${title}.`, state: 'done' as const, fault: '' }));
+    const found = { problems: [{ part: 1, kind: 'fact', wrong: 'A guess' }, { part: 2, kind: 'fact', wrong: 'Not so', source: page }, { part: 3, kind: 'sum', wrong: '2 + 2 = 5' }] };
+    const waiting = (again: boolean) => corrected(parts, found, new Set([page]), again).map(({ state }) => state === 'waiting');
+    expect(waiting(false)).toEqual([true, true, true]);
+    expect(waiting(true)).toEqual([false, true, true]);
+  });
+
+  test('a title takes on the new number its part was rewritten for, and nothing else', () => {
+    expect(titleNow('1. 200ms Budget Breakdown\n\nRead 40 ms.', '250ms Budget Breakdown')).toBe('200ms Budget Breakdown');
+    expect(titleNow('Read 40 ms first.', '250ms Budget Breakdown')).toBe('250ms Budget Breakdown');
+  });
+
+  test('a question is shown whole, examples and all', () => {
+    const question = 'What will she use it for (e.g. school, video, or something else)?';
+    expect(lastQuestion(`Handing that off for a proper look… ${question}`)).toBe(question);
+    expect(lastQuestion('I’ll hand that over. Is it slow to open, i.e. PDFs hang?\n')).toBe('Is it slow to open, i.e. PDFs hang?');
+    expect(lastQuestion('On it.')).toBe('');
+  });
+
+  test('work on their own app waits until they say whether they make it', async () => {
+    const forms: string[] = [];
+    const home = openWith(
+      everything(async (turns, write, _, tools) => {
+        if (has(tools, 'keep_notes') || has(tools, 'follow_up')) return;
+        if (has(tools, 'before_start')) {
+          forms.push(last(turns));
+          return call('before_start', { thing: 'Birch', kind: 'own_product', role: /I make it/.test(last(turns)) ? 'makes_it' : 'not_said' });
+        }
+        if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+        if (!has(tools, 'hand_off')) return write('Load less.');
+        if (turns.at(-1)!.role === 'tool') return;
+        write('I’ll hand that over now.');
+        return call('hand_off', { ask_first: '', title: 'Birch speed', task: 'Why is Birch slow', difficulty: 3 });
+      }),
+    );
+    const asked = home.say('Investigate why Birch, my app, is slow.');
+    await home.idle();
+    expect(home.store.answerTo(asked.id)!.text).toBe('Do you make Birch yourself, or only use it?');
+    expect(home.workers.all()).toHaveLength(0);
+    home.say('I make it.');
+    await home.idle();
+    expect(home.workers.all()).toHaveLength(1);
+    expect(forms[1]).toContain('(They were asked: Do you make Birch yourself, or only use it?)');
+    home.say('Investigate why Birch needs so much memory.');
+    await home.idle();
+    expect(forms[2]).toContain('- "I make it."');
+    expect(home.workers.all()).toHaveLength(2);
+  });
+
+  test('it never asks a third question in a row', async () => {
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+        if (!has(tools, 'hand_off')) return write('Load less.');
+        if (turns.at(-1)!.role === 'tool') return;
+        return call('hand_off', { ask_first: 'Which one?', title: 'Birch speed', task: 'Why is Birch slow', difficulty: 3 });
+      }),
+    );
+    for (const text of ['Investigate it.', 'The big one.', 'That one.']) {
+      home.say(text);
+      await home.idle();
+    }
+    expect(home.workers.all()).toHaveLength(1);
+    expect(home.store.latest(20).filter(({ text }) => text === 'Which one?')).toHaveLength(2);
+  });
+
+  test('a changed number leaves the titles too', async () => {
+    const hold = gate();
+    const home = openWith(worker({ part: () => hold.opened, revise: { rewrite: [1], rename: [{ part: 1, title: 'Launch in 200 ms' }, { part: 9, title: 'No such part' }] } }));
+    home.say('Investigate fast opening');
+    await until('the first part starts', () => home.workers.byNumber(1)?.doing.startsWith('Part 1'));
+    home.say('Actually, change the target to 200 ms.');
+    await until('it hears', () => home.workers.byNumber(1)!.doing === 'Reading what changed');
+    hold.open();
+    await home.idle();
+    expect(home.workers.byNumber(1)!.parts.map(({ title }) => title)).toEqual(['Launch in 200 ms', 'Memory']);
+  });
+
+  test('a model that promises work and hands nothing off still gets a worker started, once', async () => {
+    const home = openWith(
+      everything(async (turns, write, _, tools) => {
+        if (has(tools, 'keep_notes')) return;
+        if (has(tools, 'follow_up')) return call('follow_up', /Investigate/.test(last(turns)) ? { does: 'work', title: 'Fast opening', difficulty: 3 } : { does: 'tell', worker: 1 });
+        if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+        if (has(tools, 'revise')) return call('revise', { rewrite: [1] });
+        return write('I’ll start investigating and keep you posted.');
+      }),
+    );
+    home.say('Investigate how to open a RAW in 250 ms.');
+    await home.idle();
+    expect(home.workers.all()).toMatchObject([{ title: 'Fast opening', state: 'done' }]);
+
+    home.say('What should I make for dinner?');
+    home.say('Change the target to 200 ms.');
+    await home.idle();
+    expect(home.workers.all()).toHaveLength(1);
+    expect(home.store.latest(10, home.workers.byNumber(1)!.id).map(({ text }) => text)).toContain('Change the target to 200 ms.');
+  });
+
+  test('a promise still gets its worker when the server stops right after it was made', async () => {
+    const at = folder();
+    const model = (judge: () => Promise<unknown>) =>
+      everything(async (_, write, __, tools) => {
+        if (has(tools, 'keep_notes')) return;
+        if (has(tools, 'follow_up')) {
+          await judge();
+          return call('follow_up', { does: 'work', title: 'Fast opening', difficulty: 3 });
+        }
+        if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+        return write('I’ll start investigating.');
+      });
+    const before = openWith(model(() => new Promise(() => {})), at);
+    const { id } = before.say('Investigate how to open a RAW in 250 ms.');
+    await until('it answers', () => before.store.message(id)!.state !== 'answering');
+    before.close();
+
+    const after = openWith(model(async () => {}), at);
+    await after.idle();
+    expect(after.workers.all()).toMatchObject([{ title: 'Fast opening', state: 'done' }]);
+    after.close();
+    const again = openWith(model(async () => {}), at);
+    await again.idle();
+    expect(again.workers.all()).toHaveLength(1);
+  });
+
+  test('a plain question never starts work, and a correction reaches the only worker even when the model misses it', async () => {
+    expect(mayNeedMore('What did we rename the design system to?', 'Transit. I’ll look into it.', [])).toBe(false);
+    expect(mayNeedMore('Can you compare the two?', 'Sure.', [])).toBe(true);
+
+    const planning = gate();
+    const home = openWith(
+      everything(async (turns, write, _, tools) => {
+        if (has(tools, 'follow_up')) return call('follow_up', { does: /Investigate/.test(last(turns)) ? 'work' : 'nothing' });
+        if (has(tools, 'keep_notes')) return;
+        if (!system(turns).startsWith('You are the other side')) await planning.opened;
+        return write('I will look into it.');
+      }),
+    );
+    home.say('I am building Maple Preview. Investigate how to open a photo in 250 ms.');
+    await until('a worker starts', () => home.workers.byNumber(1));
+    expect(home.workers.byNumber(1)!.title).toBe('Investigate how to open a photo');
+    home.say('Actually, change the target to 200 ms.');
+    await until('it hears', () => home.store.latest(10, home.workers.byNumber(1)!.id).some(({ text }) => text.includes('200 ms')));
+    planning.open();
+    await home.idle();
+  });
+
+  test('a change reaches a worker in the middle of a part, and only what it touches is written again', async () => {
+    let writes = 0;
+    const home = openWith(
+      worker({
+        part: async (_, write, signal) => {
+          if (++writes !== 2) return;
+          write('Half of a part');
+          await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped'))));
+        },
+      }),
+    );
+    home.say('Investigate fast opening');
+    await until('the second part is being written', () => writes === 2);
+    home.say('Actually, 200 ms.');
+    await home.idle();
+    expect(home.workers.byNumber(1)!.parts.map(({ text }) => text)).toEqual(['About 1, for 200 ms.', 'About 2, for 200 ms.']);
+  });
+
+  test('a finished worker picks its work up again when something changes', async () => {
+    const home = openWith(worker({ revise: { rewrite: [2] } }));
+    home.say('Investigate fast opening');
+    await home.idle();
+    home.say('Actually, 200 ms.');
+    await home.idle();
+    expect(home.workers.byNumber(1)!.parts.map(({ text }) => text)).toEqual(['About 1, for 250 ms.', 'About 2, for 200 ms.']);
+    expect(home.store.latest(20).filter(({ worker }) => worker)).toHaveLength(2);
+  });
+
+  test('when the provider does one thing at a time, an answer goes first and the worker carries on after', async () => {
+    let interrupted = 0;
+    const home = openWith(
+      worker({
+        part: async (turns, write, signal) => {
+          if (last(turns).includes('interrupted')) return void interrupted++;
+          if (!last(turns).includes('Write part 1')) return;
+          write('First paragraph.\n\nSecond para');
+          await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped'))));
+        },
+      }),
+      folder(),
+      { slots: 1 },
+    );
+    home.say('Investigate fast opening');
+    await until('the part is being written', () => home.workers.byNumber(1)?.parts[0]?.state === 'writing');
+    await Bun.sleep(5);
+    home.say('What should I make for dinner?');
+    await home.idle();
+    expect(interrupted).toBe(1);
+    expect(home.workers.byNumber(1)!.parts[0]!.text).toBe('First paragraph.\n\nAbout 1, for 250 ms.');
+  });
+
+  test('a worker can ask, and an answer in its own conversation sets it going again', async () => {
+    let asked = false;
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'plan')) return call('plan', { parts: ['Only'] });
+        if (has(tools, 'revise')) return call('revise', { rewrite: [] });
+        if (last(turns).includes('The work is finished')) return write('Short.');
+        if (has(tools, 'ask_person')) {
+          if (asked) return write(system(turns).includes('Mac only') ? 'For the Mac.' : 'Lost it.');
+          asked = true;
+          return call('ask_person', { question: 'Mac or iPhone?' });
+        }
+        if (turns.at(-1)!.role === 'tool' || last(turns) === 'Mac only') return write('Thanks.');
+        return call('hand_off', { title: 'App', task: 'Plan it', difficulty: 2 });
+      }),
+    );
+    home.say('Plan an app');
+    await until('it asks', () => home.workers.byNumber(1)?.state === 'needs_you');
+    expect(home.store.latest(1)[0]).toMatchObject({ text: 'Mac or iPhone?', worker: home.workers.byNumber(1)!.id });
+    home.say('Mac only', [], home.workers.byNumber(1)!.id);
+    await home.idle();
+    expect(home.workers.byNumber(1)).toMatchObject({ state: 'done', parts: [{ text: 'For the Mac.' }] });
+  });
+
+  test('a restart carries on with the part it was on', async () => {
+    const at = folder();
+    const before = openWith(worker({ part: (turns) => (last(turns).includes('Write part 2') ? new Promise(() => {}) : Promise.resolve()) }), at);
+    before.say('Investigate fast opening');
+    await until('part 2 starts', () => before.workers.byNumber(1)?.doing.startsWith('Part 2'));
+    before.close();
+    const after = openWith(worker(), at);
+    await after.idle();
+    expect(after.workers.byNumber(1)).toMatchObject({ state: 'done', parts: [{ text: 'About 1, for 250 ms.' }, { text: 'About 2, for 250 ms.' }] });
+  });
+
+  test('stopping one stops it, and it can be started again', async () => {
+    let held = true;
+    const home = openWith(
+      worker({
+        part: (_, __, signal) =>
+          held ? new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped')))) : Promise.resolve(),
+      }),
+    );
+    home.say('Investigate fast opening');
+    await until('it writes', () => home.workers.byNumber(1)?.parts[0]?.state === 'writing');
+    home.workers.stop(home.workers.byNumber(1)!.id);
+    await home.idle();
+    expect(describeWorker(home.workers.byNumber(1)!)).toContain('stopped by them');
+    held = false;
+    expect(home.workers.again(home.workers.byNumber(1)!.id)).toBe(true);
+    await home.idle();
+    expect(home.workers.byNumber(1)!.state).toBe('done');
+  });
+
+  test('a model that says nothing after handing off still leaves you with an answer', async () => {
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'plan')) return call('plan', { parts: ['Only'] });
+        if (has(tools, 'ask_person') || last(turns).includes('The work is finished')) return write('Fine.');
+        if (turns.at(-1)!.role === 'tool') return;
+        return call('hand_off', { title: 'Tea', task: 'Compare teas', difficulty: 1 });
+      }),
+    );
+    home.say('Compare teas');
+    await home.idle();
+    expect(home.store.latest(10).map(({ text }) => text)).toContain('A worker has started on “Tea”.');
+  });
+});
+
+describe('choosing a model', () => {
+  const withModels = () => {
+    const home = openWith(scripted(async (_, write) => write('Hi')));
+    home.desk.saveConnection({ id: 'plan', name: 'Plan', url: 'https://plan.example/v1', key: 'k', tokenLimit: 1_000, period: 'day' });
+    const [quick, clever, cleverest] = ['quick', 'clever', 'cleverest'].map((name) => home.desk.addModel('plan', name, true));
+    home.desk.changeModel(home.desk.models().find(({ name }) => name === 'scripted')!.id, { rating: 2 });
+    home.desk.changeModel(quick!, { rating: 1 });
+    home.desk.changeModel(clever!, { rating: 4 });
+    home.desk.changeModel(cleverest!, { rating: 5 });
+    return home;
+  };
+  const spend = (home: ReturnType<typeof withModels>, tokens: number) =>
+    home.store.db.query('INSERT INTO usage VALUES (?, ?, ?, ?, ?, ?, ?)').run(Date.now(), 'plan', 'clever', 'chat', tokens, 0, 1);
+
+  test('picks the least costly one that is good enough', () => {
+    const { desk } = withModels();
+    expect([1, 2, 3, 4, 5].map((n) => desk.forWork(n).model.name)).toEqual(['quick', 'scripted', 'clever', 'clever', 'cleverest']);
+    expect(desk.forWork(4).why).toBe('Difficulty 4, and this model is rated 4. 100% of its plan is left.');
+  });
+
+  test('leaves a plan alone when it is nearly empty, and says so', () => {
+    const home = withModels();
+    spend(home, 900);
+    expect(home.desk.forWork(1).model.name).toBe('scripted');
+    expect(home.desk.forWork(1).why).toContain('quick is nearly out on its plan');
+    spend(home, 200);
+    expect(home.desk.forWork(5)).toMatchObject({ model: { name: 'scripted' } });
+  });
+
+  test('when the plan of the model you talk to runs out, another one stands in and says why', () => {
+    const home = withModels();
+    const clever = home.desk.models().find(({ name }) => name === 'clever')!;
+    home.desk.setDefault('chat', clever.id);
+    expect(home.desk.forChat().model.name).toBe('clever');
+    spend(home, 1_000);
+    expect(home.desk.forChat()).toMatchObject({ model: { name: 'scripted' }, why: 'clever has nothing left on its plan.' });
+  });
+
+  test('a provider saying the plan ran out counts as empty, and the next answer uses another', async () => {
+    const home = openWith(
+      scripted(async () => {
+        throw new ModelError('The plan for this model has run out for now.', false, true);
+      }),
+    );
+    home.say('Hello');
+    await home.idle();
+    expect(home.desk.left(home.desk.connections()[0]!)).toBe(0);
+  });
+
+  test('a host keeps its keys, and someone who only uses its connections never sees where they are', async () => {
+    const home = openWith(null);
+    const host = { id: 'ollama-1', name: 'At home', url: 'http://10.0.0.9:11434/v1', key: 'secret', models: ['quick', 'clever'] };
+    home.desk.keepInStep([host]);
+    expect(home.desk.byId(home.desk.defaults().chat)!.connection.key).toBe('secret');
+    expect(JSON.stringify(home.store.db.query('SELECT * FROM connections').all())).not.toContain('secret');
+
+    const ask = (method: string, path: string, body?: object) =>
+      home.handle(new Request(`http://home${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }), path, { id: 'phone', mayConnect: false });
+    const answer = await ask('PUT', '/connections/ollama-1/limit', { tokenLimit: 5_000, period: 'week' });
+    const { connections } = (await answer.json()) as { connections: object[] };
+    expect(connections).toMatchObject([{ url: '', tokenLimit: 5_000, period: 'week', left: 1, hasKey: true }]);
+    expect(JSON.stringify(connections)).not.toContain('secret');
+    expect((await ask('DELETE', '/connections/ollama-1')).status).toBe(403);
+
+    home.desk.keepInStep([{ ...host, check: () => Promise.reject(new Error('private address')) }]);
+    const asked = home.desk.ask(home.desk.forChat(), { turns: [], purpose: 'test', priority: 0, signal: new AbortController().signal });
+    expect(asked).rejects.toThrow("At home can't be used at that address.");
+    await asked.catch(() => {});
+
+    home.desk.keepInStep([]);
+    expect(home.desk.models()).toEqual([]);
+  });
+});

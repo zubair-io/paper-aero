@@ -1,0 +1,212 @@
+<aero-close />
+<section class="sheet">
+  <h1>Models</h1>
+  @if (problem(); as words) {
+    <p role="alert">{{ words }}</p>
+  }
+  @if (models.all(); as all) {
+    @if (models.inUse().length) {
+      <div class="defaults">
+        <label>
+          <span>You talk to</span>
+          <select #chat (change)="act(defaultsTo('chat', chat.value))">
+            @for (model of models.inUse(); track model.id) {
+              <option [value]="model.id" [selected]="model.id === all.defaults.chat">
+                {{ shortName(model.name) }}
+              </option>
+            }
+          </select>
+        </label>
+        <label>
+          <span>Workers use this when no rating fits</span>
+          <select #worker (change)="act(defaultsTo('worker', worker.value))">
+            @for (model of models.inUse(); track model.id) {
+              <option [value]="model.id" [selected]="model.id === all.defaults.worker">
+                {{ shortName(model.name) }}
+              </option>
+            }
+          </select>
+        </label>
+      </div>
+      <p class="quiet explain">
+        Each piece of work gets a difficulty from 1 to 5, and goes to the lowest rated model that can handle
+        it and has something left on its plan. Rate them so 1 is quick and cheap, and 5 is the cleverest.
+      </p>
+    }
+    @for (connection of connections(); track connection.id) {
+      <section>
+        <h2>{{ connection.name }}</h2>
+        <p class="plan">
+          {{ plan(connection) }}
+          @if (connection.tokenLimit) {
+            <meter
+              min="0"
+              max="1"
+              low="0.15"
+              [value]="connection.left"
+              aria-label="Left on this plan"
+            ></meter>
+          }
+        </p>
+        <ul>
+          @for (model of connection.inUse; track model.id) {
+            <li>
+              <label class="use">
+                <input
+                  type="checkbox"
+                  checked
+                  (change)="use(model, false)"
+                  [attr.aria-label]="'Use ' + model.name"
+                />
+                <span>{{ shortName(model.name) }}</span>
+              </label>
+              <fieldset>
+                <legend>How clever {{ shortName(model.name) }} is</legend>
+                @for (rating of ratings; track rating.value) {
+                  <label [title]="rating.means" [class.on]="rating.value <= model.rating">
+                    <input
+                      type="radio"
+                      [name]="model.id"
+                      [value]="rating.value"
+                      [checked]="rating.value === model.rating"
+                      [attr.aria-label]="rating.value + ', ' + rating.means"
+                      (change)="rate(model, rating.value)"
+                    />
+                    {{ rating.value }}
+                  </label>
+                }
+              </fieldset>
+              @if (model.context && model.context < roomy) {
+                <p class="cramped">
+                  This model is loaded with room for only about {{ wordsIn(model.context) }} words at a time,
+                  so workers read less and get more wrong. Raise its context length in Ollama to 32,000 or
+                  more if the computer it runs on has the memory.
+                </p>
+              }
+            </li>
+          }
+          @if (connection.rest.length) {
+            <li class="fold">
+              <button
+                type="button"
+                [attr.aria-expanded]="unfolded().has(connection.id)"
+                (click)="fold(connection.id)"
+              >
+                {{
+                  unfolded().has(connection.id)
+                    ? 'Hide the rest'
+                    : connection.rest.length + ' more you could use'
+                }}
+              </button>
+            </li>
+            @if (unfolded().has(connection.id)) {
+              @for (model of connection.rest; track model.id) {
+                <li>
+                  <label class="use">
+                    <input
+                      type="checkbox"
+                      (change)="use(model, true)"
+                      [attr.aria-label]="'Use ' + model.name"
+                    />
+                    <span>{{ shortName(model.name) }}</span>
+                  </label>
+                </li>
+              }
+            }
+          }
+        </ul>
+        @if (all.models.length) {
+          <details>
+            <summary>{{ all.mayConnect ? 'Plan and connection' : 'Plan' }}</summary>
+            <form (submit)="$event.preventDefault(); limit(connection, $event)">
+              @if (all.mayConnect && !connection.fromHost) {
+                <label class="name">
+                  <span>What to call it</span>
+                  <input name="name" required maxlength="60" autocomplete="off" [value]="connection.name" />
+                </label>
+              }
+              <label>
+                <span>Limit, in millions of tokens</span>
+                <input
+                  name="millions"
+                  type="number"
+                  min="0"
+                  step="any"
+                  inputmode="decimal"
+                  placeholder="No limit"
+                  [value]="connection.tokenLimit ? connection.tokenLimit / 1000000 : ''"
+                />
+              </label>
+              <label>
+                <span>Every</span>
+                <select name="period">
+                  @for (each of ['day', 'week', 'month']; track each) {
+                    <option [selected]="each === (connection.period ?? 'month')">{{ each }}</option>
+                  }
+                </select>
+              </label>
+              @if (all.mayConnect) {
+                <label>
+                  <span>Answers at once</span>
+                  <input name="slots" type="number" min="1" max="50" required [value]="connection.slots" />
+                </label>
+              }
+              <button type="submit">Save</button>
+            </form>
+            @if (all.mayConnect) {
+              <p class="address">{{ connection.url }}</p>
+            }
+            <div class="buttons">
+              <button type="button" (click)="act(lookAgain(connection.id))">Look for new models</button>
+              @if (all.mayConnect && !connection.fromHost) {
+                <button type="button" (click)="act(disconnect(connection.id))">Disconnect</button>
+              }
+            </div>
+          </details>
+        }
+      </section>
+    }
+    @if (all.mayConnect) {
+      <section class="add">
+        <h2>{{ connections().length ? 'Connect another' : 'Connect a model' }}</h2>
+        <div class="buttons">
+          @for (each of providers; track each.name) {
+            <button type="button" [attr.aria-pressed]="provider() === each" (click)="provider.set(each)">
+              {{ each.name }}
+            </button>
+          }
+        </div>
+        @if (provider(); as chosen) {
+          <form
+            class="stack"
+            (submit)="$event.preventDefault(); connect(url.value, key.value, model.value, name.value)"
+          >
+            <label>
+              <span>What to call it</span>
+              <input #name required maxlength="60" autocomplete="off" [value]="freeName(chosen.name)" />
+            </label>
+            <label>
+              <span>Address</span>
+              <input #url type="url" required placeholder="https://" [value]="chosen.url" />
+            </label>
+            <label [hidden]="!chosen.key">
+              <span>Key</span>
+              <input #key type="password" autocomplete="off" [value]="''" />
+            </label>
+            <label>
+              <span>Model, if you know which one</span>
+              <input #model autocapitalize="off" autocomplete="off" spellcheck="false" />
+            </label>
+            <button type="submit" class="go" [disabled]="busy()">
+              {{ busy() ? 'Looking…' : 'Connect' }}
+            </button>
+          </form>
+        }
+      </section>
+    } @else if (connectAt) {
+      <p class="quiet explain">
+        Models come from <a [routerLink]="connectAt">your AI settings</a>. Connect another one there.
+      </p>
+    }
+  }
+</section>

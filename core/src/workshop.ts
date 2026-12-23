@@ -1,0 +1,342 @@
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import type { Capability } from './capability.ts';
+import { asText } from './form.ts';
+import type { Tool } from './model.ts';
+import type { Worker } from './workers.ts';
+
+export interface WorkshopOptions {
+  /** Each worker that builds gets a folder of its own in here, and can touch nothing else. */
+  folder: string;
+  timeoutMs?: number;
+}
+
+/** The command line that runs `command` shut in to one folder. */
+type Shut = (inside: string, command: string) => string[];
+
+const TIMEOUT_MS = 120_000;
+const MOST_OUTPUT = 5_000;
+const MOST_READ = 9_000;
+const MOST_FILE = 200_000;
+const MOST_LISTED = 200;
+const NOT_LISTED = new Set(['node_modules', '.git', '.build', '.tmp', 'dist', 'target']);
+
+/** Some models can't write a long file inside a tool call: the call comes out broken, every time. In plain words it always works. */
+const FILE_IN_WORDS = `Write the file in your answer instead of calling write_file, exactly like this, and it is saved:
+FILE: src/main.ts
+all of the file
+END FILE`;
+
+class Refused extends Error {}
+
+const text = (description: string) => ({ type: 'string', description });
+const tool = (name: string, description: string, properties: Record<string, object>, required: string[]): Tool => ({
+  type: 'function',
+  function: { name, description, parameters: { type: 'object', properties, required } },
+});
+
+const PATH_IN = 'Where it is in your folder, such as src/main.ts';
+const TOOLS = [
+  // Some models can't write a call that takes nothing, so this one always takes something.
+  tool('list_files', 'See the files in your folder.', { path: text('Which folder in it. "." for all of it.') }, ['path']),
+  tool('read_file', 'Read a file, with line numbers.', { path: text(PATH_IN), from_line: { type: 'integer' } }, ['path']),
+  tool('write_file', 'Create a file, or replace all of it.', { path: text(PATH_IN), text: text('All of the file') }, ['path', 'text']),
+  tool(
+    'change_file',
+    'Replace one piece of a file. Better than write_file for a small change.',
+    { path: text(PATH_IN), old: text('The exact words there now, without line numbers. They must appear once.'), new: text('What to put there') },
+    ['path', 'old', 'new'],
+  ),
+  tool('run', 'Run a shell command in your folder and see what it prints. It has no network and is stopped after two minutes.', { command: text('One command line') }, ['command']),
+];
+
+/**
+ * Lets a worker write and run code. Commands are shut in by the operating system: they can change only
+ * the worker's folder, can't read the person's files, and have no network. Null where there's no way to do that.
+ */
+export function workshop({ folder, timeoutMs = TIMEOUT_MS }: WorkshopOptions): Capability | null {
+  const shut = findShut();
+  if (!shut) return null;
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const root = realpathSync(folder);
+  const ran = new Map<string, string[]>();
+
+  const placeOf = (worker: Worker) => {
+    const place = join(root, `${worker.number}-${slug(worker.title)}`);
+    const already = readdirSync(root).find((name) => name.startsWith(`${worker.number}-`));
+    const path = already ? join(root, already) : place;
+    mkdirSync(join(path, '.tmp'), { recursive: true });
+    return path;
+  };
+
+  const act = async (name: string, input: Record<string, unknown>, worker: Worker, signal: AbortSignal): Promise<string> => {
+    const place = placeOf(worker);
+    switch (name) {
+      case 'list_files': {
+        const under = relative(place, resolve(place, asText(input['path']) || '.'));
+        const files = list(place).filter((file) => !under || file.startsWith(under + sep));
+        return files.length ? files.join('\n') : under ? 'There are no files in there.' : 'Your folder is empty.';
+      }
+      case 'read_file':
+        return numbered(read(within(place, input['path'])), Number(input['from_line']) || 1);
+      case 'write_file': {
+        const path = within(place, input['path']);
+        if (typeof input['text'] !== 'string') throw new Refused('Send the whole file as text.');
+        save(path, input['text']);
+        return `Saved ${relative(place, path)}, ${input['text'].split('\n').length} lines.`;
+      }
+      case 'change_file': {
+        const path = within(place, input['path']);
+        const now = read(path);
+        const { old, new: next } = input;
+        if (typeof old !== 'string' || typeof next !== 'string' || !old) throw new Refused('Send both old and new.');
+        const times = now.split(old).length - 1;
+        if (times !== 1) throw new Refused(times ? `That appears ${times} times. Include more of what is around it.` : 'That isn’t in the file. Read it again and copy the words exactly.');
+        save(path, now.replace(old, () => next));
+        return `Changed ${relative(place, path)}.`;
+      }
+      case 'run': {
+        const command = asText(input['command']);
+        if (!command) throw new Refused('There was no command.');
+        const { code, output, late } = await run(shut(place, command), place, timeoutMs, signal);
+        const how = late ? 'was stopped because it took too long' : code === 0 ? 'worked' : `failed with ${code}`;
+        ran.set(worker.id, [...(ran.get(worker.id) ?? []), `- \`${command.replace(/\s+/g, ' ').replaceAll('`', "'").slice(0, 120)}\` ${how}`]);
+        return `It ${how}.\n${output || '(It printed nothing.)'}`;
+      }
+      default:
+        throw new Refused('There is no such tool.');
+    }
+  };
+
+  return {
+    name: 'build',
+    summary: 'write and run code in a folder of its own, to build and test an app, a tool or a script',
+    about: `You can write and run code with your tools. You have a folder of your own that stays between parts. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${toolsHere().join(', ') || 'a plain shell'}).
+Build small, then run it, then build on it. Look at what a command printed before you decide it worked. Measure when a number is asked for.
+A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.`,
+    tools: TOOLS,
+    readsOutside: false,
+    handsOn: true,
+    doing: (input) => {
+      if (typeof input['command'] === 'string') return `Running ${input['command'].replace(/\s+/g, ' ').slice(0, 60)}`;
+      if (typeof input['path'] !== 'string' || input['path'] === '.') return 'Looking at its files';
+      return `${'text' in input || 'new' in input ? 'Writing' : 'Reading'} ${input['path'].slice(0, 60)}`;
+    },
+    inWords: FILE_IN_WORDS,
+    fromWords: filesIn,
+    async use(name, input, { worker, signal }) {
+      try {
+        return await act(name, input, worker, signal);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        if (error instanceof Refused) return error.message;
+        return `That didn’t work: ${error instanceof Error ? error.message.replaceAll(root, '') : 'unknown reason'}`;
+      }
+    },
+    now(worker) {
+      const files = list(placeOf(worker));
+      return files.length ? `Your folder now:\n${files.join('\n')}` : 'Your folder is empty.';
+    },
+    receipt(worker) {
+      const lines = ran.get(worker.id) ?? [];
+      ran.delete(worker.id);
+      const files = list(placeOf(worker)).length;
+      const shown = lines.slice(-8);
+      const earlier = lines.length - shown.length;
+      return [
+        shown.length ? `What it ran${earlier ? ` (the last ${shown.length} of ${lines.length})` : ''}:\n\n${shown.join('\n')}` : 'It ran nothing in this part.',
+        `${files} ${files === 1 ? 'file' : 'files'} in \`${placeOf(worker)}\`.`,
+      ].join('\n\n');
+    },
+  };
+}
+
+export function filesIn(said: string): { tool: string; input: { path: string; text: string } }[] {
+  return [...said.matchAll(/^[*#` \t]*FILE:[ \t]*[*`]*([^\n*`]+?)[*` \t]*\n([\s\S]*?)^[*#` \t]*END[ _]FILE\b.*$/gm)].map(([, path, body]) => {
+    const fenced = /^\s*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n?\1\s*$/.exec(body!);
+    return { tool: 'write_file', input: { path: path!, text: (fenced ? fenced[2]! : body!).replace(/\n*$/, '\n') } };
+  });
+}
+
+function slug(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'work';
+}
+
+/** A path inside the folder, even if a command left a link there that leads out of it. */
+function within(place: string, given: unknown): string {
+  const path = resolve(place, asText(given).replace(/^\/+/, ''));
+  if (path === place || !path.startsWith(place + sep)) throw new Refused('Paths are inside your folder, such as src/main.ts.');
+  let there = path;
+  while (!present(there)) there = dirname(there);
+  const real = existsSync(there) ? realpathSync(there) : '';
+  if (real !== place && !real.startsWith(place + sep)) throw new Refused('That leads out of your folder.');
+  return path;
+}
+
+function present(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function read(path: string): string {
+  if (!existsSync(path)) throw new Refused('There is no such file.');
+  const about = statSync(path);
+  if (!about.isFile()) throw new Refused('That isn’t a file.');
+  if (about.size > MOST_FILE) throw new Refused(`It’s ${about.size} bytes, too big to read whole. Use a command such as head.`);
+  const words = readFileSync(path, 'utf8');
+  if (words.includes('\0')) throw new Refused(`It isn’t text. It’s ${about.size} bytes.`);
+  return words;
+}
+
+function save(path: string, words: string): void {
+  if (words.length > MOST_FILE) throw new Refused('That’s too big for one file.');
+  if (existsSync(path) && !statSync(path).isFile()) throw new Refused('Something else has that name.');
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, words);
+}
+
+function numbered(words: string, from: number): string {
+  const lines = words.split('\n');
+  const start = Math.max(1, Math.floor(from));
+  let out = '';
+  for (let i = start; i <= lines.length; i++) {
+    const line = `${i}: ${lines[i - 1]}\n`;
+    if (out.length + line.length > MOST_READ && out) return `${out}[It continues. Read from line ${i}. There are ${lines.length} lines.]`;
+    out += line.slice(0, MOST_READ);
+  }
+  return out || 'It ends before that line.';
+}
+
+function list(place: string): string[] {
+  const found: string[] = [];
+  const look = (folder: string) => {
+    for (const entry of readdirSync(folder, { withFileTypes: true }).toSorted((a, b) => a.name.localeCompare(b.name))) {
+      if (found.length >= MOST_LISTED) return;
+      const path = join(folder, entry.name);
+      if (NOT_LISTED.has(entry.name)) continue;
+      if (entry.isDirectory()) look(path);
+      else if (entry.isFile()) found.push(`${relative(place, path)} (${statSync(path).size} bytes)`);
+    }
+  };
+  look(place);
+  return found;
+}
+
+async function run(line: string[], place: string, timeoutMs: number, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const child = Bun.spawn(line, { cwd: place, env: surroundings(place), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true });
+  let late = false;
+  /** Takes everything it started with it, so nothing is left running. */
+  const end = () => {
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      // It had already ended.
+    }
+  };
+  const timer = setTimeout(() => ((late = true), end()), timeoutMs);
+  signal.addEventListener('abort', end, { once: true });
+  try {
+    const printed = Promise.all([tail(child.stdout), tail(child.stderr)]);
+    const code = await child.exited;
+    end();
+    signal.throwIfAborted();
+    const output = (await printed).filter(Boolean).join('\n').trim();
+    return { code, late, output };
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', end);
+  }
+}
+
+/** Keeps the start and the end of what was printed. Errors are usually at one of them. */
+async function tail(stream: ReadableStream<Uint8Array>): Promise<string> {
+  const decoder = new TextDecoder();
+  const half = MOST_OUTPUT / 2;
+  let start = '';
+  let rest = '';
+  let dropped = 0;
+  for await (const bytes of stream) {
+    const words = decoder.decode(bytes, { stream: true });
+    const room = Math.max(0, half - start.length);
+    start += words.slice(0, room);
+    rest += words.slice(room);
+    if (rest.length > half) {
+      dropped += rest.length - half;
+      rest = rest.slice(-half);
+    }
+  }
+  return dropped ? `${start}\n[${dropped} characters left out]\n${rest}` : start + rest;
+}
+
+const ON_PATH = [dirname(process.execPath), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'];
+
+/** Nothing of the server's own surroundings, where keys and secrets live. */
+function surroundings(place: string): Record<string, string> {
+  return { PATH: ON_PATH.join(':'), HOME: place, TMPDIR: join(place, '.tmp'), LANG: 'en_US.UTF-8', CI: '1' };
+}
+
+function toolsHere(): string[] {
+  const names = ['bun', 'node', 'python3', 'swiftc', 'clang', 'gcc', 'cargo', 'go'];
+  return names.filter((name) => Bun.which(name, { PATH: ON_PATH.join(':') }));
+}
+
+function findShut(): Shut | null {
+  const works = (shut: Shut, probe: string) => {
+    try {
+      return Bun.spawnSync(shut(probe, 'exit 0'), { cwd: probe, env: surroundings(probe), stdout: 'ignore', stderr: 'ignore' }).success;
+    } catch {
+      return false;
+    }
+  };
+  const shut = process.platform === 'darwin' ? onMac : process.platform === 'linux' ? onLinux : null;
+  return shut && works(shut, realpathSync('/tmp')) ? shut : null;
+}
+
+const onLinux: Shut = (inside, command) => {
+  const runtime = realpathSync(process.execPath);
+  const system = ['/bin', '/sbin', '/lib', '/lib64'].flatMap((path) => {
+    if (!existsSync(path)) return [];
+    return lstatSync(path).isSymbolicLink() ? ['--symlink', `usr/${basename(realpathSync(path))}`, path] : ['--ro-bind', path, path];
+  });
+  return [
+    'bwrap', '--unshare-all', '--die-with-parent', '--new-session',
+    '--ro-bind', '/usr', '/usr', ...system,
+    '--ro-bind-try', '/etc/alternatives', '/etc/alternatives',
+    '--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache',
+    '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp',
+    '--ro-bind', runtime, join(dirname(process.execPath), basename(runtime)),
+    '--bind', inside, inside, '--chdir', inside,
+    '/bin/sh', '-c', command,
+  ];
+};
+
+const onMac: Shut = (inside, command) => ['/usr/bin/sandbox-exec', '-p', macRules(inside), '/bin/sh', '-c', command];
+
+/** The last rule that fits is the one that counts. */
+function macRules(inside: string): string {
+  const quoted = (path: string) => JSON.stringify(path);
+  const above: string[] = [];
+  for (let path = dirname(inside); path !== '/'; path = dirname(path)) above.push(path);
+  return `(version 1)
+(allow default)
+(deny network*)
+(deny appleevent-send)
+(deny mach-lookup)
+(allow mach-lookup
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.opendirectoryd.membership"))
+(deny signal (target others))
+(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/Network") (subpath "/private/var/folders") (subpath "/private/tmp") (subpath "/private/var/root"))
+(deny file-write*)
+(allow file-read* (literal ${quoted(realpathSync(process.execPath))}) (literal ${quoted(process.execPath)}))
+(allow file-read-metadata ${above.concat(dirname(process.execPath)).map((path) => `(literal ${quoted(path)})`).join(' ')})
+(allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))
+(allow file-read* file-write* (subpath ${quoted(inside)}))`;
+}

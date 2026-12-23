@@ -1,0 +1,130 @@
+/** The main conversation. Any other place is a worker's id. */
+export const MAIN = 'main';
+
+export interface FileInfo {
+  id: string;
+  name: string;
+  kind: 'document' | 'photo';
+  mime: string;
+  bytes: number;
+  pages: number | null;
+}
+
+export interface Message {
+  id: string;
+  ord: number;
+  rev: number;
+  at: number;
+  place: string;
+  /** `main` is the main conversation speaking to a worker. */
+  author: 'me' | 'chat' | 'main';
+  text: string;
+  state: 'sending' | 'answering' | 'answered' | 'writing' | 'done' | 'stopped' | 'failed' | 'replaced';
+  replyTo: string | null;
+  subject: string | null;
+  error: string | null;
+  model: string | null;
+  /** The worker whose result or question this is. */
+  worker: string | null;
+  files: FileInfo[];
+  noted: string[];
+}
+
+export interface Part {
+  title: string;
+  text: string;
+  state: 'waiting' | 'writing' | 'done';
+}
+
+export interface Worker {
+  id: string;
+  number: number;
+  rev: number;
+  title: string;
+  task: string;
+  question: string;
+  state: 'queued' | 'working' | 'needs_you' | 'done' | 'failed' | 'stopped';
+  doing: string;
+  asks: string | null;
+  summary: string | null;
+  error: string | null;
+  difficulty: number;
+  model: string | null;
+  modelName: string | null;
+  why: string;
+  at: number;
+  ended: number | null;
+  basis: string;
+  parts: Part[];
+}
+
+export interface Draft {
+  place: string;
+  text: string;
+  files: FileInfo[];
+  rev: number;
+}
+
+export type Update =
+  | { type: 'message'; message: Message }
+  | { type: 'words'; id: string; from: number; text: string }
+  | { type: 'worker'; worker: Worker }
+  | { type: 'part'; worker: string; position: number; from: number; text: string }
+  | { type: 'draft'; draft: Draft; device: string }
+  | { type: 'notes' }
+  | { type: 'now'; rev: number };
+
+export interface Hit {
+  message: string;
+  ord: number;
+  at: number;
+  place: string;
+  author: Message['author'];
+  file: string | null;
+  snippet: string;
+}
+
+export interface Note {
+  id: string;
+  about: string;
+  alsoKnownAs: string[];
+  text: string;
+  quote: string;
+  message: string | null;
+  /** Where the message is, to go back to it. */
+  place: string | null;
+  ord: number | null;
+  at: number;
+  before: { text: string; at: number; until: number }[];
+}
+
+export interface Connection {
+  id: string;
+  name: string;
+  url: string;
+  hasKey: boolean;
+  fromHost: boolean;
+  /** How many answers it can give at once. */
+  slots: number;
+  tokenLimit: number | null;
+  period: 'day' | 'week' | 'month' | null;
+  used: number;
+  left: number;
+}
+
+export interface ModelInfo {
+  id: string;
+  connection: string;
+  name: string;
+  inUse: boolean;
+  rating: number;
+  /** How many tokens it was loaded for, when that is known. */
+  context: number | null;
+}
+
+export interface Models {
+  connections: Connection[];
+  models: ModelInfo[];
+  defaults: { chat: string | null; worker: string | null };
+  mayConnect: boolean;
+}

@@ -1,0 +1,130 @@
+:host {
+  display: block;
+}
+.box {
+  background: var(--yours);
+  border-radius: var(--transit-radius-panel);
+  transition: box-shadow var(--transit-tick);
+
+  &:focus-within {
+    box-shadow: inset 0 0 0 1.5px var(--transit-ink-4);
+  }
+  &.dropping {
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+}
+.line {
+  display: flex;
+  align-items: flex-end;
+  padding: 6px;
+}
+textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 40dvh;
+  padding: 9px 4px;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: none;
+  font: var(--transit-body-font);
+
+  &::placeholder {
+    color: var(--transit-ink-2);
+  }
+}
+.attach,
+.send {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.attach {
+  position: relative;
+  color: var(--transit-ink-2);
+  cursor: pointer;
+
+  input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+    font-size: 0;
+  }
+  &:focus-within {
+    outline: 2px solid var(--accent);
+  }
+}
+.send {
+  color: var(--transit-ink-4);
+  transition: background-color var(--transit-tick);
+
+  &.ready {
+    background: var(--accent-fill);
+    color: #fff;
+  }
+}
+ul {
+  margin: 0;
+  padding: 14px 14px 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  list-style: none;
+}
+li {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+
+  &.photo {
+    position: relative;
+    max-width: 110px;
+    max-height: 90px;
+    overflow: hidden;
+  }
+  &.photo .remove {
+    position: absolute;
+    top: 0;
+    right: 0;
+    background: var(--transit-over-photo-plate);
+    color: var(--transit-over-photo-ink);
+    border-radius: 50%;
+    transform: scale(0.75);
+  }
+}
+.blank {
+  display: block;
+  width: 110px;
+  height: 80px;
+  background: var(--transit-line);
+}
+.remove {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  color: var(--transit-ink-2);
+
+  svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+.problem {
+  margin: 0 8px 10px;
+  font: var(--transit-callout-font);
+}

@@ -1,0 +1,67 @@
+@let message = line().message;
+@if (line().subject; as subject) {
+  <h2 class="subject">{{ subject }}</h2>
+}
+<div class="row">
+  <div class="yours">
+    @for (file of message.files; track file.id) {
+      <aero-file-card [file]="file" />
+    }
+    @if (message.text) {
+      <p [class.folded]="long() && !unfolded()" [class.brief]="ask()">{{ message.text }}</p>
+      @if (long() && !unfolded() && ask(); as words) {
+        <p class="ask">{{ words }}</p>
+      }
+    }
+    @if (long()) {
+      <button
+        type="button"
+        class="more"
+        [attr.aria-expanded]="unfolded()"
+        (click)="unfolded.set(!unfolded())"
+      >
+        {{ unfolded() ? 'less' : 'more' }}
+      </button>
+    }
+  </div>
+</div>
+@if (message.noted.length) {
+  <a class="noted" [routerLink]="places.to('notes')">
+    <span>Noted</span>
+    @for (note of message.noted; track $index) {
+      <span>{{ note }}</span>
+    }
+  </a>
+}
+@if (line().problem; as problem) {
+  <p class="under">
+    <span>Not sent. {{ problem }}</span>
+    <button type="button" (click)="takeBack.emit()">Edit</button>
+  </p>
+} @else {
+  @switch (message.state) {
+    @case ('sending') {
+      @if (!connected()) {
+        <p class="under"><span>Sends when you're back online</span></p>
+      }
+    }
+    @case ('answering') {
+      <p class="under">
+        <span class="thinking" role="status" aria-label="Answering"><i></i><i></i><i></i></span>
+        <button type="button" (click)="stop.emit()">Stop</button>
+      </p>
+    }
+    @case ('stopped') {
+      <p class="under">
+        <span>Stopped</span>
+        <button type="button" (click)="again.emit()">Answer it</button>
+      </p>
+    }
+    @case ('failed') {
+      <p class="under">
+        <span>{{ message.error }}</span>
+        <button type="button" (click)="again.emit()">Try again</button>
+      </p>
+    }
+  }
+}

@@ -1,0 +1,113 @@
+<div class="chat" [inert]="overlay() !== null">
+  <nav aria-label="Paper Aero">
+    <aero-model-picker />
+    <i class="space"></i>
+    <a [routerLink]="places.to('notes')">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4-6 4z" /></svg>
+      <span>Notes</span>
+    </a>
+    <a [routerLink]="places.to('models')">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+        <circle cx="16" cy="7" r="2.6" />
+        <circle cx="8" cy="17" r="2.6" />
+      </svg>
+      <span>Models</span>
+    </a>
+    <a [routerLink]="places.to('search')">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="10.5" cy="10.5" r="6.5" />
+        <path d="m15.5 15.5 5 5" />
+      </svg>
+      <span>Search</span>
+    </a>
+    @for (link of places.host.links; track link.to) {
+      <a [routerLink]="link.to">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="link.icon" /></svg>
+        <span>{{ link.name }}</span>
+      </a>
+    }
+  </nav>
+  <section
+    aria-label="Conversation"
+    #scroller
+    (scroll)="scrolled()"
+    [class.empty]="conversation.opened() && !lines().length"
+  >
+    @if (conversation.opened() && !lines().length) {
+      <h1>What’s on your mind?</h1>
+    }
+    <div class="column">
+      @for (line of lines(); track line.id) {
+        @if (line.time) {
+          <time>{{ line.time }}</time>
+        }
+        <article [attr.data-id]="line.id" [class.marked]="marked() === line.id" [class.turn]="line.subject">
+          @if (line.message.author === 'me') {
+            <aero-said
+              [line]="line"
+              [connected]="conversation.connected()"
+              (stop)="conversation.stop(line.id)"
+              (again)="conversation.again(line.id)"
+              (takeBack)="edit(line.id)"
+            />
+          } @else {
+            <aero-answer [line]="line" (jump)="show($event)" />
+          }
+        </article>
+      }
+    </div>
+  </section>
+  <footer>
+    @if (!atEnd()) {
+      <button type="button" class="latest" (click)="toEnd()">Latest</button>
+    }
+    @if (outOfSight().length) {
+      <ul class="going" aria-label="Work going on">
+        @for (worker of outOfSight(); track worker.id) {
+          <li>
+            <a [routerLink]="places.to('work', worker.id)" [class.asks]="worker.state === 'needs_you'">
+              <i aria-hidden="true"></i>
+              <b>{{ worker.title }}</b>
+              <span>{{ describe(worker) }}</span>
+            </a>
+          </li>
+        }
+      </ul>
+    }
+    <aero-composer (said)="said()" (resized)="resized()" />
+  </footer>
+</div>
+@let here = places.here();
+@switch (overlay()) {
+  @case ('work') {
+    @defer (on immediate) {
+      <aero-work [id]="here.id" [at]="here.query['at']" />
+    }
+  }
+  @case ('notes') {
+    @defer (on immediate) {
+      <aero-notes />
+    }
+  }
+  @case ('models') {
+    @defer (on immediate) {
+      <aero-models />
+    }
+  }
+  @case ('search') {
+    @defer (on immediate) {
+      <aero-search [words]="here.query['words']" />
+    }
+  }
+  @case ('document') {
+    @defer (on immediate) {
+      <aero-document [id]="here.id" />
+    }
+  }
+  @case ('photo') {
+    @defer (on immediate) {
+      <aero-photo [id]="here.id" />
+    }
+  }
+}

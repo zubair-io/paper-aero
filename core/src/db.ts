@@ -1,0 +1,175 @@
+import { Database } from 'bun:sqlite';
+
+const MIGRATIONS = [
+  `
+  CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+  INSERT INTO counters VALUES ('rev', 0), ('ord', 0), ('worker', 0);
+
+  CREATE TABLE messages (
+    id TEXT PRIMARY KEY,
+    ord INTEGER NOT NULL UNIQUE,
+    rev INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    place TEXT NOT NULL DEFAULT 'main',
+    author TEXT NOT NULL CHECK (author IN ('me', 'chat', 'main')),
+    text TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('answering', 'answered', 'writing', 'done', 'stopped', 'failed', 'replaced')),
+    reply_to TEXT REFERENCES messages(id),
+    subject TEXT,
+    error TEXT,
+    model TEXT,
+    worker TEXT,
+    notes_read INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX messages_rev ON messages(rev);
+  CREATE INDEX messages_place ON messages(place, ord);
+
+  CREATE TABLE files (
+    id TEXT PRIMARY KEY,
+    message TEXT REFERENCES messages(id),
+    position INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('document', 'photo')),
+    mime TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    pages INTEGER,
+    text TEXT NOT NULL DEFAULT '',
+    at INTEGER NOT NULL
+  );
+  CREATE INDEX files_message ON files(message);
+
+  CREATE TABLE runs (
+    id TEXT PRIMARY KEY,
+    question TEXT NOT NULL REFERENCES messages(id),
+    answer TEXT REFERENCES messages(id),
+    state TEXT NOT NULL CHECK (state IN ('working', 'done', 'stopped', 'failed', 'replaced')),
+    tz TEXT NOT NULL,
+    model TEXT,
+    tokens_in INTEGER NOT NULL DEFAULT 0,
+    tokens_out INTEGER NOT NULL DEFAULT 0,
+    started INTEGER NOT NULL,
+    ended INTEGER
+  );
+  CREATE INDEX runs_state ON runs(state);
+
+  CREATE TABLE drafts (
+    place TEXT PRIMARY KEY,
+    text TEXT NOT NULL,
+    files TEXT NOT NULL,
+    rev INTEGER NOT NULL
+  );
+
+  CREATE TABLE settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+  CREATE TABLE connections (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    key TEXT,
+    slots INTEGER NOT NULL,
+    from_host INTEGER NOT NULL DEFAULT 0,
+    token_limit INTEGER,
+    period TEXT CHECK (period IN ('day', 'week', 'month')),
+    empty_until INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE models (
+    id TEXT PRIMARY KEY,
+    connection TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    in_use INTEGER NOT NULL DEFAULT 0,
+    rating INTEGER NOT NULL DEFAULT 3 CHECK (rating BETWEEN 1 AND 5),
+    context INTEGER,
+    UNIQUE (connection, name)
+  );
+  CREATE TABLE usage (
+    at INTEGER NOT NULL,
+    connection TEXT NOT NULL,
+    model TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    tokens_in INTEGER NOT NULL,
+    tokens_out INTEGER NOT NULL,
+    ms INTEGER NOT NULL
+  );
+  CREATE INDEX usage_connection ON usage(connection, at);
+
+  CREATE TABLE things (id TEXT PRIMARY KEY, name TEXT NOT NULL, at INTEGER NOT NULL);
+  CREATE TABLE thing_names (name TEXT PRIMARY KEY, thing TEXT NOT NULL REFERENCES things(id));
+  CREATE TABLE notes (
+    id TEXT PRIMARY KEY,
+    thing TEXT NOT NULL REFERENCES things(id),
+    text TEXT NOT NULL,
+    quote TEXT NOT NULL,
+    message TEXT REFERENCES messages(id),
+    confirms TEXT REFERENCES messages(id),
+    replaces TEXT REFERENCES notes(id),
+    at INTEGER NOT NULL,
+    ended INTEGER
+  );
+  CREATE INDEX notes_current ON notes(ended, at);
+  CREATE INDEX notes_message ON notes(message);
+
+  CREATE TABLE workers (
+    id TEXT PRIMARY KEY,
+    number INTEGER NOT NULL UNIQUE,
+    rev INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    task TEXT NOT NULL,
+    question TEXT NOT NULL REFERENCES messages(id),
+    state TEXT NOT NULL CHECK (state IN ('queued', 'working', 'needs_you', 'done', 'failed', 'stopped')),
+    doing TEXT NOT NULL DEFAULT '',
+    asks TEXT,
+    summary TEXT,
+    error TEXT,
+    difficulty INTEGER NOT NULL,
+    model TEXT,
+    why TEXT NOT NULL DEFAULT '',
+    can TEXT NOT NULL DEFAULT '[]',
+    tz TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    ended INTEGER
+  );
+  CREATE TABLE parts (
+    worker TEXT NOT NULL REFERENCES workers(id),
+    position INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL CHECK (state IN ('waiting', 'writing', 'done')),
+    PRIMARY KEY (worker, position)
+  );
+  CREATE TABLE changes (
+    message TEXT PRIMARY KEY REFERENCES messages(id),
+    worker TEXT NOT NULL REFERENCES workers(id),
+    at INTEGER NOT NULL,
+    applied INTEGER NOT NULL DEFAULT 0
+  );
+
+  CREATE VIRTUAL TABLE found USING fts5(kind UNINDEXED, id UNINDEXED, text, tokenize = 'porter unicode61');
+  `,
+  `
+  ALTER TABLE workers ADD COLUMN checked INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE workers ADD COLUMN basis TEXT NOT NULL DEFAULT '';
+  ALTER TABLE parts ADD COLUMN fault TEXT NOT NULL DEFAULT '';
+  `,
+  `
+  ALTER TABLE workers ADD COLUMN pages TEXT NOT NULL DEFAULT '[]';
+  `,
+  `
+  ALTER TABLE workers ADD COLUMN facts TEXT;
+  `,
+];
+
+export function openDatabase(path: string): Database {
+  const db = new Database(path, { create: true, strict: true });
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  const { user_version: version } = db.query('PRAGMA user_version').get() as { user_version: number };
+  if (version > MIGRATIONS.length) {
+    throw new Error(`This database was made by a newer Paper Aero (version ${version}).`);
+  }
+  MIGRATIONS.slice(version).forEach((sql, i) => {
+    db.transaction(() => {
+      db.exec(sql);
+      db.exec(`PRAGMA user_version = ${version + i + 1}`);
+    })();
+  });
+  return db;
+}

@@ -1,20 +1,35 @@
 {
-  "private": true,
+  "name": "paper-aero",
+  "version": "0.0.0",
   "scripts": {
-    "build": "node build.mjs"
+    "ng": "ng",
+    "start": "ng serve",
+    "build": "ng build",
+    "watch": "ng build --watch --configuration development",
+    "test": "ng test"
   },
+  "private": true,
+  "packageManager": "bun@1.4.5",
   "dependencies": {
-    "@angular/common": "22.3.3",
-    "@angular/compiler": "22.3.3",
-    "@angular/core": "22.3.3",
-    "@angular/forms": "22.3.3",
-    "@angular/platform-browser": "22.3.3",
-    "esbuild": "^0.28.2",
-    "marked": "^17.0.0",
-    "rxjs": "^7.8.2"
+    "@angular/common": "^21.2.0",
+    "@angular/compiler": "^21.2.0",
+    "@angular/core": "^21.2.0",
+    "@angular/forms": "^21.2.0",
+    "@angular/platform-browser": "^21.2.0",
+    "@angular/router": "^21.2.0",
+    "@simplewebauthn/browser": "^14.2.0",
+    "marked": "^18.4.4",
+    "rxjs": "~7.8.0",
+    "tslib": "^2.3.0",
+    "turndown": "^7.2.5"
   },
   "devDependencies": {
-    "playwright": "^1.57.0",
-    "prettier": "^3.7.0"
+    "@angular/build": "^21.2.34",
+    "@angular/cli": "^21.2.34",
+    "@angular/compiler-cli": "^21.2.0",
+    "@socketsecurity/bun-security-scanner": "1.1.2",
+    "@types/turndown": "^5.0.6",
+    "prettier": "^3.8.1",
+    "typescript": "~5.9.2"
   }
 }

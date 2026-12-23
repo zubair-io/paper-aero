@@ -1,0 +1,17 @@
+{
+  "name": "paper-aero-standalone",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun src/main.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "^14.2.1"
+  },
+  "devDependencies": {
+    "@socketsecurity/bun-security-scanner": "1.1.2",
+    "@types/bun": "^1.5.0",
+    "typescript": "5"
+  }
+}

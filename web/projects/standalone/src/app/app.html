@@ -1,0 +1,8 @@
+@switch (session.state()) {
+  @case ('in') {
+    <router-outlet />
+  }
+  @case ('out') {
+    <app-sign-in />
+  }
+}

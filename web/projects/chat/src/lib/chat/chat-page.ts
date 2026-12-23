@@ -1,0 +1,212 @@
+import {
+  afterNextRender,
+  afterRenderEffect,
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  type ElementRef,
+  inject,
+  Injector,
+  output,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
+import { MAIN } from '../core/types';
+import { Conversation } from '../core/conversation';
+import { Places } from '../core/host';
+import { Answer } from './answer';
+import { Composer } from './composer';
+import { toLines } from './lines';
+import { ModelPicker } from './model-picker';
+import { DocumentView } from '../pages/document';
+import { ModelsPage } from '../pages/models';
+import { Notes } from '../pages/notes';
+import { PhotoView } from '../pages/photo';
+import { Search } from '../pages/search';
+import { Work } from '../pages/work';
+import { Said } from './said';
+import { describeState } from './work-state';
+
+const NEAR_END = 120;
+const NEAR_START = 600;
+
+const PAGES: Readonly<Record<string, string>> = {
+  work: 'Work',
+  notes: 'Notes',
+  models: 'Models',
+  search: 'Search',
+  document: 'Document',
+  photo: 'Photo',
+};
+
+/** The whole of Paper Aero's screens. It shows whatever the address below `Host.at` says. */
+@Component({
+  selector: 'paper-aero',
+  imports: [
+    Answer,
+    Composer,
+    DocumentView,
+    ModelPicker,
+    ModelsPage,
+    Notes,
+    PhotoView,
+    RouterLink,
+    Said,
+    Search,
+    Work,
+  ],
+  templateUrl: './chat-page.html',
+  styleUrl: './chat-page.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { class: 'paper-aero', '[attr.role]': "places.host.at === '/' ? 'main' : null" },
+})
+export class PaperAero {
+  protected readonly places = inject(Places);
+  protected readonly describe = describeState;
+  private readonly router = inject(Router);
+  private readonly injector = inject(Injector);
+  protected readonly conversation = inject(Conversation);
+  private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
+  private readonly composer = viewChild.required(Composer);
+  /** The name of the page on top of the conversation, for an app that shows where you are. */
+  readonly opened = output<string | null>();
+
+  /** A place in the conversation to open at, from search: /?at=120 */
+  protected readonly at = computed(() => (this.overlay() ? undefined : this.places.here().query['at']));
+  protected readonly lines = computed(() =>
+    toLines(
+      this.conversation.messages(),
+      this.conversation.unsent().filter(({ message }) => (message.place ?? MAIN) === MAIN),
+      this.conversation.workers(),
+      new Date(),
+    ),
+  );
+  protected readonly atEnd = signal(true);
+  /** Work whose card you can see says how it's going itself. The rest is listed above the box. */
+  protected readonly outOfSight = computed(() =>
+    this.conversation.busyWorkers().filter(({ id }) => !this.inSight().has(id)),
+  );
+  private readonly inSight = signal<ReadonlySet<string>>(new Set());
+  protected readonly marked = signal<string | null>(null);
+  /** A page on top of the conversation. */
+  protected readonly overlay = computed(() => {
+    const { page } = this.places.here();
+    return Object.hasOwn(PAGES, page) ? page : null;
+  });
+  private readonly showing = computed(() => {
+    const page = this.overlay();
+    if (!page) return null;
+    const { id } = this.places.here();
+    const worker = page === 'work' && this.conversation.workers().find((each) => each.id === id);
+    return worker ? worker.title : PAGES[page]!;
+  });
+  private loading = false;
+
+  constructor() {
+    this.conversation.start();
+    effect(() => this.opened.emit(this.showing()));
+    afterRenderEffect(() => {
+      this.lines();
+      if (untracked(this.atEnd)) this.toEnd();
+    });
+    afterRenderEffect((onCleanup) => {
+      this.lines();
+      const cards = [...this.scroller().nativeElement.querySelectorAll<HTMLElement>('[data-work]')];
+      const watcher = new IntersectionObserver((seen) => this.noticeCards(seen), {
+        root: this.scroller().nativeElement,
+        threshold: [0, 1],
+      });
+      cards.forEach((card) => watcher.observe(card));
+      onCleanup(() => watcher.disconnect());
+    });
+    afterRenderEffect(() => {
+      this.outOfSight();
+      if (untracked(this.atEnd)) this.toEnd();
+    });
+    // The box is ready to type in the moment a page on top of it closes.
+    afterRenderEffect(() => {
+      if (!this.overlay()) this.composer().focus();
+    });
+    effect(() => {
+      const ord = Number(this.at());
+      if (this.at() && Number.isSafeInteger(ord) && this.conversation.opened())
+        untracked(() => void this.goTo(ord));
+    });
+  }
+
+  protected toEnd(): void {
+    const { nativeElement: el } = this.scroller();
+    el.scrollTop = el.scrollHeight;
+    this.atEnd.set(true);
+  }
+
+  protected scrolled(): void {
+    const { nativeElement: el } = this.scroller();
+    this.atEnd.set(el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END);
+    if (el.scrollTop < NEAR_START && this.conversation.more()) void this.loadEarlier();
+  }
+
+  protected resized(): void {
+    if (this.atEnd()) this.toEnd();
+  }
+
+  protected said(): void {
+    this.atEnd.set(true);
+    if (this.at()) void this.router.navigate(this.places.to());
+  }
+
+  protected show(id: string): void {
+    const element = this.scroller().nativeElement.querySelector<HTMLElement>(`[data-id="${id}"]`);
+    if (!element) return;
+    this.atEnd.set(false);
+    element.scrollIntoView({ block: 'center' });
+    this.marked.set(id);
+    setTimeout(() => this.marked.update((now) => (now === id ? null : now)), 2_000);
+  }
+
+  protected async edit(id: string): Promise<void> {
+    const entry = await this.conversation.takeBack(id);
+    if (entry) this.composer().putBack(entry.message.text, entry.files);
+  }
+
+  /** Half a card changes nothing, or the list appearing could push a card out and bring itself back forever. */
+  private noticeCards(seen: IntersectionObserverEntry[]): void {
+    const now = new Set(this.inSight());
+    for (const { target, isIntersecting, intersectionRatio } of seen) {
+      const id = (target as HTMLElement).dataset['work']!;
+      if (intersectionRatio >= 0.99) now.add(id);
+      else if (!isIntersecting) now.delete(id);
+    }
+    if (now.size !== this.inSight().size || [...now].some((id) => !this.inSight().has(id)))
+      this.inSight.set(now);
+  }
+
+  private async goTo(ord: number): Promise<void> {
+    this.atEnd.set(false);
+    await this.conversation.loadBackTo(ord);
+    const message = this.conversation.messages().find((m) => m.ord === ord);
+    if (message) afterNextRender(() => this.show(message.id), { injector: this.injector });
+  }
+
+  private async loadEarlier(): Promise<void> {
+    if (this.loading) return;
+    this.loading = true;
+    const { nativeElement: el } = this.scroller();
+    try {
+      await this.conversation.loadEarlier();
+      const fromEnd = el.scrollHeight - el.scrollTop;
+      afterNextRender(
+        () => {
+          el.scrollTop = el.scrollHeight - fromEnd;
+          this.loading = false;
+        },
+        { injector: this.injector },
+      );
+    } catch {
+      setTimeout(() => (this.loading = false), 3_000);
+    }
+  }
+}

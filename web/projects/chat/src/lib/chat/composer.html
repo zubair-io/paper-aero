@@ -1,0 +1,52 @@
+@if (problem(); as words) {
+  <p class="problem" role="alert">{{ words }}</p>
+}
+<form class="box" [class.dropping]="dropping()" (submit)="$event.preventDefault(); send()">
+  @if (files().length) {
+    <ul>
+      @for (file of files(); track file.id) {
+        <li [class.photo]="file.kind === 'photo'">
+          @if (arriving().has(file.id) && file.kind === 'photo') {
+            <span class="blank" role="status" aria-label="Adding photo"></span>
+          } @else {
+            <aero-file-card [file]="file" [note]="arriving().has(file.id) ? 'Reading…' : undefined" />
+          }
+          <button
+            type="button"
+            class="remove"
+            [attr.aria-label]="'Remove ' + file.name"
+            (click)="remove(file.id)"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
+          </button>
+        </li>
+      }
+    </ul>
+  }
+  <div class="line">
+    <label class="attach" title="Add a file or photo">
+      <input type="file" multiple aria-label="Add a file or photo" (change)="picked($event)" />
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+    </label>
+    <textarea
+      #box
+      rows="1"
+      [placeholder]="placeholder()"
+      [attr.aria-label]="label()"
+      autocapitalize="sentences"
+      (input)="typed()"
+      (keydown)="key($event)"
+      (paste)="paste($event)"
+    ></textarea>
+    <button
+      type="submit"
+      class="send"
+      aria-label="Send"
+      title="Send"
+      [class.ready]="ready()"
+      [disabled]="!ready()"
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+    </button>
+  </div>
+</form>
