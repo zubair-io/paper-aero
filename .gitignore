@@ -27,3 +27,4 @@ dist/
 /apple/Signing.local.xcconfig
 xcuserdata/
 .ruff_cache/
+/desktop/target/

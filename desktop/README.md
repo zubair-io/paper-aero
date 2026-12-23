@@ -1,0 +1,33 @@
+# Paper Aero for the desktop
+
+The one conversation as a desktop app for Mac, Windows and Linux, drawn with [GPUI](https://gpui.rs), the UI framework Maple's desktop app uses. iPhone and iPad get a Swift app around the web screens instead.
+
+It is a client of a home, the same `core/` API the web app talks to. Nothing of the conversation lives in the app.
+
+What it does today: opens the conversation, follows it live (answers appear as they are written), shows your words, answers with Markdown, the newest answer's first short sentence set large, and the work an answer started with what each worker is doing. Copy an answer from under it. Typing, workers' own pages, models, notes and search come next, in that order.
+
+## Run it
+
+You need Rust (the version in `rust-toolchain.toml` is installed for you by rustup). On Linux also the X11, Wayland and xkbcommon development packages and a Vulkan driver:
+
+```bash
+sudo apt-get install libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+  libx11-xcb-dev libxcb-xkb-dev libfontconfig-dev mesa-vulkan-drivers
+```
+
+Start the standalone server without sign-in on this computer, then the app:
+
+```bash
+(cd standalone && WITHOUT_SIGN_IN=yes bun run start)
+(cd desktop && cargo run -- --home http://localhost:8787)
+```
+
+`--home` (or `PAPER_AERO_HOME`) names the home; it defaults to `http://localhost:8787`. A home that asks for a passkey can't be opened from the desktop app yet.
+
+## Work on it
+
+```bash
+cargo test && cargo clippy --all-targets && cargo fmt --check
+```
+
+Colours, type and fonts come from Transit in the Maple repo: `scripts/pull-transit.sh <maple checkout>` refreshes `src/transit_tokens.rs` and `assets/fonts/` with the web app's copies.
