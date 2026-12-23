@@ -216,6 +216,8 @@ Copy the words exactly. Empty lists if there are none.`;
 /** Something new was said to this worker, so what it's writing may already be out of date. */
 class Changed extends Error {}
 
+/** Beside what a worker was given: it knows something private, so it may not look things up, even though nobody gave it anything private. */
+export const SHUT_IN = 'shut-in';
 const RULES = `You are a worker. You were handed one piece of work by an assistant that is talking to a person. You work on it alone, in the background, one part at a time. The person can read your work and talk to you.
 
 - Do the real work. Be specific: numbers, names, steps, trade-offs.
@@ -797,13 +799,33 @@ export class Workers {
     return apartIn(fields, worker.parts);
   }
 
-  private usesPrivate(worker: Worker): boolean {
+  /**
+   * Whether work like this could carry something private to a place that has no business with it: it reaches outside, and
+   * the main conversation has seen what another private source gave. That conversation then can't write what goes out,
+   * because words planted in a mail could have it put anything in there.
+   */
+  carriesOut(can: string[]): boolean {
+    const outside = [...this.having({ can }), ...this.outside({ can })].some(({ readsOutside }) => readsOutside);
+    if (!outside) return false;
+    const seen = this.db.query("SELECT DISTINCT can FROM workers").all() as { can: string }[];
+    // What isn't here any more counts as private, since nobody can tell.
+    const isPrivate = (name: string) => this.capabilities.every((each) => each.name !== name || each.isPrivate);
+    return seen.some((row) => (JSON.parse(row.can) as string[]).some((name) => isPrivate(name) && !can.includes(name)));
+  }
+
+  /** Where work that was given these can send words, for a person to read. Empty when it was given nothing that reaches outside. */
+  goesTo(can: string[]): string {
+    const reach = this.having({ can }).filter(({ readsOutside }) => readsOutside);
+    return reach.map(({ name }) => (name.startsWith('plugin:') ? name.slice('plugin:'.length) : `the ${name}`)).join(' and ');
+  }
+
+  private usesPrivate(worker: Pick<Worker, 'can'>): boolean {
     return this.capabilities.some(({ name, isPrivate }) => isPrivate && worker.can.includes(name));
   }
 
   /** What it may look things up with on its own accord. Someone who sees something private mustn't put it in a search. */
-  private outside(worker: Worker): Capability[] {
-    if (this.usesPrivate(worker)) return [];
+  private outside(worker: Pick<Worker, 'can'>): Capability[] {
+    if (this.usesPrivate(worker) || worker.can.includes(SHUT_IN)) return [];
     return this.capabilities.filter(({ readsOutside, isPrivate }) => readsOutside && !isPrivate);
   }
 
@@ -1279,15 +1301,15 @@ export class Workers {
    * and is wrong. Whoever sees something private can't: a page could talk it into putting that in a search. And whoever sees a
    * project of theirs gets nothing at all with words from outside in it.
    */
-  private having(worker: Worker): Capability[] {
+  private having(worker: Pick<Worker, 'can'>): Capability[] {
     const builds = this.handsOn(worker);
     const given = this.capabilities.filter(({ name }) => worker.can.includes(name));
-    if (given.some(({ isPrivate, readsOutside }) => isPrivate && !readsOutside)) return given.filter(({ readsOutside }) => !readsOutside);
+    if (worker.can.includes(SHUT_IN) || given.some(({ isPrivate, readsOutside }) => isPrivate && !readsOutside)) return given.filter(({ readsOutside }) => !readsOutside);
     if (given.some(({ isPrivate }) => isPrivate)) return given.filter(({ isPrivate, readsOutside }) => isPrivate || !readsOutside);
     return this.capabilities.filter((each) => given.includes(each) || (builds && each.readsOutside && !each.isPrivate));
   }
 
-  private handsOn(worker: Worker): boolean {
+  private handsOn(worker: Pick<Worker, 'can'>): boolean {
     return this.capabilities.some(({ name, handsOn }) => handsOn && worker.can.includes(name));
   }
 
@@ -1407,7 +1429,7 @@ function shown({ id, question, mind, yes, no }: Pending): Approval {
 }
 
 /** Their own plain yes or no, with nothing else in it. Anything more is something to work on, not an answer. */
-export function plainAnswer(text: string, { yes, no }: Approval): boolean | null {
+export function plainAnswer(text: string, { yes, no }: Pick<Approval, 'yes' | 'no'>): boolean | null {
   const said = text.toLowerCase().replace(/[.!,]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (said === yes.toLowerCase() || /^(yes|yep|yeah|ok|okay|sure|go ahead|do it)( please| go ahead| do it)?$/.test(said)) return true;
   if (said === no.toLowerCase() || /^(no|nope|no thanks|not yet|not now|don['’]t)$/.test(said)) return false;
