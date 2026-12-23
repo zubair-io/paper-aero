@@ -47,6 +47,13 @@ export class ModelError extends Error {
   }
 }
 
+/** More was sent than the model has room for. The same thing sent shorter can work. */
+export class TooLong extends ModelError {
+  constructor() {
+    super('There was more to read than this model has room for.', false);
+  }
+}
+
 /** The model tried to use a tool, but not in a way its provider or we could read. Asking again usually works. */
 export class Unreadable extends ModelError {
   constructor() {
@@ -54,6 +61,7 @@ export class Unreadable extends ModelError {
   }
 }
 
+const TOO_LONG = /context (length|window|size)|maximum context|prompt is (too long|longer)|too many (input )?tokens|exceeds? .{0,40}\btokens\b/i;
 const NOT_READ = /\bpars(e|ing)\b.*\b(call|function|tool)|\b(tool|function)[ _]calls?\b.*\b(pars|malformed|invalid|missing)/i;
 
 /**
@@ -147,6 +155,7 @@ export class CompatibleModel implements Model {
         const said = (await response.text()).slice(0, 500);
         console.error(`Model answered ${response.status}: ${said}`);
         if (tools.length && response.status !== 429 && NOT_READ.test(said)) throw new Unreadable();
+        if ((response.status === 400 || response.status === 413) && TOO_LONG.test(said)) throw new TooLong();
         const usedUp = response.status === 402 || (response.status === 429 && /quota|usage limit|billing|credit/i.test(said));
         throw new ModelError(
           usedUp ? 'The plan for this model has run out for now.' : describeStatus(response.status),
@@ -186,6 +195,7 @@ export class CompatibleModel implements Model {
         const said = chunk.error.message ?? '';
         console.error('Model reported an error:', said);
         if (tools.length && NOT_READ.test(said)) throw new Unreadable();
+        if (TOO_LONG.test(said)) throw new TooLong();
         throw new ModelError(said ? `The model’s provider said: “${said.slice(0, 300)}”` : 'The model reported an error.', false);
       }
       if (chunk.usage) {

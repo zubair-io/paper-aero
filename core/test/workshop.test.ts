@@ -186,4 +186,8 @@ test('old files and output are left out first when a model can take in little', 
   expect(short[1]).toEqual(turns[1]!);
   expect(JSON.stringify(short[2])).toContain('Left out to save space');
   expect(fitted(turns, 1_000_000)).toEqual(turns);
+  const page: Turn = { role: 'tool', tool_call_id: 'p', content: `start ${'x'.repeat(9_000)} the passage` };
+  const [, , clipped] = fitted([turns[0]!, turns[1]!, page], 4_000);
+  expect(clipped!.content).toMatch(/^start .*shortened.* the passage$/);
+  expect(clipped!.content!.length).toBeLessThan(4_100);
 });

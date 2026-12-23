@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { CompatibleModel, Unreadable, withoutCalls, type Tool } from '../src/model.ts';
+import { CompatibleModel, TooLong, Unreadable, withoutCalls, type Tool } from '../src/model.ts';
 import { wholePiece } from '../src/workers.ts';
 import { call, cleanUp, has, openWith, scripted } from './help.ts';
 
@@ -39,6 +39,27 @@ describe('a tool call the model wrote wrongly', () => {
     expect(await asked.catch((error: unknown) => error)).toBeInstanceOf(Unreadable);
     expect(said).toBe('Let me look.');
     server.stop(true);
+  });
+
+  test('too much to read is known by its message, and the work goes on with less', async () => {
+    const said = JSON.stringify({ error: { message: 'the prompt is longer than the context length currently available to the model' } });
+    const server = Bun.serve({ port: 0, fetch: () => new Response(said, { status: 400 }) });
+    const model = new CompatibleModel(`http://localhost:${server.port}/v1`, undefined, 'test');
+    expect(await model.reply([], [RUN], new AbortController().signal, () => {}).catch((error: unknown) => error)).toBeInstanceOf(TooLong);
+    await server.stop(true);
+    let asks = 0;
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Lenses', task: 'Compare lenses', difficulty: 2 });
+        if (has(tools, 'plan')) return call('plan', { parts: ['Lenses'] });
+        if (has(tools, 'ask_person') && ++asks < 3) throw new TooLong();
+        return write('Take the 35.');
+      }),
+    );
+    home.say('Compare my lenses.');
+    await home.idle();
+    expect(home.workers.byNumber(1)!.state).toBe('done');
+    expect(asks).toBe(3);
   });
 
   test('is asked for again, and leaves nothing behind in the work', async () => {

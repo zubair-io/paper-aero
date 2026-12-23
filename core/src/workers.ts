@@ -3,7 +3,7 @@ import { describeTime, privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
 import { asList, asText, fillIn, findObject, readArguments, type Fields } from './form.ts';
 import { LATER, SteppedAside } from './lane.ts';
-import { ModelError, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
+import { ModelError, TooLong, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
 import { MAIN, type Message, type Store } from './store.ts';
 
@@ -66,6 +66,8 @@ const MOST_AT_ONCE = 10;
 const MOST_PARTS = 8;
 const TOOL_ROUNDS = 12;
 const MOST_UNREAD = 4;
+/** How often it tries again with half as much to read. */
+const MOST_SQUEEZES = 3;
 const UNREAD = 'Your last tool call could not be read, so nothing happened. Make that one call again. If you have nothing left to do, write your answer without a tool.';
 const NOTHING_CAME = 'Nothing came from you. You have what you need: make the next tool call now, a different one from the last, or write the record of this step.';
 const RECORD = `Now write the record of this step for someone who wasn't there and wants to use it, in under 100 words: what there is, how to run it, what it did when you ran it, and what doesn't work or wasn't tried. Leave out how you got there, your own test mistakes and the code.`;
@@ -107,6 +109,7 @@ Decide which facts about the world the answer would change with: which one, when
 
 Then call facts, with the exact words of the page for each. If the work rests on nothing that can be looked up, call facts with an empty list.`;
 const NOT_READ = `You haven't read a page. If anything in this work rests on a fact about the world, search for it now. If nothing does, call facts again with an empty list.`;
+const STILL_MISSING = `Those are kept. Now go through what the work will compare or recommend: each place, date, product or option, and each number it will have to give for one. Which of them aren't in your facts yet? Look those up: open the page you have again with look_for set to their names, because long pages were shortened, or search for them. Then call facts with only the new ones, or with an empty list if nothing is missing.`;
 const FACTS_IN_WORDS = `That wasn't a call of facts. Write what you found as JSON and nothing else: {"facts": [{"fact": "…", "words": "copied exactly from the page", "source": "the page's link"}]}. An empty list if you found nothing.`;
 const MOST_FACTS = 20;
 
@@ -124,7 +127,7 @@ const FACTS: Tool = {
             type: 'object',
             properties: {
               fact: { type: 'string', description: 'The fact, in one plain sentence' },
-              words: { type: 'string', description: 'The words of the page that say so, copied exactly, 5 to 40 words' },
+              words: { type: 'string', description: 'The words of the page that say so, copied exactly, 5 to 40 words, or a whole row of a table' },
               source: { type: 'string', description: 'The link of that page' },
             },
             required: ['fact', 'words', 'source'],
@@ -540,6 +543,7 @@ export class Workers {
   private async readUp(worker: Worker, signal: AbortSignal): Promise<void> {
     const doing = 'Reading up first';
     this.set(worker.id, { state: 'working', doing });
+    const kept: Fact[] = [];
     const { found, seen } = await this.lookInto(
       worker,
       {
@@ -552,20 +556,24 @@ export class Workers {
           { role: 'user', content: READ_UP },
         ],
         amiss: (fields, seen) => {
-          const invented = factsIn(fields).filter((fact) => !isOnPage(fact.words, seen));
-          return invented.length
-            ? `Not on any page you opened: ${invented.map(({ words }) => JSON.stringify(words)).join(', ')}. Call facts again with the words copied exactly from a page, and leave out what no page says.`
+          const said = factsIn(fields);
+          kept.push(...said);
+          if (!said.length) return '';
+          const invented = said.filter((fact) => !isOnPage(fact.words, seen));
+          const wrong = invented.length
+            ? `Not on any page you opened: ${invented.map(({ words }) => JSON.stringify(words)).join(', ')}. Copy the words exactly from a page, or leave those out.\n\n`
             : '';
+          return wrong + STILL_MISSING;
         },
       },
       signal,
     );
     const { pages } = this.get(worker.id)!;
-    const facts = factsIn(found).flatMap((fact) => {
+    const facts = [...kept, ...factsIn(found)].flatMap((fact) => {
       const source = pages.find((page) => decoded(page) === decoded(fact.source));
       return source && isOnPage(fact.words, seen) ? [{ ...fact, source }] : [];
     });
-    this.set(worker.id, { facts: JSON.stringify(facts) });
+    this.set(worker.id, { facts: JSON.stringify(facts.filter(({ words }, i) => facts.findIndex((other) => other.words === words) === i).slice(0, MOST_FACTS)) });
   }
 
   /** Lets the model look things up until it fills in the form. It's sent back once if it read nothing or got it wrong. */
@@ -579,6 +587,8 @@ export class Workers {
     let seen = '';
     let sentBack = false;
     let corrected = false;
+    let room = this.room(worker);
+    let squeezed = 0;
     let unread = 0;
     let talk = 0;
     const opened = (link: string) => {
@@ -594,16 +604,18 @@ export class Workers {
           priority: LATER,
           signal,
           effort: 'medium',
-          turns: fitted(turns, this.room(worker)),
+          turns: fitted(turns, room),
           tools: last ? [form] : [...outside.flatMap(({ tools }) => tools), form],
           onText: (words) => (raw += words),
         })
         .catch((error: unknown): Reply | null => {
+          if (error instanceof TooLong && ++squeezed <= MOST_SQUEEZES) return null;
           if (!(error instanceof Unreadable) || ++unread > MOST_UNREAD) throw error;
+          turns.push({ role: 'user', content: UNREAD });
           return null;
         });
       if (!reply) {
-        turns.push({ role: 'user', content: UNREAD });
+        room = this.room(worker) / 2 ** squeezed;
         continue;
       }
       const verdict = reply.toolCalls.find(({ function: { name } }) => name === form.function.name);
@@ -699,6 +711,7 @@ export class Workers {
     let unread = 0;
     let recording = false;
     let spoken = '';
+    let squeezed = 0;
     let room = this.room(worker);
     try {
       for (let round = 0; ; round++) {
@@ -715,7 +728,7 @@ export class Workers {
           priority: LATER,
           signal,
           effort: 'medium',
-          turns: handsOn ? fitted(turns, room) : turns,
+          turns: fitted(turns, room),
           tools: round < most && !recording ? tools : [],
           onText: (words) => {
             raw += words;
@@ -725,13 +738,17 @@ export class Workers {
           },
         });
         const reply = await asking.catch((error: unknown): Reply | null => {
+          if (error instanceof TooLong && ++squeezed <= MOST_SQUEEZES) {
+            room /= 2;
+            return null;
+          }
           if (!(error instanceof Unreadable) || ++unread > MOST_UNREAD || round >= most) throw error;
+          turns.push({ role: 'user', content: [UNREAD, ...web.flatMap(({ inWords }) => (inWords ? [`If the call was for a long file: ${inWords}`] : []))].join('\n\n') });
           return null;
         });
         if (!reply) {
           text = before;
           this.live.set(key, text);
-          turns.push({ role: 'user', content: [UNREAD, ...web.flatMap(({ inWords }) => (inWords ? [`If the call was for a long file: ${inWords}`] : []))].join('\n\n') });
           continue;
         }
         const question = reply.toolCalls.find(({ function: { name } }) => name === 'ask_person');
@@ -1115,17 +1132,29 @@ function withoutTitle(text: string, title: string): string {
 
 const FORGOTTEN = '[Left out to save space. Look again if you need it.]';
 const WORTH_SHORTENING = 300;
+const WORTH_CLIPPING = 1_500;
 
-/** Shortens the oldest things it read and wrote until everything fits. The latest few always stay whole. */
+/** Shortens the oldest things it read and wrote until everything fits. The latest few only get clipped, and only when that wasn't enough. */
 export function fitted(turns: Turn[], room: number): Turn[] {
   const size = (turn: Turn) => JSON.stringify(turn).length;
   let over = turns.reduce((sum, turn) => sum + size(turn), 0) - room;
-  return turns.map((turn, i) => {
+  const shorter = turns.map((turn, i) => {
     if (over <= 0 || i >= turns.length - 4) return turn;
     const short = shortened(turn);
     over -= size(turn) - size(short);
     return short;
   });
+  return shorter
+    .reverse()
+    .map((turn) => {
+      if (over <= 0 || turn.role !== 'tool' || turn.content.length <= WORTH_CLIPPING) return turn;
+      // The passages it looked for come last, so most of what stays is from the end.
+      const keep = Math.max(WORTH_CLIPPING, turn.content.length - over);
+      const content = `${turn.content.slice(0, keep / 4)}… [shortened] …${turn.content.slice(-Math.floor((keep * 3) / 4))}`;
+      over -= turn.content.length - content.length;
+      return { ...turn, content };
+    })
+    .reverse();
 }
 
 function shortened(turn: Turn): Turn {
