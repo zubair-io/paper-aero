@@ -9,6 +9,7 @@ import { createHandler, type Handler } from './handler.ts';
 import { Notes } from './notes.ts';
 import { Plugins } from './plugins.ts';
 import { Store } from './store.ts';
+import { VoiceModels } from './voice-models.ts';
 import { Workers } from './workers.ts';
 
 export interface HomeOptions {
@@ -20,6 +21,8 @@ export interface HomeOptions {
   capabilities?: Capability[];
   /** For tests. */
   connect?: Connect;
+  /** For tests: how speech model files are downloaded. */
+  download?: typeof fetch;
   retryAfter?: number[];
 }
 
@@ -38,7 +41,7 @@ export interface Home extends Handler {
 }
 
 /** One person's Paper Aero: a conversation, what it knows, and the workers beside it. */
-export function openHome({ folder, connections, capabilities = [], connect, retryAfter }: HomeOptions): Home {
+export function openHome({ folder, connections, capabilities = [], connect, download, retryAfter }: HomeOptions): Home {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const store = new Store(openDatabase(join(folder, 'paper-aero.sqlite')));
   const files = new FileStore(folder);
@@ -63,7 +66,8 @@ export function openHome({ folder, connections, capabilities = [], connect, retr
   const able = () => [...capabilities, ...plugins.capabilities()];
   const workers = new Workers(store, desk, notes, able, announce, retryAfter);
   const chat = new Chat(store, files, desk, notes, workers, able, announce, retryAfter);
-  const handler = createHandler({ store, chat, files, desk, notes, workers, plugins, announce, listen });
+  const voiceModels = new VoiceModels(folder, download, download ? 0 : 1);
+  const handler = createHandler({ store, chat, files, desk, notes, workers, plugins, voiceModels, announce, listen });
 
   chat.resume();
   notes.resume();

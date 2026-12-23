@@ -121,4 +121,9 @@
       <aero-photo [id]="here.id" />
     }
   }
+  @case ('talk') {
+    @defer (on immediate) {
+      <aero-talk />
+    }
+  }
 }

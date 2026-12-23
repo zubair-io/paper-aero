@@ -1,0 +1,110 @@
+@use '../pages/overlay';
+
+.stage {
+  min-height: 100%;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 20px;
+  padding: calc(env(safe-area-inset-top) + 56px) var(--edge) calc(env(safe-area-inset-bottom) + 40px);
+  text-align: center;
+}
+
+.mark {
+  position: relative;
+  width: 168px;
+  height: 168px;
+  margin-bottom: 12px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--transit-ink) 22%, transparent);
+  transition: border-color 0.3s;
+
+  i {
+    position: absolute;
+    inset: 28px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--transit-ink) 10%, transparent);
+    transition:
+      inset 0.25s,
+      background 0.25s;
+  }
+}
+
+[data-mood='listening'] .mark {
+  border-color: var(--accent);
+  animation: breathe 3.2s ease-in-out infinite;
+}
+[data-mood='hearing'] .mark i {
+  inset: 14px;
+  background: var(--accent-fill);
+}
+[data-mood='thinking'] .mark {
+  border-color: transparent;
+  border-top-color: var(--accent);
+  animation: turn 1.1s linear infinite;
+}
+[data-mood='speaking'] .mark {
+  border-color: var(--accent);
+  i {
+    inset: 20px;
+    background: color-mix(in srgb, var(--accent-fill) 55%, transparent);
+    animation: breathe 1.4s ease-in-out infinite;
+  }
+}
+
+h1 {
+  margin: 0;
+  font: var(--transit-display-s-font);
+  letter-spacing: var(--transit-display-s-tracking);
+}
+
+.words {
+  max-width: 34ch;
+  min-height: 3lh;
+  font: var(--transit-title-font);
+  p {
+    margin: 0;
+  }
+  .heard {
+    color: var(--transit-ink-2);
+  }
+}
+
+.problem {
+  margin: 0;
+  max-width: 40ch;
+  color: var(--transit-red, #e5484d);
+}
+
+.go,
+.end {
+  min-width: 200px;
+  padding: 14px 28px;
+  border-radius: 999px;
+  font: var(--transit-heading-font);
+}
+.go {
+  background: var(--accent-fill);
+  color: #fff;
+}
+.end {
+  background: var(--yours);
+}
+
+.quiet {
+  margin: 0;
+  max-width: 40ch;
+  color: var(--transit-ink-2);
+  font: var(--transit-callout-font);
+}
+
+@keyframes breathe {
+  50% {
+    transform: scale(1.06);
+  }
+}
+@keyframes turn {
+  to {
+    transform: rotate(1turn);
+  }
+}

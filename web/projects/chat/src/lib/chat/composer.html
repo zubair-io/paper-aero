@@ -38,15 +38,24 @@
       (keydown)="key($event)"
       (paste)="paste($event)"
     ></textarea>
-    <button
-      type="submit"
-      class="send"
-      aria-label="Send"
-      title="Send"
-      [class.ready]="ready()"
-      [disabled]="!ready()"
-    >
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
-    </button>
+    @if (talkTo && !ready()) {
+      <a class="send talk" [routerLink]="talkTo" aria-label="Talk" title="Talk">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="9" y="3" width="6" height="11" rx="3" />
+          <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+        </svg>
+      </a>
+    } @else {
+      <button
+        type="submit"
+        class="send"
+        aria-label="Send"
+        title="Send"
+        [class.ready]="ready()"
+        [disabled]="!ready()"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+      </button>
+    }
   </div>
 </form>
