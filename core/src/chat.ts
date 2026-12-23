@@ -30,6 +30,8 @@ const SAVE_EVERY_MS = 250;
 const TOOL_ROUNDS = 6;
 const RETRY_AFTER_MS = [1_000, 4_000];
 /** What a model sends after using a tool when it has already said everything. Never shown. */
+/** A short message that only tells it to do something. Once that is said and done, more words only repeat it. */
+const isOneAsk = (text: string) => !text.includes('?') && text.length < 160 && text.trim().split(/[.!]\s+|\n+/).length <= 2;
 const NOTHING_TO_ADD = '(nothing to add)';
 
 /** An answer that still has to be checked for things it promised. Kept, so a restart can't lose one. */
@@ -150,6 +152,7 @@ export class Chat {
     let fallback = '';
     let acted = false;
     let about: string | undefined;
+    let settled = false;
 
     for (let round = 0; ; round++) {
       let raw = '';
@@ -157,6 +160,7 @@ export class Chat {
       const show = (complete: boolean) => {
         const header = readHeader(raw, complete, known);
         if (!header || !header.body) return;
+        if (before && settled) return;
         if (before && NOTHING_TO_ADD.startsWith(header.body.trim().toLowerCase())) return;
         if (!working.answer) {
           this.absorb(header.alsoAnswers.flatMap((n) => open[n - 1] ?? []));
@@ -186,13 +190,16 @@ export class Chat {
       used.tokensIn += reply.tokensIn;
       used.tokensOut += reply.tokensOut;
       if (!reply.toolCalls.length) break;
+      let failed = false;
       const results = reply.toolCalls.map((call): Turn => {
         const { said, content, title } = this.act(call, question, run.tz);
         about ??= title;
+        failed ||= title === undefined;
         fallback ||= said ?? '';
         acted ||= said !== undefined;
         return { role: 'tool', tool_call_id: call.id, content };
       });
+      settled = !failed && isOneAsk(question.text);
       turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...afterSaying(readHeader(raw, true)!.body, results));
     }
     if (!working.text.trim() && fallback) {

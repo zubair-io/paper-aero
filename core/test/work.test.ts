@@ -167,6 +167,28 @@ describe('workers', () => {
     expect(home.store.latest(10).filter(({ author, worker }) => author === 'chat' && !worker).map(({ text }) => text)).toEqual(['I’ll hand that to a worker.']);
   });
 
+  test('a short instruction that is carried out is not reported twice', async () => {
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+        if (turns.at(-1)!.role === 'tool') return write('I passed that to worker 1.');
+        if (last(turns).startsWith('Actually')) {
+          write('Updating the worker to 200 ms.');
+          return call('tell_worker', { worker: 1, message: 'The target is now 200 ms.' });
+        }
+        if (last(turns).startsWith('Investigate')) return call('hand_off', { title: 'Fast opening', task: 'Open in 250 ms', difficulty: 4 });
+        return write('Done.');
+      }),
+    );
+    home.say('Investigate fast opening');
+    await home.chat.idle();
+    const short = home.say('Actually, make it 200 ms.');
+    const asking = home.say('Actually, make it 200 ms. Is that possible?');
+    await home.idle();
+    expect(home.store.answerTo(short.id)!.text).toBe('Updating the worker to 200 ms.');
+    expect(home.store.answerTo(asking.id)!.text).toBe('Updating the worker to 200 ms.\n\nI passed that to worker 1.');
+  });
+
   test('a changed number leaves the titles too', async () => {
     const hold = gate();
     const home = openWith(worker({ part: () => hold.opened, revise: { rewrite: [1], rename: [{ part: 1, title: 'Launch in 200 ms' }, { part: 9, title: 'No such part' }] } }));
