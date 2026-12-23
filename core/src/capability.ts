@@ -16,5 +16,9 @@ export interface Capability {
   readsOutside: boolean;
   /** What it's doing with this input, for the status line: `Reading example.com`. */
   doing(input: Record<string, unknown>): string;
+  /** True when it makes things instead of writing about them, so its words are a record of what it did. */
+  handsOn?: boolean;
+  /** What really happened since the last time this was called, as this program saw it. Added to the worker's own words. */
+  receipt?(worker: Worker): string;
   use(tool: string, input: Record<string, unknown>, context: { worker: Worker; signal: AbortSignal }): Promise<string>;
 }

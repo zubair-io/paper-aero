@@ -50,6 +50,9 @@ const ACTIVE = new Set<WorkerState>(['queued', 'working', 'needs_you']);
 const MOST_AT_ONCE = 10;
 const MOST_PARTS = 8;
 const TOOL_ROUNDS = 12;
+/** Building something takes many small steps. */
+const HANDS_ON_ROUNDS = 40;
+const CHARS_PER_TOKEN = 3;
 const SAVE_EVERY_MS = 400;
 const RETRY_AFTER_MS = [5_000, 20_000, 60_000, 180_000];
 
@@ -282,7 +285,9 @@ export class Workers {
           { role: 'system', content: this.background(worker) },
           {
             role: 'user',
-            content: `Split this work into parts by calling plan. Use one part if it's small, and at most 6. Each part is a different question that the task needs answered, titled in two to five words. Don't add an introduction, a summary or a conclusion: those are written for you.`,
+            content: this.handsOn(worker)
+              ? `Split this work into steps by calling plan. Use one step if it's small, and at most 5. Each step leaves something that runs, and the next one builds on it. Make the smallest thing that does the job first, and end with a step that tests the whole thing against what was asked. Title each step in two to five words, by what it makes.`
+              : `Split this work into parts by calling plan. Use one part if it's small, and at most 6. Each part is a different question that the task needs answered, titled in two to five words. Don't add an introduction, a summary or a conclusion: those are written for you.`,
           },
         ],
       },
@@ -355,7 +360,8 @@ export class Workers {
   private async writePart(worker: Worker, position: number, signal: AbortSignal): Promise<boolean> {
     const part = worker.parts[position]!;
     const key = `${worker.id}/${position}`;
-    const carryingOn = part.state === 'writing' && part.text !== '';
+    const handsOn = this.handsOn(worker);
+    const carryingOn = !handsOn && part.state === 'writing' && part.text !== '';
     const doing = worker.parts.length > 1 ? `Part ${position + 1} of ${worker.parts.length}: ${part.title}` : part.title;
     const already = carryingOn ? part.text : '';
     this.savePart(worker.id, position, { state: 'writing', text: already });
@@ -365,8 +371,9 @@ export class Workers {
     const web = this.capabilities.filter(({ name }) => worker.can.includes(name));
     const outside = web.some(({ readsOutside }) => readsOutside);
     const tools = [...(outside ? [] : privateTools), ...web.flatMap((capability) => capability.tools), ASK_PERSON];
-    const task =
-      worker.parts.length > 1
+    const task = handsOn
+      ? `Do step ${position + 1} now, "${part.title}", with your tools. Work already done is in your folder, so look there first. Run what you make. When the step really works, or you have tried hard and it doesn't, stop using tools and write the record of it, in under 120 words: what there is now, how to run it, what you saw when you ran it, and what doesn't work yet. Don't paste the code.`
+      : worker.parts.length > 1
         ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. About 150 to 400 words, unless it needs a table, numbers or code.`
         : 'Do the work now. Write only the finished piece.';
     const turns: Turn[] = [
@@ -381,7 +388,7 @@ export class Workers {
     } else if (part.text) {
       turns.push({
         role: 'user',
-        content: `This is the version from before the change. Rewrite it so it fits what they said last:\n"""\n${part.text}\n"""`,
+        content: `${handsOn ? 'You did this step before, and this is your record. If something changed since, or it was cut short, bring the files in line with what they said last, run them, and write the record again' : 'This is the version from before the change. Rewrite it so it fits what they said last'}:\n"""\n${part.text}\n"""`,
       });
     }
 
@@ -398,8 +405,14 @@ export class Workers {
         saved = Date.now();
       }
     };
+    const most = handsOn ? HANDS_ON_ROUNDS : TOOL_ROUNDS;
     try {
       for (let round = 0; ; round++) {
+        if (handsOn) {
+          // What it says between steps is thinking aloud. Only the last words are the record.
+          text = '';
+          this.live.set(key, '');
+        }
         let raw = '';
         let begun = false;
         const reply = await this.desk.ask(this.choice(worker), {
@@ -407,8 +420,8 @@ export class Workers {
           priority: LATER,
           signal,
           effort: 'medium',
-          turns,
-          tools: round < TOOL_ROUNDS ? tools : [],
+          turns: handsOn ? fitted(turns, this.room(worker)) : turns,
+          tools: round < most ? tools : [],
           onText: (words) => {
             raw += words;
             if (/^\s*D?o?n?e?\.?\s*$/.test(raw) && carryingOn) return;
@@ -438,7 +451,7 @@ export class Workers {
         this.set(worker.id, { doing });
       }
       if (!text.trim()) throw new ModelError('The model had nothing to say.', true);
-      this.savePart(worker.id, position, { text: withoutTitle(text, part.title), state: 'done' });
+      this.savePart(worker.id, position, { text: [withoutTitle(text, part.title), ...web.flatMap((each) => each.receipt?.(worker) ?? [])].join('\n\n'), state: 'done' });
       this.tellEveryone(worker.id);
       return false;
     } catch (error) {
@@ -508,6 +521,15 @@ export class Workers {
     const next = this.desk.forWork(worker.difficulty);
     this.set(worker.id, { model: next.model.id, why: next.why });
     return next;
+  }
+
+  private handsOn(worker: Worker): boolean {
+    return this.capabilities.some(({ name, handsOn }) => handsOn && worker.can.includes(name));
+  }
+
+  /** How many characters fit in this worker's model, leaving space for what it writes. */
+  private room(worker: Worker): number {
+    return (this.desk.byId(worker.model)?.model.context ?? 32_000) * CHARS_PER_TOKEN * 0.65;
   }
 
   private background(worker: Worker): string {
@@ -623,4 +645,31 @@ function withoutTitle(text: string, title: string): string {
   const [first = '', ...rest] = text.trim().split('\n');
   const plain = (value: string) => value.toLowerCase().replace(/^[#*\s\d.:)-]+|[*:\s]+$/g, '');
   return /^(#|\*\*)/.test(first) && plain(first).includes(plain(title)) ? rest.join('\n').trim() : text.trim();
+}
+
+const FORGOTTEN = '[Left out to save space. Look again if you need it.]';
+const WORTH_SHORTENING = 300;
+
+/** Shortens the oldest things it read and wrote until everything fits. The latest few always stay whole. */
+export function fitted(turns: Turn[], room: number): Turn[] {
+  const size = (turn: Turn) => JSON.stringify(turn).length;
+  let over = turns.reduce((sum, turn) => sum + size(turn), 0) - room;
+  return turns.map((turn, i) => {
+    if (over <= 0 || i >= turns.length - 4) return turn;
+    const short = shortened(turn);
+    over -= size(turn) - size(short);
+    return short;
+  });
+}
+
+function shortened(turn: Turn): Turn {
+  if (turn.role === 'tool') return turn.content.length > WORTH_SHORTENING ? { ...turn, content: FORGOTTEN } : turn;
+  if (turn.role !== 'assistant' || !turn.tool_calls) return turn;
+  return {
+    ...turn,
+    tool_calls: turn.tool_calls.map((call) => {
+      const kept = Object.entries(readArguments(call)).map(([name, value]) => [name, typeof value === 'string' && value.length > WORTH_SHORTENING ? FORGOTTEN : value]);
+      return { ...call, function: { ...call.function, arguments: JSON.stringify(Object.fromEntries(kept)) } };
+    }),
+  };
 }

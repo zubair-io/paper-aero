@@ -1,0 +1,121 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Turn } from '../src/model.ts';
+import { fitted, wholePiece, type Worker } from '../src/workers.ts';
+import { workshop } from '../src/workshop.ts';
+import { call, cleanUp, folder, has, openWith, scripted } from './help.ts';
+
+afterEach(cleanUp);
+
+const here = folder();
+const canShut = workshop({ folder: here }) !== null;
+
+describe.skipIf(!canShut)('building', () => {
+  const open = (timeoutMs?: number) => {
+    const at = folder();
+    const build = workshop({ folder: at, ...(timeoutMs ? { timeoutMs } : {}) })!;
+    const worker = { id: 'w', number: 3, title: 'Open a RAW: fast!' } as Worker;
+    const use = (name: string, input: Record<string, unknown> = {}, signal = new AbortController().signal) =>
+      build.use(name, input, { worker, signal });
+    return { build, worker, use, at, place: join(at, '3-open-a-raw-fast') };
+  };
+
+  test('writes, changes, runs and keeps an honest list of what ran', async () => {
+    const { build, worker, use, place } = open();
+    expect(await use('list_files')).toBe('Your folder is empty.');
+    await use('write_file', { path: 'src/add.ts', text: 'console.log(1 + 1);\n' });
+    expect(await use('run', { command: 'bun src/add.ts' })).toBe('It worked.\n2');
+    expect(await use('change_file', { path: 'src/add.ts', old: '1', new: '2' })).toContain('appears 2 times');
+    expect(await use('change_file', { path: 'src/add.ts', old: '1 + 1', new: '$& + 40' })).toBe('Changed src/add.ts.');
+    expect(await use('read_file', { path: 'src/add.ts' })).toContain('1: console.log($& + 40);');
+    expect(await use('run', { command: 'exit 4' })).toBe('It failed with 4.\n(It printed nothing.)');
+    expect(build.receipt!(worker)).toBe(`What it ran:\n\n- \`bun src/add.ts\` worked\n- \`exit 4\` failed with 4\n\n1 file in \`${place}\`.`);
+    expect(build.receipt!(worker)).toContain('It ran nothing in this part.');
+  });
+
+  test('nothing outside its folder can be read, changed or reached', async () => {
+    const { use, at } = open();
+    const secret = join(at, 'secret.txt');
+    writeFileSync(secret, 'do not read');
+    process.env['PAPER_AERO_TEST_KEY'] = 'sk-secret';
+    try {
+      expect(await use('run', { command: 'env' })).not.toContain('sk-secret');
+    } finally {
+      delete process.env['PAPER_AERO_TEST_KEY'];
+    }
+    expect(await use('run', { command: `cat ${secret}` })).toContain('failed');
+    await use('run', { command: `echo x > ${secret}` });
+    expect(readFileSync(secret, 'utf8')).toBe('do not read');
+    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('reached') });
+    const fetched = await use('run', { command: `bun -e "console.log(await (await fetch('${server.url}')).text())"` });
+    await server.stop(true);
+    expect(fetched).toContain('failed');
+
+    expect(await use('read_file', { path: '../secret.txt' })).toContain('Paths are inside your folder');
+    await use('run', { command: `ln -s ${secret} link; ln -s ${at}/new.txt gone; ln -s ${at} up` });
+    for (const path of ['link', 'up/secret.txt', 'gone']) {
+      expect(await use('read_file', { path })).toContain('leads out of your folder');
+      expect(await use('write_file', { path, text: 'x' })).toContain('leads out of your folder');
+    }
+    expect(existsSync(join(at, 'new.txt'))).toBe(false);
+    expect(readFileSync(secret, 'utf8')).toBe('do not read');
+  });
+
+  test('a command that never ends is stopped, and so is what it left running', async () => {
+    const { use } = open(400);
+    expect(await use('run', { command: 'echo started; sleep 60' })).toBe('It was stopped because it took too long.\nstarted');
+    const began = Date.now();
+    expect(await use('run', { command: 'sleep 60 & echo away' })).toBe('It worked.\naway');
+    expect(Date.now() - began).toBeLessThan(5_000);
+  });
+
+  test('long output keeps its start and its end', async () => {
+    const { use } = open();
+    const said = await use('run', { command: 'echo first; seq 1 9000; echo last' });
+    expect(said).toContain('first');
+    expect(said).toContain('last');
+    expect(said).toContain('characters left out');
+    expect(said.length).toBeLessThan(6_000);
+  });
+
+  test('a worker builds in steps, and its record holds what really ran', async () => {
+    const build = workshop({ folder: folder() })!;
+    const model = scripted(async (turns: Turn[], write, _, tools) => {
+      if (has(tools, 'hand_off')) {
+        if (turns.at(-1)!.role === 'tool') return write('Subject: Hello\n\nA worker is building it.');
+        return call('hand_off', { title: 'Hello', task: 'Build hello', difficulty: 2, needs: ['build'] });
+      }
+      if (has(tools, 'plan')) return call('plan', { parts: ['Say hello'] });
+      if (!has(tools, 'run')) return write('It says hello.');
+      const done = turns.filter(({ role }) => role === 'tool').length;
+      write(['Let me write it. ', 'Now I run it. ', 'It prints hello. Everything passed.'][done]!);
+      if (done === 0) return call('write_file', { path: 'hello.ts', text: 'console.log("hello")' });
+      if (done === 1) return call('run', { command: 'bun hello.ts' });
+    });
+    const home = openWith(model, folder(), { capabilities: [build] });
+    home.say('Build something that says hello.');
+    await home.idle();
+    const [worker] = home.workers.all();
+    expect(worker!.state).toBe('done');
+    const piece = wholePiece(worker!);
+    expect(piece).toStartWith('# Hello\n\nIt prints hello. Everything passed.\n\nWhat it ran:\n\n- `bun hello.ts` worked');
+    expect(piece).not.toContain('Let me write it');
+  });
+});
+
+test('old files and output are left out first when a model can take in little', () => {
+  const long = 'x'.repeat(2_000);
+  const step = (i: number): Turn[] => [
+    { role: 'assistant', content: '', tool_calls: [{ id: `${i}`, type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: 'a', text: long }) } }] },
+    { role: 'tool', tool_call_id: `${i}`, content: long },
+  ];
+  const turns: Turn[] = [{ role: 'system', content: 'rules' }, { role: 'user', content: 'do it' }, ...step(1), ...step(2), ...step(3), ...step(4)];
+  const short = fitted(turns, 10_000);
+  expect(short).toHaveLength(turns.length);
+  expect(JSON.stringify(short).length).toBeLessThan(10_500);
+  expect(short.slice(-4)).toEqual(turns.slice(-4));
+  expect(short[1]).toEqual(turns[1]!);
+  expect(JSON.stringify(short[2])).toContain('Left out to save space');
+  expect(fitted(turns, 1_000_000)).toEqual(turns);
+});

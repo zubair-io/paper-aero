@@ -10,7 +10,7 @@ export type FollowUp =
   | { does: 'tell'; worker: Worker };
 
 const ASKS_FOR_WORK =
-  /\b(investigate|research|look into|find out|compare|review|analy[sz]e|evaluate|assess|plan|propose|design|draft|write|summari[sz]e|report)\b/i;
+  /\b(investigate|research|look into|find out|compare|review|analy[sz]e|evaluate|assess|plan|propose|design|draft|write|summari[sz]e|report|build|code|program|implement)\b/i;
 /** A correction reaches the only worker even when the model sees nothing to do: it's cheap to hear and costly to miss. */
 const CORRECTS = /^\W*(actually|instead|correction|change|make (it|that)|no,|wait|i meant)\b/i;
 const PROMISES =
@@ -19,7 +19,7 @@ const PROMISES =
 const JUDGE = `You check that an assistant did what its answer says. The assistant can only talk. Longer work is done by workers in the background, and it forgot to say whether one is needed.
 
 Choose what "does" should be:
-- "work": the person asked for an investigation, research, a plan, a comparison, a review or something long to be written, and no worker listed below is on it yet.
+- "work": the person asked for an investigation, research, a plan, a comparison, a review, something long to be written or something to be built, and no worker listed below is on it yet.
 - "tell": the person changed, corrected or added something that a worker listed below needs to know.
 - "nothing": everything else. Questions, small talk, quick facts, short advice, things to remember, and asking how work is going are all "nothing".`;
 

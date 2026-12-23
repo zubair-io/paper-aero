@@ -10,6 +10,7 @@ What it does now:
 - **Workers.** Longer work goes to a worker beside the conversation. Open one to read along and talk to it. Change a target in the conversation and the worker rewrites only what that touches.
 - **Notes.** It keeps what you said is true, what was true before, and your own words as proof. Edit or forget any of them.
 - **The web.** Workers can read pages, as plain text, and search if you add a [Brave Search](https://brave.com/search/api/) key as `BRAVE_SEARCH_KEY`. They only open links they were shown, on the public web.
+- **Building.** Set `BUILD_FOLDER` and workers can write and run code. Each gets a folder of its own in there. The operating system shuts its commands in: no network, no reading your files, no changing anything else. It uses `sandbox-exec` on a Mac and [bubblewrap](https://github.com/containers/bubblewrap) on Linux, and stays off without them. The Docker image has no bubblewrap yet.
 - **Your models.** Connect any provider that speaks the OpenAI format, Ollama included. Rate each model from 1 (quick) to 5 (clever). Work goes to one that is good enough, and to the plan with the most left.
 
 | Folder | What it is |
