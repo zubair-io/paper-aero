@@ -29,9 +29,9 @@ interface Working {
 const SAVE_EVERY_MS = 250;
 const TOOL_ROUNDS = 6;
 const RETRY_AFTER_MS = [1_000, 4_000];
-/** What a model sends after using a tool when it has already said everything. Never shown. */
 /** A short message that only tells it to do something. Once that is said and done, more words only repeat it. */
 const isOneAsk = (text: string) => !text.includes('?') && text.length < 160 && text.trim().split(/[.!]\s+|\n+/).length <= 2;
+/** What a model sends after using a tool when it has already said everything. Never shown. */
 const NOTHING_TO_ADD = '(nothing to add)';
 
 /** An answer that still has to be checked for things it promised. Kept, so a restart can't lose one. */
@@ -153,6 +153,7 @@ export class Chat {
     let acted = false;
     let about: string | undefined;
     let settled = false;
+    let lookingUp = '';
 
     for (let round = 0; ; round++) {
       let raw = '';
@@ -160,6 +161,7 @@ export class Chat {
       const show = (complete: boolean) => {
         const header = readHeader(raw, complete, known);
         if (!header || !header.body) return;
+        about ??= header.subject ?? undefined;
         if (before && settled) return;
         if (before && NOTHING_TO_ADD.startsWith(header.body.trim().toLowerCase())) return;
         if (!working.answer) {
@@ -203,6 +205,7 @@ export class Chat {
         acted ||= said !== undefined;
         return { role: 'tool', tool_call_id: call.id, content };
       });
+      if (failed && !acted) lookingUp = working.text;
       settled = !failed && isOneAsk(question.text);
       turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...afterSaying(readHeader(raw, true)!.body, results));
     }
@@ -213,6 +216,8 @@ export class Chat {
       this.write(working, '', fallback);
     }
     if (!working.text.trim()) throw new ModelError('The model had nothing to say.', true);
+    const answer = working.text.slice(lookingUp.length).trim();
+    if (lookingUp && answer) working.text = [withoutPromise(lookingUp), answer].filter(Boolean).join('\n\n');
     if (about && working.answer) this.store.nameAnswer(working.answer, about);
     const follow = !acted && !worker && mayNeedMore(question.text, working.text, this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
@@ -365,6 +370,15 @@ export class Chat {
     const changed = this.store.endRun(run, { state, ...(working.answer ? { text: working.text } : {}), ...detail });
     changed.forEach((message) => this.announce({ type: 'message', message }));
   }
+}
+
+/** "Let me check that" is worth reading while it checks, and not once the answer is there. */
+function withoutPromise(said: string): string {
+  const sentences = said.trim().split(/(?<=[.!?…:])(?=\s)/);
+  return sentences
+    .filter((sentence) => !/\b(let me|i['’]ll|i will|one moment|hold on|give me a)\b/i.test(sentence))
+    .join('')
+    .trim();
 }
 
 /** Models like to say what they're about to do, do it, and then say it again. */

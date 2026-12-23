@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Model, Turn } from '../src/model.ts';
 import { ModelError } from '../src/model.ts';
-import { cleanUp, folder, gate, openWith, scripted } from './help.ts';
+import { call, cleanUp, folder, gate, openWith, scripted } from './help.ts';
 
 afterEach(cleanUp);
 
@@ -210,6 +210,19 @@ describe('finding older things', () => {
     say('Why did we drop the Airport name?');
     await chat.idle();
     expect(system).toContain('They: Rename the Airport design system to Transit');
+  });
+
+  test('saying it will look something up is gone once the answer is there', async () => {
+    const home = openWith(
+      scripted(async (turns, write) => {
+        if (turns.at(-1)!.role === 'tool') return write('Subject: Network\n\nWi-Fi came first.');
+        write('It changed twice. Let me check which came first.');
+        return call('search_conversation', { words: 'network' });
+      }),
+    );
+    const asked = home.say('Which network did I say first?');
+    await home.idle();
+    expect(home.store.answerTo(asked.id)).toMatchObject({ text: 'It changed twice.\n\nWi-Fi came first.', subject: 'Network' });
   });
 
   test('odd search words are harmless', () => {
