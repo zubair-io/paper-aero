@@ -82,6 +82,7 @@ export class Desk {
   private readonly learned = new Set<string>();
   /** Keys that belong to the app around this one stay in memory, so there's no second copy to look after. */
   private readonly hostKeys = new Map<string, string | null>();
+  private readonly closed = new AbortController();
   private readonly checks = new Map<string, () => Promise<void>>();
 
   constructor(
@@ -236,7 +237,7 @@ export class Desk {
     const response = await fetch(`${base(connection.url)}/models`, {
       redirect: 'error',
       headers: connection.key ? { authorization: `Bearer ${connection.key}` } : {},
-      signal: AbortSignal.timeout(LOOK_MS),
+      signal: AbortSignal.any([this.closed.signal, AbortSignal.timeout(LOOK_MS)]),
     }).catch(() => {
       throw new ModelError(`I couldn't reach ${connection.name} at ${connection.url}.`, true);
     });
@@ -245,6 +246,7 @@ export class Desk {
     if (!Array.isArray(body?.data)) {
       throw new ModelError(`${connection.name} didn't give a list of models. Check the address, or add one by name.`, false);
     }
+    if (this.closed.signal.aborted) return { found: 0 };
     const names = body.data.flatMap(({ id }) => (typeof id === 'string' && !NOT_CHAT.test(id) ? [id.replace(/^models\//, '')] : []));
     names.forEach((name) => this.addModel(id, name, false));
     this.useSomething(id);
@@ -351,8 +353,12 @@ export class Desk {
     host
       .filter(({ id }) => !known.has(id))
       .forEach(({ id }) => {
-        this.look(id).catch((error: unknown) => console.error(error instanceof ModelError ? error.message : error));
+        this.look(id).catch((error: unknown) => this.closed.signal.aborted || console.error(error instanceof ModelError ? error.message : error));
       });
+  }
+
+  close(): void {
+    this.closed.abort();
   }
 
   private async check({ id, name }: Connection): Promise<void> {

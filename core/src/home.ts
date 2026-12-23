@@ -85,6 +85,7 @@ export function openHome({ folder, connections, capabilities = [], connect, retr
       chat.close();
       notes.stop();
       workers.close();
+      desk.close();
       store.db.close();
     },
   };
