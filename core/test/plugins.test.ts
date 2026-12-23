@@ -218,6 +218,34 @@ describe('a worker with one', () => {
     expect(home.workers.get(id)!.parts[0]!.text).toContain('*Used Calendar: add_event, with your yes.*');
   });
 
+  test('does the same thing a second time only when it insists, and says so when it asks', async () => {
+    const server = calendar();
+    const heard: string[] = [];
+    let calls = 0;
+    const home = withCalendar((turns, _, write) => {
+      const result = turns.at(-1)!;
+      if (result.role === 'tool') heard.push(String(result.content));
+      if (++calls > 3) return write('Added.');
+      return call('calendar__add_event', calls % 2 ? { title: 'Tea', day: 'Friday' } : { day: 'Friday', title: 'Tea' });
+    });
+    await connect(home, server.url);
+    home.say('Put tea in my calendar');
+    await until('it asks', () => home.workers.all()[0]?.approval);
+    await home.idle();
+    const first = home.workers.all()[0]!;
+    expect(first.approval!.mind).toHaveLength(1);
+    home.workers.decide(first.id, first.approval!.id, true);
+    await home.idle();
+    expect(heard[1]).toStartWith('You already did exactly this');
+    expect(server.events).toHaveLength(1);
+    const again = home.workers.get(first.id)!;
+    expect(again.approval!.mind[0]).toStartWith('Exactly this was already done once');
+    home.workers.decide(first.id, again.approval!.id, true);
+    await home.idle();
+    expect(server.events).toHaveLength(2);
+    expect(home.workers.get(first.id)!.state).toBe('done');
+  });
+
   test('a no means nothing happens', async () => {
     const server = calendar();
     const home = withCalendar((turns, _, write) => (turns.at(-1)!.role === 'tool' ? write('Left it.') : call('calendar__add_event', { title: 'Tea' })));

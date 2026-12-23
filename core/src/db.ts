@@ -199,6 +199,10 @@ const MIGRATIONS = [
   );
   CREATE INDEX plugin_calls_by_worker ON plugin_calls (worker, plugin);
   `,
+  // A fingerprint of what the call was given, to notice the same one again.
+  `
+  ALTER TABLE plugin_calls ADD COLUMN given TEXT;
+  `,
 ];
 
 export function openDatabase(path: string): Database {
