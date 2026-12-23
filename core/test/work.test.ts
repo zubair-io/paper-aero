@@ -331,7 +331,7 @@ describe('workers', () => {
   test('a correction rewrites the part it changes, even when the model asks for a new one', async () => {
     const model = scripted(async (turns, write, _, tools) => {
       if (has(tools, 'plan')) return call('plan', { parts: ['Quick settings checks', 'Structural fixes'] });
-      if (has(tools, 'revise')) return call('revise', { rewrite: [], add: ['Quick checks', 'Structural fix', 'Router placement'] });
+      if (has(tools, 'revise')) return call('revise', { title: 'Wireless folder speed', rewrite: [], add: ['Quick checks', 'Structural fix', 'Router placement'] });
       if (last(turns).includes('The work is finished')) return write('Move the cache.');
       if (has(tools, 'hand_off')) {
         if (turns.at(-1)!.role === 'tool') return write('On it.');
@@ -344,6 +344,7 @@ describe('workers', () => {
     await home.idle();
     home.say('It is wireless.');
     await home.idle();
+    expect(home.workers.byNumber(1)!.title).toBe('Wireless folder speed');
     expect(home.workers.byNumber(1)!.parts.map(({ title, text }) => [title, text])).toEqual([
       ['Quick settings checks', 'For wireless.'],
       ['Structural fixes', 'For wireless.'],

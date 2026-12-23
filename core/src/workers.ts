@@ -443,6 +443,7 @@ export class Workers {
           rewrite: { type: 'array', items: { type: 'integer' }, description: 'Numbers of written parts that are now wrong or incomplete' },
           add: { type: 'array', items: { type: 'string' }, description: 'Titles of new parts, only for a question no part above answers. A part that has to change belongs in rewrite' },
           remove: { type: 'array', items: { type: 'integer' }, description: 'Numbers of parts no longer wanted' },
+          title: { type: 'string', description: `A new title for the whole piece, only if "${worker.title}" names something that is no longer true. Otherwise empty` },
           rename: {
             type: 'array',
             items: { type: 'object', properties: { part: { type: 'integer' }, title: { type: 'string' } }, required: ['part', 'title'] },
@@ -484,7 +485,8 @@ export class Workers {
       .filter((_, i) => !remove.has(i));
     const next = [...kept, ...added.map((title): Part => ({ title, text: '', state: 'waiting', fault: '' }))].slice(0, MOST_PARTS + 4);
     this.savePlan(worker.id, next.length ? next : worker.parts);
-    this.set(worker.id, { checked: 0 });
+    const title = asText(fields?.['title']).slice(0, 80);
+    this.set(worker.id, { checked: 0, ...(title ? { title } : {}) });
     this.applied(changes);
   }
 
