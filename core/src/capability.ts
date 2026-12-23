@@ -1,0 +1,20 @@
+import type { Tool } from './model.ts';
+import type { Worker } from './workers.ts';
+
+/**
+ * Something a worker can do beyond thinking. The app around Paper Aero hands these in, so new ones
+ * don't change the core.
+ */
+export interface Capability {
+  name: string;
+  /** For the main conversation, to decide who gets it: "web: search the web and read pages". */
+  summary: string;
+  /** For the worker that has it. */
+  about: string;
+  tools: Tool[];
+  /** True when it brings in text from outside. A worker that has one can't also look through private things. */
+  readsOutside: boolean;
+  /** What it's doing with this input, for the status line: `Reading example.com`. */
+  doing(input: Record<string, unknown>): string;
+  use(tool: string, input: Record<string, unknown>, context: { worker: Worker; signal: AbortSignal }): Promise<string>;
+}

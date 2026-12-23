@@ -14,7 +14,10 @@
     "importHelpers": true,
     "target": "ES2022",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "module": "preserve"
+    "module": "preserve",
+    "paths": {
+      "paper-aero-chat": ["./projects/chat/src/public.ts"]
+    }
   },
   "angularCompilerOptions": {
     "enableI18nLegacyMessageIdFormat": false,
@@ -25,7 +28,7 @@
   "files": [],
   "references": [
     {
-      "path": "./tsconfig.app.json"
+      "path": "./projects/standalone/tsconfig.app.json"
     }
   ]
 }

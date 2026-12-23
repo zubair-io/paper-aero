@@ -4,16 +4,30 @@ One conversation that never ends. Private to one person, on every device.
 
 This replaces the earlier Paper Aero, the Rust daemon and Mac app that ran coding sessions. It shares no code or data with it. The earlier app is in this repository's history, up to `c82495b`, and its data in `~/.paperaero` is never touched. Programming comes back later, as something you ask for in the chat.
 
-**Now:** step 1, a chat that never ends. Notes (step 2) and helpers (step 3) aren't built yet.
+What it does now:
+
+- **One conversation.** Send as many messages as you like. Each is answered on its own, and it carries on where it was after a restart.
+- **Workers.** Longer work goes to a worker beside the conversation. Open one to read along and talk to it. Change a target in the conversation and the worker rewrites only what that touches.
+- **Notes.** It keeps what you said is true, what was true before, and your own words as proof. Edit or forget any of them.
+- **Your models.** Connect any provider that speaks the OpenAI format, Ollama included. Rate each model from 1 (quick) to 5 (clever). Work goes to one that is good enough, and to the plan with the most left.
+
+| Folder | What it is |
+| --- | --- |
+| `core/` | The conversation, workers, notes and models. A library with one entry, `openHome()`, and no opinion on who signs in |
+| `web/projects/chat/` | The screens, as an Angular library |
+| `standalone/`, `web/projects/standalone/` | Paper Aero as an app of its own: sign-in with a passkey, and one server |
+| `e2e/` | Browser checks, and a real conversation with a real model |
+
+An app that hosts Paper Aero uses the first two and brings its own sign-in, address and models. It gives each person a folder, and that folder is the whole of their Paper Aero.
 
 ## Try it on this computer
 
 You need [Bun](https://bun.sh) 1.4 or later.
 
 ```bash
-cp env.example server/.env      # then fill in the model
+cp env.example standalone/.env      # then add a model, or do it later in the app
 (cd web && bun install && bun run build)
-(cd server && bun install && bun run start)
+(cd core && bun install) && (cd standalone && bun install && bun run start)
 ```
 
 Open http://localhost:8787. The server prints a setup code the first time. Type it in and make a passkey.
@@ -21,24 +35,28 @@ Open http://localhost:8787. The server prints a setup code the first time. Type 
 ## Run it on a server
 
 ```bash
-cp env.example server/.env      # then fill it in
+cp env.example standalone/.env      # then fill it in
 docker build -t paper-aero .
 docker run -d --name paper-aero --restart unless-stopped \
-  --env-file server/.env -p 127.0.0.1:8787:8787 -v paper-aero:/data paper-aero
+  --env-file standalone/.env -p 127.0.0.1:8787:8787 -v paper-aero:/data paper-aero
 docker logs paper-aero             # the setup code
 ```
 
 Put it behind HTTPS and set `ORIGIN` to that address first. A passkey belongs to the address it was made at. On the phone, use **Share → Add to Home Screen**.
 
-Everything is in the `/data` volume: one SQLite database, and a `files` folder. Back up both.
+Everything is in the `/data` volume: the conversation, the sign-in, and a `files` folder. Back up all of it.
 
 ## Work on it
 
 ```bash
-(cd server && bun run typecheck && bun test)
+(cd core && bun run typecheck && bun test) && (cd standalone && bun run typecheck)
 (cd web && bun run build) && node e2e/check.cjs   # real browser, real server, scripted model
 ```
 
-`e2e/check.cjs` needs Playwright and saves pictures to `shots/`.
+`e2e/check.cjs` needs Playwright and saves pictures to `shots/`. To hold a real conversation with a model of yours and read what happened:
+
+```bash
+bun e2e/talk.ts http://localhost:11434/v1 <model> > talk.md
+```
 
 Colours, type and Lato come from Transit in the Maple repo. Refresh them with `scripts/pull-transit.sh <maple checkout>`.

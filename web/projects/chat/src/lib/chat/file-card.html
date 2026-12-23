@@ -1,0 +1,13 @@
+@if (file().kind === 'photo') {
+  <a class="photo" [routerLink]="places.to('photo', file().id)" [attr.aria-label]="'Open ' + file().name">
+    <aero-picture [id]="file().id" alt="" />
+  </a>
+} @else {
+  <a class="document" [routerLink]="places.to('document', file().id)">
+    <span class="sheet" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="words">
+      <b>{{ title() }}</b>
+      <small>{{ note() ?? length() }}</small>
+    </span>
+  </a>
+}

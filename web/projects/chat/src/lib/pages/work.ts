@@ -1,0 +1,97 @@
+import {
+  afterRenderEffect,
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  type ElementRef,
+  inject,
+  input,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
+import { Answer } from '../chat/answer';
+import { Composer } from '../chat/composer';
+import { describeTime, toLines } from '../chat/lines';
+import { Markdown } from '../chat/markdown';
+import { Said } from '../chat/said';
+import { describeState } from '../chat/work-state';
+import { Conversation } from '../core/conversation';
+import { Close } from './close';
+
+const NEAR_END = 120;
+
+/** One worker: what it was asked, what it has written, and a conversation about it. */
+@Component({
+  selector: 'aero-work',
+  imports: [Answer, Close, Composer, Markdown, Said],
+  templateUrl: './work.html',
+  styleUrl: './work.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class Work {
+  protected readonly conversation = inject(Conversation);
+  private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
+  readonly id = input.required<string>();
+  /** A place in this conversation to open at, from search. */
+  readonly at = input<string>();
+
+  protected readonly worker = computed(() => this.conversation.worker(this.id()));
+  protected readonly state = computed(() => {
+    const worker = this.worker();
+    return worker ? describeState(worker) : '';
+  });
+  protected readonly busy = computed(() =>
+    ['queued', 'working', 'needs_you'].includes(this.worker()?.state ?? ''),
+  );
+  protected readonly started = computed(() => describeTime(new Date(this.worker()?.at ?? 0), new Date()));
+  /** The first message is the task, which has a place of its own at the top. */
+  protected readonly lines = computed(() => {
+    const unsent = this.conversation.unsent().filter(({ message }) => message.place === this.id());
+    return toLines(this.conversation.messages(this.id()), unsent, [], new Date())
+      .slice(1)
+      .map((line) => ({ ...line, newest: false }));
+  });
+  protected readonly gone = signal(false);
+  protected readonly copied = signal(false);
+  private followEnd = false;
+
+  constructor() {
+    effect(() => {
+      const id = this.id();
+      untracked(() => this.conversation.visit(id).catch(() => this.gone.set(!this.worker())));
+    });
+    afterRenderEffect(() => {
+      this.lines();
+      if (this.followEnd) this.toEnd();
+    });
+  }
+
+  protected scrolled(): void {
+    const { nativeElement: el } = this.scroller();
+    if (el.scrollHeight - el.scrollTop - el.clientHeight > NEAR_END) this.followEnd = false;
+  }
+
+  protected said(): void {
+    this.followEnd = true;
+    this.toEnd();
+  }
+
+  protected resized(): void {
+    if (this.followEnd) this.toEnd();
+  }
+
+  protected async copy(): Promise<void> {
+    const { title, parts } = this.worker()!;
+    const body = parts.map((part) => (parts.length > 1 ? `## ${part.title}\n\n${part.text}` : part.text));
+    await navigator.clipboard.writeText([`# ${title}`, ...body].join('\n\n'));
+    this.copied.set(true);
+    setTimeout(() => this.copied.set(false), 2_000);
+  }
+
+  private toEnd(): void {
+    const { nativeElement: el } = this.scroller();
+    el.scrollTop = el.scrollHeight;
+  }
+}

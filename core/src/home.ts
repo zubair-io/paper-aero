@@ -1,0 +1,91 @@
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Capability } from './capability.ts';
+import { Chat, type Update } from './chat.ts';
+import { openDatabase } from './db.ts';
+import { Desk, type Connect, type HostConnection } from './desk.ts';
+import { FileStore } from './files.ts';
+import { createHandler, type Handler } from './handler.ts';
+import { Notes } from './notes.ts';
+import { Store } from './store.ts';
+import { Workers } from './workers.ts';
+
+export interface HomeOptions {
+  /** A folder of its own. Everything this home knows is in here, so moving the folder moves the home. */
+  folder: string;
+  /** Models the app around Paper Aero already has. */
+  connections?: HostConnection[];
+  /** What workers can do beyond thinking. */
+  capabilities?: Capability[];
+  /** For tests. */
+  connect?: Connect;
+  retryAfter?: number[];
+}
+
+export interface Home extends Handler {
+  store: Store;
+  files: FileStore;
+  desk: Desk;
+  notes: Notes;
+  workers: Workers;
+  chat: Chat;
+  listen: (listener: (update: Update) => void) => () => void;
+  /** Resolves when nothing is being answered, noted or worked on. */
+  idle: () => Promise<void>;
+  close: () => void;
+}
+
+/** One person's Paper Aero: a conversation, what it knows, and the workers beside it. */
+export function openHome({ folder, connections, capabilities = [], connect, retryAfter }: HomeOptions): Home {
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const store = new Store(openDatabase(join(folder, 'paper-aero.sqlite')));
+  const files = new FileStore(folder);
+  const listeners = new Set<(update: Update) => void>();
+  const announce = (update: Update) => listeners.forEach((listener) => listener(update));
+  const listen = (listener: (update: Update) => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const desk = new Desk(store, connect);
+  if (connections) desk.keepInStep(connections);
+  const notes = new Notes(
+    store,
+    desk,
+    (message) => {
+      if (message) announce({ type: 'message', message });
+      announce({ type: 'notes' });
+    },
+    retryAfter?.[0],
+  );
+  const workers = new Workers(store, desk, notes, capabilities, announce, retryAfter);
+  const chat = new Chat(store, files, desk, notes, workers, capabilities, announce, retryAfter);
+  const handler = createHandler({ store, chat, files, desk, notes, workers, announce, listen });
+
+  chat.resume();
+  notes.resume();
+  workers.resume();
+
+  return {
+    store,
+    files,
+    desk,
+    notes,
+    workers,
+    chat,
+    listen,
+    ...handler,
+    async idle() {
+      await chat.idle();
+      await notes.idle();
+      await workers.idle();
+      if (chat.busy || workers.busy) await this.idle();
+    },
+    close() {
+      listeners.clear();
+      chat.close();
+      notes.stop();
+      workers.close();
+      store.db.close();
+    },
+  };
+}

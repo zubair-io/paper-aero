@@ -1,0 +1,330 @@
+import type { Capability } from './capability.ts';
+import { buildTurns, toolsFor, useTool, type Situation } from './context.ts';
+import type { Desk } from './desk.ts';
+import type { FileStore } from './files.ts';
+import { findFollowUp, mayNeedMore } from './follow.ts';
+import { asList, asText, readArguments } from './form.ts';
+import { readHeader } from './header.ts';
+import { NOW } from './lane.ts';
+import { ModelError, type ToolCall, type Turn } from './model.ts';
+import type { Notes } from './notes.ts';
+import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
+import { wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
+
+export type Update =
+  | { type: 'message'; message: Message }
+  | { type: 'words'; id: string; from: number; text: string }
+  | { type: 'draft'; draft: Draft; device: string }
+  | { type: 'notes' }
+  | WorkerUpdate;
+
+interface Working {
+  run: Run;
+  abort: AbortController;
+  answer: string | null;
+  text: string;
+  saved: number;
+}
+
+const SAVE_EVERY_MS = 250;
+const TOOL_ROUNDS = 6;
+const RETRY_AFTER_MS = [1_000, 4_000];
+
+/** Answers messages. Each one is answered on its own, so a new message never waits for the last. */
+export class Chat {
+  private readonly working = new Map<string, Working>();
+  private readonly following = new Set<AbortController>();
+
+  constructor(
+    readonly store: Store,
+    private readonly files: FileStore,
+    private readonly desk: Desk,
+    private readonly notes: Notes,
+    private readonly workers: Workers,
+    private readonly capabilities: Capability[],
+    private readonly announce: (update: Update) => void,
+    private readonly retryAfter: number[] = RETRY_AFTER_MS,
+  ) {}
+
+  /** Picks up whatever was being answered when the server last stopped. */
+  resume(): void {
+    for (const run of this.store.workingRuns()) {
+      if (run.answer) this.store.writeAnswer(run.answer, '');
+      this.start(run);
+    }
+  }
+
+  say(input: { id: string; place?: string; text: string; files: string[]; tz: string }): Message {
+    const { message, run } = this.store.say(input);
+    if (run) {
+      this.announce({ type: 'message', message });
+      this.start(run);
+      this.notes.read(message.id);
+    }
+    return message;
+  }
+
+  stop(question: string): void {
+    for (const { run } of [...this.working.values()].filter(({ run }) => run.question === question)) {
+      this.end(run, 'stopped');
+    }
+  }
+
+  again(question: string, tz: string): boolean {
+    const reopened = this.store.reopen(question, tz);
+    if (!reopened) return false;
+    reopened.changed.forEach((message) => this.announce({ type: 'message', message }));
+    this.start(reopened.run);
+    return true;
+  }
+
+  /** Saved text can be a moment behind what has already been sent out, so readers get the live words. */
+  live(messages: Message[]): Message[] {
+    const writing = new Map([...this.working.values()].flatMap((w) => (w.answer ? [[w.answer, w.text] as const] : [])));
+    return messages.map((message) => ({ ...message, text: writing.get(message.id) ?? message.text }));
+  }
+
+  async idle(): Promise<void> {
+    while (this.busy) await Bun.sleep(5);
+  }
+
+  get busy(): boolean {
+    return this.working.size + this.following.size > 0;
+  }
+
+  /** Lets go of everything without marking it, so the next start picks it up. */
+  close(): void {
+    const working = [...this.working.values()];
+    this.working.clear();
+    working.forEach(({ abort }) => abort.abort());
+    this.following.forEach((abort) => abort.abort());
+  }
+
+  private start(run: Run): void {
+    const working: Working = { run, abort: new AbortController(), answer: run.answer, text: '', saved: 0 };
+    this.working.set(run.id, working);
+    if (run.answer) this.announce({ type: 'message', message: this.store.message(run.answer)! });
+    this.answer(working).catch((error: unknown) => {
+      if (!this.working.has(run.id)) return;
+      if (!(error instanceof ModelError)) console.error('Answer failed:', error);
+      this.end(run, 'failed', {
+        error: error instanceof ModelError ? error.message : 'Something went wrong on the server.',
+      });
+    });
+  }
+
+  private async answer(working: Working): Promise<void> {
+    const { run, abort } = working;
+    const question = this.store.message(run.question)!;
+    const worker = question.place === MAIN ? null : this.workers.get(question.place);
+    if (worker?.state === 'needs_you') this.workers.tell(worker.id, question);
+    const open = this.openBefore(question);
+    const choice = this.desk.forChat();
+    const situation: Situation = {
+      store: this.store,
+      files: this.files,
+      question,
+      tz: run.tz,
+      now: new Date(),
+      notes: this.notes.forText(question.text),
+      workers: this.workers.lately(),
+      worker: worker && this.workers.withLive(this.workers.get(worker.id)!),
+      capabilities: this.capabilities,
+      context: choice.model.context,
+    };
+    const turns = buildTurns(situation);
+    const tools = toolsFor(situation);
+    const used = { model: choice.model.name, tokensIn: 0, tokensOut: 0 };
+    let fallback = '';
+    let acted = false;
+
+    for (let round = 0; ; round++) {
+      let raw = '';
+      const before = working.text;
+      const show = (complete: boolean) => {
+        const header = readHeader(raw, complete);
+        if (!header || !header.body) return;
+        if (!working.answer) {
+          this.absorb(header.alsoAnswers.flatMap((n) => open[n - 1] ?? []));
+          const message = this.store.beginAnswer(run, header.subject, choice.model.name);
+          working.answer = message.id;
+          this.announce({ type: 'message', message });
+        }
+        this.write(working, before && `${before}\n\n`, header.body);
+      };
+      const reply = await this.withRetries(abort.signal, () => raw.length > 0, () =>
+        this.desk.ask(choice, {
+          purpose: 'chat',
+          priority: NOW,
+          signal: abort.signal,
+          effort: 'low',
+          turns,
+          tools: round < TOOL_ROUNDS ? tools : [],
+          onText: (text) => {
+            if (abort.signal.aborted) return;
+            raw += text;
+            show(false);
+          },
+        }),
+      );
+      if (!this.working.has(run.id)) return;
+      show(true);
+      used.tokensIn += reply.tokensIn;
+      used.tokensOut += reply.tokensOut;
+      if (!reply.toolCalls.length) break;
+      const results = reply.toolCalls.map((call): Turn => {
+        const { said, content } = this.act(call, question, run.tz);
+        fallback ||= said ?? '';
+        acted ||= said !== undefined;
+        return { role: 'tool', tool_call_id: call.id, content };
+      });
+      turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...results);
+    }
+    if (!working.text.trim() && fallback) {
+      const message = working.answer ?? this.store.beginAnswer(run, null, choice.model.name).id;
+      working.answer = message;
+      this.announce({ type: 'message', message: this.store.message(message)! });
+      this.write(working, '', fallback);
+    }
+    if (!working.text.trim()) throw new ModelError('The model had nothing to say.', true);
+    this.end(run, 'done', used);
+    if (!acted && !worker) void this.followUp(question, working.text, run.tz);
+  }
+
+  /** Makes true what the answer said would happen, when the model talked about it instead of doing it. */
+  private async followUp(question: Message, answer: string, tz: string): Promise<void> {
+    const workers = this.workers.lately();
+    if (!mayNeedMore(question.text, answer, workers)) return;
+    const abort = new AbortController();
+    this.following.add(abort);
+    try {
+      const next = await findFollowUp(this.desk, question, answer, workers, abort.signal);
+      if (abort.signal.aborted || !next) return;
+      if (next.does === 'work') {
+        const { title, difficulty } = next;
+        this.workers.start({ title, task: question.text, question, difficulty, can: [], tz });
+      } else this.passOn(next.worker, question.text);
+    } catch (error) {
+      if (!abort.signal.aborted) console.error('Follow-up failed:', error instanceof ModelError ? error.message : error);
+    } finally {
+      this.following.delete(abort);
+    }
+  }
+
+  private passOn(worker: Worker, text: string): void {
+    const message = this.store.post({ place: worker.id, author: 'main', text });
+    this.announce({ type: 'message', message });
+    this.workers.tell(worker.id, message);
+  }
+
+  /** Does what the model asked for. `said` is what to tell them if the model then says nothing itself. */
+  private act(call: ToolCall, question: Message, tz: string): { content: string; said?: string } {
+    const input = readArguments(call);
+    const number = Number(input['worker']);
+    switch (call.function.name) {
+      case 'hand_off': {
+        const title = asText(input['title']).slice(0, 80);
+        const task = asText(input['task']);
+        if (!title || !task) return { content: 'A worker needs a title and a task.' };
+        const already = this.workers.all().find((w) => w.question === question.id && w.title === title);
+        if (already) return { content: `Worker ${already.number} is already on that.` };
+        const wanted = asList(input['needs']).map(asText);
+        const worker = this.workers.start({
+          title,
+          task: `${task}\n\nTheir own words:\n${question.text}`,
+          question,
+          difficulty: Math.min(5, Math.max(1, Math.round(Number(input['difficulty'])) || 3)),
+          can: this.capabilities.map(({ name }) => name).filter((name) => wanted.includes(name)),
+          tz,
+        });
+        if (typeof worker === 'string') return { content: worker, said: worker };
+        return {
+          content: `Started. This is worker ${worker.number}, "${title}". Now tell them in one or two sentences, and answer anything else in their message.`,
+          said: `A worker has started on “${title}”.`,
+        };
+      }
+      case 'tell_worker': {
+        const worker = this.workers.byNumber(number);
+        const text = asText(input['message']);
+        if (!worker || !text) return { content: 'There is no worker with that number, or the message was empty.' };
+        this.passOn(worker, text);
+        return {
+          content: `Worker ${number} has it and is working out what it changes.`,
+          said: `I passed that on to the worker on “${worker.title}”.`,
+        };
+      }
+      case 'change_work': {
+        const worker = this.workers.get(question.place);
+        if (!worker) return { content: 'There is no work here to change.' };
+        this.workers.tell(worker.id, question);
+        return { content: 'Taken in. The affected parts will be written again.', said: 'I’ll work that in.' };
+      }
+      case 'stop_worker': {
+        const worker = this.workers.byNumber(number);
+        const stopped = worker !== null && this.workers.stop(worker.id);
+        return stopped
+          ? { content: 'Stopped.', said: `“${worker.title}” is stopped.` }
+          : { content: 'That worker isn’t going.' };
+      }
+      case 'read_work': {
+        const worker: Worker | null = this.workers.byNumber(number);
+        return { content: worker ? wholePiece(this.workers.withLive(worker)) : 'There is no worker with that number.' };
+      }
+      default:
+        return { content: useTool(this.store, call, question) };
+    }
+  }
+
+  /** Retries only while nothing has been said, so words on screen are never taken back. */
+  private async withRetries<T>(signal: AbortSignal, spoken: () => boolean, attempt: () => Promise<T>): Promise<T> {
+    for (let tries = 0; ; tries++) {
+      try {
+        return await attempt();
+      } catch (error) {
+        const wait = this.retryAfter[tries];
+        const worthwhile = error instanceof ModelError && error.temporary && !spoken() && !signal.aborted;
+        if (!worthwhile || wait === undefined) throw error;
+        await Bun.sleep(wait);
+        if (signal.aborted) throw error;
+      }
+    }
+  }
+
+  private openBefore(question: Message): string[] {
+    return this.store
+      .before(question.ord, 80, question.place)
+      .filter(({ author, state }) => author === 'me' && state === 'answering')
+      .map(({ id }) => id);
+  }
+
+  private absorb(questions: string[]): void {
+    for (const { run } of [...this.working.values()].filter(({ run }) => questions.includes(run.question))) {
+      this.end(run, 'replaced');
+    }
+  }
+
+  private write(working: Working, before: string, body: string): void {
+    const text = before + body;
+    const from = working.text.length;
+    if (!text.startsWith(working.text) || text.length === from) return;
+    working.text = text;
+    this.announce({ type: 'words', id: working.answer!, from, text: text.slice(from) });
+    if (Date.now() - working.saved > SAVE_EVERY_MS) {
+      this.store.writeAnswer(working.answer!, text);
+      working.saved = Date.now();
+    }
+  }
+
+  private end(
+    run: Run,
+    state: 'done' | 'stopped' | 'failed' | 'replaced',
+    detail: { error?: string; model?: string; tokensIn?: number; tokensOut?: number } = {},
+  ): void {
+    const working = this.working.get(run.id);
+    if (!working) return;
+    this.working.delete(run.id);
+    working.abort.abort();
+    const changed = this.store.endRun(run, { state, ...(working.answer ? { text: working.text } : {}), ...detail });
+    changed.forEach((message) => this.announce({ type: 'message', message }));
+  }
+}

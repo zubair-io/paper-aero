@@ -6,53 +6,26 @@
   },
   "newProjectRoot": "projects",
   "projects": {
-    "paper-aero": {
+    "standalone": {
       "projectType": "application",
-      "schematics": {
-        "@schematics/angular:component": {
-          "style": "scss",
-          "skipTests": true
-        },
-        "@schematics/angular:class": {
-          "skipTests": true
-        },
-        "@schematics/angular:directive": {
-          "skipTests": true
-        },
-        "@schematics/angular:guard": {
-          "skipTests": true
-        },
-        "@schematics/angular:interceptor": {
-          "skipTests": true
-        },
-        "@schematics/angular:pipe": {
-          "skipTests": true
-        },
-        "@schematics/angular:resolver": {
-          "skipTests": true
-        },
-        "@schematics/angular:service": {
-          "skipTests": true
-        }
-      },
-      "root": "",
-      "sourceRoot": "src",
+      "root": "projects/standalone",
+      "sourceRoot": "projects/standalone/src",
       "prefix": "app",
       "architect": {
         "build": {
           "builder": "@angular/build:application",
           "options": {
-            "browser": "src/main.ts",
-            "tsConfig": "tsconfig.app.json",
+            "browser": "projects/standalone/src/main.ts",
+            "tsConfig": "projects/standalone/tsconfig.app.json",
             "inlineStyleLanguage": "scss",
             "assets": [
               {
                 "glob": "**/*",
-                "input": "public"
+                "input": "projects/standalone/public"
               }
             ],
             "styles": [
-              "src/styles.scss"
+              "projects/standalone/src/styles.scss"
             ]
           },
           "configurations": {
@@ -91,10 +64,10 @@
           "builder": "@angular/build:dev-server",
           "configurations": {
             "production": {
-              "buildTarget": "paper-aero:build:production"
+              "buildTarget": "standalone:build:production"
             },
             "development": {
-              "buildTarget": "paper-aero:build:development"
+              "buildTarget": "standalone:build:development"
             }
           },
           "defaultConfiguration": "development"

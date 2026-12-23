@@ -15,8 +15,10 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile && bun run typecheck && bun test
-        working-directory: server
-      - run: bun install --frozen-lockfile && bun x prettier --check src && bun run build
+        working-directory: core
+      - run: bun install --frozen-lockfile && bun run typecheck
+        working-directory: standalone
+      - run: bun install --frozen-lockfile && bun x prettier --check projects && bun run build
         working-directory: web
       - run: npm install --no-save --no-package-lock playwright && npx playwright install --with-deps chromium
         working-directory: e2e

@@ -1,0 +1,43 @@
+import { mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { MAX_FILE_BYTES, openHome } from '../../core/src/index.ts';
+import { Auth, newSetupCode } from './auth.ts';
+import { createServer } from './server.ts';
+
+const env = process.env;
+const here = import.meta.dir;
+const port = Number(env['PORT'] ?? 8787);
+const origin = (env['ORIGIN'] ?? `http://localhost:${port}`).replace(/\/$/, '');
+const folder = resolve(env['DATA'] ?? join(here, '../../data'));
+const withoutSignIn = env['WITHOUT_SIGN_IN'] === 'yes';
+const hostname = withoutSignIn ? '127.0.0.1' : (env['HOST'] ?? '127.0.0.1');
+
+if (withoutSignIn && new URL(origin).hostname !== 'localhost') {
+  throw new Error('WITHOUT_SIGN_IN only works on this computer, at http://localhost.');
+}
+
+const { MODEL_URL: url, MODEL_NAME: model, MODEL_KEY: key } = env;
+mkdirSync(folder, { recursive: true, mode: 0o700 });
+const home = openHome({
+  folder,
+  connections: url && model ? [{ id: 'env', name: env['MODEL_FROM'] ?? new URL(url).hostname, url, key: key || null, slots: Number(env['MODEL_SLOTS']) || undefined, models: [model] }] : [],
+});
+const setupCode = newSetupCode();
+const auth = withoutSignIn ? null : new Auth(join(folder, 'sign-in.sqlite'), origin, setupCode);
+
+const server = Bun.serve({
+  port,
+  hostname,
+  idleTimeout: 60,
+  maxRequestBodySize: MAX_FILE_BYTES + 1024,
+  fetch: createServer({
+    home,
+    auth,
+    origin,
+    webFolder: resolve(env['WEB'] ?? join(here, '../../web/dist/standalone/browser')),
+  }),
+});
+
+console.log(`Paper Aero is at ${origin} (listening on ${server.hostname}:${server.port})`);
+if (auth && !auth.isSetUp) console.log(`Setup code: ${setupCode}`);
+if (!home.desk.models().some(({ inUse }) => inUse)) console.log('No model is connected yet. Add one under Models.');

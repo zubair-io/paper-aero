@@ -1,0 +1,51 @@
+<aero-close />
+<section class="sheet">
+  <h1>Notes</h1>
+  @if (problem(); as words) {
+    <p role="alert">{{ words }}</p>
+  }
+  @for (thing of things(); track thing.name) {
+    <section>
+      <h2>{{ thing.name }}</h2>
+      @if (thing.others.length) {
+        <p class="others">also {{ thing.others.join(', ') }}</p>
+      }
+      <ul>
+        @for (note of thing.notes; track note.id) {
+          <li>
+            @if (editing() === note.id) {
+              <form (submit)="$event.preventDefault(); save(note, box.value)">
+                <textarea #box rows="3" aria-label="Note" [value]="note.text"></textarea>
+                <button type="submit">Save</button>
+                <button type="button" (click)="editing.set(null)">Cancel</button>
+              </form>
+            } @else {
+              <p class="text">{{ note.text }}</p>
+              @for (old of note.before; track $index) {
+                <p class="before">Until {{ when(old.until) }}: {{ old.text }}</p>
+              }
+              <p class="actions">
+                @if (note.ord !== null) {
+                  <a [routerLink]="source(note)" [queryParams]="{ at: note.ord }"
+                    >You said this {{ when(note.at) }}</a
+                  >
+                } @else {
+                  <span>You wrote this {{ when(note.at) }}</span>
+                }
+                <button type="button" (click)="editing.set(note.id)">Edit</button>
+                <button type="button" (click)="forget(note)">Forget</button>
+              </p>
+            }
+          </li>
+        }
+      </ul>
+    </section>
+  } @empty {
+    @if (notes()) {
+      <p class="quiet">
+        Nothing yet. When you say something that will still matter in a month, like a name, a decision or a
+        preference, it’s kept here in your words.
+      </p>
+    }
+  }
+</section>

@@ -31,11 +31,12 @@ async function until(what, act, ms = 10000) {
   }
 }
 const startServer = async () => {
-  const server = run(join(root, 'server'), ['src/main.ts'], {
+  const server = run(join(root, 'standalone'), ['src/main.ts'], {
     PORT: '8790',
     DATA: data,
     MODEL_URL: 'http://127.0.0.1:8799',
     MODEL_NAME: 'scripted',
+    MODEL_SLOTS: '6',
   });
   await until('server starts', () => server.log.includes('Paper Aero is at'));
   return server;
@@ -110,8 +111,8 @@ async function check(name, act) {
     await phone.screenshot({ path: join(shots, 'phone-2-document.png') });
     await phone.getByRole('link', { name: /Native RAW viewer/ }).click();
     await phone.getByRole('heading', { name: 'Must' }).waitFor();
-    assert.equal(await phone.locator('app-document li').count(), 2);
-    assert.equal(await phone.locator('app-document td').count(), 2);
+    assert.equal(await phone.locator('aero-document li').count(), 2);
+    assert.equal(await phone.locator('aero-document td').count(), 2);
     await phone.reload();
     await phone.getByRole('heading', { name: 'Must' }).waitFor();
     await phone.getByRole('link', { name: 'Close' }).click();
@@ -125,7 +126,7 @@ async function check(name, act) {
     await picker.setInputFiles({ name: 'desk.png', mimeType: 'image/png', buffer: picture });
     await say(phone, 'What is this?');
     await phone.getByText('I’m here.').waitFor();
-    const width = await phone.locator('app-said img').last().evaluate((img) => img.decode().then(() => img.naturalWidth));
+    const width = await phone.locator('aero-said img').last().evaluate((img) => img.decode().then(() => img.naturalWidth));
     assert.ok(width > 0);
   });
 
@@ -204,6 +205,103 @@ async function check(name, act) {
     await mac.screenshot({ path: join(shots, 'mac-3-search.png') });
     await mac.getByRole('link', { name: /sideways/ }).first().click();
     await mac.locator('article.marked').waitFor();
+  });
+
+  const TEST = `Remember that Airport has been renamed to Transit.
+All my applications should use the Transit design system.
+
+I'm building a new application called Maple Preview.
+Its primary goal is to open a 100-megapixel RAW photograph in under 250 milliseconds.
+
+Investigate how we could achieve this. While you're working, I want to continue chatting.`;
+  const going = (page) => page.getByRole('list', { name: 'Work going on' });
+
+  await check('long work goes to a worker, and the conversation stays free', async () => {
+    await say(mac, TEST);
+    await mac.getByText('A worker is on it.').waitFor();
+    await mac.getByText('Noted').first().waitFor();
+    await going(mac).getByText(/Part 1 of 4: Launch/).waitFor();
+    await say(mac, 'What can I cook in twenty minutes?');
+    await mac.getByText('Make the lemon pasta').last().waitFor();
+    await say(mac, 'What did we rename the design system to?');
+    await mac.getByText('Transit.', { exact: true }).waitFor();
+    await mac.screenshot({ path: join(shots, 'mac-5-working.png') });
+    await phone.goto(origin);
+    await going(phone).waitFor();
+    await phone.screenshot({ path: join(shots, 'phone-5-working.png') });
+  });
+
+  await check('a worker can be opened while it writes, and shows its words as they come', async () => {
+    await going(mac).getByRole('link').click();
+    await mac.getByRole('heading', { name: 'Fast RAW opening' }).waitFor();
+    await mac.getByText('The budget is 250 ms.').first().waitFor();
+    await mac.screenshot({ path: join(shots, 'mac-6-worker.png') });
+    await phone.goto(mac.url());
+    await phone.getByText('The budget is 250 ms.').first().waitFor();
+    await phone.screenshot({ path: join(shots, 'phone-6-worker.png') });
+    await mac.getByRole('link', { name: 'Close' }).click();
+    await until('the box is ready to type in', () => box(mac).evaluate((el) => el === document.activeElement));
+  });
+
+  await check('a changed target reaches the worker, and the old one is still known', async () => {
+    await say(mac, 'Actually, change the performance target to 200 ms.');
+    await mac.getByText('the worker knows').waitFor();
+    await say(mac, 'What was our original performance target?');
+    await mac.getByText('It was 250 ms.').waitFor();
+    await mac.getByText('Yes, if you show the preview').waitFor({ timeout: 60000 });
+    await mac.waitForTimeout(200);
+    await mac.screenshot({ path: join(shots, 'mac-7-result.png') });
+    await mac.locator('aero-work-card a').last().click();
+    await mac.getByText('The budget is 200 ms.').first().waitFor();
+    await mac.screenshot({ path: join(shots, 'mac-8-finished.png') });
+  });
+
+  await check('talking to the worker changes its work', async () => {
+    await mac.getByRole('textbox', { name: 'Talk about this work' }).fill('Cover the iPad too');
+    await mac.keyboard.press('Enter');
+    await mac.getByText('I’ll work the iPad in.').waitFor();
+    await mac.locator('aero-work').getByText(/^Done/).waitFor({ timeout: 60000 });
+    await mac.screenshot({ path: join(shots, 'mac-9-talking.png') });
+  });
+
+  await check('notes show what is true, what was true, and can be fixed and forgotten', async () => {
+    await mac.goto(`${origin}/notes`);
+    await mac.locator('aero-notes').getByText('Maple Preview opens a RAW in under 200 ms.').waitFor();
+    await mac.locator('aero-notes').getByText(/Until .*under 250 milliseconds/).waitFor();
+    await mac.getByText('also airport').waitFor();
+    await mac.screenshot({ path: join(shots, 'mac-10-notes.png') });
+    await phone.goto(`${origin}/notes`);
+    await phone.getByText('also airport').waitFor();
+    await phone.screenshot({ path: join(shots, 'phone-7-notes.png') });
+    const transit = mac.getByRole('listitem').filter({ hasText: 'Airport has been renamed' });
+    await transit.getByRole('button', { name: 'Edit' }).click();
+    await mac.getByRole('textbox', { name: 'Note' }).fill('The design system is called Transit.');
+    await mac.getByRole('button', { name: 'Save' }).click();
+    await mac.getByText('The design system is called Transit.', { exact: true }).waitFor();
+    await mac.getByRole('listitem').filter({ hasText: 'The design system is called Transit.' }).getByRole('button', { name: 'Forget' }).click();
+    await until('forgotten', async () => (await mac.getByText('design system is called').count()) === 0);
+  });
+
+  await check('another provider can be connected, rated and limited', async () => {
+    await mac.goto(`${origin}/models`);
+    await mac.getByRole('button', { name: 'Another' }).click();
+    await mac.getByLabel('Address').fill('http://127.0.0.1:8799/v1');
+    await mac.getByRole('button', { name: 'Connect', exact: true }).click();
+    await mac.getByRole('button', { name: /more you could use/ }).last().click();
+    await mac.getByRole('checkbox', { name: 'Use clever' }).first().check();
+    await mac.getByRole('group', { name: 'How clever clever is' }).getByRole('radio', { name: /^5, / }).check({ force: true });
+    await mac.getByText('Plan and connection').last().click();
+    await mac.getByLabel('Limit, in millions of tokens').last().fill('2');
+    await mac.getByRole('button', { name: 'Save' }).last().click();
+    await mac.getByText(/100% left this month, of 2 million tokens/).waitFor();
+    assert.equal(await mac.locator('aero-models').getByLabel('You talk to').evaluate((el) => el.selectedOptions[0].text.trim()), 'scripted');
+    await mac.screenshot({ path: join(shots, 'mac-11-models.png'), fullPage: true });
+    await phone.goto(`${origin}/models`);
+    await phone.getByText('You talk to').waitFor();
+    await phone.waitForTimeout(200);
+    await phone.screenshot({ path: join(shots, 'phone-8-models.png') });
+    await phone.goto(origin);
+    await phone.getByRole('combobox', { name: 'Model you talk to' }).waitFor();
   });
 
   await check('signing the phone out from the Mac cuts it off', async () => {

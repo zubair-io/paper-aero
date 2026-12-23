@@ -1,0 +1,22 @@
+@if (line().message.worker) {
+  <h2>{{ line().message.subject }}</h2>
+}
+@if (line().about; as question) {
+  <button type="button" class="about" (click)="jump.emit(question.id)">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2v5a3 3 0 0 0 3 3h6M10 7l3 3-3 3" /></svg>
+    <span>{{ about() }}</span>
+  </button>
+}
+@if (parts().lead) {
+  <aero-markdown class="lead" [text]="parts().lead" />
+}
+@if (parts().rest) {
+  <aero-markdown class="rest" [text]="parts().rest" />
+}
+@if (line().work.length && line().message.state !== 'writing') {
+  <div class="work">
+    @for (worker of line().work; track worker.id) {
+      <aero-work-card [worker]="worker" />
+    }
+  </div>
+}

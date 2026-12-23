@@ -1,0 +1,401 @@
+import type { Database } from 'bun:sqlite';
+
+/** The main conversation. Any other place is a worker's id. */
+export const MAIN = 'main';
+
+export type MessageState =
+  | 'answering'
+  | 'answered'
+  | 'writing'
+  | 'done'
+  | 'stopped'
+  | 'failed'
+  | 'replaced';
+
+export interface FileInfo {
+  id: string;
+  name: string;
+  kind: 'document' | 'photo';
+  mime: string;
+  bytes: number;
+  pages: number | null;
+}
+
+export interface Message {
+  id: string;
+  ord: number;
+  rev: number;
+  at: number;
+  place: string;
+  /** `main` is the main conversation speaking to one of its workers. */
+  author: 'me' | 'chat' | 'main';
+  text: string;
+  state: MessageState;
+  replyTo: string | null;
+  subject: string | null;
+  error: string | null;
+  model: string | null;
+  /** The worker whose result or question this is. */
+  worker: string | null;
+  files: FileInfo[];
+  /** What was kept from this message. */
+  noted: string[];
+}
+
+export interface Draft {
+  place: string;
+  text: string;
+  files: FileInfo[];
+  rev: number;
+}
+
+export interface Run {
+  id: string;
+  question: string;
+  answer: string | null;
+  tz: string;
+}
+
+export interface Hit {
+  message: string;
+  ord: number;
+  at: number;
+  place: string;
+  author: Message['author'];
+  file: string | null;
+  snippet: string;
+}
+
+type MessageRow = Omit<Message, 'replyTo' | 'files' | 'noted'> & { reply_to: string | null; notes_read: number };
+
+const COMMON = new Set(
+  `about after again all also and any are back because been before being but can could did does doing done for from get
+   going got had has have her here him his how into its just know like look make many more most much need not now off one
+   only other our out over please really say see she should some something still such take tell than that the their them
+   then there these they thing things think this those too use very want was way we were what when where which while who
+   why will with would yes yet you your`.split(/\s+/),
+);
+const FILE_COLUMNS = 'id, name, kind, mime, bytes, pages';
+
+/** Everything the conversation remembers. Each change takes the next `rev`, so a device that was away asks for what it missed. */
+export class Store {
+  constructor(
+    readonly db: Database,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  get rev(): number {
+    return (this.db.query("SELECT value FROM counters WHERE name = 'rev'").get() as { value: number }).value;
+  }
+
+  next(name: 'rev' | 'ord' | 'worker'): number {
+    const row = this.db.query('UPDATE counters SET value = value + 1 WHERE name = ? RETURNING value').get(name);
+    return (row as { value: number }).value;
+  }
+
+  message(id: string): Message | null {
+    const row = this.db.query('SELECT * FROM messages WHERE id = ?').get(id) as MessageRow | null;
+    return row && this.withFiles([row])[0]!;
+  }
+
+  latest(limit: number, place = MAIN): Message[] {
+    return this.before(Number.MAX_SAFE_INTEGER, limit, place);
+  }
+
+  before(ord: number, limit: number, place = MAIN): Message[] {
+    return this.withFiles(
+      this.db
+        .query('SELECT * FROM messages WHERE place = ? AND ord < ? ORDER BY ord DESC LIMIT ?')
+        .all(place, ord, limit) as MessageRow[],
+    ).reverse();
+  }
+
+  between(from: number, before: number, place = MAIN): Message[] {
+    return this.withFiles(
+      this.db
+        .query('SELECT * FROM messages WHERE place = ? AND ord >= ? AND ord < ? ORDER BY ord')
+        .all(place, from, before) as MessageRow[],
+    );
+  }
+
+  changedSince(rev: number): Message[] {
+    return this.withFiles(
+      this.db.query('SELECT * FROM messages WHERE rev > ? ORDER BY rev').all(rev) as MessageRow[],
+    );
+  }
+
+  private withFiles(rows: MessageRow[]): Message[] {
+    const files = this.db.query(`SELECT ${FILE_COLUMNS} FROM files WHERE message = ? ORDER BY position`);
+    const notes = this.db.query('SELECT text FROM notes WHERE message = ? ORDER BY at, rowid');
+    return rows.map(({ reply_to, notes_read: _, ...row }) => ({
+      ...row,
+      replyTo: reply_to,
+      files: row.author === 'me' ? (files.all(row.id) as FileInfo[]) : [],
+      noted: row.author === 'me' ? (notes.all(row.id) as { text: string }[]).map(({ text }) => text) : [],
+    }));
+  }
+
+  /** Saves what you said and queues its answer in one step. Sending the same id again changes nothing. */
+  say(input: { id: string; place?: string; text: string; files: string[]; tz: string }): { message: Message; run: Run | null } {
+    return this.db.transaction(() => {
+      const existing = this.message(input.id);
+      if (existing) return { message: existing, run: null };
+      this.db
+        .query(
+          `INSERT INTO messages (id, ord, rev, at, place, author, text, state) VALUES (?, ?, ?, ?, ?, 'me', ?, 'answering')`,
+        )
+        .run(input.id, this.next('ord'), this.next('rev'), this.now(), input.place ?? MAIN, input.text);
+      input.files.forEach((file, position) => {
+        const claimed = this.db
+          .query('UPDATE files SET message = ?, position = ? WHERE id = ? AND message IS NULL')
+          .run(input.id, position, file);
+        if (claimed.changes !== 1) throw new MissingFile(file);
+        const { text, name } = this.db.query('SELECT text, name FROM files WHERE id = ?').get(file) as {
+          text: string;
+          name: string;
+        };
+        this.index('file', file, `${name}\n${text}`);
+      });
+      this.index('message', input.id, input.text);
+      const run = this.startRun(input.id, input.tz);
+      return { message: this.message(input.id)!, run };
+    })();
+  }
+
+  /** Adds a finished message that isn't an answer: a task or change for a worker, or a worker's news for the main conversation. */
+  post(input: { place: string; author: 'chat' | 'main'; text: string; subject?: string; worker?: string; model?: string }): Message {
+    return this.db.transaction(() => {
+      const id = crypto.randomUUID();
+      this.db
+        .query(
+          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, subject, worker, model)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'done', ?, ?, ?)`,
+        )
+        .run(
+          id,
+          this.next('ord'),
+          this.next('rev'),
+          this.now(),
+          input.place,
+          input.author,
+          input.text,
+          input.subject ?? null,
+          input.worker ?? null,
+          input.model ?? null,
+        );
+      this.index('message', id, input.text);
+      return this.message(id)!;
+    })();
+  }
+
+  /** Marks a message as changed, so every device picks it up again. */
+  touch(id: string): Message | null {
+    this.db.query('UPDATE messages SET rev = ? WHERE id = ?').run(this.next('rev'), id);
+    return this.message(id);
+  }
+
+  unreadByNotes(): string[] {
+    const rows = this.db.query("SELECT id FROM messages WHERE author = 'me' AND notes_read = 0 ORDER BY ord").all();
+    return (rows as { id: string }[]).map(({ id }) => id);
+  }
+
+  markReadByNotes(id: string): void {
+    this.db.query('UPDATE messages SET notes_read = 1 WHERE id = ?').run(id);
+  }
+
+  setting(name: string): string | null {
+    const row = this.db.query('SELECT value FROM settings WHERE name = ?').get(name) as { value: string } | null;
+    return row?.value ?? null;
+  }
+
+  saveSetting(name: string, value: string | null): void {
+    if (value === null) this.db.query('DELETE FROM settings WHERE name = ?').run(name);
+    else {
+      this.db
+        .query('INSERT INTO settings VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value')
+        .run(name, value);
+    }
+  }
+
+  startRun(question: string, tz: string): Run {
+    const run: Run = { id: crypto.randomUUID(), question, answer: null, tz };
+    this.db
+      .query(`INSERT INTO runs (id, question, state, tz, started) VALUES (?, ?, 'working', ?, ?)`)
+      .run(run.id, question, tz, this.now());
+    return run;
+  }
+
+  lastRun(question: string): Run | null {
+    return this.db
+      .query('SELECT id, question, answer, tz FROM runs WHERE question = ? ORDER BY started DESC, rowid DESC LIMIT 1')
+      .get(question) as Run | null;
+  }
+
+  workingRuns(): Run[] {
+    return this.db
+      .query("SELECT id, question, answer, tz FROM runs WHERE state = 'working' ORDER BY started, rowid")
+      .all() as Run[];
+  }
+
+  /** The answer takes its place in the conversation when its first words arrive. */
+  beginAnswer(run: Run, subject: string | null, model: string | null): Message {
+    return this.db.transaction(() => {
+      const id = crypto.randomUUID();
+      const { place } = this.message(run.question)!;
+      this.db
+        .query(
+          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, reply_to, subject, model)
+           VALUES (?, ?, ?, ?, ?, 'chat', '', 'writing', ?, ?, ?)`,
+        )
+        .run(id, this.next('ord'), this.next('rev'), this.now(), place, run.question, subject, model);
+      this.db.query('UPDATE runs SET answer = ? WHERE id = ?').run(id, run.id);
+      return this.message(id)!;
+    })();
+  }
+
+  writeAnswer(id: string, text: string): void {
+    this.db.query('UPDATE messages SET text = ?, rev = ? WHERE id = ?').run(text, this.next('rev'), id);
+  }
+
+  /** Closes a run, its answer and its question together, and returns the messages that changed. */
+  endRun(
+    run: Run,
+    end: {
+      state: 'done' | 'stopped' | 'failed' | 'replaced';
+      text?: string;
+      error?: string;
+      model?: string;
+      tokensIn?: number;
+      tokensOut?: number;
+    },
+  ): Message[] {
+    return this.db.transaction(() => {
+      const closed = this.db
+        .query(
+          `UPDATE runs SET state = ?, ended = ?, model = ?, tokens_in = ?, tokens_out = ? WHERE id = ? AND state = 'working'`,
+        )
+        .run(end.state, this.now(), end.model ?? null, end.tokensIn ?? 0, end.tokensOut ?? 0, run.id);
+      if (closed.changes !== 1) return [];
+      const { answer } = this.db.query('SELECT answer FROM runs WHERE id = ?').get(run.id) as { answer: string | null };
+      if (answer) {
+        const text = end.text ?? this.message(answer)!.text;
+        this.db
+          .query('UPDATE messages SET text = ?, state = ?, error = ?, rev = ? WHERE id = ?')
+          .run(text, end.state, end.error ?? null, this.next('rev'), answer);
+        if (end.state === 'done' || end.state === 'stopped') this.index('message', answer, text);
+      }
+      const questionState = end.state === 'done' || end.state === 'replaced' ? 'answered' : end.state;
+      this.db
+        .query('UPDATE messages SET state = ?, error = ?, rev = ? WHERE id = ?')
+        .run(questionState, end.error ?? null, this.next('rev'), run.question);
+      return [run.question, answer].flatMap((id) => (id ? [this.message(id)!] : []));
+    })();
+  }
+
+  /** Starts an answer over, keeping its place. Used after a restart and for Try again. */
+  reopen(question: string, tz: string): { run: Run; changed: Message[] } | null {
+    return this.db.transaction(() => {
+      const asked = this.message(question);
+      if (!asked || asked.author !== 'me' || !['stopped', 'failed'].includes(asked.state)) return null;
+      const previous = this.lastRun(question);
+      const run = this.startRun(question, tz);
+      if (previous?.answer) {
+        this.db
+          .query("UPDATE messages SET state = 'replaced', rev = ? WHERE id = ?")
+          .run(this.next('rev'), previous.answer);
+        this.unindex('message', previous.answer);
+      }
+      this.db
+        .query("UPDATE messages SET state = 'answering', error = NULL, rev = ? WHERE id = ?")
+        .run(this.next('rev'), question);
+      const changed = [question, previous?.answer].flatMap((id) => (id ? [this.message(id)!] : []));
+      return { run, changed };
+    })();
+  }
+
+  addFile(file: FileInfo & { text: string }): FileInfo {
+    this.db
+      .query(
+        `INSERT INTO files (id, name, kind, mime, bytes, pages, text, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+      )
+      .run(file.id, file.name, file.kind, file.mime, file.bytes, file.pages, file.text, this.now());
+    return this.file(file.id)!;
+  }
+
+  file(id: string): (FileInfo & { text: string }) | null {
+    return this.db.query(`SELECT ${FILE_COLUMNS}, text FROM files WHERE id = ?`).get(id) as
+      | (FileInfo & { text: string })
+      | null;
+  }
+
+  draft(place = MAIN): Draft {
+    const row = this.db.query('SELECT text, files, rev FROM drafts WHERE place = ?').get(place) as {
+      text: string;
+      files: string;
+      rev: number;
+    } | null;
+    if (!row) return { place, text: '', files: [], rev: 0 };
+    const files = (JSON.parse(row.files) as string[]).flatMap((id) => {
+      const file = this.db.query(`SELECT ${FILE_COLUMNS} FROM files WHERE id = ? AND message IS NULL`).get(id);
+      return file ? [file as FileInfo] : [];
+    });
+    return { place, text: row.text, files, rev: row.rev };
+  }
+
+  drafts(): Draft[] {
+    const rows = this.db.query('SELECT place FROM drafts').all() as { place: string }[];
+    return rows.map(({ place }) => this.draft(place));
+  }
+
+  saveDraft(text: string, files: string[], place = MAIN): Draft {
+    this.db
+      .query(
+        `INSERT INTO drafts VALUES (?, ?, ?, ?)
+         ON CONFLICT (place) DO UPDATE SET text = excluded.text, files = excluded.files, rev = excluded.rev`,
+      )
+      .run(place, text, JSON.stringify(files), this.next('rev'));
+    return this.draft(place);
+  }
+
+  search(words: string, limit: number): Hit[] {
+    const query = (words.match(/[\p{L}\p{N}]+/gu) ?? []).map((word) => `"${word}"*`).join(' ');
+    return query ? this.match(query, Number.MAX_SAFE_INTEGER, 18, limit) : [];
+  }
+
+  /** What was said before `ord` that shares any telling word with this text. */
+  related(text: string, ord: number, limit: number): Hit[] {
+    const words = (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 2 && !COMMON.has(w));
+    const query = [...new Set(words)].slice(0, 40).map((word) => `"${word}"`).join(' OR ');
+    return query ? this.match(query, ord, 48, limit) : [];
+  }
+
+  private match(query: string, before: number, words: number, limit: number): Hit[] {
+    return this.db
+      .query(
+        `SELECT m.id AS message, m.ord, m.at, m.place, m.author, f.name AS file,
+                snippet(found, 2, char(2), char(3), '…', ?) AS snippet
+         FROM found
+         LEFT JOIN files f ON found.kind = 'file' AND f.id = found.id
+         JOIN messages m ON m.id = CASE found.kind WHEN 'file' THEN f.message ELSE found.id END
+         WHERE found MATCH ? AND m.ord < ? AND m.state != 'replaced'
+         ORDER BY bm25(found) LIMIT ?`,
+      )
+      .all(words, query, before, limit) as Hit[];
+  }
+
+  private index(kind: 'message' | 'file', id: string, text: string): void {
+    this.unindex(kind, id);
+    if (text) this.db.query('INSERT INTO found (kind, id, text) VALUES (?, ?, ?)').run(kind, id, text);
+  }
+
+  private unindex(kind: 'message' | 'file', id: string): void {
+    this.db.query('DELETE FROM found WHERE kind = ? AND id = ?').run(kind, id);
+  }
+}
+
+export class MissingFile extends Error {
+  constructor(readonly file: string) {
+    super(`The file ${file} hasn't arrived yet.`);
+  }
+}

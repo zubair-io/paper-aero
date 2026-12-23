@@ -1,0 +1,365 @@
+import { safeTimeZone } from './context.ts';
+import type { Desk, Period } from './desk.ts';
+import { MAX_FILE_BYTES, UnreadableFile, type FileStore } from './files.ts';
+import type { Chat, Update } from './chat.ts';
+import { ModelError } from './model.ts';
+import type { Notes } from './notes.ts';
+import { MAIN, MissingFile, type Store } from './store.ts';
+import type { Workers } from './workers.ts';
+
+const PAGE = 100;
+const MAX_TEXT = 200_000;
+const HEARTBEAT_MS = 15_000;
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Who is asking. The app around Paper Aero has already checked that they're the owner of this home. */
+export interface Device {
+  id: string;
+  /** Whether this device may add or change connections to models. */
+  mayConnect: boolean;
+}
+
+export interface Parts {
+  store: Store;
+  chat: Chat;
+  files: FileStore;
+  desk: Desk;
+  notes: Notes;
+  workers: Workers;
+  announce: (update: Update) => void;
+  listen: (listener: (update: Update) => void) => () => void;
+}
+
+class Bad extends Error {
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message);
+  }
+}
+
+export interface Handler {
+  /** Answers one request. `path` is what comes after the address Paper Aero is mounted at. */
+  handle(request: Request, path: string, device: Device): Promise<Response>;
+  /** Cuts a device off at once. */
+  disconnect(device: string): void;
+}
+
+export function createHandler({ store, chat, files, desk, notes, workers, announce, listen }: Parts): Handler {
+  const streams = new Map<string, Set<() => void>>();
+  return {
+    disconnect: (device) => streams.get(device)?.forEach((close) => close()),
+    async handle(request, path, device) {
+      const key = `${request.method} ${path}`;
+      try {
+        const response = await route(request, new URL(request.url), key, device);
+        response.headers.set('cache-control', response.headers.get('cache-control') ?? 'no-store');
+        response.headers.set('x-content-type-options', 'nosniff');
+        return response;
+      } catch (error) {
+        if (error instanceof Bad) return Response.json({ error: error.message }, { status: error.status });
+        if (error instanceof MissingFile) return Response.json({ error: error.message, file: error.file }, { status: 409 });
+        if (error instanceof UnreadableFile) return Response.json({ error: error.message }, { status: 415 });
+        if (error instanceof ModelError) return Response.json({ error: error.message }, { status: 502 });
+        console.error(`${key} failed:`, error);
+        return Response.json({ error: 'Something went wrong on the server.' }, { status: 500 });
+      }
+    },
+  };
+
+  async function route(request: Request, url: URL, key: string, device: Device): Promise<Response> {
+    if (key === 'GET /open') {
+      const place = somewhere(url.searchParams.get('place'));
+      const messages = chat.live(store.latest(PAGE, place));
+      return Response.json({
+        rev: store.rev,
+        messages,
+        more: messages.length === PAGE,
+        draft: store.draft(place),
+        workers: workers.all().map((worker) => workers.withLive(worker)),
+      });
+    }
+    if (key === 'GET /messages') {
+      const place = somewhere(url.searchParams.get('place'));
+      const before = wholeNumber(url, 'before');
+      if (url.searchParams.has('from')) {
+        const messages = chat.live(store.between(wholeNumber(url, 'from'), before, place));
+        const earlier = messages[0] ? store.before(messages[0].ord, PAGE, place) : [];
+        return Response.json({ messages: [...chat.live(earlier), ...messages], more: earlier.length === PAGE });
+      }
+      const messages = chat.live(store.before(before, PAGE, place));
+      return Response.json({ messages, more: messages.length === PAGE });
+    }
+    if (key === 'GET /updates') return updates(request, wholeNumber(url, 'after'), device);
+    if (key === 'POST /messages') {
+      const body = await json(request);
+      const id = identifier(body['id']);
+      const text = words(body['text']);
+      const attached = identifiers(body['files']);
+      if (!text.trim() && !attached.length) throw new Bad("There's nothing in that message.");
+      const message = chat.say({ id, place: somewhere(body['place']), text, files: attached, tz: safeTimeZone(body['tz']) });
+      return Response.json(message, { status: 201 });
+    }
+    const action = /^POST \/messages\/([^/]+)\/(stop|again)$/.exec(key);
+    if (action) {
+      const id = identifier(action[1]);
+      if (action[2] === 'stop') chat.stop(id);
+      else if (!chat.again(id, safeTimeZone((await json(request))['tz']))) throw new Bad("That one can't be tried again.", 409);
+      return nothing();
+    }
+    if (key === 'PUT /draft') {
+      const body = await json(request);
+      const draft = store.saveDraft(words(body['text']), identifiers(body['files']), somewhere(body['place']));
+      announce({ type: 'draft', draft, device: typeof body['from'] === 'string' ? body['from'] : device.id });
+      return Response.json({ rev: draft.rev });
+    }
+    if (key === 'GET /search') return Response.json({ hits: store.search(url.searchParams.get('words') ?? '', 40) });
+
+    const file = /^(GET|PUT) \/files\/([^/]+)(\/text)?$/.exec(key);
+    if (file) {
+      const id = identifier(file[2]);
+      if (file[1] === 'PUT' && !file[3]) return addFile(request, url, id);
+      if (file[1] === 'GET') return file[3] ? fileText(id) : photo(id);
+    }
+    if (/^\w+ \/notes/.test(key)) return aboutNotes(request, key);
+    if (/^\w+ \/workers/.test(key)) return aboutWorkers(request, key);
+    if (/^\w+ \/(models|connections|defaults)/.test(key)) return aboutModels(request, key, device);
+    throw new Bad('There is nothing here.', 404);
+  }
+
+  async function aboutNotes(request: Request, key: string): Promise<Response> {
+    if (key === 'GET /notes') return Response.json({ notes: notes.current() });
+    const one = /^(PUT|DELETE) \/notes\/([^/]+)$/.exec(key);
+    if (!one) throw new Bad('There is nothing here.', 404);
+    const id = identifier(one[2]);
+    const text = one[1] === 'PUT' ? words((await json(request))['text']).trim() : '';
+    if (one[1] === 'PUT' && !text) throw new Bad('A note needs some words. To remove it, forget it.');
+    const known = one[1] === 'PUT' ? notes.edit(id, text) !== null : notes.forget(id);
+    if (!known) throw new Bad('That note has changed or is gone.', 409);
+    return Response.json({ notes: notes.current() });
+  }
+
+  async function aboutWorkers(request: Request, key: string): Promise<Response> {
+    const one = /^(POST|PUT) \/workers\/([^/]+)\/(stop|again|model)$/.exec(key);
+    if (!one) throw new Bad('There is nothing here.', 404);
+    const id = identifier(one[2]);
+    const done =
+      one[3] === 'stop'
+        ? workers.stop(id)
+        : one[3] === 'again'
+          ? workers.again(id)
+          : workers.chooseModel(id, identifier((await json(request))['model']));
+    if (!done) throw new Bad("That worker can't do that right now.", 409);
+    return nothing();
+  }
+
+  async function aboutModels(request: Request, key: string, device: Device): Promise<Response> {
+    const answer = () =>
+      Response.json({
+        connections: desk.connections().map(({ key: secret, ...connection }) => ({
+          ...connection,
+          hasKey: secret !== null,
+          used: desk.used({ key: secret, ...connection }),
+          left: desk.left({ key: secret, ...connection }),
+        })),
+        models: desk.models(),
+        defaults: desk.defaults(),
+        mayConnect: device.mayConnect,
+      });
+    if (key === 'GET /models') return answer();
+    if (key === 'PUT /defaults') {
+      const body = await json(request);
+      for (const role of ['chat', 'worker'] as const) {
+        if (body[role] !== undefined && !desk.setDefault(role, identifier(body[role]))) throw new Bad("That model isn't switched on.", 409);
+      }
+      return answer();
+    }
+    const model = /^PATCH \/models\/([^/]+)$/.exec(key);
+    if (model) {
+      const body = await json(request);
+      const { inUse, rating } = body;
+      if (rating !== undefined && !(Number.isInteger(rating) && Number(rating) >= 1 && Number(rating) <= 5)) throw new Bad('A rating is 1 to 5.');
+      const change = { ...(typeof inUse === 'boolean' ? { inUse } : {}), ...(rating === undefined ? {} : { rating: Number(rating) }) };
+      if (!desk.changeModel(identifier(model[1]), change)) throw new Bad('That model is gone.', 404);
+      return answer();
+    }
+
+    if (!device.mayConnect) throw new Bad('Only the owner of this server can change connections.', 403);
+    if (key === 'POST /connections') {
+      const body = await json(request);
+      const id = crypto.randomUUID();
+      desk.saveConnection({ id, name: line(body['name']), url: address(body['url']), key: words(body['key'] ?? '').trim() || null });
+      const wanted = typeof body['model'] === 'string' ? body['model'].trim().slice(0, 200) : '';
+      const first = !desk.models().some(({ inUse }) => inUse);
+      try {
+        await desk.look(id);
+        if (first && !wanted) {
+          const [best] = desk.models().filter(({ connection }) => connection === id).toReversed();
+          if (best) desk.changeModel(best.id, { inUse: true });
+        }
+      } catch (error) {
+        if (!wanted) {
+          desk.removeConnection(id);
+          throw error;
+        }
+      }
+      if (wanted) desk.addModel(id, wanted, true);
+      return answer();
+    }
+    const connection = /^(PATCH|DELETE|POST) \/connections\/([^/]+)(\/look|\/models)?$/.exec(key);
+    const id = connection && identifier(connection[2]);
+    const old = desk.connections().find((c) => c.id === id);
+    if (!connection || !id) throw new Bad('There is nothing here.', 404);
+    if (!old) throw new Bad('That connection is gone.', 404);
+    if (connection[3] === '/look') {
+      await desk.look(id);
+      return answer();
+    }
+    const body = await json(request);
+    if (connection[3] === '/models') {
+      desk.addModel(id, line(body['name']), true);
+      return answer();
+    }
+    if (connection[1] === 'DELETE') {
+      if (old.fromHost) throw new Bad('That connection belongs to the app around Paper Aero. Remove it there.', 409);
+      desk.removeConnection(id);
+      return answer();
+    }
+    const { tokenLimit, period, slots } = body;
+    const limited = typeof tokenLimit === 'number' && Number.isSafeInteger(tokenLimit) && tokenLimit > 0;
+    if (limited && !['day', 'week', 'month'].includes(String(period))) throw new Bad('A limit is per day, week or month.');
+    if (slots !== undefined && !(Number.isInteger(slots) && Number(slots) >= 1 && Number(slots) <= 50)) throw new Bad('Answers at once is 1 to 50.');
+    desk.saveConnection({
+      ...old,
+      slots: slots === undefined ? old.slots : Number(slots),
+      ...(body['name'] === undefined || old.fromHost ? {} : { name: line(body['name']) }),
+      ...(body['url'] === undefined || old.fromHost ? {} : { url: address(body['url']) }),
+      key: typeof body['key'] === 'string' && !old.fromHost ? words(body['key']).trim() || null : old.key,
+      ...(tokenLimit === undefined ? {} : { tokenLimit: limited ? tokenLimit : null, period: limited ? (period as Period) : null }),
+    });
+    return answer();
+  }
+
+  function somewhere(value: unknown): string {
+    if (value === undefined || value === null || value === MAIN) return MAIN;
+    const id = identifier(value);
+    if (!workers.get(id)) throw new Bad('That worker is gone.', 404);
+    return id;
+  }
+
+  async function addFile(request: Request, url: URL, id: string): Promise<Response> {
+    if (Number(request.headers.get('content-length')) > MAX_FILE_BYTES) throw new Bad('That file is over 25 MB.', 413);
+    const bytes = await request.bytes();
+    if (bytes.length > MAX_FILE_BYTES) throw new Bad('That file is over 25 MB.', 413);
+    const name = (url.searchParams.get('name') ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200) || 'Untitled';
+    const mime = (request.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+    return Response.json(await files.add(store, id, name, mime, bytes), { status: 201 });
+  }
+
+  function fileText(id: string): Response {
+    const file = store.file(id);
+    if (!file || file.kind !== 'document') throw new Bad('That document is gone.', 404);
+    return Response.json({ name: file.name, text: file.text });
+  }
+
+  function photo(id: string): Response {
+    const file = store.file(id);
+    if (!file || file.kind !== 'photo') throw new Bad('That photo is gone.', 404);
+    return new Response(files.blob(id), {
+      headers: {
+        'content-type': file.mime,
+        'cache-control': 'private, max-age=31536000, immutable',
+        'content-security-policy': "default-src 'none'; sandbox",
+      },
+    });
+  }
+
+  function updates(request: Request, after: number, device: Device): Response {
+    const encoder = new TextEncoder();
+    let close = () => {};
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const send = (data: Update | { type: 'now'; rev: number }) =>
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
+        const stopListening = listen(send);
+        const heartbeat = setInterval(() => controller.enqueue(encoder.encode(': still here\n\n')), HEARTBEAT_MS);
+        close = () => {
+          stopListening();
+          clearInterval(heartbeat);
+          streams.get(device.id)?.delete(close);
+          try {
+            controller.close();
+          } catch {
+            // The browser closed it first.
+          }
+        };
+        streams.set(device.id, (streams.get(device.id) ?? new Set()).add(close));
+        request.signal.addEventListener('abort', close);
+        const rev = store.rev;
+        chat.live(store.changedSince(after)).forEach((message) => send({ type: 'message', message }));
+        workers.changedSince(after).forEach((worker) => send({ type: 'worker', worker: workers.withLive(worker) }));
+        store
+          .drafts()
+          .filter((draft) => draft.rev > after)
+          .forEach((draft) => send({ type: 'draft', draft, device: '' }));
+        send({ type: 'now', rev });
+      },
+      cancel: () => close(),
+    });
+    return new Response(body, {
+      headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' },
+    });
+  }
+}
+
+function nothing(): Response {
+  return new Response(null, { status: 204 });
+}
+
+function line(value: unknown): string {
+  const text = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+  if (!text) throw new Bad('That needs a name.');
+  return text;
+}
+
+function address(value: unknown): string {
+  const text = line(value);
+  if (!URL.canParse(text) || !/^https?:$/.test(new URL(text).protocol)) throw new Bad('That address should start with http:// or https://.');
+  return text;
+}
+
+async function json(request: Request): Promise<Record<string, unknown>> {
+  const text = await request.text();
+  if (text.length > MAX_TEXT * 2) throw new Bad('That is too long to send as a message.', 413);
+  try {
+    const value: unknown = JSON.parse(text || '{}');
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
+  } catch {
+    // Falls through to the same answer as any other malformed body.
+  }
+  throw new Bad("That request didn't make sense.");
+}
+
+function identifier(value: unknown): string {
+  if (typeof value !== 'string' || !ID.test(value)) throw new Bad("That request didn't make sense.");
+  return value;
+}
+
+function identifiers(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 20) throw new Bad('That is too many files for one message.');
+  return value.map(identifier);
+}
+
+function words(value: unknown): string {
+  if (typeof value !== 'string') throw new Bad("That request didn't make sense.");
+  if (value.length > MAX_TEXT) throw new Bad('That is too long to send as a message.', 413);
+  return value;
+}
+
+function wholeNumber(url: URL, name: string): number {
+  const value = Number(url.searchParams.get(name));
+  if (!Number.isSafeInteger(value) || value < 0) throw new Bad("That request didn't make sense.");
+  return value;
+}

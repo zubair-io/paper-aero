@@ -1,0 +1,79 @@
+<div class="scroller" #scroller (scroll)="scrolled()">
+  <aero-close />
+  @if (worker(); as work) {
+    <article class="sheet">
+      <h1>{{ work.title }}</h1>
+      <p class="state" role="status" [class.busy]="busy()" [class.asks]="work.state === 'needs_you'">
+        @if (busy()) {
+          <i aria-hidden="true"></i>
+        }
+        <span>{{ state() }}</span>
+        @if (busy()) {
+          <button type="button" (click)="conversation.changeWorker(work.id, 'stop')">Stop</button>
+        } @else if (work.state === 'done') {
+          <button type="button" (click)="copy()">{{ copied() ? 'Copied' : 'Copy' }}</button>
+        } @else {
+          <button type="button" (click)="conversation.changeWorker(work.id, 'again')">Carry on</button>
+        }
+      </p>
+      @if (work.asks) {
+        <p class="question">{{ work.asks }}</p>
+      }
+      <details>
+        <summary>What it was asked</summary>
+        <p class="task">{{ work.task }}</p>
+        <p class="quiet">
+          Started {{ started() }}.
+          @if (work.modelName) {
+            Written by {{ work.modelName }}. {{ work.why }}
+          }
+        </p>
+      </details>
+      @if (work.state === 'done' && work.summary) {
+        <aero-markdown class="summary" [text]="work.summary" />
+      }
+      @for (part of work.parts; track $index) {
+        <section [class]="part.state">
+          @if (work.parts.length > 1) {
+            <h2>{{ part.title }}</h2>
+          }
+          @if (part.text) {
+            <aero-markdown [text]="part.text" />
+          }
+        </section>
+      }
+    </article>
+    @if (lines().length) {
+      <div class="talk" role="log" aria-label="About this work">
+        @for (line of lines(); track line.id) {
+          @if (line.message.author === 'main') {
+            <p class="passed"><small>Passed on from the conversation</small>{{ line.message.text }}</p>
+          } @else if (line.message.author === 'me') {
+            <aero-said
+              [line]="line"
+              [connected]="conversation.connected()"
+              (stop)="conversation.stop(line.id)"
+              (again)="conversation.again(line.id)"
+              (takeBack)="conversation.takeBack(line.id)"
+            />
+          } @else {
+            <aero-answer [line]="line" />
+          }
+        }
+      </div>
+    }
+  } @else if (gone()) {
+    <p class="sheet quiet" role="alert">I couldn’t open that work.</p>
+  }
+</div>
+@if (worker()) {
+  <footer>
+    <aero-composer
+      [place]="id()"
+      label="Talk about this work"
+      placeholder="Talk about this work"
+      (said)="said()"
+      (resized)="resized()"
+    />
+  </footer>
+}

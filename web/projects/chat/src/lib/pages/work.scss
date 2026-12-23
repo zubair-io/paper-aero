@@ -1,0 +1,129 @@
+@use './overlay';
+
+:host {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.scroller {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sheet {
+  padding-bottom: 32px;
+}
+h1 {
+  margin-bottom: 8px;
+}
+.state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 0;
+  color: var(--transit-ink-2);
+
+  span {
+    flex: 1;
+    min-width: 0;
+  }
+  i {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: going 1.6s infinite alternate;
+  }
+  button {
+    flex: none;
+    min-height: 44px;
+    font: var(--transit-label-font);
+    color: var(--transit-ink-1);
+  }
+}
+.asks span {
+  color: var(--accent);
+}
+.question {
+  margin: 12px 0 20px;
+  font: 300 27px / 35px var(--transit-sans-family);
+  text-wrap: pretty;
+}
+details {
+  margin-bottom: 28px;
+  font: var(--transit-callout-font);
+  color: var(--transit-ink-2);
+}
+summary {
+  min-height: 44px;
+  line-height: 44px;
+  cursor: pointer;
+}
+.task {
+  margin: 0 0 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.summary {
+  display: block;
+  margin-bottom: 36px;
+  font: 300 22px / 32px var(--transit-sans-family);
+}
+section {
+  margin-bottom: 36px;
+}
+h2 {
+  margin: 0 0 10px;
+  font: var(--transit-title-font);
+}
+.waiting {
+  margin-bottom: 14px;
+
+  h2 {
+    color: var(--transit-ink-4);
+  }
+  aero-markdown {
+    color: var(--transit-ink-3);
+  }
+}
+.writing h2 {
+  color: var(--accent);
+}
+.talk {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  max-width: var(--column);
+  margin: 0 auto;
+  padding: 28px var(--edge) 32px;
+}
+.passed {
+  margin: 0;
+  color: var(--transit-ink-2);
+
+  small {
+    display: block;
+    font: var(--transit-caption-font);
+    color: var(--transit-ink-3);
+  }
+}
+footer {
+  width: 100%;
+  max-width: calc(var(--column) + 2 * var(--edge));
+  margin: 0 auto;
+  padding: 0 10px calc(env(safe-area-inset-bottom) + 10px);
+}
+@keyframes going {
+  from {
+    opacity: 0.3;
+  }
+}
+@container aero (min-width: 900px) {
+  footer {
+    padding-inline: var(--edge);
+    padding-bottom: 24px;
+  }
+}

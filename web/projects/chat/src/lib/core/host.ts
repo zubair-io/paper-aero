@@ -1,0 +1,58 @@
+import { computed, inject, Injectable, InjectionToken, type Signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { NavigationEnd, Router } from '@angular/router';
+import { filter, map, startWith } from 'rxjs';
+
+/** What the app around the conversation tells it. */
+export interface Host {
+  /** Where the server's routes are: `/api` */
+  api: string;
+  /** Where these pages are in the app: `/` or `/chat`. Every address below it shows `<paper-aero>`. */
+  at: string;
+  signedIn: Signal<boolean>;
+  /** Called when the connection drops, so the app can check that it's still signed in. */
+  lost?: () => void;
+  /** More links for the top bar: an icon path, 24 by 24. */
+  links?: { to: string; name: string; icon: string }[];
+}
+
+export const PAPER_AERO = new InjectionToken<Host>('PAPER_AERO');
+
+export interface Here {
+  /** Empty for the conversation itself. */
+  page: string;
+  id: string;
+  query: Readonly<Record<string, string | undefined>>;
+}
+
+/** Addresses that work wherever the conversation is mounted, and the one that's open now. */
+@Injectable({ providedIn: 'root' })
+export class Places {
+  readonly host = inject(PAPER_AERO);
+  private readonly router = inject(Router);
+  private readonly url = toSignal(
+    this.router.events.pipe(
+      filter((event) => event instanceof NavigationEnd),
+      map(({ urlAfterRedirects }) => urlAfterRedirects),
+      startWith(this.router.url),
+    ),
+    { requireSync: true },
+  );
+
+  readonly here = computed((): Here => {
+    const { root, queryParams } = this.router.parseUrl(this.url());
+    const path = (root.children['primary']?.segments ?? []).map((segment) => segment.path);
+    const base = this.to().slice(1);
+    const inside = base.every((part, i) => part === path[i]);
+    const [page = '', id = ''] = inside ? path.slice(base.length) : [];
+    return { page, id, query: queryParams };
+  });
+
+  api(path: string): string {
+    return `${this.host.api}${path}`;
+  }
+
+  to(...parts: string[]): string[] {
+    return ['/', ...this.host.at.split('/').filter(Boolean), ...parts];
+  }
+}

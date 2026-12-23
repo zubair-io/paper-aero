@@ -1,0 +1,39 @@
+@use './styles/transit-tokens';
+@use '../../chat/src/styles/paper-aero';
+
+@font-face {
+  font-family: 'Lato';
+  font-weight: 300;
+  font-display: swap;
+  src: url('/fonts/Lato-Light.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Lato';
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/Lato-Regular.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Lato';
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/Lato-Bold.woff2') format('woff2');
+}
+
+:root {
+  color-scheme: dark;
+}
+
+[data-transit-theme='light'] {
+  color-scheme: light;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--transit-base);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
