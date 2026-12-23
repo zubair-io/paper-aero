@@ -1,10 +1,12 @@
 //! The message box: words you type, paste or attach, sent with Enter and kept as a draft on the home.
-use crate::home::{Client, DraftSave, FileInfo, MAIN, Said};
+use crate::conversation::{Conversation, News};
+use crate::exchange::Exchange;
+use crate::home::{Client, Draft, DraftSave, FileInfo, Said, time_zone};
 use crate::text_box::{self, LINE, TextBox, TextBoxEvent};
 use crate::theme::Theme;
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, KeyBinding, PathPromptOptions, Role,
-    SharedString, Subscription, Task, Window, actions, div, prelude::*, px,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, PathPromptOptions,
+    Role, SharedString, Subscription, Task, Window, actions, div, prelude::*, px,
 };
 use std::time::Duration;
 
@@ -35,58 +37,87 @@ struct Attached {
 pub struct Composer {
     theme: Theme,
     text_box: Entity<TextBox>,
-    _listening: Subscription,
+    _listening: [Subscription; 3],
     files: Vec<Attached>,
     place: String,
     problem: Option<String>,
     client: Client,
+    conversation: Entity<Conversation>,
     /// Names this window to the home, so its own draft updates come back as already known.
     window_id: String,
     rev: i64,
     saving: Option<Task<()>>,
+    /// The box has words the home doesn't know yet.
+    unsaved: bool,
 }
 
+/// You said something, so whoever holds the box can show the end of the conversation.
+pub struct Sent;
+
+impl EventEmitter<Sent> for Composer {}
+
 impl Composer {
-    pub fn new(client: Client, window_id: String, cx: &mut Context<Self>) -> Self {
-        let text_box = cx.new(|cx| {
-            TextBox::new("Message Paper Aero", cx)
-                .many_lines()
-                .holding_pastes()
-        });
+    /// A box that writes to `place`, with that place's own draft.
+    pub fn new(
+        exchange: &Entity<Exchange>,
+        place: String,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let text_box = cx.new(|cx| TextBox::new(label, cx).many_lines().holding_pastes());
         let listening = cx.subscribe(&text_box, |composer, _, event, cx| match event {
             TextBoxEvent::Changed => composer.changed(cx),
             TextBoxEvent::Submitted => composer.send(cx),
             TextBoxEvent::Pasted(text) => composer.pasted(text, cx),
         });
-        Self {
+        let (client, conversation, window_id) = {
+            let exchange = exchange.read(cx);
+            (
+                exchange.client.clone(),
+                exchange.conversation.clone(),
+                exchange.window_id.clone(),
+            )
+        };
+        let drafts = cx.subscribe(&conversation, |composer, _, news, cx| match news {
+            News::Draft { place, from } if *place == composer.place => {
+                composer.take_draft(from, cx)
+            }
+            _ => {}
+        });
+        let closing = cx.on_release(|composer, cx| composer.save_at_the_end(cx));
+        let mut composer = Self {
             theme: Theme::dark(),
             text_box,
-            _listening: listening,
+            _listening: [listening, drafts, closing],
             files: Vec::new(),
-            place: MAIN.into(),
+            place,
             problem: None,
             client,
+            conversation,
             window_id,
             rev: 0,
             saving: None,
-        }
+            unsaved: false,
+        };
+        composer.take_draft("", cx);
+        composer
     }
 
     /// The home's draft, when it opens or when another device changes it.
-    pub fn take_draft(
-        &mut self,
-        text: &str,
-        files: &[FileInfo],
-        rev: i64,
-        from: &str,
-        cx: &mut Context<Self>,
-    ) {
-        if from == self.window_id || rev < self.rev {
+    fn take_draft(&mut self, from: &str, cx: &mut Context<Self>) {
+        let draft = self.conversation.read(cx).draft(&self.place).cloned();
+        let Some(Draft {
+            text, files, rev, ..
+        }) = draft
+        else {
+            return;
+        };
+        if from == self.window_id || self.unsaved || rev < self.rev {
             return;
         }
         self.rev = rev;
         self.text_box
-            .update(cx, |field, cx| field.set_text(text, cx));
+            .update(cx, |field, cx| field.set_text(&text, cx));
         self.files = files
             .iter()
             .map(|file| Attached {
@@ -100,8 +131,29 @@ impl Composer {
 
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.problem = None;
+        self.unsaved = true;
         cx.notify();
-        let draft = DraftSave {
+        let draft = self.draft_to_save(cx);
+        let client = self.client.clone();
+        self.saving = Some(cx.spawn(async move |composer, cx| {
+            cx.background_executor().timer(SAVE_AFTER).await;
+            let saved = cx
+                .background_executor()
+                .spawn(async move { client.save_draft(&draft) })
+                .await;
+            let _ = composer.update(cx, |composer, cx| {
+                // Typing again replaces this task, so what was saved is still what's in the box.
+                composer.unsaved = saved.is_err();
+                if composer.unsaved {
+                    composer.problem = Some("The draft is only on this computer for now.".into());
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn draft_to_save(&self, cx: &App) -> DraftSave {
+        DraftSave {
             text: self.text_box.read(cx).text().to_string(),
             files: self
                 .files
@@ -111,21 +163,38 @@ impl Composer {
                 .collect(),
             place: self.place.clone(),
             from: self.window_id.clone(),
+        }
+    }
+
+    /// The box went away with its page before its last words were saved.
+    fn save_at_the_end(&mut self, cx: &mut App) {
+        if !self.unsaved {
+            return;
+        }
+        let save = self.draft_to_save(cx);
+        let draft = Draft {
+            place: self.place.clone(),
+            text: save.text.clone(),
+            files: self
+                .files
+                .iter()
+                .filter(|f| f.arrived)
+                .map(|f| FileInfo {
+                    id: f.id.clone(),
+                    name: f.name.clone(),
+                })
+                .collect(),
+            rev: self.rev,
         };
+        self.conversation
+            .update(cx, |conversation, _| conversation.keep_draft(draft));
         let client = self.client.clone();
-        self.saving = Some(cx.spawn(async move |composer, cx| {
-            cx.background_executor().timer(SAVE_AFTER).await;
-            let saved = cx
-                .background_executor()
-                .spawn(async move { client.save_draft(&draft) })
-                .await;
-            if saved.is_err() {
-                let _ = composer.update(cx, |composer, cx| {
-                    composer.problem = Some("The draft is only on this computer for now.".into());
-                    cx.notify();
-                });
-            }
-        }));
+        cx.background_executor()
+            .spawn(async move {
+                // Nobody is left to tell. The words are kept for when the page opens again.
+                let _ = client.save_draft(&save);
+            })
+            .detach();
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
@@ -144,11 +213,13 @@ impl Composer {
             place: self.place.clone(),
             text: text.clone(),
             files: files.iter().map(|f| f.id.clone()).collect(),
-            tz: iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".into()),
+            tz: time_zone(),
         };
         self.text_box.update(cx, |field, cx| field.clear(cx));
         self.saving = None;
+        self.unsaved = true;
         self.problem = None;
+        cx.emit(Sent);
         cx.notify();
         let client = self.client.clone();
         cx.spawn(async move |composer, cx| {
@@ -162,36 +233,12 @@ impl Composer {
                         .text_box
                         .update(cx, |field, cx| field.set_text(&text, cx));
                     composer.files = files;
+                    composer.changed(cx);
                     composer.problem = Some(problem);
                     cx.notify();
                 });
             } else {
                 let _ = composer.update(cx, |composer, cx| composer.changed(cx));
-            }
-        })
-        .detach();
-    }
-
-    /// Says `words` to a worker straight away, as a short reply does.
-    pub fn reply(&mut self, worker: &str, words: &str, cx: &mut Context<Self>) {
-        let said = Said {
-            id: uuid::Uuid::new_v4().to_string(),
-            place: worker.to_string(),
-            text: words.to_string(),
-            files: Vec::new(),
-            tz: iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".into()),
-        };
-        let client = self.client.clone();
-        cx.spawn(async move |composer, cx| {
-            let sent = cx
-                .background_executor()
-                .spawn(async move { client.say(&said) })
-                .await;
-            if let Err(problem) = sent {
-                let _ = composer.update(cx, |composer, cx| {
-                    composer.problem = Some(problem);
-                    cx.notify();
-                });
             }
         })
         .detach();

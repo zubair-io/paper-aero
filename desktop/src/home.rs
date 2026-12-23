@@ -69,6 +69,10 @@ pub struct Worker {
     pub id: String,
     pub rev: i64,
     pub title: String,
+    /// Everything it was asked, in the words it was handed over with.
+    #[serde(default)]
+    pub task: String,
+    /// The message of yours it started from.
     pub question: String,
     pub state: WorkerState,
     pub doing: String,
@@ -79,7 +83,22 @@ pub struct Worker {
     /// Something it may only do when you say so.
     #[serde(default)]
     pub approval: Option<Approval>,
+    #[serde(default)]
+    pub summary: Option<String>,
     pub error: Option<String>,
+    #[serde(default)]
+    pub model_name: Option<String>,
+    /// Why that model, as a sentence.
+    #[serde(default)]
+    pub why: String,
+    /// When it started, in milliseconds since 1970.
+    #[serde(default)]
+    pub at: i64,
+    #[serde(default)]
+    pub ended: Option<i64>,
+    /// What the work rests on, said when it ends.
+    #[serde(default)]
+    pub basis: String,
     #[serde(default)]
     pub parts: Vec<Part>,
 }
@@ -106,15 +125,31 @@ pub enum WorkerState {
     Stopped,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 pub struct Part {
+    #[serde(default)]
+    pub title: String,
     pub text: String,
+    #[serde(default)]
+    pub state: PartState,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PartState {
+    Waiting,
+    Writing,
+    #[default]
+    Done,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Opened {
     pub rev: i64,
     pub messages: Vec<Message>,
+    /// There are earlier messages than these.
+    #[serde(default)]
+    pub more: bool,
     pub workers: Vec<Worker>,
     pub draft: Draft,
 }
@@ -143,7 +178,7 @@ pub enum Update {
         text: String,
     },
     Worker {
-        worker: Worker,
+        worker: Box<Worker>,
     },
     Part {
         worker: String,
@@ -315,6 +350,58 @@ impl Client {
             .map(drop)
             .map_err(|error| refusal(error, "That didn't get through"))
     }
+}
+
+/// Messages from before the ones this app has.
+#[derive(Debug, Deserialize)]
+pub struct Earlier {
+    pub messages: Vec<Message>,
+    pub more: bool,
+}
+
+/// Something you can do to a message of yours or to a worker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Act {
+    Stop,
+    Again,
+}
+
+impl Act {
+    fn path(self) -> &'static str {
+        match self {
+            Act::Stop => "stop",
+            Act::Again => "again",
+        }
+    }
+}
+
+impl Client {
+    pub fn change_message(&self, message: &str, act: Act) -> Result<(), String> {
+        let path = format!("/messages/{message}/{}", act.path());
+        self.act(&path, "That one can't be tried again.")
+    }
+
+    pub fn change_worker(&self, worker: &str, act: Act) -> Result<(), String> {
+        let path = format!("/workers/{worker}/{}", act.path());
+        self.act(&path, "That worker can't do that right now.")
+    }
+
+    /// `not_now` is what to say when the home answers that it's too late or too early for this.
+    fn act(&self, path: &str, not_now: &str) -> Result<(), String> {
+        self.agent
+            .post(format!("{}{path}", self.api))
+            .header("origin", &self.origin)
+            .send_json(serde_json::json!({ "tz": time_zone() }))
+            .map(drop)
+            .map_err(|error| match error {
+                ureq::Error::StatusCode(409) => not_now.to_string(),
+                error => refusal(error, "That didn't get through"),
+            })
+    }
+}
+
+pub fn time_zone() -> String {
+    iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".into())
 }
 
 fn refusal(error: ureq::Error, what: &str) -> String {
@@ -541,7 +628,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            matches!(worker, Update::Worker { worker } if worker.state == WorkerState::NeedsYou && worker.parts.len() == 1 && worker.replies == ["Yes", "Not tonight"])
+            matches!(worker, Update::Worker { worker } if worker.state == WorkerState::NeedsYou && worker.parts.len() == 1 && worker.replies == ["Yes", "Not tonight"] && worker.parts[0].title == "A")
         );
     }
 }

@@ -5,8 +5,7 @@ mod search;
 mod work;
 
 use crate::chat::Chat;
-use crate::conversation::Conversation;
-use crate::home::Client;
+use crate::exchange::Exchange;
 use crate::theme::{LIGHT, Theme};
 use gpui::{
     AnyElement, AnyView, App, Context, Entity, EventEmitter, KeyBinding, Role, SharedString,
@@ -15,7 +14,7 @@ use gpui::{
 
 actions!(pages, [Close, OpenSearch]);
 
-pub const COLUMN: f32 = 760.0;
+pub use crate::exchange::COLUMN;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Page {
@@ -45,6 +44,7 @@ pub enum Go {
 }
 
 pub struct OpenPage {
+    pub page: Page,
     pub view: AnyView,
     _going: Subscription,
 }
@@ -61,34 +61,40 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// Opens a page. `at` is the message to open a worker's page at, by its `ord`.
 pub fn open(
     page: Page,
-    client: Client,
-    conversation: Entity<Conversation>,
+    at: Option<i64>,
+    exchange: Entity<Exchange>,
     window: &mut Window,
     cx: &mut Context<Chat>,
 ) -> OpenPage {
-    match page {
+    let (client, conversation) = {
+        let exchange = exchange.read(cx);
+        (exchange.client.clone(), exchange.conversation.clone())
+    };
+    match page.clone() {
         Page::Work(id) => {
-            let view = cx.new(|cx| work::WorkPage::new(id, client, conversation, window, cx));
-            opened(view, window, cx)
+            let view = cx.new(|cx| work::WorkPage::new(id, at, exchange, window, cx));
+            opened(page, view, window, cx)
         }
         Page::Notes => {
             let view = cx.new(|cx| notes::NotesPage::new(client, conversation, window, cx));
-            opened(view, window, cx)
+            opened(page, view, window, cx)
         }
         Page::Models => {
             let view = cx.new(|cx| models::ModelsPage::new(client, window, cx));
-            opened(view, window, cx)
+            opened(page, view, window, cx)
         }
         Page::Search => {
             let view = cx.new(|cx| search::SearchPage::new(client, window, cx));
-            opened(view, window, cx)
+            opened(page, view, window, cx)
         }
     }
 }
 
 fn opened<V: Render + EventEmitter<Go>>(
+    page: Page,
     view: Entity<V>,
     window: &mut Window,
     cx: &mut Context<Chat>,
@@ -97,6 +103,7 @@ fn opened<V: Render + EventEmitter<Go>>(
         chat.go(go.clone(), window, cx)
     });
     OpenPage {
+        page,
         view: view.into(),
         _going: going,
     }
@@ -144,26 +151,34 @@ pub fn sheet<V: Render + EventEmitter<Go>>(
                         .child(body),
                 ),
         )
-        .child(
-            div()
-                .id("close")
-                .role(Role::Button)
-                .aria_label("Close")
-                .absolute()
-                .top(px(14.0))
-                .right(px(14.0))
-                .size(px(44.0))
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .bg(theme.base)
-                .text_size(px(24.0))
-                .text_color(theme.ink_2)
-                .hover(|close| close.text_color(theme.ink))
-                .child("×")
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(Go::Close))),
-        )
+        .child(close_button(theme, cx))
+        .into_any_element()
+}
+
+/// The × at a page's top right.
+pub fn close_button<V: Render + EventEmitter<Go>>(
+    theme: &Theme,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    let ink = theme.ink;
+    div()
+        .id("close")
+        .role(Role::Button)
+        .aria_label("Close")
+        .absolute()
+        .top(px(14.0))
+        .right(px(14.0))
+        .size(px(44.0))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .bg(theme.base)
+        .text_size(px(24.0))
+        .text_color(theme.ink_2)
+        .hover(move |close| close.text_color(ink))
+        .child("×")
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(Go::Close)))
         .into_any_element()
 }

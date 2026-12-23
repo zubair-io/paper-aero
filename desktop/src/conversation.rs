@@ -1,16 +1,31 @@
 //! The main conversation as this app holds it, kept in step with the home's updates.
-use crate::home::{Author, MAIN, Message, MessageState, Opened, Update, Worker, WorkerState};
+use crate::home::{
+    Author, Client, Draft, Earlier, MAIN, Message, MessageState, Opened, Update, Worker,
+    WorkerState,
+};
+use gpui::{Context, Task};
 use std::collections::{HashMap, HashSet};
 
+/// The conversation and its workers' own, whose place is the worker's id.
 #[derive(Default)]
 pub struct Conversation {
     messages: Vec<Message>,
     workers: Vec<Worker>,
+    drafts: HashMap<String, Draft>,
+    /// Places whose latest messages are here. Others may have a few that came as news.
+    opened: HashSet<String>,
+    /// Places with earlier messages than the ones here.
+    more: HashSet<String>,
 }
 
 /// News for the pages on top of the conversation. Any other change is a plain `notify`.
 pub enum News {
     NotesChanged,
+    /// The home has another draft for `place`, written by the window named `from`.
+    Draft {
+        place: String,
+        from: String,
+    },
 }
 
 impl gpui::EventEmitter<News> for Conversation {}
@@ -38,16 +53,168 @@ pub struct Line {
 impl Conversation {
     pub fn open(&mut self, opened: Opened) {
         self.messages.clear();
-        self.workers = opened.workers;
-        self.put(opened.messages);
+        self.workers.clear();
+        self.opened.clear();
+        self.more.clear();
+        self.fill(MAIN, opened);
+    }
+
+    fn fill(&mut self, place: &str, opened: Opened) {
+        self.add(opened.messages);
+        for worker in opened.workers {
+            match self.workers.iter_mut().find(|w| w.id == worker.id) {
+                // The same revision here can already hold words that came after this answer left.
+                Some(known) if known.rev < worker.rev => *known = worker,
+                Some(_) => {}
+                None => self.workers.push(worker),
+            }
+        }
+        self.set_more(place, opened.more);
+        self.keep_draft(Draft {
+            place: place.into(),
+            ..opened.draft
+        });
+        self.opened.insert(place.into());
+    }
+
+    fn set_more(&mut self, place: &str, more: bool) {
+        if more {
+            self.more.insert(place.into());
+        } else {
+            self.more.remove(place);
+        }
+    }
+
+    pub fn has_opened(&self, place: &str) -> bool {
+        self.opened.contains(place)
+    }
+
+    pub fn has_more(&self, place: &str) -> bool {
+        self.more.contains(place)
+    }
+
+    pub fn worker(&self, id: &str) -> Option<&Worker> {
+        self.workers.iter().find(|w| w.id == id)
+    }
+
+    pub fn draft(&self, place: &str) -> Option<&Draft> {
+        self.drafts.get(place)
+    }
+
+    pub fn keep_draft(&mut self, draft: Draft) {
+        self.drafts.insert(draft.place.clone(), draft);
+    }
+
+    fn first_ord(&self, place: &str) -> Option<i64> {
+        self.messages
+            .iter()
+            .find(|m| m.place == place)
+            .map(|m| m.ord)
+    }
+
+    /// Brings in a worker's own conversation, all of it: it starts right under what the worker
+    /// wrote, so there is no edge to load earlier messages at.
+    pub fn visit(
+        &mut self,
+        place: String,
+        client: Client,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
+        if self.has_opened(&place) {
+            return Task::ready(Ok(()));
+        }
+        cx.spawn(async move |conversation, cx| {
+            let (from, asked) = (client.clone(), place.clone());
+            let opened = cx
+                .background_executor()
+                .spawn(async move {
+                    from.read::<Opened>(&format!("/open?place={asked}"), "That work didn't load")
+                })
+                .await?;
+            let rest = conversation
+                .update(cx, |conversation, cx| {
+                    conversation.fill(&place, opened);
+                    cx.emit(News::Draft {
+                        place: place.clone(),
+                        from: String::new(),
+                    });
+                    cx.notify();
+                    conversation.load_back_to(&place, 0, client, cx)
+                })
+                .map_err(|error| error.to_string())?;
+            rest.await
+        })
+    }
+
+    pub fn load_earlier(
+        &mut self,
+        place: &str,
+        client: Client,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
+        self.load(place, None, client, cx)
+    }
+
+    /// Everything from `ord` on, and some from before it.
+    pub fn load_back_to(
+        &mut self,
+        place: &str,
+        ord: i64,
+        client: Client,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
+        if self.first_ord(place).is_none_or(|first| first <= ord) {
+            return Task::ready(Ok(()));
+        }
+        self.load(place, Some(ord), client, cx)
+    }
+
+    fn load(
+        &mut self,
+        place: &str,
+        from: Option<i64>,
+        client: Client,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), String>> {
+        let Some(before) = self.first_ord(place).filter(|_| self.has_more(place)) else {
+            return Task::ready(Ok(()));
+        };
+        let from = from.map_or(String::new(), |from| format!("&from={from}"));
+        let path = format!("/messages?place={place}&before={before}{from}");
+        let place = place.to_string();
+        cx.spawn(async move |conversation, cx| {
+            let earlier =
+                cx.background_executor()
+                    .spawn(async move {
+                        client.read::<Earlier>(&path, "The earlier messages didn't load")
+                    })
+                    .await?;
+            conversation
+                .update(cx, |conversation, cx| {
+                    conversation.add(earlier.messages);
+                    conversation.set_more(&place, earlier.more);
+                    cx.notify();
+                })
+                .map_err(|error| error.to_string())
+        })
+    }
+
+    /// Messages read from the home, which can be older than what came as news in the meantime.
+    fn add(&mut self, messages: Vec<Message>) {
+        let news = messages
+            .into_iter()
+            .filter(|m| {
+                self.messages
+                    .iter()
+                    .all(|known| known.id != m.id || known.rev < m.rev)
+            })
+            .collect();
+        self.put(news);
     }
 
     pub fn take(&mut self, update: Update) -> Taken {
         match update {
             Update::Message { message } => {
-                if message.place != MAIN {
-                    return Taken::Unchanged;
-                }
                 self.put(vec![message]);
                 Taken::Changed
             }
@@ -63,8 +230,8 @@ impl Conversation {
             }
             Update::Worker { worker } => {
                 match self.workers.iter_mut().find(|w| w.id == worker.id) {
-                    Some(known) => *known = worker,
-                    None => self.workers.push(worker),
+                    Some(known) => *known = *worker,
+                    None => self.workers.push(*worker),
                 }
                 Taken::Changed
             }
@@ -89,14 +256,16 @@ impl Conversation {
                     _ => Taken::Unchanged,
                 }
             }
-            Update::Draft { .. } | Update::Notes | Update::Now { .. } | Update::Other => {
+            Update::Draft { draft, .. } => {
+                self.keep_draft(draft);
                 Taken::Unchanged
             }
+            Update::Notes | Update::Now { .. } | Update::Other => Taken::Unchanged,
         }
     }
 
     fn put(&mut self, messages: Vec<Message>) {
-        for message in messages.into_iter().filter(|m| m.place == MAIN) {
+        for message in messages {
             match self.messages.iter_mut().find(|m| m.id == message.id) {
                 Some(known) if known.rev <= message.rev => *known = message,
                 Some(_) => {}
@@ -107,11 +276,7 @@ impl Conversation {
     }
 
     pub fn lines(&self) -> Vec<Line> {
-        let shown: Vec<&Message> = self
-            .messages
-            .iter()
-            .filter(|m| m.state != MessageState::Replaced)
-            .collect();
+        let shown = self.shown(MAIN);
         let by_id: HashMap<&str, &Message> = shown.iter().map(|m| (m.id.as_str(), *m)).collect();
         let spoke: HashMap<&str, &str> = shown
             .iter()
@@ -156,6 +321,33 @@ impl Conversation {
                 message: (*message).clone(),
                 newest: Some(message.id.as_str()) == newest,
                 work: self.work_for(message, told, &listed, &spoke),
+            })
+            .collect()
+    }
+
+    fn shown(&self, place: &str) -> Vec<&Message> {
+        self.messages
+            .iter()
+            .filter(|m| m.place == place && m.state != MessageState::Replaced)
+            .collect()
+    }
+
+    /// What was said about a worker's work. The first message is the task, which has a place of
+    /// its own on the worker's page.
+    pub fn talk(&self, worker: &str) -> Vec<Line> {
+        if !self.has_opened(worker) || self.has_more(worker) {
+            return Vec::new();
+        }
+        let shown = self.shown(worker);
+        let newest = shown.iter().rposition(|m| m.author == Author::Chat);
+        shown
+            .iter()
+            .enumerate()
+            .skip(1)
+            .map(|(index, message)| Line {
+                message: (*message).clone(),
+                newest: Some(index) == newest,
+                work: Vec::new(),
             })
             .collect()
     }
@@ -468,14 +660,28 @@ mod tests {
             id: id.into(),
             rev: 1,
             title: "Window".into(),
+            task: "Open a window".into(),
             question: question.into(),
             state: WorkerState::Working,
             doing: "opening its first photo".into(),
             asks: None,
             replies: Vec::new(),
             approval: None,
+            summary: None,
             error: None,
-            parts: vec![Part { text: "ab".into() }],
+            model_name: None,
+            why: String::new(),
+            at: 0,
+            ended: None,
+            basis: String::new(),
+            parts: vec![part("ab")],
+        }
+    }
+
+    fn part(text: &str) -> Part {
+        Part {
+            text: text.into(),
+            ..Default::default()
         }
     }
 
@@ -484,6 +690,7 @@ mod tests {
         conversation.open(Opened {
             rev: 9,
             messages,
+            more: false,
             workers,
             draft: Default::default(),
         });
@@ -541,6 +748,82 @@ mod tests {
             .map(|l| l.message.id)
             .collect();
         assert_eq!(ids, ["a", "b"]);
+    }
+
+    #[test]
+    fn a_workers_talk_is_kept_apart_and_leaves_out_its_task() {
+        let mut conversation = opened(
+            vec![message("a", 1, Author::Me, "Build this")],
+            vec![worker("w", "a")],
+        );
+        let elsewhere = |id, ord, author, text| Message {
+            place: "w".into(),
+            ..message(id, ord, author, text)
+        };
+        conversation.take(Update::Message {
+            message: elsewhere("said", 5, Author::Me, "Is it quick?"),
+        });
+        assert!(conversation.talk("w").is_empty(), "it isn't all here yet");
+        let whole = Opened {
+            rev: 9,
+            messages: vec![
+                elsewhere("task", 2, Author::Main, "Open a window"),
+                elsewhere("said", 5, Author::Me, "Is it quick?"),
+                elsewhere("answer", 6, Author::Chat, "It is"),
+            ],
+            more: false,
+            workers: vec![],
+            draft: Default::default(),
+        };
+        conversation.fill("w", whole);
+        conversation.take(Update::Words {
+            id: "answer".into(),
+            from: 5,
+            text: ", very.".into(),
+        });
+        let talk = conversation.talk("w");
+        let texts: Vec<&str> = talk.iter().map(|l| l.message.text.as_str()).collect();
+        assert_eq!(texts, ["Is it quick?", "It is, very."]);
+        assert!(talk[1].newest && !talk[0].newest);
+        assert_eq!(conversation.lines().len(), 1);
+    }
+
+    #[test]
+    fn a_page_read_late_doesnt_undo_live_words() {
+        let mut conversation = opened(
+            vec![message("a", 5, Author::Chat, "One")],
+            vec![worker("w", "q")],
+        );
+        conversation.take(Update::Words {
+            id: "a".into(),
+            from: 3,
+            text: " two".into(),
+        });
+        conversation.take(Update::Part {
+            worker: "w".into(),
+            position: 0,
+            from: 2,
+            text: "cd".into(),
+        });
+        let late = Opened {
+            rev: 9,
+            messages: vec![
+                message("z", 4, Author::Me, "Before"),
+                message("a", 5, Author::Chat, "One"),
+            ],
+            more: true,
+            workers: vec![worker("w", "q")],
+            draft: Default::default(),
+        };
+        conversation.fill(MAIN, late);
+        let texts: Vec<String> = conversation
+            .lines()
+            .into_iter()
+            .map(|line| line.message.text)
+            .collect();
+        assert_eq!(texts, ["Before", "One two"]);
+        assert_eq!(conversation.workers[0].parts[0].text, "abcd");
+        assert!(conversation.has_more(MAIN));
     }
 
     #[test]
@@ -612,14 +895,7 @@ mod tests {
     fn done_work_counts_its_words() {
         let mut done = worker("w", "q");
         done.state = WorkerState::Done;
-        done.parts = vec![
-            Part {
-                text: "one two".into(),
-            },
-            Part {
-                text: "three ".repeat(1200),
-            },
-        ];
+        done.parts = vec![part("one two"), part(&"three ".repeat(1200))];
         assert_eq!(describe(&done), "Done · 1,202 words in 2 parts");
     }
 

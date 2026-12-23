@@ -10,10 +10,13 @@ pub const MONO: &str = "JetBrains Mono";
 pub struct Theme {
     pub base: Hsla,
     pub raised: Hsla,
+    /// What lies over the page, like the Latest button.
+    pub float: Hsla,
     pub line: Hsla,
     pub ink: Hsla,
     pub ink_2: Hsla,
     pub ink_3: Hsla,
+    pub ink_4: Hsla,
     /// Your own words and the box you type them in: ink at 14 % on the page.
     pub yours: Hsla,
     /// Paper Aero's own signal blue, for what wants you (web: `--accent`, `--accent-fill`).
@@ -32,10 +35,12 @@ impl Theme {
         Self {
             base: colour(dark.base),
             raised: colour(dark.raised),
+            float: colour(dark.float),
             line: colour(dark.line),
             ink,
             ink_2: ink.opacity(step("ink_2")),
             ink_3: ink.opacity(step("ink_3")),
+            ink_4: ink.opacity(step("ink_4")),
             yours: mix(ink, colour(dark.base), 0.14),
             accent: colour("#86a2ff"),
             accent_fill: colour("#5b7ff0"),

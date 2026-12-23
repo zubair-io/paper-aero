@@ -1,13 +1,16 @@
 //! Paper Aero for the desktop: the one conversation, drawn with GPUI, talking to a home.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod chat;
+mod clock;
 mod composer;
 mod conversation;
 mod editing;
+mod exchange;
 mod home;
 mod markdown;
 mod pages;
 mod prose;
+mod rows;
 mod text_box;
 mod theme;
 #[allow(dead_code)]
@@ -58,6 +61,7 @@ fn main() {
         cx.on_action(|_: &Quit, cx| cx.quit());
         text_box::bind_keys(cx);
         composer::bind_keys(cx);
+        chat::bind_keys(cx);
         pages::bind_keys(cx);
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),

@@ -8,12 +8,17 @@ use gpui::{
 
 /// Markdown as blocks. `id` keeps links apart, so it must be unique in the window.
 pub fn markdown(theme: &Theme, id: &str, text: &str) -> AnyElement {
+    markdown_at(theme, id, text, 17.0, 26.0)
+}
+
+/// Markdown with its words at another size and line height.
+pub fn markdown_at(theme: &Theme, id: &str, text: &str, size: f32, line: f32) -> AnyElement {
     div()
         .flex()
         .flex_col()
         .gap(px(12.0))
-        .text_size(px(17.0))
-        .line_height(px(26.0))
+        .text_size(px(size))
+        .line_height(px(line))
         .children(parse(text).into_iter().enumerate().map(|(index, block)| {
             let key = format!("{id}-{index}");
             match block {

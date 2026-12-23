@@ -1,41 +1,662 @@
-//! One worker: what it was asked, how it is going and what it wrote.
-use super::{Go, sheet};
-use crate::conversation::Conversation;
-use crate::home::Client;
-use crate::theme::Theme;
-use gpui::{Context, Entity, EventEmitter, FocusHandle, Window, div, prelude::*};
+//! One worker: what it was asked, how it is going, what it wrote, and a conversation about it.
+use super::{COLUMN, Go, close_button};
+use crate::chat::{MARKED_FOR, PAGE, PageDown, PageUp};
+use crate::clock::describe_time;
+use crate::composer::{Composer, Sent};
+use crate::conversation::{Line, describe};
+use crate::exchange::{Draw, Exchange, Redrawn, in_column, small_button};
+use crate::home::{Act, Author, Part, PartState, Worker, WorkerState};
+use crate::prose;
+use crate::rows;
+use crate::theme::{LIGHT, Theme};
+use gpui::{
+    AnyElement, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FollowMode,
+    ListAlignment, ListState, Role, SharedString, Subscription, Window, div, list, prelude::*, px,
+};
+use std::time::Duration;
+
+const COPIED_FOR: Duration = Duration::from_secs(2);
+
+/// One row of the page.
+#[derive(Clone, Debug, PartialEq)]
+enum Row {
+    /// Its title, how it is going and what it wants from you. The worker comes without its parts.
+    Head {
+        worker: Box<Worker>,
+        state: String,
+    },
+    /// What it was asked, folded away.
+    Asked {
+        task: String,
+        started: String,
+    },
+    Summary(String),
+    Part {
+        id: String,
+        part: Part,
+        titled: bool,
+    },
+    Basis(String),
+    Said(Box<Line>),
+}
+
+impl Row {
+    fn id(&self) -> &str {
+        match self {
+            Row::Head { .. } => "head",
+            Row::Asked { .. } => "asked",
+            Row::Summary(_) => "summary",
+            Row::Part { id, .. } => id,
+            Row::Basis(_) => "basis",
+            Row::Said(line) => &line.message.id,
+        }
+    }
+}
+
+fn rows_of(worker: &Worker, talk: Vec<Line>, started: String) -> Vec<Row> {
+    let state = describe(worker);
+    let head = Worker {
+        parts: Vec::new(),
+        ..worker.clone()
+    };
+    let summary = worker
+        .summary
+        .clone()
+        .filter(|summary| !summary.is_empty())
+        .filter(|_| worker.state == WorkerState::Done || worker.approval.is_some());
+    let parts = worker
+        .parts
+        .iter()
+        .enumerate()
+        .map(|(index, part)| Row::Part {
+            id: format!("part-{index}"),
+            part: part.clone(),
+            titled: worker.parts.len() > 1,
+        });
+    let basis = Some(&worker.basis).filter(|basis| worker.ended.is_some() && !basis.is_empty());
+    [
+        Row::Head {
+            worker: Box::new(head),
+            state,
+        },
+        Row::Asked {
+            task: worker.task.clone(),
+            started,
+        },
+    ]
+    .into_iter()
+    .chain(summary.map(Row::Summary))
+    .chain(parts)
+    .chain(basis.cloned().map(Row::Basis))
+    .chain(talk.into_iter().map(|line| Row::Said(Box::new(line))))
+    .collect()
+}
+
+/// "Started 9:05 PM. Written by Clever. It takes some thought."
+fn describe_start(worker: &Worker) -> String {
+    let started = format!("Started {}.", describe_time(worker.at));
+    match &worker.model_name {
+        Some(name) => format!("{started} Written by {name}. {}", worker.why)
+            .trim_end()
+            .to_string(),
+        None => started,
+    }
+}
+
+/// The whole work as Markdown, as the web app copies it.
+fn as_text(worker: &Worker) -> String {
+    let many = worker.parts.len() > 1;
+    let short = worker
+        .summary
+        .clone()
+        .filter(|summary| many && worker.state == WorkerState::Done && !summary.is_empty());
+    let parts = worker.parts.iter().map(|part| {
+        if many {
+            format!("## {}\n\n{}", part.title, part.text)
+        } else {
+            part.text.clone()
+        }
+    });
+    let basis = (!worker.basis.is_empty()).then(|| format!("---\n\n{}", worker.basis));
+    std::iter::once(format!("# {}", worker.title))
+        .chain(short)
+        .chain(parts)
+        .chain(basis)
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
 
 pub struct WorkPage {
     theme: Theme,
+    /// Has the keyboard when there is no box to type in.
     focus: FocusHandle,
+    id: String,
+    exchange: Entity<Exchange>,
+    rows: Vec<Row>,
+    list: ListState,
+    composer: Option<Entity<Composer>>,
+    /// "What it was asked" is unfolded.
+    unfolded: bool,
+    copied: bool,
+    /// Why the work isn't here.
+    problem: Option<String>,
+    /// The message you were taken to, tinted for a moment.
+    marked: Option<String>,
+    _watching: Vec<Subscription>,
 }
 
 impl EventEmitter<Go> for WorkPage {}
 
 impl WorkPage {
     pub fn new(
-        _: String,
-        _: Client,
-        _: Entity<Conversation>,
+        id: String,
+        at: Option<i64>,
+        exchange: Entity<Exchange>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        Self {
+        let conversation = exchange.read(cx).conversation.clone();
+        let watching = vec![
+            cx.observe_in(&conversation, window, |page, _, window, cx| {
+                page.refresh(window, cx)
+            }),
+            cx.subscribe(&exchange, |page, _, Redrawn(id), cx| page.redraw(id, cx)),
+        ];
+        let mut page = Self {
             theme: Theme::dark(),
             focus,
+            id,
+            exchange,
+            rows: Vec::new(),
+            list: ListState::new(0, ListAlignment::Top, px(800.0)).measure_all(),
+            composer: None,
+            unfolded: false,
+            copied: false,
+            problem: None,
+            marked: None,
+            _watching: watching,
+        };
+        page.refresh(window, cx);
+        page.visit(at, window, cx);
+        page
+    }
+
+    /// Brings in the talk about this work, then goes to the message the page was opened at.
+    fn visit(&mut self, at: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
+        let (client, conversation) = {
+            let exchange = self.exchange.read(cx);
+            (exchange.client.clone(), exchange.conversation.clone())
+        };
+        let id = self.id.clone();
+        let loading =
+            conversation.update(cx, |conversation, cx| conversation.visit(id, client, cx));
+        cx.spawn_in(window, async move |page, cx| {
+            let loaded = loading.await;
+            let _ = page.update_in(cx, |page, window, cx| {
+                page.problem = loaded.err();
+                page.refresh(window, cx);
+                if let Some(ord) = at {
+                    page.show(ord, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn worker<'a>(&self, cx: &'a gpui::App) -> Option<&'a Worker> {
+        let conversation = &self.exchange.read(cx).conversation;
+        conversation.read(cx).worker(&self.id)
+    }
+
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.worker(cx).map(|worker| {
+            let talk = self.exchange.read(cx).conversation.read(cx).talk(&self.id);
+            rows_of(worker, talk, describe_start(worker))
+        });
+        if let Some(rows) = rows {
+            rows::settle(&self.list, &self.rows, &rows, Row::id);
+            self.rows = rows;
+            self.add_composer(window, cx);
         }
+        cx.notify();
+    }
+
+    fn add_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.composer.is_some() {
+            return;
+        }
+        let Some(label) = self.worker(cx).map(|w| format!("Message {}", w.title)) else {
+            return;
+        };
+        let composer = cx.new(|cx| Composer::new(&self.exchange, self.id.clone(), label, cx));
+        self._watching
+            .push(cx.subscribe(&composer, |page, _, _: &Sent, cx| {
+                page.list.set_follow_mode(FollowMode::Tail);
+                cx.notify();
+            }));
+        let focus = composer.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        self.composer = Some(composer);
+    }
+
+    fn redraw(&mut self, id: &str, cx: &mut Context<Self>) {
+        for (index, row) in self.rows.iter().enumerate() {
+            let about = match row {
+                Row::Head { worker, .. } => worker.id == id,
+                row => row.id() == id,
+            };
+            if about {
+                self.list.remeasure_items(index..index + 1);
+            }
+        }
+        cx.notify();
+    }
+
+    fn show(&mut self, ord: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let said = self.rows.iter().find_map(|row| match row {
+            Row::Said(line) if line.message.ord == ord => Some(line.message.id.clone()),
+            _ => None,
+        });
+        // The first message is the task, which is at the top of the page.
+        let Some(id) = said else {
+            self.unfold(true, cx);
+            return;
+        };
+        self.marked = Some(id.clone());
+        cx.notify();
+        rows::after_drawing(window, cx, move |page: &mut Self, _, cx| {
+            if let Some(index) = page.rows.iter().position(|row| row.id() == id) {
+                rows::centre(&page.list, index);
+                cx.notify();
+            }
+        });
+        cx.spawn(async move |page, cx| {
+            cx.background_executor().timer(MARKED_FOR).await;
+            let _ = page.update(cx, |page, cx| {
+                page.marked = None;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn unfold(&mut self, unfolded: bool, cx: &mut Context<Self>) {
+        self.unfolded = unfolded;
+        self.redraw("asked", cx);
+    }
+
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = self.worker(cx).map(as_text) else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.copied = true;
+        cx.notify();
+        cx.spawn(async move |page, cx| {
+            cx.background_executor().timer(COPIED_FOR).await;
+            let _ = page.update(cx, |page, cx| {
+                page.copied = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn scroll(&mut self, pages: f32, cx: &mut Context<Self>) {
+        rows::page(&self.list, pages);
+        cx.notify();
+    }
+
+    fn render_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(row) = self.rows.get(index) else {
+            return div().into_any_element();
+        };
+        let theme = &self.theme;
+        let (body, below) = match row {
+            Row::Head { worker, state } => (self.render_head(worker, state, cx), 0.0),
+            Row::Asked { task, started } => (self.render_asked(task, started, cx), 28.0),
+            Row::Summary(text) => (self.render_summary(text), 36.0),
+            Row::Part { id, part, titled } => self.render_part(id, part, *titled),
+            Row::Basis(text) => {
+                let basis = prose::markdown(theme, "basis", text);
+                let quiet = div().text_color(theme.ink_2).child(basis);
+                (quiet.into_any_element(), 0.0)
+            }
+            Row::Said(line) => (self.render_talk(line, cx), 22.0),
+        };
+        let first_said = matches!(row, Row::Said(_))
+            && !matches!(self.rows.get(index.wrapping_sub(1)), Some(Row::Said(_)));
+        let marked = self.marked.as_deref() == Some(row.id());
+        in_column(theme, marked, body)
+            .when(index == 0, |row| row.pt(px(72.0)))
+            .when(first_said, |row| row.pt(px(60.0)))
+            .pb(px(if index + 1 == self.rows.len() {
+                32.0
+            } else {
+                below
+            }))
+            .into_any_element()
+    }
+
+    fn render_head(&self, worker: &Worker, state: &str, cx: &mut Context<Self>) -> AnyElement {
+        let draw = Draw::new(&self.exchange, true, cx);
+        let (replies, approval) = (draw.replies(worker), draw.approval(worker));
+        div()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("page-title")
+                    .role(Role::Heading)
+                    .aria_level(1)
+                    .aria_label(SharedString::from(worker.title.clone()))
+                    .mr(px(40.0))
+                    .mb(px(8.0))
+                    .font_family(LIGHT)
+                    .text_size(px(40.0))
+                    .line_height(px(44.0))
+                    .child(SharedString::from(worker.title.clone())),
+            )
+            .child(self.render_state(worker, state, cx))
+            .when_some(worker.asks.clone(), |head, asks| {
+                head.child(
+                    div()
+                        .mt(px(12.0))
+                        .mb(px(20.0))
+                        .font_family(LIGHT)
+                        .text_size(px(27.0))
+                        .line_height(px(35.0))
+                        .child(asks),
+                )
+            })
+            .children(replies)
+            .children(approval.map(|approval| div().mb(px(28.0)).child(approval)))
+            .into_any_element()
+    }
+
+    /// How it is going, and the one thing you can do about it.
+    fn render_state(&self, worker: &Worker, state: &str, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        let asks = worker.state == WorkerState::NeedsYou;
+        let act = |act: Act| {
+            let id = worker.id.clone();
+            cx.listener(move |page, _, _, cx| {
+                let id = id.clone();
+                page.exchange
+                    .update(cx, |exchange, cx| exchange.change_worker(id, act, cx));
+            })
+        };
+        let busy = matches!(
+            worker.state,
+            WorkerState::Queued | WorkerState::Working | WorkerState::NeedsYou
+        );
+        let button = |words| small_button(theme, "act".into(), words);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .min_h(px(44.0))
+            .text_size(px(17.0))
+            .line_height(px(26.0))
+            .text_color(theme.ink_2)
+            .when(busy, |line| {
+                line.child(
+                    div()
+                        .flex_none()
+                        .size(px(8.0))
+                        .rounded_full()
+                        .bg(theme.accent),
+                )
+            })
+            .child(
+                div()
+                    .id("state")
+                    .role(Role::Status)
+                    .aria_label(SharedString::from(state.to_string()))
+                    .flex_1()
+                    .min_w_0()
+                    .when(asks, |words| words.text_color(theme.accent))
+                    .child(SharedString::from(state.to_string())),
+            )
+            .child(if busy {
+                button("Stop").on_click(act(Act::Stop))
+            } else if worker.state == WorkerState::Done {
+                button(if self.copied { "Copied" } else { "Copy" })
+                    .on_click(cx.listener(|page, _, _, cx| page.copy(cx)))
+            } else {
+                button("Carry on").on_click(act(Act::Again))
+            })
+            .into_any_element()
+    }
+
+    fn render_asked(&self, task: &str, started: &str, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        let unfolded = self.unfolded;
+        div()
+            .flex()
+            .flex_col()
+            .text_size(px(15.0))
+            .line_height(px(21.0))
+            .text_color(theme.ink_2)
+            .child(
+                div()
+                    .id("asked")
+                    .role(Role::Button)
+                    .aria_label("What it was asked")
+                    .aria_expanded(unfolded)
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .min_h(px(44.0))
+                    .cursor_pointer()
+                    .hover(|asked| asked.text_color(theme.ink))
+                    .child(if unfolded { "▾" } else { "▸" })
+                    .child("What it was asked")
+                    .on_click(cx.listener(move |page, _, _, cx| page.unfold(!unfolded, cx))),
+            )
+            .when(unfolded, |asked| {
+                asked
+                    .child(
+                        div()
+                            .mb(px(14.0))
+                            .child(SharedString::from(task.to_string())),
+                    )
+                    .child(SharedString::from(started.to_string()))
+            })
+            .into_any_element()
+    }
+
+    fn render_summary(&self, text: &str) -> AnyElement {
+        let sized = prose::markdown_at(&self.theme, "summary", text, 22.0, 32.0);
+        div().font_family(LIGHT).child(sized).into_any_element()
+    }
+
+    fn render_part(&self, id: &str, part: &Part, titled: bool) -> (AnyElement, f32) {
+        let theme = &self.theme;
+        let (title, words) = match part.state {
+            PartState::Waiting => (theme.ink_4, theme.ink_3),
+            PartState::Writing => (theme.accent, theme.ink),
+            PartState::Done => (theme.ink, theme.ink),
+        };
+        let body = div()
+            .text_color(words)
+            .when(titled, |section| {
+                section.child(
+                    div()
+                        .id(SharedString::from(format!("{id}-title")))
+                        .role(Role::Heading)
+                        .aria_level(2)
+                        .aria_label(SharedString::from(part.title.clone()))
+                        .mb(px(10.0))
+                        .font_family(LIGHT)
+                        .text_size(px(28.0))
+                        .line_height(px(34.0))
+                        .text_color(title)
+                        .child(SharedString::from(part.title.clone())),
+                )
+            })
+            .when(!part.text.is_empty(), |section| {
+                section.child(prose::markdown(theme, id, &part.text))
+            })
+            .into_any_element();
+        let below = if part.state == PartState::Waiting {
+            14.0
+        } else {
+            36.0
+        };
+        (body, below)
+    }
+
+    fn render_talk(&self, line: &Line, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        let draw = Draw::new(&self.exchange, true, cx);
+        match line.message.author {
+            Author::Me => draw.said(line),
+            Author::Chat => draw.answer(line),
+            Author::Main => div()
+                .text_size(px(17.0))
+                .line_height(px(26.0))
+                .text_color(theme.ink_2)
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .line_height(px(18.0))
+                        .text_color(theme.ink_3)
+                        .child("Paper Aero passed this on"),
+                )
+                .child(SharedString::from(line.message.text.clone()))
+                .into_any_element(),
+        }
+    }
+
+    fn render_missing(&self) -> AnyElement {
+        let theme = &self.theme;
+        let words = if self.problem.is_some() {
+            "I couldn’t open that work."
+        } else {
+            ""
+        };
+        div()
+            .flex_1()
+            .flex()
+            .justify_center()
+            .px(px(24.0))
+            .pt(px(72.0))
+            .child(
+                div()
+                    .id("missing")
+                    .role(Role::Alert)
+                    .aria_label(words)
+                    .w_full()
+                    .max_w(px(COLUMN))
+                    .text_size(px(17.0))
+                    .line_height(px(26.0))
+                    .text_color(theme.ink_2)
+                    .child(words),
+            )
+            .into_any_element()
     }
 }
 
 impl Render for WorkPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().track_focus(&self.focus).child(sheet(
-            &self.theme,
-            Some("Work".into()),
-            div(),
-            cx,
-        ))
+        let theme = &self.theme;
+        div()
+            .id("work")
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|page, _: &PageUp, _, cx| page.scroll(-PAGE, cx)))
+            .on_action(cx.listener(|page, _: &PageDown, _, cx| page.scroll(PAGE, cx)))
+            .child(if self.rows.is_empty() {
+                self.render_missing()
+            } else {
+                let rows = cx.processor(|page, index, _, cx| page.render_row(index, cx));
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(list(self.list.clone(), rows).size_full())
+                    .into_any_element()
+            })
+            .children(self.composer.clone().map(|composer| {
+                div()
+                    .flex()
+                    .justify_center()
+                    .px(px(24.0))
+                    .pb(px(20.0))
+                    .child(div().w_full().max_w(px(COLUMN)).child(composer))
+            }))
+            .child(close_button(theme, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn worker(json: &str) -> Worker {
+        serde_json::from_str(json).unwrap()
+    }
+
+    fn done() -> Worker {
+        worker(
+            r#"{"id":"w","rev":1,"title":"Fast RAW opening","task":"How?","question":"q","state":"done",
+            "doing":"","asks":null,"replies":[],"summary":"Yes, if you show the preview first.","error":null,
+            "basis":"Made from what the model knows.","ended":5,
+            "parts":[{"title":"Launch","text":"One","state":"done"},{"title":"Memory","text":"Two","state":"done"}]}"#,
+        )
+    }
+
+    fn ids(worker: &Worker) -> Vec<String> {
+        rows_of(worker, Vec::new(), String::new())
+            .iter()
+            .map(|row| row.id().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn copies_like_the_web_app() {
+        assert_eq!(
+            as_text(&done()),
+            "# Fast RAW opening\n\nYes, if you show the preview first.\n\n## Launch\n\nOne\n\n## Memory\n\nTwo\n\n---\n\nMade from what the model knows."
+        );
+        let mut single = done();
+        single.parts.truncate(1);
+        single.basis.clear();
+        assert_eq!(as_text(&single), "# Fast RAW opening\n\nOne");
+    }
+
+    #[test]
+    fn the_summary_and_basis_wait_for_the_end() {
+        assert_eq!(
+            ids(&done()),
+            ["head", "asked", "summary", "part-0", "part-1", "basis"]
+        );
+        let mut working = done();
+        working.state = WorkerState::Working;
+        working.ended = None;
+        assert_eq!(ids(&working), ["head", "asked", "part-0", "part-1"]);
+    }
+
+    #[test]
+    fn live_words_only_change_their_own_part() {
+        let mut working = done();
+        working.state = WorkerState::Working;
+        working.doing = "Writing Memory".into();
+        let before = rows_of(&working, Vec::new(), String::new());
+        working.parts[1].text.push_str(" three");
+        let after = rows_of(&working, Vec::new(), String::new());
+        let changed: Vec<&str> = before
+            .iter()
+            .zip(&after)
+            .filter(|(old, new)| old != new)
+            .map(|(_, new)| new.id())
+            .collect();
+        assert_eq!(changed, ["part-1"]);
     }
 }
