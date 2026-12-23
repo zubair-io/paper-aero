@@ -104,7 +104,7 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
     try {
       const page = await read(link, words, visit, signal, FIRST_CHARS);
       opened?.(link);
-      return `The first of these, already opened for you. ${page}`;
+      return `The likeliest of these, already opened for you. ${page}`;
     } catch (error) {
       if (signal.aborted) throw error;
       return '';
@@ -123,7 +123,8 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
       ({ title, url: link, description, page_age: age }) =>
         `${link}\n${plain(title ?? '')}${age ? ` (${age.slice(0, 10)})` : ''}\n${plain(description ?? '')}`,
     );
-    return { said: fenced(`Search results for ${JSON.stringify(words)}`, lines.join('\n\n')), first: results[0]!.url! };
+    const best = results.find(({ title }) => words.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((word) => word.length > 2 && plain(title ?? '').toLowerCase().includes(word)));
+    return { said: fenced(`Search results for ${JSON.stringify(words)}`, lines.join('\n\n')), ...(best ? { first: best.url! } : {}) };
   }
 
   async function askBrave(words: string, key: string, signal: AbortSignal): Promise<Result[]> {

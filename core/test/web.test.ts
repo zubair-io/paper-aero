@@ -64,7 +64,7 @@ describe('the web', () => {
     const context = { worker: worker('Which cameras write EXR3?'), signal, opened: (link: string) => opened.push(link) };
     const link = `${server.url}wiki/Raw_image_format`;
     expect(await reader.use('web_search', { words: 'raw formats' }, context)).toContain(`${link}\nRaw image format\nA raw file`);
-    expect(await reader.use('web_search', { words: 'EXR3 cameras' }, context)).toContain('already opened for you. ' );
+    expect(await reader.use('web_search', { words: 'EXR3 image' }, context)).toContain('already opened for you. ' );
     expect(opened).toEqual([link, link]);
     const page = await reader.use('open_page', { link, look_for: 'EXR3 Example' }, context);
     expect(page).toContain('Line 699 about something else entirely.\nCameras by Example write EXR3 files.\nLine 701');

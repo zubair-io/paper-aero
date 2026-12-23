@@ -679,7 +679,7 @@ export class Workers {
     });
     if (this.pending(worker.id).length) return false;
     const text = summary.trim() || worker.parts[0]!.text.split('\n\n')[0]!;
-    if (!this.handsOn(worker)) this.set(worker.id, { basis: describeBasis(this.get(worker.id)!.pages) });
+    if (!this.handsOn(worker)) this.set(worker.id, { basis: describeBasis(this.get(worker.id)!) });
     this.finish(worker.id, 'done', null, text);
     return true;
   }
@@ -862,20 +862,26 @@ export function isAlike(one: string, other: string): boolean {
   return shared > 0 && shared / Math.max(a.size, b.size) > 0.6;
 }
 
-function describeBasis(pages: string[]): string {
+/** Only a page linked in the piece backs it. The others were opened and settled nothing. */
+function describeBasis({ pages, parts }: Worker): string {
+  const used = pages.filter((page) => parts.some(({ text }) => text.includes(`](${page})`) || text.includes(`](${decoded(page)})`)));
   const rest = 'come from what the model remembers or works out, so check one before you rely on it.';
   if (!pages.length) return `Nothing here was looked up. Its facts and numbers ${rest}`;
-  return `Read for this: ${pages.map((page) => `[${nameOfPage(page)}](${page})`).join(', ')}. Facts and numbers without a link beside them ${rest}`;
+  if (!used.length) return `It opened ${pages.length} ${pages.length === 1 ? 'page' : 'pages'}, and none is linked to anything here. Its facts and numbers ${rest}`;
+  return `Backed by ${used.map((page) => `[${nameOfPage(page)}](${page})`).join(', ')}. Facts and numbers without a link beside them ${rest}`;
 }
 
 function nameOfPage(link: string): string {
   const { hostname, pathname } = new URL(link);
   const article = hostname.endsWith('wikipedia.org') && /^\/wiki\/(.+)$/.exec(pathname)?.[1];
-  if (!article) return hostname;
+  return article ? decoded(article).replaceAll('_', ' ').replace(/[[\]]/g, '') : hostname;
+}
+
+function decoded(link: string): string {
   try {
-    return decodeURIComponent(article).replaceAll('_', ' ').replace(/[[\]]/g, '');
+    return decodeURIComponent(link);
   } catch {
-    return hostname;
+    return link;
   }
 }
 

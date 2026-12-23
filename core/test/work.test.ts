@@ -248,7 +248,7 @@ describe('workers', () => {
     const piece = wholePiece(home.workers.byNumber(1)!);
     expect(piece).toContain(`The 35 weighs 300 g ([source](${page})). It is black.\n`);
     expect(piece).toContain('The price is not known. 2 and 2 is 4.');
-    expect(piece).toContain(`Read for this: [example.com](${page}).`);
+    expect(piece).toContain(`Backed by [example.com](${page}).`);
     expect(fixing).toContain('It says 900. Nobody could look this up.');
     expect(piece).not.toContain('Rewriting');
     expect(told).toContain('you haven\'t read a page');
