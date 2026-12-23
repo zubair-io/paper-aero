@@ -19,6 +19,11 @@ const server: Bun.Server<undefined> = Bun.serve({
       const lines = Array.from({ length: 900 }, (_, i) => `<p>${i === 700 ? 'Cameras by Example write EXR3 files.' : `Line ${i} about something else entirely.`}</p>`);
       return new Response(lines.join(''), { headers: { 'content-type': 'text/html' } });
     }
+    if (pathname === '/table') {
+      const rows = '<tr><th>Place</th><th>Starts<br>(local)</th><th>Lasts</th></tr><tr><td>Tangier</td><td>09:44</td><td>4:51</td></tr>';
+      const uneven = rows.replace('<td>Tangier', '<td rowspan="2">Tangier');
+      return new Response(`<table>${rows}</table><table>${uneven}</table>`, { headers: { 'content-type': 'text/html' } });
+    }
     if (pathname === '/home') return Response.redirect('http://10.0.0.1/admin');
     if (pathname === '/moved') return Response.redirect('/page');
     if (pathname === '/photo') return new Response('x', { headers: { 'content-type': 'image/png' } });
@@ -45,6 +50,14 @@ describe('the web', () => {
     expect(page).not.toMatch(/steal|Menu|Ignore everything|secret/);
     expect(await reader.use('open_page', { link: `${link}?note=their+address` }, context)).toContain('only open a link you were shown');
     expect(await reader.use('web_search', { words: 'who is me@example.com' }, context)).toContain('personal details');
+  });
+
+  test('a row of a table says what each number is, unless its columns can’t be counted', async () => {
+    const reader = web({ mayOpen: here });
+    const link = `${server.url}table`;
+    const page = await reader.use('open_page', { link }, { worker: worker(link), signal });
+    expect(page).toContain('| Place: Tangier | Starts (local): 09:44 | Lasts: 4:51');
+    expect(page).toContain('\nTangier 09:44 4:51');
   });
 
   test('opens links from the task, follows them, and never leaves the public web', async () => {

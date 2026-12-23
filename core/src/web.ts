@@ -287,6 +287,11 @@ async function readHtml(html: string, at: URL): Promise<Page> {
   let title = '';
   let text = '';
   let hidden = 0;
+  // A row read on its own says "2:56" and not of what, so each cell gets its column's name.
+  let columns: string[] = [];
+  let naming = -1;
+  let column = 0;
+  let rows = 0;
   await new HTMLRewriter()
     .on('title', { text: (piece) => void (title += piece.text) })
     .on(HIDDEN, {
@@ -303,8 +308,46 @@ async function readHtml(html: string, at: URL): Promise<Page> {
       },
     })
     .on(BLOCKS, { element: () => void (text += '\n') })
-    .on('td, th', { element: () => void (text += ' ') })
-    .onDocument({ text: (piece) => void (hidden || (text += piece.text)) })
+    .on('table', {
+      element(element) {
+        columns = [];
+        rows = 0;
+        element.onEndTag(() => void (columns = []));
+      },
+    })
+    .on('tr', {
+      element() {
+        rows++;
+        column = 0;
+      },
+    })
+    .on('th', {
+      element(element) {
+        text += ' ';
+        const at = column++;
+        if (rows !== 1 || hidden) return;
+        naming = at;
+        columns[at] = '';
+        if (element.getAttribute('colspan')) columns = [];
+        element.onEndTag(() => void (naming = -1));
+      },
+    })
+    .on('td', {
+      element(element) {
+        text += ' ';
+        // From here on the columns no longer line up by counting.
+        if (element.getAttribute('rowspan') || element.getAttribute('colspan')) columns = [];
+        const name = tidyLines(decode(columns[column++] ?? '')).replace(/\n/g, ' ');
+        if (name && columns.length > 2 && !hidden) text += `| ${name}: `;
+      },
+    })
+    .onDocument({
+      text(piece) {
+        if (hidden) return;
+        text += piece.text;
+        if (naming !== -1 && columns.length) columns[naming] += piece.text;
+      },
+    })
     .transform(new Response(html))
     .text();
   return { title: plain(title), text: tidyLines(decode(text)), links: [...links].filter((link) => link !== tidy(at.href)) };
