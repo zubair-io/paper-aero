@@ -8,6 +8,7 @@ import {
   type ElementRef,
   inject,
   Injector,
+  output,
   signal,
   untracked,
   viewChild,
@@ -32,7 +33,14 @@ import { describeState } from './work-state';
 const NEAR_END = 120;
 const NEAR_START = 600;
 
-const PAGES = new Set(['work', 'notes', 'models', 'search', 'document', 'photo']);
+const PAGES: Readonly<Record<string, string>> = {
+  work: 'Work',
+  notes: 'Notes',
+  models: 'Models',
+  search: 'Search',
+  document: 'Document',
+  photo: 'Photo',
+};
 
 /** The whole of Paper Aero's screens. It shows whatever the address below `Host.at` says. */
 @Component({
@@ -63,6 +71,8 @@ export class PaperAero {
   protected readonly conversation = inject(Conversation);
   private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
   private readonly composer = viewChild.required(Composer);
+  /** The name of the page on top of the conversation, for an app that shows where you are. */
+  readonly opened = output<string | null>();
 
   /** A place in the conversation to open at, from search: /?at=120 */
   protected readonly at = computed(() => (this.overlay() ? undefined : this.places.here().query['at']));
@@ -84,12 +94,20 @@ export class PaperAero {
   /** A page on top of the conversation. */
   protected readonly overlay = computed(() => {
     const { page } = this.places.here();
-    return PAGES.has(page) ? page : null;
+    return Object.hasOwn(PAGES, page) ? page : null;
+  });
+  private readonly showing = computed(() => {
+    const page = this.overlay();
+    if (!page) return null;
+    const { id } = this.places.here();
+    const worker = page === 'work' && this.conversation.workers().find((each) => each.id === id);
+    return worker ? worker.title : PAGES[page]!;
   });
   private loading = false;
 
   constructor() {
     this.conversation.start();
+    effect(() => this.opened.emit(this.showing()));
     afterRenderEffect(() => {
       this.lines();
       if (untracked(this.atEnd)) this.toEnd();

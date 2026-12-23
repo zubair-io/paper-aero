@@ -44,6 +44,7 @@
 }
 
 [data-transit-theme='light'] .paper-aero {
+  --yours: color-mix(in srgb, var(--transit-ink) 7%, var(--transit-base));
   --accent: #2f55cf;
   --accent-fill: #3d63dd;
 }
