@@ -53,7 +53,7 @@ const PAGES = new Set(['work', 'notes', 'models', 'search', 'document', 'photo']
   templateUrl: './chat-page.html',
   styleUrl: './chat-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'paper-aero' },
+  host: { class: 'paper-aero', '[attr.role]': "places.host.at === '/' ? 'main' : null" },
 })
 export class PaperAero {
   protected readonly places = inject(Places);

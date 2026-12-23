@@ -28,7 +28,12 @@
       </a>
     }
   </nav>
-  <main #scroller (scroll)="scrolled()" [class.empty]="conversation.opened() && !lines().length">
+  <section
+    aria-label="Conversation"
+    #scroller
+    (scroll)="scrolled()"
+    [class.empty]="conversation.opened() && !lines().length"
+  >
     @if (conversation.opened() && !lines().length) {
       <h1>What’s on your mind?</h1>
     }
@@ -52,7 +57,7 @@
         </article>
       }
     </div>
-  </main>
+  </section>
   <footer>
     @if (!atEnd()) {
       <button type="button" class="latest" (click)="toEnd()">Latest</button>

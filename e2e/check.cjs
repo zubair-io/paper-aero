@@ -190,9 +190,9 @@ async function check(name, act) {
     await mac.reload().catch(() => {});
     server = await startServer();
     await mac.goto(origin);
-    await until('count finishes', async () => /line60/.test(await mac.locator('main').innerText()), 20000);
+    await until('count finishes', async () => /line60/.test(await mac.locator('paper-aero section').first().innerText()), 20000);
     await quiet(mac);
-    const text = await mac.locator('main').innerText();
+    const text = await mac.locator('paper-aero section').first().innerText();
     assert.equal(text.match(/line60/g).length, 1);
     assert.equal(text.match(/Said while the server was down/g).length, 1);
     assert.equal(await box(mac).inputValue(), '', 'a sent message is not also left in the box');
