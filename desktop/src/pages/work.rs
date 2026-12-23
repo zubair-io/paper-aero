@@ -13,6 +13,7 @@ use gpui::{
     AnyElement, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FollowMode,
     ListAlignment, ListState, Role, SharedString, Subscription, Window, div, list, prelude::*, px,
 };
+use std::collections::HashSet;
 use std::time::Duration;
 
 const COPIED_FOR: Duration = Duration::from_secs(2);
@@ -36,6 +37,12 @@ enum Row {
         part: Part,
         titled: bool,
     },
+    /// Something a part keeps folded away, like the commands it ran.
+    Fold {
+        id: String,
+        title: String,
+        text: String,
+    },
     Basis(String),
     Said(Box<Line>),
 }
@@ -46,7 +53,7 @@ impl Row {
             Row::Head { .. } => "head",
             Row::Asked { .. } => "asked",
             Row::Summary(_) => "summary",
-            Row::Part { id, .. } => id,
+            Row::Part { id, .. } | Row::Fold { id, .. } => id,
             Row::Basis(_) => "basis",
             Row::Said(line) => &line.message.id,
         }
@@ -68,11 +75,7 @@ fn rows_of(worker: &Worker, talk: Vec<Line>, started: String) -> Vec<Row> {
         .parts
         .iter()
         .enumerate()
-        .map(|(index, part)| Row::Part {
-            id: format!("part-{index}"),
-            part: part.clone(),
-            titled: worker.parts.len() > 1,
-        });
+        .flat_map(|(index, part)| rows_of_part(index, part, worker.parts.len() > 1));
     let basis = Some(&worker.basis).filter(|basis| worker.ended.is_some() && !basis.is_empty());
     [
         Row::Head {
@@ -90,6 +93,65 @@ fn rows_of(worker: &Worker, talk: Vec<Line>, started: String) -> Vec<Row> {
     .chain(basis.cloned().map(Row::Basis))
     .chain(talk.into_iter().map(|line| Row::Said(Box::new(line))))
     .collect()
+}
+
+/// A part's words, with what it folds away in rows of its own.
+fn rows_of_part(index: usize, part: &Part, titled: bool) -> Vec<Row> {
+    pieces(&part.text)
+        .into_iter()
+        .enumerate()
+        .map(|(at, piece)| {
+            let id = format!("part-{index}-{at}");
+            match piece {
+                Piece::Words(text) => Row::Part {
+                    id,
+                    part: Part {
+                        text: text.into(),
+                        ..part.clone()
+                    },
+                    titled: titled && at == 0,
+                },
+                Piece::Fold { title, text } => Row::Fold {
+                    id,
+                    title: title.into(),
+                    text: text.into(),
+                },
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, PartialEq)]
+enum Piece<'a> {
+    Words(&'a str),
+    Fold { title: &'a str, text: &'a str },
+}
+
+/// Splits at `<details><summary>`, the one bit of HTML the core writes and the web app folds.
+/// There is always a piece of words first, for the part's title to stand on.
+fn pieces(text: &str) -> Vec<Piece<'_>> {
+    let fold = text.find("<details>").and_then(|start| {
+        let (title, rest) = text[start + "<details>".len()..]
+            .trim_start()
+            .strip_prefix("<summary>")?
+            .split_once("</summary>")?;
+        Some((&text[..start], title, rest))
+    });
+    let Some((before, title, rest)) = fold else {
+        return vec![Piece::Words(text)];
+    };
+    let (inside, after) = rest.split_once("</details>").unwrap_or((rest, ""));
+    let mut found = vec![
+        Piece::Words(before.trim_end()),
+        Piece::Fold {
+            title,
+            text: inside.trim(),
+        },
+    ];
+    if !after.trim().is_empty() {
+        found.extend(pieces(after.trim_start()));
+    }
+    found
 }
 
 /// "Started 9:05 PM. Written by Clever. It takes some thought."
@@ -135,8 +197,8 @@ pub struct WorkPage {
     rows: Vec<Row>,
     list: ListState,
     composer: Option<Entity<Composer>>,
-    /// "What it was asked" is unfolded.
-    unfolded: bool,
+    /// Rows that are unfolded, by id. They start folded.
+    unfolded: HashSet<String>,
     copied: bool,
     /// Why the work isn't here.
     problem: Option<String>,
@@ -172,7 +234,7 @@ impl WorkPage {
             rows: Vec::new(),
             list: ListState::new(0, ListAlignment::Top, px(800.0)).measure_all(),
             composer: None,
-            unfolded: false,
+            unfolded: HashSet::new(),
             copied: false,
             problem: None,
             marked: None,
@@ -261,7 +323,8 @@ impl WorkPage {
         });
         // The first message is the task, which is at the top of the page.
         let Some(id) = said else {
-            self.unfold(true, cx);
+            self.unfolded.insert("asked".into());
+            self.redraw("asked", cx);
             return;
         };
         self.marked = Some(id.clone());
@@ -282,9 +345,11 @@ impl WorkPage {
         .detach();
     }
 
-    fn unfold(&mut self, unfolded: bool, cx: &mut Context<Self>) {
-        self.unfolded = unfolded;
-        self.redraw("asked", cx);
+    fn fold(&mut self, row: &str, cx: &mut Context<Self>) {
+        if !self.unfolded.remove(row) {
+            self.unfolded.insert(row.to_string());
+        }
+        self.redraw(row, cx);
     }
 
     fn copy(&mut self, cx: &mut Context<Self>) {
@@ -318,7 +383,15 @@ impl WorkPage {
             Row::Head { worker, state } => (self.render_head(worker, state, cx), 0.0),
             Row::Asked { task, started } => (self.render_asked(task, started, cx), 28.0),
             Row::Summary(text) => (self.render_summary(text), 36.0),
-            Row::Part { id, part, titled } => self.render_part(id, part, *titled),
+            Row::Part { id, part, titled } => {
+                let folds_next = matches!(self.rows.get(index + 1), Some(Row::Fold { .. }));
+                let (body, below) = self.render_part(id, part, *titled);
+                (body, if folds_next { 0.0 } else { below })
+            }
+            Row::Fold { id, title, text } => {
+                let body = prose::markdown_at(theme, id, text, 15.0, 21.0);
+                (self.render_fold(id, title, body, cx), 14.0)
+            }
             Row::Basis(text) => {
                 let basis = prose::markdown(theme, "basis", text);
                 let quiet = div().text_color(theme.ink_2).child(basis);
@@ -432,8 +505,26 @@ impl WorkPage {
     }
 
     fn render_asked(&self, task: &str, started: &str, cx: &mut Context<Self>) -> AnyElement {
+        let body = div()
+            .child(
+                div()
+                    .mb(px(14.0))
+                    .child(SharedString::from(task.to_string())),
+            )
+            .child(SharedString::from(started.to_string()));
+        self.render_fold("asked", "What it was asked", body.into_any_element(), cx)
+    }
+
+    fn render_fold(
+        &self,
+        id: &str,
+        title: &str,
+        body: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = &self.theme;
-        let unfolded = self.unfolded;
+        let unfolded = self.unfolded.contains(id);
+        let row = id.to_string();
         div()
             .flex()
             .flex_col()
@@ -442,29 +533,21 @@ impl WorkPage {
             .text_color(theme.ink_2)
             .child(
                 div()
-                    .id("asked")
+                    .id(SharedString::from(format!("{id}-fold")))
                     .role(Role::Button)
-                    .aria_label("What it was asked")
+                    .aria_label(SharedString::from(title.to_string()))
                     .aria_expanded(unfolded)
                     .flex()
                     .items_center()
                     .gap(px(8.0))
                     .min_h(px(44.0))
                     .cursor_pointer()
-                    .hover(|asked| asked.text_color(theme.ink))
+                    .hover(|title| title.text_color(theme.ink))
                     .child(if unfolded { "▾" } else { "▸" })
-                    .child("What it was asked")
-                    .on_click(cx.listener(move |page, _, _, cx| page.unfold(!unfolded, cx))),
+                    .child(SharedString::from(title.to_string()))
+                    .on_click(cx.listener(move |page, _, _, cx| page.fold(&row, cx))),
             )
-            .when(unfolded, |asked| {
-                asked
-                    .child(
-                        div()
-                            .mb(px(14.0))
-                            .child(SharedString::from(task.to_string())),
-                    )
-                    .child(SharedString::from(started.to_string()))
-            })
+            .when(unfolded, |fold| fold.child(body))
             .into_any_element()
     }
 
@@ -638,12 +721,29 @@ mod tests {
     fn the_summary_and_basis_wait_for_the_end() {
         assert_eq!(
             ids(&done()),
-            ["head", "asked", "summary", "part-0", "part-1", "basis"]
+            ["head", "asked", "summary", "part-0-0", "part-1-0", "basis"]
         );
         let mut working = done();
         working.state = WorkerState::Working;
         working.ended = None;
-        assert_eq!(ids(&working), ["head", "asked", "part-0", "part-1"]);
+        assert_eq!(ids(&working), ["head", "asked", "part-0-0", "part-1-0"]);
+    }
+
+    #[test]
+    fn what_a_part_folds_away_is_a_row_of_its_own() {
+        let text = "Fixed.\n\n<details>\n<summary>What it ran: 1 command</summary>\n\n- `sh check.sh` worked\n\n</details>\n\nMore.";
+        assert_eq!(
+            pieces(text),
+            [
+                Piece::Words("Fixed."),
+                Piece::Fold {
+                    title: "What it ran: 1 command",
+                    text: "- `sh check.sh` worked"
+                },
+                Piece::Words("More."),
+            ]
+        );
+        assert_eq!(pieces("a <details> b"), [Piece::Words("a <details> b")]);
     }
 
     #[test]
@@ -660,6 +760,6 @@ mod tests {
             .filter(|(old, new)| old != new)
             .map(|(_, new)| new.id())
             .collect();
-        assert_eq!(changed, ["part-1"]);
+        assert_eq!(changed, ["part-1-0"]);
     }
 }
