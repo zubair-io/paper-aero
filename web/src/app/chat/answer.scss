@@ -1,0 +1,49 @@
+:host {
+  display: block;
+  color: var(--transit-ink-2);
+}
+:host(.newest) {
+  color: var(--transit-ink-1);
+}
+.lead {
+  display: block;
+  font: 300 27px / 35px var(--transit-sans-family);
+  letter-spacing: -0.005em;
+  text-wrap: pretty;
+
+  & + .rest {
+    margin-top: 16px;
+  }
+}
+.rest {
+  display: block;
+}
+.about {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 44px;
+  font: var(--transit-caption-font);
+  color: var(--transit-ink-2);
+
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  svg {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+  }
+}
+@media (min-width: 900px) {
+  .lead {
+    font-size: 36px;
+    line-height: 45px;
+  }
+}

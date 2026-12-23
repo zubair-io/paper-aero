@@ -1,0 +1,23 @@
+import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import type { FileInfo } from '../core/types';
+
+const CHARACTERS_A_PAGE = 3_000;
+
+@Component({
+  selector: 'app-file-card',
+  imports: [RouterLink],
+  templateUrl: './file-card.html',
+  styleUrl: './file-card.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class FileCard {
+  readonly file = input.required<FileInfo>();
+  readonly note = input<string>();
+  protected readonly length = computed(() => {
+    const { pages, bytes } = this.file();
+    const count = pages ?? Math.max(1, Math.round(bytes / CHARACTERS_A_PAGE));
+    return `${count} page${count === 1 ? '' : 's'}`;
+  });
+  protected readonly title = computed(() => this.file().name.replace(/\.(md|txt|pdf)$/i, ''));
+}

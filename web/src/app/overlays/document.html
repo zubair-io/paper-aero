@@ -1,0 +1,13 @@
+<app-close />
+<article class="sheet">
+  @if (document.error()) {
+    <p class="quiet" role="alert">I couldn’t open that document.</p>
+  } @else if (document.value(); as doc) {
+    @if (doc.name.endsWith('.md') || doc.name.endsWith('.markdown')) {
+      <app-markdown [text]="doc.text" />
+    } @else {
+      <h1>{{ doc.name }}</h1>
+      <p class="plain">{{ doc.text }}</p>
+    }
+  }
+</article>

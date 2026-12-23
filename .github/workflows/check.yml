@@ -1,0 +1,28 @@
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile && bun run typecheck && bun test
+        working-directory: server
+      - run: bun install --frozen-lockfile && bun x prettier --check src && bun run build
+        working-directory: web
+      - run: npm install --no-save --no-package-lock playwright && npx playwright install --with-deps chromium
+        working-directory: e2e
+      - run: node e2e/check.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots

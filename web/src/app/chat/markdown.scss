@@ -1,0 +1,87 @@
+.markdown {
+  overflow-wrap: anywhere;
+
+  ::ng-deep {
+    > :first-child {
+      margin-top: 0;
+    }
+    > :last-child {
+      margin-bottom: 0;
+    }
+    p,
+    ul,
+    ol,
+    pre,
+    blockquote,
+    table {
+      margin: 0 0 14px;
+    }
+    ul,
+    ol {
+      padding-left: 1.3em;
+    }
+    li {
+      margin: 4px 0;
+    }
+    li::marker {
+      color: var(--transit-ink-3);
+    }
+    h1,
+    h2,
+    h3,
+    h4 {
+      margin: 28px 0 8px;
+      font: var(--transit-heading-font);
+    }
+    h1 {
+      font: var(--transit-title-font);
+    }
+    strong {
+      font-weight: 700;
+    }
+    code {
+      font:
+        400 0.88em / 1.5 ui-monospace,
+        'SF Mono',
+        Menlo,
+        monospace;
+      background: var(--transit-raised);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    pre {
+      padding: 14px 16px;
+      background: var(--transit-raised);
+      border-radius: var(--transit-radius-control);
+      overflow-x: auto;
+      overflow-wrap: normal;
+    }
+    pre code {
+      padding: 0;
+      background: none;
+    }
+    blockquote {
+      padding-left: 16px;
+      border-left: 2px solid var(--transit-line);
+      color: var(--transit-ink-2);
+    }
+    table {
+      display: block;
+      overflow-x: auto;
+      border-collapse: collapse;
+      overflow-wrap: normal;
+    }
+    th,
+    td {
+      padding: 6px 18px 6px 0;
+      text-align: left;
+      vertical-align: top;
+      border-bottom: 1px solid var(--transit-line);
+    }
+    hr {
+      border: 0;
+      border-top: 1px solid var(--transit-line);
+      margin: 24px 0;
+    }
+  }
+}

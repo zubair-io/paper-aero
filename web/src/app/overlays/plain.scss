@@ -1,0 +1,6 @@
+@use './overlay';
+
+.plain {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

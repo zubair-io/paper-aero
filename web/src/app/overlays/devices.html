@@ -1,0 +1,22 @@
+<app-close />
+<section class="sheet">
+  <h1>Signed in</h1>
+  @if (list.error()) {
+    <p class="quiet" role="alert">Sign-in is off on this server, or I couldn’t reach it.</p>
+  } @else if (list.value(); as value) {
+    <ul>
+      @for (device of value.devices; track device.id) {
+        <li>
+          <span>
+            <b>{{ device.name }}</b>
+            <small>{{ device.id === value.current ? 'This one' : when(device.seen) }}</small>
+          </span>
+          <button type="button" (click)="remove(device.id)">Sign out</button>
+        </li>
+      }
+    </ul>
+  }
+  @if (problem(); as words) {
+    <p role="alert">{{ words }}</p>
+  }
+</section>
