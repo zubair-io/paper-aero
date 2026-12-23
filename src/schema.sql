@@ -291,9 +291,25 @@ CREATE TABLE IF NOT EXISTS line_merges (
  git_ref TEXT NOT NULL,
  commit_id TEXT,
  conflicts TEXT,
+ -- 1 when the line's changes reached its parent's files, 0 when they
+ -- overlapped edits made there (apply_error says why).
+ applied INTEGER,
+ apply_error TEXT,
  created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 CREATE INDEX IF NOT EXISTS line_merges_goal ON line_merges(goal_id);
+-- What you accepted, sealed at the moment you accepted it: the commit under
+-- refs/paperaero/accepted/<goal>, its tree, the HEAD it was accepted on, and
+-- the proof receipts (goal_checks rowids) it was accepted with. Land
+-- publishes exactly this tree, never the working tree.
+CREATE TABLE IF NOT EXISTS goal_candidates (
+ session_id TEXT PRIMARY KEY,
+ commit_id TEXT NOT NULL,
+ tree_id TEXT NOT NULL,
+ head_id TEXT NOT NULL,
+ receipts TEXT NOT NULL,
+ created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
 -- A landed goal: the branch pushed to GitHub and the pull request opened
 -- into the target branch. Paper Aero never pushes to that branch itself.
 CREATE TABLE IF NOT EXISTS goal_lands (
