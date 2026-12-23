@@ -208,6 +208,17 @@ describe.skipIf(!probe)('saying yes', () => {
     expect(added(at)).toBe(false);
   });
 
+  test('a yes heard by Talk and posted with spoken leaves the approval open', async () => {
+    const { at, home, waiting } = await start();
+    const asked = waiting().approval!.id;
+    const body = JSON.stringify({ id: crypto.randomUUID(), place: 'main', text: 'Yes.', files: [], tz: 'UTC', spoken: true });
+    const request = new Request('http://home/messages', { method: 'POST', body, headers: { 'content-type': 'application/json' } });
+    expect((await home.handle(request, '/messages', { id: 'phone', mayConnect: false })).status).toBe(201);
+    await home.idle();
+    expect(waiting().approval!.id).toBe(asked);
+    expect(added(at)).toBe(false);
+  });
+
   test('a yes typed right after the question counts, and a no leaves everything as it was', async () => {
     const one = await start();
     one.home.say('yes, go ahead');

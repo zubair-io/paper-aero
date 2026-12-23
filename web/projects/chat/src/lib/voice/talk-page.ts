@@ -52,7 +52,7 @@ export class TalkPage implements OnDestroy {
     ? new Talk(
         this.voice,
         {
-          send: (text) => this.conversation.say(text, []),
+          send: (text) => this.conversation.say(text, [], MAIN, { spoken: true }),
           reply: (question) => this.replyTo(question),
         },
         (state) => this.state.set(state),

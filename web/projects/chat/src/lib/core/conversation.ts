@@ -103,7 +103,7 @@ export class Conversation {
   }
 
   /** Sends a message, and returns its id. */
-  async say(text: string, files: FileInfo[], place = MAIN): Promise<string> {
+  async say(text: string, files: FileInfo[], place = MAIN, { spoken = false } = {}): Promise<string> {
     const message: Unsent = {
       id: crypto.randomUUID(),
       place,
@@ -111,6 +111,7 @@ export class Conversation {
       files: files.map(({ id }) => id),
       at: Date.now(),
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      ...(spoken ? { spoken } : {}),
     };
     await keep.message(message);
     this.unsent.update((list) => [...list, { message, files, problem: null }]);
@@ -250,8 +251,8 @@ export class Conversation {
   private async send({ message }: NotSent): Promise<'sent' | 'later' | { problem: string }> {
     try {
       for (const id of message.files) await this.upload(id);
-      const { id, place = MAIN, text, files, tz } = message;
-      const body = { id, place, text, files, tz };
+      const { id, place = MAIN, text, files, tz, spoken } = message;
+      const body = { id, place, text, files, tz, ...(spoken ? { spoken } : {}) };
       this.put([await firstValueFrom(this.http.post<Message>(this.places.api('/messages'), body))]);
       return 'sent';
     } catch (error) {
