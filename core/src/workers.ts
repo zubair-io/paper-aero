@@ -43,14 +43,23 @@ export interface Worker {
   basis: string;
   /** Every page it really read. */
   pages: string[];
+  /** What it read up on before it started, in the pages' own words. Null until it has. */
+  facts: Fact[] | null;
   parts: Part[];
+}
+
+export interface Fact {
+  fact: string;
+  /** Copied from the page, and really on it. */
+  words: string;
+  source: string;
 }
 
 export type WorkerUpdate =
   | { type: 'worker'; worker: Worker }
   | { type: 'part'; worker: string; position: number; from: number; text: string };
 
-type Row = Omit<Worker, 'can' | 'pages' | 'parts' | 'modelName'> & { can: string; pages: string; checked: number };
+type Row = Omit<Worker, 'can' | 'pages' | 'facts' | 'parts' | 'modelName'> & { can: string; pages: string; facts: string | null; checked: number };
 
 const ACTIVE = new Set<WorkerState>(['queued', 'working', 'needs_you']);
 const MOST_AT_ONCE = 10;
@@ -91,6 +100,41 @@ const VERDICT = `That wasn't a call of check. Write what you found as JSON and n
 const MOST_TALK = 2;
 const UNCHECKED = MOST_CHECKS + 1;
 const FINISH = `Then call check. In "problems", only what would mislead them, worst first. In "confirmed", the facts a page you opened bears out. Give the page's link as "source" for both. Leave style alone.`;
+
+const READ_UP = `Before anything is planned or written, find out what the work rests on. You may remember it wrongly, and everything after this is built on it.
+
+Decide which facts about the world the answer would change with: which one, when, where, how long, how much, what works with what. Look those up, the one everything hangs on first. Search in general words, never with anything about the person or their project. When the results name a page about exactly that thing, open that page rather than a general one, and use look_for to find the passages with the numbers. Give each place, date or product the work will name its own look, so none of its numbers has to come from memory.
+
+Then call facts, with the exact words of the page for each. If the work rests on nothing that can be looked up, call facts with an empty list.`;
+const NOT_READ = `You haven't read a page. If anything in this work rests on a fact about the world, search for it now. If nothing does, call facts again with an empty list.`;
+const FACTS_IN_WORDS = `That wasn't a call of facts. Write what you found as JSON and nothing else: {"facts": [{"fact": "…", "words": "copied exactly from the page", "source": "the page's link"}]}. An empty list if you found nothing.`;
+const MOST_FACTS = 20;
+
+const FACTS: Tool = {
+  type: 'function',
+  function: {
+    name: 'facts',
+    description: 'What you read that the work will rest on.',
+    parameters: {
+      type: 'object',
+      properties: {
+        facts: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              fact: { type: 'string', description: 'The fact, in one plain sentence' },
+              words: { type: 'string', description: 'The words of the page that say so, copied exactly, 5 to 40 words' },
+              source: { type: 'string', description: 'The link of that page' },
+            },
+            required: ['fact', 'words', 'source'],
+          },
+        },
+      },
+      required: ['facts'],
+    },
+  },
+};
 
 const CHECK: Tool = {
   type: 'function',
@@ -333,7 +377,8 @@ export class Workers {
     const worker = this.get(id)!;
     if (!ACTIVE.has(worker.state) || worker.state === 'needs_you') return true;
     const changes = this.pending(id);
-    if (!worker.parts.length) await this.plan(worker, signal);
+    if (!worker.parts.length && !worker.facts && this.outside().length && !this.handsOn(worker)) await this.readUp(worker, signal);
+    else if (!worker.parts.length) await this.plan(worker, signal);
     else if (changes.length) await this.reconsider(worker, changes, signal);
     else {
       const position = worker.parts.findIndex(({ state }) => state !== 'done');
@@ -459,21 +504,86 @@ export class Workers {
   private async check(worker: Worker, signal: AbortSignal): Promise<void> {
     const doing = 'Checking its own work';
     this.set(worker.id, { state: 'working', doing });
-    const outside = this.capabilities.filter(({ readsOutside }) => readsOutside);
+    const outside = this.outside();
+    const { found } = await this.lookInto(
+      worker,
+      {
+        doing,
+        form: CHECK,
+        notYet: NOT_YET,
+        inWords: VERDICT,
+        turns: [
+          { role: 'system', content: this.background(worker, outside) },
+          { role: 'user', content: [this.written(worker, -1), DOUBT, outside.length ? LOOK_UP : '', FINISH].filter(Boolean).join('\n\n') },
+        ],
+      },
+      signal,
+    );
+    this.db.transaction(() => {
+      const checked = this.timesChecked(worker);
+      const parts = corrected(worker.parts, found, new Set(this.get(worker.id)!.pages), checked > 0);
+      this.savePlan(worker.id, parts);
+      this.set(worker.id, { checked: !found ? UNCHECKED : parts.some(({ fault }) => fault) ? checked + 1 : MOST_CHECKS });
+    })();
+  }
+
+  private outside(): Capability[] {
+    return this.capabilities.filter(({ readsOutside }) => readsOutside);
+  }
+
+  /**
+   * Reads up before anything is planned. What a model remembers sounds just as sure when it's wrong, and checking
+   * afterwards by the same memory misses it, so the piece is built on words that are really on a page.
+   */
+  private async readUp(worker: Worker, signal: AbortSignal): Promise<void> {
+    const doing = 'Reading up first';
+    this.set(worker.id, { state: 'working', doing });
+    const { found, seen } = await this.lookInto(
+      worker,
+      {
+        doing,
+        form: FACTS,
+        notYet: NOT_READ,
+        inWords: FACTS_IN_WORDS,
+        turns: [
+          { role: 'system', content: this.background(worker, this.outside()) },
+          { role: 'user', content: READ_UP },
+        ],
+        amiss: (fields, seen) => {
+          const invented = factsIn(fields).filter((fact) => !isOnPage(fact.words, seen));
+          return invented.length
+            ? `Not on any page you opened: ${invented.map(({ words }) => JSON.stringify(words)).join(', ')}. Call facts again with the words copied exactly from a page, and leave out what no page says.`
+            : '';
+        },
+      },
+      signal,
+    );
+    const { pages } = this.get(worker.id)!;
+    const facts = factsIn(found).flatMap((fact) => {
+      const source = pages.find((page) => decoded(page) === decoded(fact.source));
+      return source && isOnPage(fact.words, seen) ? [{ ...fact, source }] : [];
+    });
+    this.set(worker.id, { facts: JSON.stringify(facts) });
+  }
+
+  /** Lets the model look things up until it fills in the form. It's sent back once if it read nothing or got it wrong. */
+  private async lookInto(
+    worker: Worker,
+    { doing, form, notYet, inWords, turns, amiss }: { doing: string; form: Tool; notYet: string; inWords: string; turns: Turn[]; amiss?: (found: Fields, seen: string) => string },
+    signal: AbortSignal,
+  ): Promise<{ found: Fields | null; seen: string }> {
+    const outside = this.outside();
     let read = 0;
+    let seen = '';
     let sentBack = false;
+    let corrected = false;
+    let unread = 0;
+    let talk = 0;
     const opened = (link: string) => {
       read++;
       this.opened(worker.id, link);
     };
-    const turns: Turn[] = [
-      { role: 'system', content: this.background(worker, outside) },
-      { role: 'user', content: [this.written(worker, -1), DOUBT, outside.length ? LOOK_UP : '', FINISH].filter(Boolean).join('\n\n') },
-    ];
-    let found: Fields | null = null;
-    let unread = 0;
-    let talk = 0;
-    for (let round = 0; !found && round < CHECK_ROUNDS; round++) {
+    for (let round = 0; round < CHECK_ROUNDS; round++) {
       const last = round === CHECK_ROUNDS - 1;
       let raw = '';
       const reply = await this.desk
@@ -483,7 +593,7 @@ export class Workers {
           signal,
           effort: 'medium',
           turns: fitted(turns, this.room(worker)),
-          tools: last ? [CHECK] : [...outside.flatMap(({ tools }) => tools), CHECK],
+          tools: last ? [form] : [...outside.flatMap(({ tools }) => tools), form],
           onText: (words) => (raw += words),
         })
         .catch((error: unknown): Reply | null => {
@@ -494,38 +604,38 @@ export class Workers {
         turns.push({ role: 'user', content: UNREAD });
         continue;
       }
-      const verdict = reply.toolCalls.find(({ function: { name } }) => name === 'check');
-      if (verdict && outside.length && !read && !sentBack && !last) {
-        sentBack = true;
-        turns.push({ role: 'assistant', content: raw, tool_calls: [verdict] }, { role: 'tool', tool_call_id: verdict.id, content: NOT_YET });
+      const verdict = reply.toolCalls.find(({ function: { name } }) => name === form.function.name);
+      const keys = Object.keys((form.function.parameters as { properties: object }).properties);
+      const said = verdict ? readArguments(verdict) : reply.toolCalls.length ? null : findObject(raw);
+      const found = said && (verdict || keys.some((key) => key in said)) ? said : null;
+      if (found) {
+        const again = outside.length && !read && !sentBack ? notYet : corrected ? '' : (amiss?.(found, seen) ?? '');
+        if (!again || last) return { found, seen };
+        if (again === notYet) sentBack = true;
+        else corrected = true;
+        turns.push(
+          ...(verdict
+            ? [{ role: 'assistant', content: raw, tool_calls: [verdict] } as Turn, { role: 'tool', tool_call_id: verdict.id, content: again } as Turn]
+            : [{ role: 'assistant', content: raw } as Turn, { role: 'user', content: again } as Turn]),
+        );
         continue;
       }
-      if (verdict) found = readArguments(verdict);
-      else if (!reply.toolCalls.length) {
-        const inWords = findObject(raw);
-        if (inWords && ('problems' in inWords || 'confirmed' in inWords)) found = inWords;
-        else if (++talk > MOST_TALK) break;
-        else {
-          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: VERDICT });
-          continue;
-        }
+      if (!reply.toolCalls.length) {
+        if (++talk > MOST_TALK) break;
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: inWords });
+        continue;
       }
-      if (found) break;
       turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls });
       for (const call of reply.toolCalls) {
         const input = readArguments(call);
         const capability = outside.find(({ tools }) => tools.some((tool) => tool.function.name === call.function.name));
         if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(input)}` });
         const content = capability ? await capability.use(call.function.name, input, { worker, signal, opened }) : 'You can’t use that here.';
+        seen += `${content}\n`;
         turns.push({ role: 'tool', tool_call_id: call.id, content });
       }
     }
-    this.db.transaction(() => {
-      const checked = this.timesChecked(worker);
-      const parts = corrected(worker.parts, found, new Set(this.get(worker.id)!.pages), checked > 0);
-      this.savePlan(worker.id, parts);
-      this.set(worker.id, { checked: !found ? UNCHECKED : parts.some(({ fault }) => fault) ? checked + 1 : MOST_CHECKS });
-    })();
+    return { found: null, seen };
   }
 
   private async writePart(worker: Worker, position: number, signal: AbortSignal): Promise<boolean> {
@@ -773,6 +883,9 @@ export class Workers {
       RULES,
       web.length ? web.map(({ about }) => about).join('\n') : "You can't open web pages or run anything. You work from what you know and what is in the conversation.",
       `It is ${describeTime(new Date(), worker.tz)}.`,
+      worker.facts?.length
+        ? `Read on real pages before the work started. Build on these. Where you remember something else, these are right. Put the link beside the fact the first time you use it, as ([source](link)):\n${worker.facts.map(({ fact, words, source }) => `- ${fact} The page says: ${JSON.stringify(words)} ${source}`).join('\n')}`
+        : '',
       notes.length ? `What the person has told the assistant before ("you" in these means the person):\n${notes.map((note) => `- ${describeNote(note)}`).join('\n')}` : '',
       `The task, "${worker.title}":\n${worker.task}`,
       said.length ? `Said since the work started, oldest first. This overrules the task:\n${said.map(({ text }) => `- ${JSON.stringify(text)}`).join('\n')}` : '',
@@ -843,7 +956,7 @@ export class Workers {
   private describe(row: Row): Worker {
     const parts = this.db.query('SELECT title, text, state, fault FROM parts WHERE worker = ? ORDER BY position').all(row.id);
     const name = this.db.query('SELECT name FROM models WHERE id = ?').get(row.model) as { name: string } | null;
-    return { ...row, can: JSON.parse(row.can) as string[], pages: JSON.parse(row.pages) as string[], modelName: name?.name ?? null, parts: parts as Part[] };
+    return { ...row, can: JSON.parse(row.can) as string[], pages: JSON.parse(row.pages) as string[], facts: row.facts === null ? null : (JSON.parse(row.facts) as Fact[]), modelName: name?.name ?? null, parts: parts as Part[] };
   }
 }
 
@@ -887,6 +1000,22 @@ export function wholePiece({ title, parts, basis, state, summary }: Worker): str
 function whatIsKept({ parts }: Worker): string {
   const done = parts.filter(({ state }) => state === 'done').length;
   return done ? `${done} of ${parts.length} parts are done and kept. Tell me to carry on and I’ll pick it up from there.` : '';
+}
+
+function factsIn(fields: Fields | null): Fact[] {
+  return asList(fields?.['facts'])
+    .slice(0, MOST_FACTS)
+    .map((each) => (each ?? {}) as Fields)
+    .map(({ fact, words, source }) => ({ fact: asText(fact).slice(0, 400), words: asText(words).slice(0, 600), source: asText(source) }))
+    .filter(({ fact, words }) => fact && words);
+}
+
+/** Whether these words are really there, whatever happened to the punctuation. Every piece around a "…" has to be. */
+export function isOnPage(words: string, page: string): boolean {
+  const bare = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const pieces = words.split(/…|\.{3}/).map(bare).filter(Boolean);
+  const all = ` ${bare(page)} `;
+  return pieces.join(' ').length >= 12 && pieces.every((piece) => all.includes(` ${piece} `));
 }
 
 const SMALL_WORDS = new Set(['a', 'an', 'and', 'the', 'of', 'for', 'to', 'in', 'on', 'or', 'with', 'how']);

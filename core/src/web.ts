@@ -303,6 +303,7 @@ async function readHtml(html: string, at: URL): Promise<Page> {
       },
     })
     .on(BLOCKS, { element: () => void (text += '\n') })
+    .on('td, th', { element: () => void (text += ' ') })
     .onDocument({ text: (piece) => void (hidden || (text += piece.text)) })
     .transform(new Response(html))
     .text();

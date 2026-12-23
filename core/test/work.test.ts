@@ -3,7 +3,7 @@ import type { Capability } from '../src/capability.ts';
 import { mayNeedMore } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
 import { lastQuestion } from '../src/chat.ts';
-import { corrected, describeWorker, oneLinkEach, titleNow, wholePiece } from '../src/workers.ts';
+import { corrected, describeWorker, isOnPage, oneLinkEach, titleNow, wholePiece } from '../src/workers.ts';
 import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
 
 afterEach(cleanUp);
@@ -274,6 +274,46 @@ describe('workers', () => {
       expect(parts[0]!.text).toBe(inWords ? '2 and 2 is 4.' : '2 and 2 is 5.');
       expect(basis.includes('didn’t manage to check')).toBe(!inWords);
     }
+  });
+
+  test('it reads up before it plans, and keeps only words that are on a page it opened', async () => {
+    const page = 'https://example.com/lenses';
+    const seen: string[] = [];
+    let planned = '';
+    const lookUp: Capability = {
+      name: 'web',
+      summary: 'read pages',
+      about: 'You can read pages.',
+      tools: [{ type: 'function', function: { name: 'open_page', description: '', parameters: {} } }],
+      readsOutside: true,
+      doing: () => 'Reading',
+      use: async (_tool, _input, { opened }) => (opened?.(page), 'The 35 mm lens\nweighs 300 g, without its hood.'),
+    };
+    const real = { fact: 'It weighs 300 g.', words: 'The 35 mm lens weighs 300 g', source: page };
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Lenses', task: 'Compare lenses', difficulty: 2 });
+        if (has(tools, 'facts')) {
+          seen.push(String(turns.at(-1)!.content));
+          if (seen.length === 1) return call('facts', { facts: [] });
+          if (seen.length === 2) return call('open_page', { link: page });
+          return call('facts', { facts: [real, { fact: 'It costs 900.', words: 'The 35 mm lens costs 900', source: page }, { ...real, source: 'https://made.up/' }] });
+        }
+        if (has(tools, 'plan')) return (planned = system(turns)), call('plan', { parts: ['Weight'] });
+        return write('It weighs 300 g.');
+      }),
+      folder(),
+      { capabilities: [lookUp] },
+    );
+    home.say('Compare my lenses.');
+    await home.idle();
+    expect(seen[1]).toContain('You haven\'t read a page');
+    expect(seen[3]).toContain('Not on any page you opened: "The 35 mm lens costs 900"');
+    expect(seen).toHaveLength(4);
+    expect(home.workers.byNumber(1)!.facts).toEqual([real]);
+    expect(planned).toContain('The page says: "The 35 mm lens weighs 300 g" https://example.com/lenses');
+    expect(isOnPage('about 4 minutes … near Luxor', 'It lasts about 4 minutes, 38 seconds. Longest near Luxor.')).toBe(true);
+    expect(isOnPage('about 4 minutes 3', 'It lasts about 4 minutes, 38 seconds.')).toBe(false);
   });
 
   test('a change never adds a part that is already there', async () => {
