@@ -80,7 +80,7 @@ const SAVE_EVERY_MS = 400;
 const RETRY_AFTER_MS = [5_000, 20_000, 60_000, 180_000];
 
 const DOUBT = `The piece is written. Before the person reads it, go through it as an expert who doubts it. They will act on it, so a wrong fact costs them more than a missing one. Look for:
-- fact: something stated about the world that may not be true, or things that don't exist or don't go together. For every product, format, size and version, ask whether that combination is real. A setting or feature it assumes someone's own software has is a guess too.
+- fact: something stated about the world that may not be true, or things that don't exist or don't go together. For every product, format, size and version, ask whether that combination is real. A number that no page gave is a guess, and has to say so. A setting or feature it assumes someone's own software has is a guess too.
 - sum: numbers that don't add up, or that disagree between parts. Do the sums again.
 - assumption: something the whole answer rests on, where the likeliest way it fails isn't dealt with.
 - missing: something the task asked for that isn't there, or that a later message changed.`;
@@ -647,7 +647,7 @@ export class Workers {
         this.set(worker.id, { doing });
       }
       if (!text.trim()) throw new ModelError('The model stopped answering.', true);
-      this.savePart(worker.id, position, { text: [withoutTitle(text, part.title), ...web.flatMap((each) => each.receipt?.(worker) ?? [])].join('\n\n'), state: 'done', fault: '' });
+      this.savePart(worker.id, position, { text: [oneLinkEach(withoutTitle(text, part.title)), ...web.flatMap((each) => each.receipt?.(worker) ?? [])].join('\n\n'), state: 'done', fault: '' });
       this.tellEveryone(worker.id);
       return false;
     } catch (error) {
@@ -901,7 +901,17 @@ export function corrected(parts: Part[], found: Fields | null, opened: Set<strin
       .filter(({ part: number, source }) => Number(number) === i + 1 && opened.has(asText(source)))
       .reduce((all, { words, source }) => linked(all, asText(words), asText(source)), part.text);
     const fault = faults.get(i)?.join('\n') ?? '';
-    return fault ? { ...part, text, fault, state: 'waiting' } : { ...part, text };
+    return fault ? { ...part, text: oneLinkEach(text), fault, state: 'waiting' } : { ...part, text: oneLinkEach(text) };
+  });
+}
+
+/** The same source after every sentence is noise. The first one in a part says it for the rest. */
+export function oneLinkEach(text: string): string {
+  const seen = new Set<string>();
+  return text.replace(/[ \t]*\(\[[^\]\n]*\]\((https?:[^\s()]+(?:\([^\s()]*\)[^\s()]*)*)\)\)/g, (whole, link: string) => {
+    if (seen.has(link)) return '';
+    seen.add(link);
+    return whole;
   });
 }
 

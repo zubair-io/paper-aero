@@ -71,7 +71,7 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
   return {
     name: 'web',
     summary: searchKey ? 'search the web and read pages' : 'search Wikipedia, and read web pages from links',
-    about: `You can search ${searchKey ? 'the web' : 'Wikipedia'} and read pages. Do it whenever facts could have changed or you are not sure of them. Link the page beside each fact you took from it.`,
+    about: `You can search ${searchKey ? 'the web' : 'Wikipedia'} and read pages. Do it whenever facts could have changed or you are not sure of them. Link each page once in a part, beside the most important thing you took from it.`,
     tools: [search, open],
     readsOutside: true,
     doing: (input) => {

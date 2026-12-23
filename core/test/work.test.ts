@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { Capability } from '../src/capability.ts';
 import { mayNeedMore } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
-import { describeWorker, wholePiece } from '../src/workers.ts';
+import { describeWorker, oneLinkEach, wholePiece } from '../src/workers.ts';
 import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
 
 afterEach(cleanUp);
@@ -304,7 +304,7 @@ describe('workers', () => {
           return write(/you need their answer/.test(String(turns.at(-1)!.content)) ? question : 'On it.');
         }
         write('I’ll hand that over now.');
-        return call('hand_off', { ask_first: /I make it/.test(last(turns)) ? '' : question, title: 'Birch speed', task: 'Why is Birch slow', difficulty: 3 });
+        return call('hand_off', { ask_first: /I make it/.test(last(turns)) ? 'None needed.' : question.slice(0, -1), title: 'Birch speed', task: 'Why is Birch slow', difficulty: 3 });
       }),
     );
     const asked = home.say('Investigate why Birch is slow.');
@@ -317,6 +317,13 @@ describe('workers', () => {
     const [worker] = home.workers.all();
     expect(worker).toMatchObject({ title: 'Birch speed', state: 'done' });
     expect(worker!.task).toEndWith(`Their own words:\nInvestigate why Birch is slow.\n\n(They were asked: ${question})\n\nI make it.`);
+  });
+
+  test('a source is linked once in a part', () => {
+    const link = (at: string) => `([source](https://example.com/${at}))`;
+    expect(oneLinkEach(`One ${link('a_(b)')}. Two ${link('a_(b)')}. Three ${link('c')}, four [there](https://example.com/c).`)).toBe(
+      `One ${link('a_(b)')}. Two. Three ${link('c')}, four [there](https://example.com/c).`,
+    );
   });
 
   test('it never asks a third question in a row', async () => {

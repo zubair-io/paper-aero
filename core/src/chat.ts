@@ -299,9 +299,9 @@ export class Chat {
         if (!title || !task) return { content: 'A worker needs a title and a task.' };
         const already = this.workers.all().find((w) => w.question === question.id && w.title === title);
         if (already) return { content: `Worker ${already.number} is already on that.` };
-        const first = asText(input['ask_first']);
+        const first = asQuestion(asText(input['ask_first']));
         if (asked) return { content: 'Not started. Wait for their answer to your question.', said: asked, title };
-        if (first.includes('?') && this.questionsInARow(question) < MOST_QUESTIONS) {
+        if (first && this.questionsInARow(question) < MOST_QUESTIONS) {
           return { content: `Not started, because you need their answer first. Ask them now, in one sentence, and nothing else: ${first}`, said: first, title, asked: first };
         }
         const worker = this.workers.start({
@@ -314,7 +314,7 @@ export class Chat {
         });
         if (typeof worker === 'string') return { content: worker, said: worker };
         return {
-          content: `Started. This is worker ${worker.number}, "${title}". Now tell them in one or two sentences, and answer anything else in their message.`,
+          content: `Started. This is worker ${worker.number}, "${title}". Now tell them in one or two sentences, and answer anything else in their message. Ask them nothing: it has started, and does without.`,
           said: `A worker has started on “${title}”.`,
           title,
         };
@@ -404,6 +404,13 @@ export class Chat {
     const changed = this.store.endRun(run, { state, ...(working.answer ? { text: working.text } : {}), ...detail });
     changed.forEach((message) => this.announce({ type: 'message', message }));
   }
+}
+
+/** Asked for a question or nothing, models also write "None needed", or a question without its mark. */
+function asQuestion(text: string): string {
+  if (text.includes('?')) return text;
+  const asks = /^(who|what|which|where|when|why|how|do|does|did|is|are|can|could|will|would|should|have|has)\b/i.test(text) && text.split(/\s+/).length > 2;
+  return asks ? `${text.replace(/[.\s]+$/, '')}?` : '';
 }
 
 /** "Let me check that" is worth reading while it checks, and not once the answer is there. */
