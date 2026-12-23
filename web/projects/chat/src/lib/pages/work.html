@@ -42,6 +42,9 @@
           }
         </section>
       }
+      @if (work.state === 'done' && work.basis) {
+        <p class="quiet">{{ work.basis }}</p>
+      }
     </article>
     @if (lines().length) {
       <div class="talk" role="log" aria-label="About this work">

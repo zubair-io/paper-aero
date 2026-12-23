@@ -54,6 +54,7 @@ export interface Worker {
   why: string;
   at: number;
   ended: number | null;
+  basis: string;
   parts: Part[];
 }
 

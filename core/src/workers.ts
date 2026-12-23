@@ -13,6 +13,8 @@ export interface Part {
   title: string;
   text: string;
   state: 'waiting' | 'writing' | 'done';
+  /** What checking its own work found wrong here, until it's put right. */
+  fault: string;
 }
 
 export interface Worker {
@@ -37,6 +39,8 @@ export interface Worker {
   tz: string;
   at: number;
   ended: number | null;
+  /** What its facts rest on, as this program counted it. Never the model's own claim. */
+  basis: string;
   parts: Part[];
 }
 
@@ -44,26 +48,77 @@ export type WorkerUpdate =
   | { type: 'worker'; worker: Worker }
   | { type: 'part'; worker: string; position: number; from: number; text: string };
 
-type Row = Omit<Worker, 'can' | 'parts' | 'modelName'> & { can: string };
+type Row = Omit<Worker, 'can' | 'parts' | 'modelName'> & { can: string; checked: number };
 
 const ACTIVE = new Set<WorkerState>(['queued', 'working', 'needs_you']);
 const MOST_AT_ONCE = 10;
 const MOST_PARTS = 8;
 const TOOL_ROUNDS = 12;
-/** Building something takes many small steps. */
 const MOST_UNREAD = 4;
 const UNREAD = 'Your last tool call could not be read, so nothing happened. Make that one call again. If you have nothing left to do, write your answer without a tool.';
+/** Building something takes many small steps. */
 const HANDS_ON_ROUNDS = 40;
+const CHECK_ROUNDS = 30;
+const MOST_FINDINGS = 12;
 const CHARS_PER_TOKEN = 3;
 const SAVE_EVERY_MS = 400;
 const RETRY_AFTER_MS = [5_000, 20_000, 60_000, 180_000];
+
+const DOUBT = `The piece is written. Before the person reads it, go through it as an expert who doubts it. They will act on it, so a wrong fact costs them more than a missing one. Look for:
+- fact: something stated about the world that may not be true, or things that don't exist or don't go together. For every product, format, size and version, ask whether that combination is real. A setting or feature it assumes someone's own software has is a guess too.
+- sum: numbers that don't add up, or that disagree between parts. Do the sums again.
+- assumption: something the whole answer rests on, where the likeliest way it fails isn't dealt with.
+- missing: something the task asked for that isn't there, or that a later message changed.`;
+const LOOK_UP = `Look up the facts that matter most, before anything else. You may remember them wrongly, so being sure is no reason to skip one. Start with those the advice depends on, and the names and formats. Search in general words, never with anything about the person or their project, then open the page that would settle it. Stop when the important ones are settled.`;
+const FINISH = `Then call check. In "problems", only what would mislead them, worst first. In "confirmed", the facts a page you opened bears out. Give the page's link as "source" for both. Leave style alone.`;
+
+const CHECK: Tool = {
+  type: 'function',
+  function: {
+    name: 'check',
+    description: 'What checking found. Empty lists mean it holds and nothing was looked up.',
+    parameters: {
+      type: 'object',
+      properties: {
+        problems: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              part: { type: 'integer', description: 'The number of the part it is in' },
+              kind: { type: 'string', enum: ['fact', 'sum', 'assumption', 'missing'] },
+              wrong: { type: 'string', description: 'The words that are wrong, and why' },
+              instead: { type: 'string', description: 'What is right' },
+              source: { type: 'string', description: 'The link of the page that shows it' },
+            },
+            required: ['part', 'kind', 'wrong'],
+          },
+        },
+        confirmed: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              part: { type: 'integer' },
+              words: { type: 'string', description: 'The sentence or phrase, copied exactly from the part' },
+              source: { type: 'string', description: 'The link of the page that shows it' },
+            },
+            required: ['part', 'words', 'source'],
+          },
+        },
+      },
+      required: ['problems'],
+    },
+  },
+};
 
 /** Something new was said to this worker, so what it's writing may already be out of date. */
 class Changed extends Error {}
 
 const RULES = `You are a worker. You were handed one piece of work by an assistant that is talking to a person. You work on it alone, in the background, one part at a time. The person can read your work and talk to you.
 
-- Do the real work. Be specific: numbers, names, steps, trade-offs. Say how sure you are, and mark what is an estimate.
+- Do the real work. Be specific: numbers, names, steps, trade-offs.
+- Never let a guess read like a fact. A number you worked out or remember is "about 40 ms, my estimate" or "from memory", said once for a whole table when it covers all of it. "Measured" is only for what you ran yourself.
 - Write plainly, in Markdown. Lead with what matters. No introductions, no "in this section", no repeating of other parts.
 - Never claim to have measured, run, built or looked up something you didn't. If something needs measuring, say how to measure it.
 - When something they said later changes the task, the later words win.
@@ -136,8 +191,8 @@ export class Workers {
     this.db.transaction(() => {
       this.db
         .query(
-          `INSERT INTO workers (id, number, rev, title, task, question, state, doing, difficulty, model, why, can, tz, at)
-           VALUES (?, ?, ?, ?, ?, ?, 'queued', 'Waiting to start', ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO workers (id, number, rev, title, task, question, state, doing, difficulty, model, why, can, tz, at, checked)
+           VALUES (?, ?, ?, ?, ?, ?, 'queued', 'Waiting to start', ?, ?, ?, ?, ?, ?, 0)`,
         )
         .run(
           id,
@@ -261,7 +316,8 @@ export class Workers {
     else {
       const position = worker.parts.findIndex(({ state }) => state !== 'done');
       if (position !== -1) return this.writePart(worker, position, signal);
-      return this.summarise(worker, signal);
+      if (this.isChecked(worker)) return this.summarise(worker, signal);
+      await this.check(worker, signal);
     }
     return false;
   }
@@ -299,7 +355,7 @@ export class Workers {
       .map((title) => title.replace(/^(part\s*)?\d+[.:)]\s*/i, '').slice(0, 80))
       .filter(Boolean)
       .slice(0, MOST_PARTS);
-    this.savePlan(worker.id, (titles.length ? titles : [worker.title]).map((title) => ({ title, text: '', state: 'waiting' })));
+    this.savePlan(worker.id, (titles.length ? titles : [worker.title]).map((title) => ({ title, text: '', state: 'waiting', fault: '' })));
     this.applied(seen);
   }
 
@@ -353,10 +409,76 @@ export class Workers {
     const kept = worker.parts
       .map((part, i): Part => ({ ...part, title: renamed.get(i) || part.title, state: rewrite.has(i) || part.state === 'writing' ? 'waiting' : part.state }))
       .filter((_, i) => !remove.has(i));
-    const added = asList(fields?.['add']).map(asText).filter(Boolean).map((title): Part => ({ title: title.slice(0, 80), text: '', state: 'waiting' }));
+    const taken = new Set(kept.map(({ title }) => title.toLowerCase()));
+    const added = asList(fields?.['add'])
+      .map(asText)
+      .filter((title) => title && !taken.has(title.toLowerCase()) && taken.add(title.toLowerCase()))
+      .map((title): Part => ({ title: title.slice(0, 80), text: '', state: 'waiting', fault: '' }));
     const next = [...kept, ...added].slice(0, MOST_PARTS + 4);
     this.savePlan(worker.id, next.length ? next : worker.parts);
+    this.set(worker.id, { checked: 0 });
     this.applied(changes);
+  }
+
+  /** Building is checked by running it, and a short piece by whoever reads it. */
+  private isChecked(worker: Worker): boolean {
+    const { checked } = this.db.query('SELECT checked FROM workers WHERE id = ?').get(worker.id) as { checked: number };
+    return checked === 1 || worker.parts.length === 1 || this.handsOn(worker);
+  }
+
+  /**
+   * Reads the whole piece as someone who doubts it, looks up what it can, and sends parts back to be put right.
+   * A model repeats what it believes, so a fact only counts as settled with a page that was really opened.
+   */
+  private async check(worker: Worker, signal: AbortSignal): Promise<void> {
+    const doing = 'Checking its own work';
+    this.set(worker.id, { state: 'working', doing });
+    const outside = this.capabilities.filter(({ readsOutside }) => readsOutside);
+    const opened = new Set<string>();
+    const turns: Turn[] = [
+      { role: 'system', content: this.background(worker, outside) },
+      { role: 'user', content: [this.written(worker, -1), DOUBT, outside.length ? LOOK_UP : '', FINISH].filter(Boolean).join('\n\n') },
+    ];
+    let found: Fields | null = null;
+    let unread = 0;
+    for (let round = 0; !found && round < CHECK_ROUNDS; round++) {
+      const last = round === CHECK_ROUNDS - 1;
+      let raw = '';
+      const reply = await this.desk
+        .ask(this.choice(worker), {
+          purpose: 'worker',
+          priority: LATER,
+          signal,
+          effort: 'medium',
+          turns: fitted(turns, this.room(worker)),
+          tools: last ? [CHECK] : [...outside.flatMap(({ tools }) => tools), CHECK],
+          onText: (words) => (raw += words),
+        })
+        .catch((error: unknown): Reply | null => {
+          if (!(error instanceof Unreadable) || ++unread > MOST_UNREAD) throw error;
+          return null;
+        });
+      if (!reply) {
+        turns.push({ role: 'user', content: UNREAD });
+        continue;
+      }
+      const verdict = reply.toolCalls.find(({ function: { name } }) => name === 'check');
+      if (verdict) found = readArguments(verdict);
+      else if (!reply.toolCalls.length) break;
+      if (found) break;
+      turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls });
+      for (const call of reply.toolCalls) {
+        const input = readArguments(call);
+        const capability = outside.find(({ tools }) => tools.some((tool) => tool.function.name === call.function.name));
+        if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(input)}` });
+        const content = capability ? await capability.use(call.function.name, input, { worker, signal, opened: (link) => opened.add(link) }) : 'You can’t use that here.';
+        turns.push({ role: 'tool', tool_call_id: call.id, content });
+      }
+    }
+    this.db.transaction(() => {
+      this.savePlan(worker.id, corrected(worker.parts, found, opened));
+      this.set(worker.id, { checked: 1, basis: describeBasis(opened.size) });
+    })();
   }
 
   private async writePart(worker: Worker, position: number, signal: AbortSignal): Promise<boolean> {
@@ -364,7 +486,9 @@ export class Workers {
     const key = `${worker.id}/${position}`;
     const handsOn = this.handsOn(worker);
     const carryingOn = !handsOn && part.state === 'writing' && part.text !== '';
-    const doing = worker.parts.length > 1 ? `Part ${position + 1} of ${worker.parts.length}: ${part.title}` : part.title;
+    const doing = part.fault
+      ? `Putting right part ${position + 1} of ${worker.parts.length}: ${part.title}`
+      : worker.parts.length > 1 ? `Part ${position + 1} of ${worker.parts.length}: ${part.title}` : part.title;
     const already = carryingOn ? part.text : '';
     this.savePart(worker.id, position, { state: 'writing', text: already });
     this.live.set(key, already);
@@ -387,6 +511,11 @@ export class Workers {
         { role: 'assistant', content: already },
         { role: 'user', content: 'You were interrupted there. Carry on with the next paragraph. Repeat nothing. If it was already complete, send only "Done."' },
       );
+    } else if (part.text && part.fault) {
+      turns.push({
+        role: 'user',
+        content: `You wrote this part already:\n"""\n${part.text}\n"""\n\nChecking it found this:\n${part.fault}\n\nWrite the part again with that put right, and keep everything else as it is, links included. Put the link beside a fact that came with one. Don't mention the checking.`,
+      });
     } else if (part.text) {
       turns.push({
         role: 'user',
@@ -456,7 +585,7 @@ export class Workers {
           const capability = web.find((c) => c.tools.some((tool) => tool.function.name === call.function.name));
           if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(readArguments(call))}` });
           const content = capability
-            ? await capability.use(call.function.name, readArguments(call), { worker, signal })
+            ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened: () => {} })
             : outside
               ? 'You can’t use that here.'
               : useTool(this.store, call, null);
@@ -465,7 +594,7 @@ export class Workers {
         this.set(worker.id, { doing });
       }
       if (!text.trim()) throw new ModelError('The model had nothing to say.', true);
-      this.savePart(worker.id, position, { text: [withoutTitle(text, part.title), ...web.flatMap((each) => each.receipt?.(worker) ?? [])].join('\n\n'), state: 'done' });
+      this.savePart(worker.id, position, { text: [withoutTitle(text, part.title), ...web.flatMap((each) => each.receipt?.(worker) ?? [])].join('\n\n'), state: 'done', fault: '' });
       this.tellEveryone(worker.id);
       return false;
     } catch (error) {
@@ -489,7 +618,7 @@ export class Workers {
         { role: 'system', content: this.background(worker) },
         {
           role: 'user',
-          content: `${this.written(worker, -1)}\n\nThe work is finished. Write what the person reads first: the answer, then the two or three things that matter most, in under 90 words. Plain sentences or a short list. No heading. They can open the full piece from here, so don't describe it.${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
+          content: `${this.written(worker, -1)}\n\nThe work is finished. Write what the person reads first: the answer, then the two or three things that matter most, in under 90 words. Plain sentences or a short list. No heading. They can open the full piece from here, so don't describe it. Say it's an estimate where the piece says so.${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
         },
       ],
       onText: (text) => (summary += text),
@@ -546,10 +675,10 @@ export class Workers {
     return (this.desk.byId(worker.model)?.model.context ?? 32_000) * CHARS_PER_TOKEN * 0.65;
   }
 
-  private background(worker: Worker): string {
+  private background(worker: Worker, more: Capability[] = []): string {
     const said = this.store.before(Number.MAX_SAFE_INTEGER, 40, worker.id).filter(({ author }) => author !== 'chat').slice(1);
     const notes = this.notes.forText(`${worker.title} ${worker.task}`);
-    const web = this.capabilities.filter(({ name }) => worker.can.includes(name));
+    const web = this.capabilities.filter((each) => worker.can.includes(each.name) || more.includes(each));
     return [
       RULES,
       web.length ? web.map(({ about }) => about).join('\n') : "You can't open web pages or run anything. You work from what you know and what is in the conversation.",
@@ -586,7 +715,9 @@ export class Workers {
     this.db.transaction(() => {
       this.db.query('DELETE FROM parts WHERE worker = ?').run(id);
       parts.forEach((part, i) =>
-        this.db.query('INSERT INTO parts VALUES (?, ?, ?, ?, ?)').run(id, i, part.title, part.text, part.state),
+        this.db
+          .query('INSERT INTO parts (worker, position, title, text, state, fault) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(id, i, part.title, part.text, part.state, part.fault),
       );
     })();
     this.tellEveryone(id);
@@ -596,6 +727,7 @@ export class Workers {
     if (change.text !== undefined) {
       this.db.query('UPDATE parts SET text = ? WHERE worker = ? AND position = ?').run(change.text, id, position);
     }
+    if (change.fault !== undefined) this.db.query('UPDATE parts SET fault = ? WHERE worker = ? AND position = ?').run(change.fault, id, position);
     if (change.state) this.db.query('UPDATE parts SET state = ? WHERE worker = ? AND position = ?').run(change.state, id, position);
   }
 
@@ -613,7 +745,7 @@ export class Workers {
   }
 
   private describe(row: Row): Worker {
-    const parts = this.db.query('SELECT title, text, state FROM parts WHERE worker = ? ORDER BY position').all(row.id);
+    const parts = this.db.query('SELECT title, text, state, fault FROM parts WHERE worker = ? ORDER BY position').all(row.id);
     const name = this.db.query('SELECT name FROM models WHERE id = ?').get(row.model) as { name: string } | null;
     return { ...row, can: JSON.parse(row.can) as string[], modelName: name?.name ?? null, parts: parts as Part[] };
   }
@@ -643,9 +775,49 @@ export function describeWorker(worker: Worker, now = Date.now()): string {
 }
 
 /** The finished piece as one document. */
-export function wholePiece({ title, parts }: Worker): string {
+export function wholePiece({ title, parts, basis }: Worker): string {
   if (parts.length === 1) return `# ${title}\n\n${parts[0]!.text}`;
-  return `# ${title}\n\n${parts.map((part) => `## ${part.title}\n\n${part.text}`).join('\n\n')}`;
+  return [`# ${title}`, ...parts.map((part) => `## ${part.title}\n\n${part.text}`), ...(basis ? [`*${basis}*`] : [])].join('\n\n');
+}
+
+function describeBasis(pages: number): string {
+  const rest = 'come from what the model remembers or works out, so check one before you rely on it.';
+  if (!pages) return `Nothing here was looked up. Its facts and numbers ${rest}`;
+  return `Checked against ${pages} ${pages === 1 ? 'page' : 'pages'}, linked beside what they bear out. Facts and numbers without a link ${rest}`;
+}
+
+/** Links what was borne out, and sends back the parts with something wrong. A link counts only if that page was opened. */
+export function corrected(parts: Part[], found: Fields | null, opened: Set<string>): Part[] {
+  const faults = new Map<number, string[]>();
+  for (const each of asList(found?.['problems']).slice(0, MOST_FINDINGS)) {
+    const { part, kind, wrong, instead, source } = (each ?? {}) as Fields;
+    const at = Number(part) - 1;
+    const what = asText(wrong).slice(0, 600);
+    if (!parts[at] || !what) continue;
+    const right = asText(instead).slice(0, 600);
+    const link = asText(source);
+    const put =
+      kind === 'fact' && !opened.has(link)
+        ? 'Nobody could look this up. Leave it out, or say plainly that you are not sure. Don’t swap it for another fact from memory.'
+        : [right && `Right is: ${right}`, opened.has(link) && `Source: ${link}`].filter(Boolean).join(' ');
+    faults.set(at, [...(faults.get(at) ?? []), `- ${what} ${put}`.trim()]);
+  }
+  const confirmed = asList(found?.['confirmed']).map((each) => (each ?? {}) as Fields);
+  return parts.map((part, i): Part => {
+    const text = confirmed
+      .filter(({ part: number, source }) => Number(number) === i + 1 && opened.has(asText(source)))
+      .reduce((all, { words, source }) => linked(all, asText(words), asText(source)), part.text);
+    const fault = faults.get(i)?.join('\n') ?? '';
+    return fault ? { ...part, text, fault, state: 'waiting' } : { ...part, text };
+  });
+}
+
+function linked(text: string, words: string, link: string): string {
+  const at = words.length > 7 ? text.indexOf(words) : -1;
+  const plain = at !== -1 && (text.slice(0, at).match(/^```/gm) ?? []).length % 2 === 0;
+  if (!plain || text.includes(`${words} ([source](${link})`)) return text;
+  const inside = /[.,;:]$/.test(words) ? words.length - 1 : words.length;
+  return `${text.slice(0, at + inside)} ([source](${link}))${text.slice(at + inside)}`;
 }
 
 function wholeParagraphs(text: string): string {

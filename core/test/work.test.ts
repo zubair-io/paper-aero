@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import type { Capability } from '../src/capability.ts';
 import { mayNeedMore } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
 import { describeWorker, wholePiece } from '../src/workers.ts';
@@ -141,7 +142,7 @@ describe('workers', () => {
     await home.idle();
     const done = home.workers.byNumber(1)!;
     expect(done).toMatchObject({ state: 'done', question: asked.id, title: 'Fast opening', summary: 'Decode the embedded preview first.' });
-    expect(wholePiece(done)).toBe('# Fast opening\n\n## Launch\n\nAbout 1, for 250 ms.\n\n## Memory\n\nAbout 2, for 250 ms.');
+    expect(wholePiece(done)).toStartWith('# Fast opening\n\n## Launch\n\nAbout 1, for 250 ms.\n\n## Memory\n\nAbout 2, for 250 ms.\n\n*Nothing here was looked up.');
     expect(home.store.latest(10).filter(({ worker }) => worker)).toMatchObject([{ text: 'Decode the embedded preview first.', subject: 'Fast opening' }]);
     expect(home.store.latest(10, done.id).map(({ author }) => author)).toEqual(['main']);
   });
@@ -187,6 +188,69 @@ describe('workers', () => {
     await home.idle();
     expect(home.store.answerTo(short.id)!.text).toBe('Updating the worker to 200 ms.');
     expect(home.store.answerTo(asking.id)!.text).toBe('Updating the worker to 200 ms.\n\nI passed that to worker 1.');
+  });
+
+  test('it doubts its own work, looks facts up, and only a page it opened settles one', async () => {
+    const page = 'https://example.com/lenses';
+    let fixing = '';
+    const lookUp: Capability = {
+      name: 'web',
+      summary: 'read pages',
+      about: 'You can read pages.',
+      tools: [{ type: 'function', function: { name: 'open_page', description: '', parameters: {} } }],
+      readsOutside: true,
+      doing: () => 'Reading',
+      use: async (_tool, _input, { opened }) => (opened?.(page), 'The 35 weighs 300 g.'),
+    };
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Lenses', task: 'Compare lenses', difficulty: 2 });
+        if (has(tools, 'plan')) return call('plan', { parts: ['Weight', 'Price'] });
+        if (has(tools, 'check')) {
+          if (turns.at(-1)!.role !== 'tool') return call('open_page', { link: page });
+          return call('check', {
+            problems: [
+              { part: 2, kind: 'fact', wrong: 'It says 900.', instead: '700', source: 'https://made.up/' },
+              { part: 2, kind: 'sum', wrong: '2 and 2 is not 5.', instead: '4' },
+              { part: 9, kind: 'fact', wrong: 'No such part.' },
+            ],
+            confirmed: [
+              { part: 1, words: 'The 35 weighs 300 g.', source: page },
+              { part: 1, words: 'It is black.', source: 'https://made.up/' },
+            ],
+          });
+        }
+        if (!has(tools, 'ask_person')) return write('Take the 35.');
+        if (last(turns).includes('Checking it found this')) {
+          fixing = last(turns);
+          return write('The price is not known. 2 and 2 is 4.');
+        }
+        return write(/Write part 1/.test(last(turns)) ? 'The 35 weighs 300 g. It is black.' : 'It costs 900. 2 and 2 is 5.');
+      }),
+      folder(),
+      { capabilities: [lookUp] },
+    );
+    home.say('Compare my lenses.');
+    await home.idle();
+    const piece = wholePiece(home.workers.byNumber(1)!);
+    expect(piece).toContain(`The 35 weighs 300 g ([source](${page})). It is black.\n`);
+    expect(piece).toContain('The price is not known. 2 and 2 is 4.');
+    expect(piece).toContain('*Checked against 1 page');
+    expect(fixing).toContain('It says 900. Nobody could look this up.');
+    expect(fixing).not.toContain('700');
+    expect(fixing).toContain('2 and 2 is not 5. Right is: 4');
+  });
+
+  test('a change never adds a part that is already there', async () => {
+    const hold = gate();
+    const home = openWith(worker({ part: () => hold.opened, revise: { rewrite: [], add: ['memory', 'Batteries', 'batteries'] } }));
+    home.say('Investigate fast opening');
+    await until('the first part starts', () => home.workers.byNumber(1)?.doing.startsWith('Part 1'));
+    home.say('Actually, change it.');
+    await home.chat.idle();
+    hold.open();
+    await home.idle();
+    expect(home.workers.byNumber(1)!.parts.map(({ title }) => title)).toEqual(['Launch', 'Memory', 'Batteries']);
   });
 
   test('a changed number leaves the titles too', async () => {

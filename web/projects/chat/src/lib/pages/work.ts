@@ -83,9 +83,11 @@ export class Work {
   }
 
   protected async copy(): Promise<void> {
-    const { title, parts } = this.worker()!;
+    const { title, parts, basis } = this.worker()!;
     const body = parts.map((part) => (parts.length > 1 ? `## ${part.title}\n\n${part.text}` : part.text));
-    await navigator.clipboard.writeText([`# ${title}`, ...body].join('\n\n'));
+    await navigator.clipboard.writeText(
+      [`# ${title}`, ...body, ...(basis ? [`*${basis}*`] : [])].join('\n\n'),
+    );
     this.copied.set(true);
     setTimeout(() => this.copied.set(false), 2_000);
   }

@@ -22,7 +22,7 @@ const build = env['BUILD_FOLDER'] ? workshop({ folder: resolve(env['BUILD_FOLDER
 if (env['BUILD_FOLDER'] && !build) console.log('Workers can’t build here: there is no way to shut their commands in. Linux needs bubblewrap.');
 const home = openHome({
   folder,
-  capabilities: [web({ searchKey: env['BRAVE_SEARCH_KEY'] }), ...(build ? [build] : [])],
+  capabilities: [...(env['LOOK_UP'] === 'no' ? [] : [web({ searchKey: env['BRAVE_SEARCH_KEY'] })]), ...(build ? [build] : [])],
   connections: url && model ? [{ id: 'env', name: env['MODEL_FROM'] ?? providerAt(url), url, key: key || null, slots: Number(env['MODEL_SLOTS']) || undefined, models: [model] }] : [],
 });
 const setupCode = newSetupCode();

@@ -20,5 +20,12 @@ export interface Capability {
   handsOn?: boolean;
   /** What really happened since the last time this was called, as this program saw it. Added to the worker's own words. */
   receipt?(worker: Worker): string;
-  use(tool: string, input: Record<string, unknown>, context: { worker: Worker; signal: AbortSignal }): Promise<string>;
+  use(tool: string, input: Record<string, unknown>, context: Use): Promise<string>;
+}
+
+export interface Use {
+  worker: Worker;
+  signal: AbortSignal;
+  /** Told about each page that was really read, so nothing else can be given as a source. */
+  opened?: (link: string) => void;
 }

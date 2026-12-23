@@ -145,6 +145,11 @@ const MIGRATIONS = [
 
   CREATE VIRTUAL TABLE found USING fts5(kind UNINDEXED, id UNINDEXED, text, tokenize = 'porter unicode61');
   `,
+  `
+  ALTER TABLE workers ADD COLUMN checked INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE workers ADD COLUMN basis TEXT NOT NULL DEFAULT '';
+  ALTER TABLE parts ADD COLUMN fault TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 export function openDatabase(path: string): Database {

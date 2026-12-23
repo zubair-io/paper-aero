@@ -1,14 +1,14 @@
 /**
  * Holds one real conversation with a real model and prints what happened, as Markdown.
  *
- *   bun e2e/talk.ts http://localhost:11434/v1 qwen3:4b [seconds between messages] [target | hard | build]
+ *   bun e2e/talk.ts http://localhost:11434/v1 qwen3:4b [seconds between messages] [target | hard | build | eclipse]
  *
  * A restart in the middle is part of the hard one. EFFORT=none keeps a small model from thinking for minutes.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openHome, workshop, type Home } from '../core/src/index.ts';
+import { openHome, web, workshop, type Home } from '../core/src/index.ts';
 import { CompatibleModel, type Effort } from '../core/src/model.ts';
 import { wholePiece } from '../core/src/workers.ts';
 
@@ -50,6 +50,9 @@ While you're working, I want to continue chatting.`,
     'Which network did I first say, and what is it now?',
     'What’s 15% of 84?',
   ],
+  eclipse: [
+    'I want to see the next total solar eclipse. Investigate when it is and where to go: compare three places by how long it lasts, the chance of a clear sky and how easy they are to reach. Name the biggest risks and give me a plan.',
+  ],
   build: [
     `Build me the first piece of Maple Preview: a small command line tool in one language you have here, called preview, that opens a RAW photo file and gets the largest JPEG preview out of it as fast as possible. It should read the TIFF structure (the way DNG, NEF, ARW and CR2 files are laid out) and must not read the whole file into memory. It prints the size of the preview and how many milliseconds it took. Test it with files you make yourself, one of them at least 100 megabytes, and show me the times.`,
     'How is the build going?',
@@ -58,7 +61,7 @@ While you're working, I want to continue chatting.`,
 
 const conversation = CONVERSATIONS[which];
 if (!conversation) throw new Error(`There is no conversation called ${which}.`);
-/** KEEP=<folder> leaves the conversation there, to open in the app. BUILD=<folder> lets workers build. */
+/** KEEP=<folder> leaves the conversation there, to open in the app. BUILD=<folder> lets workers build. LOOK_UP=no keeps them off the web. */
 const keep = process.env['KEEP'];
 const folder = keep ?? mkdtempSync(join(tmpdir(), 'paper-aero-talk-'));
 const build = process.env['BUILD'] ? workshop({ folder: process.env['BUILD'] }) : null;
@@ -66,7 +69,7 @@ if (process.env['BUILD'] && !build) throw new Error('Commands can’t be shut in
 const effort = process.env['EFFORT'] as Effort | undefined;
 const openIt = () => openHome({
   folder,
-  capabilities: build ? [build] : [],
+  capabilities: [...(process.env['LOOK_UP'] === 'no' ? [] : [web({ searchKey: process.env['BRAVE_SEARCH_KEY'] })]), ...(build ? [build] : [])],
   ...(effort
     ? {
         connect: ({ url, key }, name) => {

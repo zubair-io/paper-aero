@@ -14,6 +14,11 @@ const server: Bun.Server<undefined> = Bun.serve({
     if (pathname === '/search') {
       return Response.json({ web: { results: [{ title: '<b>Previews</b>', url: `${server.url}page`, description: `About ${searchParams.get('q')}` }] } });
     }
+    if (pathname === '/w/api.php') return Response.json({ query: { search: [{ title: 'Raw image format', snippet: 'A <b>raw</b> file' }] } });
+    if (pathname === '/wiki/Raw_image_format') {
+      const lines = Array.from({ length: 900 }, (_, i) => `<p>${i === 700 ? 'Cameras by Example write EXR3 files.' : `Line ${i} about something else entirely.`}</p>`);
+      return new Response(lines.join(''), { headers: { 'content-type': 'text/html' } });
+    }
     if (pathname === '/home') return Response.redirect('http://10.0.0.1/admin');
     if (pathname === '/moved') return Response.redirect('/page');
     if (pathname === '/photo') return new Response('x', { headers: { 'content-type': 'image/png' } });
@@ -44,7 +49,6 @@ describe('the web', () => {
 
   test('opens links from the task, follows them, and never leaves the public web', async () => {
     const reader = web({ mayOpen: here });
-    expect(reader.tools).toHaveLength(1);
     const usedUp = web({ searchKey: 'k', maySearch: async () => false, searchAt: `${server.url}search` });
     expect(await usedUp.use('web_search', { words: 'raw' }, { worker: worker(''), signal })).toContain('left for today');
     const context = { worker: worker(`Read ${server.url}moved, ${server.url}home and ${server.url}photo. Also http://192.168.0.1/`), signal };
@@ -52,6 +56,18 @@ describe('the web', () => {
     expect(await reader.use('open_page', { link: `${server.url}home` }, context)).toContain('public web');
     expect(await reader.use('open_page', { link: `${server.url}photo` }, context)).toContain('isn’t a page of text');
     expect(await reader.use('open_page', { link: 'http://192.168.0.1/' }, context)).toContain('public web');
+  });
+
+  test('without a key it searches Wikipedia, and finds the passage that matters on a long page', async () => {
+    const reader = web({ mayOpen: here, wikipediaAt: `${server.url}` });
+    const opened: string[] = [];
+    const context = { worker: worker('Which cameras write EXR3?'), signal, opened: (link: string) => opened.push(link) };
+    const link = `${server.url}wiki/Raw_image_format`;
+    expect(await reader.use('web_search', { words: 'raw formats' }, context)).toContain(`${link}\nRaw image format\nA raw file`);
+    const page = await reader.use('open_page', { link, look_for: 'EXR3 Example' }, context);
+    expect(page).toContain('Line 699 about something else entirely.\nCameras by Example write EXR3 files.\nLine 701');
+    expect(await reader.use('open_page', { link: 'https://elsewhere.example/' }, context)).toContain('only open a link you were shown');
+    expect(opened).toEqual([link]);
   });
 
   test('knows which addresses are public', () => {

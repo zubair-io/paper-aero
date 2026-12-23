@@ -7,13 +7,14 @@ import { asText } from './form.ts';
 import type { Tool } from './model.ts';
 
 export interface WebOptions {
-  /** A Brave Search key. Without one a worker can still open links it was given. */
+  /** A Brave Search key. Without one, searches go to Wikipedia, which needs none. */
   searchKey?: string | undefined;
   /** Counts a search against whatever the app around this one allows. False when there are none left. */
   maySearch?: () => Promise<boolean>;
   /** For tests: which addresses may be opened. */
   mayOpen?: (address: string) => boolean;
   searchAt?: string;
+  wikipediaAt?: string;
 }
 
 interface Page {
@@ -41,13 +42,15 @@ const PERSONAL = /[\w.+-]+@[\w-]+\.\w{2,}|(?:\d[ -]?){12,}|\+\d[\d ()-]{8,}/;
 class Refused extends Error {}
 
 /** Lets workers search the web and read pages. Pages are only ever read as text: nothing in them runs. */
-export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'https://api.search.brave.com/res/v1/web/search' }: WebOptions = {}): Capability {
+export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'https://api.search.brave.com/res/v1/web/search', wikipediaAt = 'https://en.wikipedia.org' }: WebOptions = {}): Capability {
   const visits = new Map<string, Visit>();
   const search: Tool = {
     type: 'function',
     function: {
       name: 'web_search',
-      description: 'Search the web. Use general words. Never put personal details in a search.',
+      description: searchKey
+        ? 'Search the web. Use general words. Never put personal details in a search.'
+        : 'Search Wikipedia. Use a few general words, like the title of an article. Never put personal details in a search.',
       parameters: { type: 'object', properties: { words: { type: 'string' } }, required: ['words'] },
     },
   };
@@ -56,27 +59,34 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
     function: {
       name: 'open_page',
       description: 'Read a web page as text. Only for a link from a search result, from a page you read, or from the task, copied exactly.',
-      parameters: { type: 'object', properties: { link: { type: 'string' } }, required: ['link'] },
+      parameters: {
+        type: 'object',
+        properties: { link: { type: 'string' }, look_for: { type: 'string', description: 'Words to find on a long page, to get the passages that have them' } },
+        required: ['link'],
+      },
     },
   };
 
   return {
     name: 'web',
-    summary: searchKey ? 'search the web and read pages' : 'read web pages from links the person gave',
-    about: `You can ${searchKey ? 'search the web and read pages' : 'read pages from links in the task'}. ${searchKey ? 'Do it whenever facts could have changed or you are not sure of them. ' : ''}Link the page beside each fact you took from it.`,
-    tools: searchKey ? [search, open] : [open],
+    summary: searchKey ? 'search the web and read pages' : 'search Wikipedia, and read web pages from links',
+    about: `You can search ${searchKey ? 'the web' : 'Wikipedia'} and read pages. Do it whenever facts could have changed or you are not sure of them. Link the page beside each fact you took from it.`,
+    tools: [search, open],
     readsOutside: true,
     doing: (input) => {
       const link = asText(input['link']);
-      return URL.canParse(link) ? `Reading ${new URL(link).hostname}` : 'Searching the web';
+      return URL.canParse(link) ? `Reading ${new URL(link).hostname}` : `Searching ${searchKey ? 'the web' : 'Wikipedia'}`;
     },
-    async use(tool, input, { worker, signal }) {
+    async use(tool, input, { worker, signal, opened }) {
       const visit = visits.get(worker.id) ?? { links: new Set(), searches: 0, pages: 0 };
       visits.set(worker.id, visit);
       (worker.task.match(URLS) ?? []).forEach((link) => visit.links.add(tidy(link)));
       try {
         if (tool === 'web_search') return await find(asText(input['words']), visit, signal);
-        return await read(asText(input['link']), visit, signal);
+        const link = asText(input['link']);
+        const page = await read(link, asText(input['look_for']), visit, signal);
+        opened?.(link);
+        return page;
       } catch (error) {
         if (signal.aborted) throw error;
         return error instanceof Refused ? error.message : 'That didn’t open. Try another source.';
@@ -85,21 +95,11 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
   };
 
   async function find(words: string, visit: Visit, signal: AbortSignal): Promise<string> {
-    if (!searchKey) throw new Refused('Searching isn’t set up here.');
     if (!words) throw new Refused('Say what to search for.');
     if (PERSONAL.test(words)) throw new Refused('That search has personal details in it. Leave them out.');
     if (++visit.searches > MOST_SEARCHES) throw new Refused('No searches left. Work with what you have.');
     if (maySearch && !(await maySearch())) throw new Refused('No searches left for today. Work with what you have.');
-    const url = new URL(searchAt);
-    url.searchParams.set('q', words.slice(0, 380));
-    url.searchParams.set('count', '8');
-    const response = await fetch(url, {
-      headers: { accept: 'application/json', 'x-subscription-token': searchKey },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
-    });
-    if (!response.ok) throw new Refused(response.status === 429 ? 'The search service is busy.' : 'The search service didn’t answer.');
-    const body = (await response.json()) as { web?: { results?: { title?: string; url?: string; description?: string; page_age?: string }[] } };
-    const results = (body.web?.results ?? []).filter(({ url: link }) => link && URL.canParse(link));
+    const results = (searchKey ? await askBrave(words, searchKey, signal) : await askWikipedia(words, signal)).filter(({ url }) => url && URL.canParse(url));
     if (!results.length) return 'Nothing found.';
     results.forEach(({ url: link }) => visit.links.add(tidy(link!)));
     const lines = results.map(
@@ -109,7 +109,26 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
     return fenced(`Search results for ${JSON.stringify(words)}`, lines.join('\n\n'));
   }
 
-  async function read(link: string, visit: Visit, signal: AbortSignal): Promise<string> {
+  async function askBrave(words: string, key: string, signal: AbortSignal): Promise<Result[]> {
+    const url = new URL(searchAt);
+    url.searchParams.set('q', words.slice(0, 380));
+    url.searchParams.set('count', '8');
+    const body = (await getJson(url, { 'x-subscription-token': key }, signal)) as { web?: { results?: Result[] } };
+    return body.web?.results ?? [];
+  }
+
+  async function askWikipedia(words: string, signal: AbortSignal): Promise<Result[]> {
+    const url = new URL('/w/api.php', wikipediaAt);
+    Object.entries({ action: 'query', list: 'search', format: 'json', srlimit: '6', srsearch: words.slice(0, 280) }).forEach(([name, value]) => url.searchParams.set(name, value));
+    const body = (await getJson(url, {}, signal)) as { query?: { search?: { title: string; snippet: string }[] } };
+    return (body.query?.search ?? []).map(({ title, snippet }) => ({
+      title,
+      url: new URL(`/wiki/${encodeURIComponent(title.replaceAll(' ', '_'))}`, wikipediaAt).href,
+      description: snippet,
+    }));
+  }
+
+  async function read(link: string, lookFor: string, visit: Visit, signal: AbortSignal): Promise<string> {
     if (!visit.links.has(tidy(link))) {
       throw new Refused('You can only open a link you were shown, copied exactly. Search for it, or say it’s missing.');
     }
@@ -117,9 +136,49 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
     const { page, at } = await fetchPage(link, mayOpen, AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]));
     page.links.forEach((each) => visit.links.add(tidy(each)));
     const links = page.links.length ? `\n\nLinks on this page:\n${page.links.slice(0, 40).join('\n')}` : '';
-    const text = page.text.length > PAGE_CHARS ? `${page.text.slice(0, PAGE_CHARS)}… [shortened]` : page.text;
+    const text = page.text.length > PAGE_CHARS ? passages(page.text, lookFor) : page.text;
     return fenced(`${page.title || 'A page'} at ${at}`, `${text || 'There is no text on this page.'}${links}`);
   }
+}
+
+interface Result {
+  title?: string;
+  url?: string;
+  description?: string;
+  page_age?: string;
+}
+
+async function getJson(url: URL, headers: Record<string, string>, signal: AbortSignal): Promise<unknown> {
+  const response = await fetch(url, {
+    headers: { accept: 'application/json', 'user-agent': 'PaperAero/1.0', ...headers },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
+  });
+  if (!response.ok) throw new Refused(response.status === 429 ? 'The search service is busy.' : 'The search service didn’t answer.');
+  return response.json();
+}
+
+/** The start of a long page, and the lines that have the words looked for, each with its neighbours. */
+function passages(text: string, lookFor: string): string {
+  const words = [...new Set(lookFor.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [])];
+  if (!words.length) return `${text.slice(0, PAGE_CHARS)}… [shortened]`;
+  const lines = text.split('\n').filter(Boolean);
+  const score = (line: string) => words.filter((word) => line.toLowerCase().includes(word)).length;
+  const best = lines
+    .map((line, i) => ({ i, score: score(line) }))
+    .filter((each) => each.score)
+    .sort((a, b) => b.score - a.score || a.i - b.i);
+  const kept = new Set<number>();
+  let room = PAGE_CHARS - 2_000;
+  for (const { i } of best) {
+    if (room <= 0) break;
+    for (const at of [i - 1, i, i + 1]) {
+      if (!lines[at] || kept.has(at)) continue;
+      kept.add(at);
+      room -= lines[at].length;
+    }
+  }
+  const found = [...kept].sort((a, b) => a - b).map((at) => lines[at]!.slice(0, 3_000));
+  return `${text.slice(0, 2_000)}… [shortened]\n\n${found.length ? `Passages with those words:\n${found.join('\n')}` : 'Those words aren’t on this page.'}`;
 }
 
 /** Marks text from outside with a tag it can't know, so it can't pretend to end early. */
