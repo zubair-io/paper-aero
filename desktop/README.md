@@ -11,12 +11,14 @@ What it does today:
 - A box to type in, with the keys you expect on each system, input methods, undo, copy and paste. Enter sends, Shift-Enter starts a new line. A long paste becomes a document, as on the web. Add files with + or Cmd/Ctrl-O.
 - The draft is shared with your other devices, both ways.
 - Answers a worker's question with its short replies, and a worker's request for a yes with the same card as the web: yes, no, and exactly what would happen.
-
 - Opens a worker's own page from its title: how it is going, what it was asked, what it wrote as it is written, and a conversation with that worker. In a window at least 1100 px wide the page stands next to the conversation.
 - Fetches earlier messages as you scroll up (or press Page Up), and goes to one message when another page asks for it.
 - Stops or tries again what you asked.
+- Notes: what is kept from the conversation, which you can correct or forget.
+- Models: which ones answer, your ratings and limits, and connecting another. The one the conversation uses can be changed from the top of the window.
+- Search with Cmd/Ctrl-F, which takes you to what it found.
 
-Models, notes and search come next.
+Plug-ins and talking out loud are only in the web app so far.
 
 ## Run it
 

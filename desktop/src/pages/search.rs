@@ -217,6 +217,12 @@ pub struct SearchPage {
 
 impl EventEmitter<Go> for SearchPage {}
 
+impl gpui::Focusable for SearchPage {
+    fn focus_handle(&self, cx: &gpui::App) -> gpui::FocusHandle {
+        self.field.read(cx).focus_handle(cx)
+    }
+}
+
 impl SearchPage {
     pub fn new(client: Client, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = cx.new(|cx| TextBox::new("Search everything", cx).sized(28.0, 34.0));
@@ -255,7 +261,7 @@ impl SearchPage {
             let path = search_path(&words);
             let answer = cx
                 .background_executor()
-                .spawn(async move { client.ask::<Hits>("GET", &path, None, "") })
+                .spawn(async move { client.ask::<Hits>("GET", &path, None::<&()>, "") })
                 .await;
             let _ = page.update(cx, |page, cx| {
                 page.finding.take(&words, answer.map(|answer| answer.hits));
@@ -414,7 +420,13 @@ impl Render for SearchPage {
                 window.focus(&focus, cx);
                 focus.dispatch_action(&SelectAll, window, cx);
             }))
-            .child(scrolled_sheet(&self.theme, None, body, &self.scroll, cx))
+            .child(scrolled_sheet(
+                &self.theme,
+                None,
+                body,
+                Some(&self.scroll),
+                cx,
+            ))
     }
 }
 

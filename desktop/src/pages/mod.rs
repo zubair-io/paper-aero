@@ -6,13 +6,14 @@ mod work;
 
 use crate::chat::Chat;
 use crate::exchange::Exchange;
+use crate::models::ModelChoices;
 use crate::theme::{LIGHT, Theme};
 use gpui::{
-    AnyElement, AnyView, App, Context, Entity, EventEmitter, KeyBinding, Role, ScrollHandle,
-    SharedString, Subscription, Window, actions, div, prelude::*, px,
+    AnyElement, AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
+    Role, ScrollHandle, SharedString, Subscription, Window, actions, div, prelude::*, px,
 };
 
-actions!(pages, [Close, OpenSearch]);
+actions!(pages, [Close, OpenSearch, NextStop, PreviousStop]);
 
 pub use crate::exchange::COLUMN;
 
@@ -46,6 +47,8 @@ pub enum Go {
 pub struct OpenPage {
     pub page: Page,
     pub view: AnyView,
+    /// What holds everything the keyboard can reach in it.
+    pub focus: FocusHandle,
     _going: Subscription,
 }
 
@@ -58,7 +61,26 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", Close, Some("Chat")),
         KeyBinding::new(find, OpenSearch, Some("Chat")),
+        KeyBinding::new("tab", NextStop, Some("Chat")),
+        KeyBinding::new("shift-tab", PreviousStop, Some("Chat")),
     ]);
+}
+
+/// Moves the keyboard to the next or previous thing in `page`, passing over the conversation that
+/// lies under it.
+pub fn step(page: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
+    let start = window.focused(cx);
+    loop {
+        if back {
+            window.focus_prev(cx)
+        } else {
+            window.focus_next(cx)
+        }
+        let now = window.focused(cx);
+        if now.is_none() || now == start || page.contains_focused(window, cx) {
+            return;
+        }
+    }
 }
 
 /// Opens a page. `at` is the message to open a worker's page at, by its `ord`.
@@ -66,6 +88,7 @@ pub fn open(
     page: Page,
     at: Option<i64>,
     exchange: Entity<Exchange>,
+    models: Entity<ModelChoices>,
     window: &mut Window,
     cx: &mut Context<Chat>,
 ) -> OpenPage {
@@ -83,7 +106,7 @@ pub fn open(
             opened(page, view, window, cx)
         }
         Page::Models => {
-            let view = cx.new(|cx| models::ModelsPage::new(client, window, cx));
+            let view = cx.new(|cx| models::ModelsPage::new(models, window, cx));
             opened(page, view, window, cx)
         }
         Page::Search => {
@@ -93,18 +116,20 @@ pub fn open(
     }
 }
 
-fn opened<V: Render + EventEmitter<Go>>(
+fn opened<V: Render + Focusable + EventEmitter<Go>>(
     page: Page,
     view: Entity<V>,
     window: &mut Window,
     cx: &mut Context<Chat>,
 ) -> OpenPage {
+    let focus = view.focus_handle(cx);
     let going = cx.subscribe_in(&view, window, |chat, _, go: &Go, window, cx| {
         chat.go(go.clone(), window, cx)
     });
     OpenPage {
         page,
         view: view.into(),
+        focus,
         _going: going,
     }
 }
@@ -117,15 +142,15 @@ pub fn sheet<V: Render + EventEmitter<Go>>(
     body: impl IntoElement,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    scrolled_sheet(theme, title, body, &ScrollHandle::new(), cx)
+    scrolled_sheet(theme, title, body, None, cx)
 }
 
-/// A `sheet` whose page moves it, through a handle the page keeps.
+/// A `sheet` whose scrolling the page can follow and change.
 pub fn scrolled_sheet<V: Render + EventEmitter<Go>>(
     theme: &Theme,
     title: Option<SharedString>,
     body: impl IntoElement,
-    scroll: &ScrollHandle,
+    scroll: Option<&ScrollHandle>,
     cx: &mut Context<V>,
 ) -> AnyElement {
     div()
@@ -136,7 +161,7 @@ pub fn scrolled_sheet<V: Render + EventEmitter<Go>>(
                 .id("sheet")
                 .size_full()
                 .overflow_y_scroll()
-                .track_scroll(scroll)
+                .when_some(scroll, |sheet, scroll| sheet.track_scroll(scroll))
                 .flex()
                 .flex_col()
                 .items_center()

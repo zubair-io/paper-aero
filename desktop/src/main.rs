@@ -7,9 +7,12 @@ mod editing;
 mod exchange;
 mod home;
 mod markdown;
+mod model_picker;
+mod models;
 mod pages;
 mod prose;
 mod rows;
+mod select;
 mod text_box;
 mod theme;
 #[allow(dead_code)]
@@ -63,6 +66,7 @@ fn main() {
         composer::bind_keys(cx);
         chat::bind_keys(cx);
         pages::bind_keys(cx);
+        select::bind_keys(cx);
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("ctrl-q", Quit, None),

@@ -209,6 +209,12 @@ pub struct WorkPage {
 
 impl EventEmitter<Go> for WorkPage {}
 
+impl gpui::Focusable for WorkPage {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl WorkPage {
     pub fn new(
         id: String,

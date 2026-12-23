@@ -10,6 +10,7 @@ use gpui::{
     prelude::*, px, relative, size,
 };
 use std::ops::Range;
+use unicode_segmentation::UnicodeSegmentation;
 
 actions!(
     text_box,
@@ -47,6 +48,9 @@ actions!(
 pub const CONTEXT: &str = "TextBox";
 pub const SIZE: f32 = 17.0;
 pub const LINE: f32 = 26.0;
+/// What a hidden box shows for each character.
+const DOT: &str = "•";
+
 pub fn bind_keys(cx: &mut App) {
     let context = Some(CONTEXT);
     let mac = cfg!(target_os = "macos");
@@ -133,6 +137,8 @@ pub struct TextBox {
     holds_pastes: bool,
     size: f32,
     line: f32,
+    name: Option<SharedString>,
+    hidden: bool,
     selecting: bool,
     layout: Option<Layout>,
 }
@@ -144,11 +150,39 @@ struct Layout {
     lines: Vec<(usize, WrappedLine)>,
     bounds: Bounds<Pixels>,
     line_height: Pixels,
+    dots: Option<Dots>,
+}
+
+/// Where each character of a hidden text starts, and last where the text ends. The dots on screen
+/// have other byte offsets than the text they stand for.
+struct Dots(Vec<usize>);
+
+impl Dots {
+    fn standing_for(text: &str) -> Self {
+        let starts = text.grapheme_indices(true).map(|(at, _)| at);
+        Self(starts.chain([text.len()]).collect())
+    }
+
+    fn shown(&self) -> String {
+        DOT.repeat(self.0.len() - 1)
+    }
+
+    fn on_screen(&self, offset: usize) -> usize {
+        self.0.partition_point(|start| *start < offset) * DOT.len()
+    }
+
+    fn in_text(&self, on_screen: usize) -> usize {
+        self.0[(on_screen / DOT.len()).min(self.0.len() - 1)]
+    }
 }
 
 impl Layout {
     fn position(&self, offset: usize) -> Point<Pixels> {
         let line_height = self.line_height;
+        let offset = self
+            .dots
+            .as_ref()
+            .map_or(offset, |dots| dots.on_screen(offset));
         let mut top = px(0.0);
         for (start, line) in &self.lines {
             let end = start + line.len();
@@ -164,6 +198,13 @@ impl Layout {
     }
 
     fn offset(&self, position: Point<Pixels>) -> usize {
+        let on_screen = self.offset_on_screen(position);
+        self.dots
+            .as_ref()
+            .map_or(on_screen, |dots| dots.in_text(on_screen))
+    }
+
+    fn offset_on_screen(&self, position: Point<Pixels>) -> usize {
         let line_height = self.line_height;
         let local = position - self.bounds.origin;
         let mut top = px(0.0);
@@ -187,13 +228,15 @@ impl TextBox {
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         Self {
             theme: Theme::dark(),
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             editing: Editing::default(),
             placeholder: placeholder.into(),
             many_lines: false,
             holds_pastes: false,
             size: SIZE,
             line: LINE,
+            name: None,
+            hidden: false,
             selecting: false,
             layout: None,
         }
@@ -220,6 +263,26 @@ impl TextBox {
     pub fn sized(mut self, size: f32, line: f32) -> Self {
         (self.size, self.line) = (size, line);
         self
+    }
+
+    /// Its name for screen readers, when the placeholder is only an example.
+    pub fn named(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// For keys and passwords: shows dots, and never gives its words to the clipboard, screen
+    /// readers or input methods.
+    pub fn hidden(mut self) -> Self {
+        self.hidden = true;
+        self
+    }
+
+    /// Hands over the words and forgets them, with everything undo remembered.
+    pub fn take(&mut self, cx: &mut Context<Self>) -> String {
+        let text = std::mem::take(&mut self.editing.text);
+        self.clear(cx);
+        text
     }
 
     pub fn text(&self) -> &str {
@@ -260,6 +323,30 @@ impl TextBox {
             cx.emit(TextBoxEvent::Changed);
         }
         cx.notify();
+    }
+
+    /// A step by word. Hidden words step all the way, because stopping would tell where they end.
+    fn edit_word(
+        &mut self,
+        cx: &mut Context<Self>,
+        word: impl FnOnce(&mut Editing),
+        all: impl FnOnce(&mut Editing),
+    ) {
+        if self.hidden {
+            self.edit(cx, all)
+        } else {
+            self.edit(cx, word)
+        }
+    }
+
+    fn copy(&self, cx: &mut Context<Self>) -> bool {
+        let copies = !self.hidden && !self.editing.selected.is_empty();
+        if copies {
+            cx.write_to_clipboard(ClipboardItem::new_string(
+                self.editing.selected_text().to_string(),
+            ));
+        }
+        copies
     }
 
     fn vertical(&mut self, lines: f32, select: bool, cx: &mut Context<Self>) {
@@ -308,32 +395,41 @@ impl Render for TextBox {
         let theme = &self.theme;
         div()
             .id("text-box")
-            .role(if self.many_lines {
-                Role::MultilineTextInput
-            } else {
-                Role::TextInput
+            .role(match (self.hidden, self.many_lines) {
+                (true, _) => Role::PasswordInput,
+                (false, true) => Role::MultilineTextInput,
+                (false, false) => Role::TextInput,
             })
-            .aria_label(self.placeholder.clone())
+            .aria_label(self.name.clone().unwrap_or(self.placeholder.clone()))
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(|c, _: &Backspace, _, cx| c.edit(cx, Editing::backspace)))
             .on_action(cx.listener(|c, _: &Delete, _, cx| c.edit(cx, Editing::delete)))
-            .on_action(
-                cx.listener(|c, _: &DeleteWordBack, _, cx| c.edit(cx, Editing::delete_word_back)),
-            )
+            .on_action(cx.listener(|c, _: &DeleteWordBack, _, cx| {
+                c.edit_word(cx, Editing::delete_word_back, |e| {
+                    if e.selected.is_empty() {
+                        e.line_start(true);
+                    }
+                    e.replace_selected("");
+                })
+            }))
             .on_action(cx.listener(|c, _: &Left, _, cx| c.edit(cx, |e| e.left(false))))
             .on_action(cx.listener(|c, _: &Right, _, cx| c.edit(cx, |e| e.right(false))))
             .on_action(cx.listener(|c, _: &SelectLeft, _, cx| c.edit(cx, |e| e.left(true))))
             .on_action(cx.listener(|c, _: &SelectRight, _, cx| c.edit(cx, |e| e.right(true))))
-            .on_action(cx.listener(|c, _: &WordLeft, _, cx| c.edit(cx, |e| e.word_left(false))))
-            .on_action(cx.listener(|c, _: &WordRight, _, cx| c.edit(cx, |e| e.word_right(false))))
-            .on_action(
-                cx.listener(|c, _: &SelectWordLeft, _, cx| c.edit(cx, |e| e.word_left(true))),
-            )
-            .on_action(
-                cx.listener(|c, _: &SelectWordRight, _, cx| c.edit(cx, |e| e.word_right(true))),
-            )
+            .on_action(cx.listener(|c, _: &WordLeft, _, cx| {
+                c.edit_word(cx, |e| e.word_left(false), |e| e.line_start(false))
+            }))
+            .on_action(cx.listener(|c, _: &WordRight, _, cx| {
+                c.edit_word(cx, |e| e.word_right(false), |e| e.line_end(false))
+            }))
+            .on_action(cx.listener(|c, _: &SelectWordLeft, _, cx| {
+                c.edit_word(cx, |e| e.word_left(true), |e| e.line_start(true))
+            }))
+            .on_action(cx.listener(|c, _: &SelectWordRight, _, cx| {
+                c.edit_word(cx, |e| e.word_right(true), |e| e.line_end(true))
+            }))
             .on_action(cx.listener(|c, _: &Up, _, cx| c.vertical(-1.0, false, cx)))
             .on_action(cx.listener(|c, _: &Down, _, cx| c.vertical(1.0, false, cx)))
             .on_action(cx.listener(|c, _: &SelectUp, _, cx| c.vertical(-1.0, true, cx)))
@@ -353,17 +449,10 @@ impl Render for TextBox {
                 }
             }))
             .on_action(cx.listener(|c, _: &Copy, _, cx| {
-                if !c.editing.selected.is_empty() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(
-                        c.editing.selected_text().to_string(),
-                    ));
-                }
+                c.copy(cx);
             }))
             .on_action(cx.listener(|c, _: &Cut, _, cx| {
-                if !c.editing.selected.is_empty() {
-                    cx.write_to_clipboard(ClipboardItem::new_string(
-                        c.editing.selected_text().to_string(),
-                    ));
+                if c.copy(cx) {
                     c.edit(cx, |e| e.replace_selected(""));
                 }
             }))
@@ -417,7 +506,11 @@ impl EntityInputHandler for TextBox {
         _: &mut Context<Self>,
     ) -> Option<String> {
         let range = self.editing.range_from_utf16(&range);
-        adjusted.replace(self.editing.range_to_utf16(&range));
+        let units = self.editing.range_to_utf16(&range);
+        adjusted.replace(units.clone());
+        if self.hidden {
+            return Some(DOT.repeat(units.len()));
+        }
         Some(self.editing.text[range].to_string())
     }
 
@@ -535,6 +628,8 @@ impl BoxText {
         let empty = text_box.editing.text.is_empty();
         let text: SharedString = if empty {
             text_box.placeholder.clone()
+        } else if text_box.hidden {
+            Dots::standing_for(&text_box.editing.text).shown().into()
         } else {
             text_box.editing.text.clone().into()
         };
@@ -547,7 +642,8 @@ impl BoxText {
             underline: None,
             strikethrough: None,
         };
-        let runs = match (&text_box.editing.marked, empty) {
+        let marked = text_box.editing.marked.as_ref();
+        let runs = match (marked.filter(|_| !text_box.hidden), empty) {
             (Some(marked), false) => vec![
                 TextRun {
                     len: marked.start,
@@ -669,6 +765,9 @@ impl Element for BoxText {
             lines: std::mem::take(&mut drawn.lines),
             bounds,
             line_height,
+            dots: text_box
+                .hidden
+                .then(|| Dots::standing_for(&text_box.editing.text)),
         };
         if !selected.is_empty() && !empty {
             let start = layout.position(selected.start);
@@ -717,5 +816,27 @@ impl Element for BoxText {
         }
         self.text_box
             .update(cx, |text_box, _| text_box.layout = Some(layout));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dots_stand_for_characters_of_any_length() {
+        let dots = Dots::standing_for("aé👍🏽b");
+        assert_eq!(dots.shown(), "••••");
+        assert_eq!(dots.on_screen(0), 0);
+        assert_eq!(dots.on_screen(3), 2 * DOT.len());
+        assert_eq!(dots.in_text(3 * DOT.len()), 11);
+        assert_eq!(dots.in_text(400), 12);
+    }
+
+    #[test]
+    fn an_empty_hidden_box_has_one_place_for_the_caret() {
+        let dots = Dots::standing_for("");
+        assert_eq!(dots.shown(), "");
+        assert_eq!((dots.on_screen(0), dots.in_text(9)), (0, 0));
     }
 }

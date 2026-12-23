@@ -117,6 +117,12 @@ pub struct NotesPage {
 
 impl EventEmitter<Go> for NotesPage {}
 
+impl gpui::Focusable for NotesPage {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
 impl NotesPage {
     pub fn new(
         client: Client,
@@ -128,6 +134,7 @@ impl NotesPage {
         window.focus(&focus, cx);
         let news = cx.subscribe(&conversation, |page, _, news, cx| match news {
             News::NotesChanged => page.read(cx),
+            News::Draft { .. } => {}
         });
         let mut page = Self {
             theme: Theme::dark(),
@@ -148,7 +155,7 @@ impl NotesPage {
             let answer = cx
                 .background_executor()
                 .spawn(async move {
-                    client.ask::<Kept>("GET", "/notes", None, "I couldn’t load your notes.")
+                    client.ask::<Kept>("GET", "/notes", None::<&()>, "I couldn’t load your notes.")
                 })
                 .await;
             let _ = page.update(cx, |page, cx| page.take(asked, answer, cx));
@@ -211,7 +218,7 @@ impl NotesPage {
                 .background_executor()
                 .spawn(async move {
                     let otherwise = "That wasn’t saved. Try once more.";
-                    client.ask::<Kept>("PUT", &path, Some(json!({ "text": text })), otherwise)
+                    client.ask::<Kept>("PUT", &path, Some(&json!({ "text": text })), otherwise)
                 })
                 .await;
             let _ = page.update_in(cx, |page, window, cx| {
@@ -251,7 +258,7 @@ impl NotesPage {
                 .background_executor()
                 .spawn(async move {
                     let otherwise = "That didn’t work. Try once more.";
-                    client.ask::<Kept>("DELETE", &format!("/notes/{id}"), None, otherwise)
+                    client.ask::<Kept>("DELETE", &format!("/notes/{id}"), None::<&()>, otherwise)
                 })
                 .await;
             let _ = page.update(cx, |page, cx| page.take(asked, answer, cx));

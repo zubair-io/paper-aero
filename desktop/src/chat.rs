@@ -3,6 +3,7 @@ use crate::composer::{Composer, Sent};
 use crate::conversation::{Conversation, Line, News, Taken, describe};
 use crate::exchange::{COLUMN, Draw, Exchange, Redrawn, in_column, is_about};
 use crate::home::{self, Author, Client, Event, MAIN, Resync, Worker, WorkerState};
+use crate::model_picker::ModelPicker;
 use crate::pages::{self, Go, OpenPage, Page};
 use crate::rows;
 use crate::theme::{LIGHT, SANS, Theme};
@@ -58,6 +59,8 @@ pub struct Chat {
     status: Status,
     resync: mpsc::Sender<Resync>,
     composer: Entity<Composer>,
+    picker: Entity<ModelPicker>,
+    _picking: Subscription,
     seen: Rc<RefCell<Seen>>,
     exchange: Entity<Exchange>,
     earlier: Earlier,
@@ -91,10 +94,15 @@ struct Seen {
 impl Chat {
     pub fn new(address: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let conversation = cx.new(|_| Conversation::default());
-        let exchange = cx.new(|_| Exchange::new(Client::new(&address), conversation.clone()));
+        let client = Client::new(&address);
+        let exchange = cx.new(|_| Exchange::new(client.clone(), conversation.clone()));
         let composer = cx.new(|cx| Composer::new(&exchange, MAIN.into(), "Message Paper Aero", cx));
         let focus = composer.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
+        let picker = cx.new(|cx| ModelPicker::new(client.clone(), window, cx));
+        let picking = cx.subscribe_in(&picker, window, |chat, _, go: &Go, window, cx| {
+            chat.go(go.clone(), window, cx)
+        });
         let (events, mut incoming) = futures::channel::mpsc::unbounded();
         let (resync, resyncs) = mpsc::channel();
         home::follow(address.clone(), events, resyncs);
@@ -131,6 +139,8 @@ impl Chat {
             earlier: Earlier::After(0),
             marked: None,
             _watching: watching,
+            picker,
+            _picking: picking,
         }
     }
 
@@ -151,6 +161,7 @@ impl Chat {
                 self.list.scroll_to_end();
                 self.earlier = Earlier::After(self.frames());
                 self.status = Status::Live;
+                self.picker.update(cx, |picker, cx| picker.load(cx));
             }
             Event::Update(update) => {
                 if matches!(update, home::Update::Now { .. }) {
@@ -326,7 +337,14 @@ impl Chat {
     fn open(&mut self, page: Page, at: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
         // The old page goes first, so its box has saved its draft when the new one reads it.
         self.page = None;
-        self.page = Some(pages::open(page, at, self.exchange.clone(), window, cx));
+        self.page = Some(pages::open(
+            page,
+            at,
+            self.exchange.clone(),
+            self.picker.read(cx).models.clone(),
+            window,
+            cx,
+        ));
         cx.notify();
     }
 
@@ -347,7 +365,10 @@ impl Chat {
             .aria_label("Pages")
             .flex()
             .flex_none()
+            .items_center()
             .gap(px(24.0))
+            // Under a page it would still take the keyboard.
+            .children(self.page.is_none().then(|| self.picker.clone()))
             .children(pages::NAV.iter().map(|(name, page)| {
                 div()
                     .id(*name)
@@ -691,6 +712,18 @@ impl Render for Chat {
             }))
             .on_action(cx.listener(|chat, _: &PageUp, _, cx| chat.scroll(-PAGE, cx)))
             .on_action(cx.listener(|chat, _: &PageDown, _, cx| chat.scroll(PAGE, cx)))
+            .on_action(
+                cx.listener(|chat, _: &pages::NextStop, window, cx| match &chat.page {
+                    Some(page) => pages::step(&page.focus, false, window, cx),
+                    None => window.focus_next(cx),
+                }),
+            )
+            .on_action(cx.listener(
+                |chat, _: &pages::PreviousStop, window, cx| match &chat.page {
+                    Some(page) => pages::step(&page.focus, true, window, cx),
+                    None => window.focus_prev(cx),
+                },
+            ))
             .child(
                 div()
                     .h_full()
