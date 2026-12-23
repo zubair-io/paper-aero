@@ -1,4 +1,4 @@
-import type { Capability, Use } from './capability.ts';
+import type { Ask, Capability, Use } from './capability.ts';
 import { describeTime, privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
 import { asList, asText, fillIn, findObject, readArguments, type Fields } from './form.ts';
@@ -31,6 +31,8 @@ export interface Worker {
   asks: string | null;
   /** Short answers to what it asks, to pick from. Often none. */
   replies: string[];
+  /** Something only the person can allow. The answer is a press, or their own plain yes, never a model's word for it. */
+  approval: Approval | null;
   summary: string | null;
   error: string | null;
   difficulty: number;
@@ -50,6 +52,28 @@ export interface Worker {
   parts: Part[];
 }
 
+export interface Approval extends Pick<Ask, 'question' | 'mind' | 'yes' | 'no'> {
+  id: string;
+}
+
+/** An approval with what it's for. The rest of it stays on the server. */
+interface Pending extends Approval, Pick<Ask, 'detail' | 'input'> {
+  capability: string;
+  /** The call that waits for it, or null when it's about finished work. */
+  tool: string | null;
+  answer?: 'yes' | 'no' | 'doing';
+}
+
+/** A part that stopped for an answer, with everything it had in mind. */
+interface Held {
+  position: number;
+  turns: Turn[];
+  call: string;
+  /** What happened with what it asked for, once that's known. */
+  result: string | null;
+  replies: string[];
+}
+
 export interface Fact {
   fact: string;
   /** Copied from the page, and really on it. */
@@ -61,7 +85,7 @@ export type WorkerUpdate =
   | { type: 'worker'; worker: Worker }
   | { type: 'part'; worker: string; position: number; from: number; text: string };
 
-type Row = Omit<Worker, 'can' | 'replies' | 'pages' | 'facts' | 'parts' | 'modelName'> & { can: string; replies: string; pages: string; facts: string | null; checked: number };
+type Row = Omit<Worker, 'can' | 'replies' | 'approval' | 'pages' | 'facts' | 'parts' | 'modelName'> & { can: string; replies: string; approval: string | null; held: string | null; pages: string; facts: string | null; checked: number };
 
 const ACTIVE = new Set<WorkerState>(['queued', 'working', 'needs_you']);
 const MOST_AT_ONCE = 10;
@@ -302,11 +326,47 @@ export class Workers {
 
   /** Passes something on to a worker. It stops what it's writing, works out what that changes, and carries on. */
   tell(id: string, message: Message): void {
-    this.db.query('INSERT OR IGNORE INTO changes (message, worker, at) VALUES (?, ?, ?)').run(message.id, id, Date.now());
-    this.set(id, { state: 'queued', doing: 'Reading what changed', asks: null, replies: '[]', error: null, ended: null });
+    const { asks } = this.get(id)!;
+    this.db.query('INSERT OR IGNORE INTO changes (message, worker, at, asked) VALUES (?, ?, ?, ?)').run(message.id, id, Date.now(), asks);
+    this.set(id, { state: 'queued', doing: asks ? 'Reading your answer' : 'Reading what changed', asks: null, replies: '[]', approval: null, error: null, ended: null });
     const current = this.working.get(id);
     if (current) current.abort(new Changed());
     else this.run(id);
+  }
+
+  /** Their yes or no to exactly what was shown. An answer to an older question does nothing. */
+  decide(id: string, approval: string, yes: boolean): boolean {
+    const worker = this.get(id);
+    const pending = this.approvalOf(id);
+    if (worker?.state !== 'needs_you' || !pending || pending.id !== approval || pending.answer) return false;
+    this.db.transaction(() => {
+      this.saveApproval(id, { ...pending, answer: yes ? 'yes' : 'no' });
+      const message = this.store.post({ place: id, author: 'main', text: `They said “${yes ? pending.yes : pending.no}” to: ${pending.question}` });
+      this.announce({ type: 'message', message });
+      this.set(id, { state: 'queued', doing: yes ? 'Doing what you said yes to' : 'Leaving that out', asks: null });
+    })();
+    this.run(id);
+    return true;
+  }
+
+  /** Exactly what would happen, to read before saying yes. */
+  detailOf(id: string, approval: string): string | null {
+    const pending = this.approvalOf(id);
+    return pending?.id === approval ? pending.detail : null;
+  }
+
+  private approvalOf(id: string): Pending | null {
+    const row = this.db.query('SELECT approval FROM workers WHERE id = ?').get(id) as { approval: string | null } | null;
+    return row?.approval ? (JSON.parse(row.approval) as Pending) : null;
+  }
+
+  private saveApproval(id: string, pending: Pending): void {
+    this.db.query('UPDATE workers SET approval = ? WHERE id = ?').run(JSON.stringify(pending), id);
+  }
+
+  private heldBy(id: string): Held | null {
+    const { held } = this.db.query('SELECT held FROM workers WHERE id = ?').get(id) as { held: string | null };
+    return held ? (JSON.parse(held) as Held) : null;
   }
 
   stop(id: string): boolean {
@@ -395,6 +455,10 @@ export class Workers {
   private async step(id: string, signal: AbortSignal): Promise<boolean> {
     const worker = this.get(id)!;
     if (!ACTIVE.has(worker.state) || worker.state === 'needs_you') return true;
+    const approval = this.approvalOf(id);
+    if (approval?.answer) return this.carryOut(worker, approval, signal);
+    const held = this.heldBy(id);
+    if (held && worker.parts[held.position]) return this.writePart(worker, held.position, signal, held);
     const changes = this.pending(id);
     if (!worker.parts.length && !worker.facts && this.outside().length && !this.handsOn(worker)) await this.readUp(worker, signal);
     else if (!worker.parts.length) await this.plan(worker, signal);
@@ -406,6 +470,69 @@ export class Workers {
       await this.check(worker, signal);
     }
     return false;
+  }
+
+  /** Does what they said yes to, once: exactly the call or the change that was in the question. */
+  private async carryOut(worker: Worker, approval: Pending, signal: AbortSignal): Promise<boolean> {
+    const { id } = worker;
+    const { tool, input, answer } = approval;
+    const capability = this.capabilities.find(({ name }) => name === approval.capability);
+    this.set(id, { state: 'working' });
+    if (tool) {
+      const held = this.heldBy(id)!;
+      let result = 'They said no, so it didn’t happen. Don’t ask for the same thing again. Go on without it, and say in your work that it wasn’t done.';
+      if (answer === 'doing') result = 'They said yes, but this was cut off while it was being done. It may have happened or not. Look before you ask for it again.';
+      if (answer === 'yes') {
+        this.saveApproval(id, { ...approval, answer: 'doing' });
+        result = capability ? `They said yes, and it was done. ${await capability.use(tool, input, { worker, signal })}` : 'They said yes, but this can’t be done here any more.';
+        signal.throwIfAborted();
+      }
+      this.set(id, { held: JSON.stringify({ ...held, result }), approval: null });
+      return false;
+    }
+    if (answer === 'no') {
+      this.finish(id, 'done', null, worker.summary ?? undefined, 'You said not now, so nothing went in. The work is kept, and you can ask for it again.');
+      return true;
+    }
+    const after = await capability?.afterYes?.(input, { worker, signal });
+    if (!after) throw new ModelError('That can’t be done here any more.', false);
+    if (after.blocked) {
+      const { answer: _, ...open } = approval;
+      this.set(id, { state: 'needs_you', doing: 'Waiting for your yes', asks: open.question, approval: JSON.stringify({ ...open, id: crypto.randomUUID() }) });
+      this.post(this.get(id)!, after.said);
+      return true;
+    }
+    if (!after.task) {
+      this.finish(id, 'done', null, after.said, after.said);
+      return true;
+    }
+    this.post(worker, after.said);
+    const message = this.store.post({ place: id, author: 'main', text: after.task });
+    this.db.query('INSERT INTO changes (message, worker, at) VALUES (?, ?, ?)').run(message.id, id, Date.now());
+    this.announce({ type: 'message', message });
+    this.set(id, { approval: null });
+    return false;
+  }
+
+  /** Stops for something only the person can answer. What it had in mind is kept, so it goes on from here. */
+  private hold(worker: Worker, position: number, turns: Turn[], reply: Reply, raw: string, call: string, results: Turn[], replies: string[]): void {
+    const others = reply.toolCalls
+      .filter((each) => each.id !== call && !results.some((turn) => turn.role === 'tool' && turn.tool_call_id === each.id))
+      .map((each): Turn => ({ role: 'tool', tool_call_id: each.id, content: 'Not done, because you asked something first. Call it again if you still want it.' }));
+    const held: Held = { position, turns: [...turns, { role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...results, ...others], call, result: null, replies };
+    this.set(worker.id, { held: JSON.stringify(held) });
+  }
+
+  private askFor(worker: Worker, capability: Capability, tool: string | null, { question, detail, mind, yes, no, input }: Ask): void {
+    const approval: Pending = { id: crypto.randomUUID(), capability: capability.name, tool, question, detail, mind, yes, no, input };
+    this.set(worker.id, { state: 'needs_you', doing: 'Waiting for your yes', asks: question, replies: '[]', approval: JSON.stringify(approval) });
+  }
+
+  /** What an answer means to a part that was waiting for one. */
+  private answerFor({ result }: Held, answers: Message[]): string {
+    if (result) return result;
+    const said = answers.map(({ text }) => JSON.stringify(text)).join('\n');
+    return said ? `They answered: ${said}\nCarry on from where you were.` : 'No answer came. Carry on with a sensible assumption, and say which.';
   }
 
   private async plan(worker: Worker, signal: AbortSignal): Promise<void> {
@@ -479,7 +606,7 @@ export class Workers {
           { role: 'system', content: this.background(worker) },
           {
             role: 'user',
-            content: `They just said:\n${changes.map(({ text }) => JSON.stringify(text)).join('\n')}\n\nYour parts so far:\n${parts.join('\n')}\n\nCall revise. List every written part whose conclusions, numbers or advice depend on what changed. Leave parts alone that are still right. Rename every part whose title names something that changed. Send empty lists if nothing changes.`,
+            content: `They just said:\n${changes.map((message) => this.withQuestion(message)).join('\n')}\n\nYour parts so far:\n${parts.join('\n')}\n\nCall revise. List every written part whose conclusions, numbers or advice depend on what changed. Leave parts alone that are still right. Rename every part whose title names something that changed. Send empty lists if nothing changes.`,
           },
         ],
       },
@@ -797,7 +924,8 @@ export class Workers {
     return null;
   }
 
-  private async writePart(worker: Worker, position: number, signal: AbortSignal): Promise<boolean> {
+  private async writePart(worker: Worker, position: number, signal: AbortSignal, held?: Held): Promise<boolean> {
+    const answers = held ? this.pending(worker.id) : [];
     const part = worker.parts[position]!;
     const key = `${worker.id}/${position}`;
     const handsOn = this.handsOn(worker);
@@ -816,15 +944,19 @@ export class Workers {
     const outside = web.some(({ readsOutside }) => readsOutside);
     const tools = [...(outside ? [] : privateTools), ...web.flatMap((capability) => capability.tools), ASK_PERSON];
     const task = handsOn
-      ? `Do step ${position + 1} now, "${part.title}", with your tools. ${web.map((each) => each.now?.(worker) ?? '').join('')}\n\nRun what you make. When the step really works, or you have tried hard and it doesn't, stop using tools.`
+      ? `Do step ${position + 1} now, "${part.title}", with your tools. ${(await Promise.all(web.map((each) => each.now?.(worker) ?? ''))).join('')}\n\nRun what you make. When the step really works, or you have tried hard and it doesn't, stop using tools.`
       : worker.parts.length > 1
         ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. About 80 to 250 words, and shorter if that says it. A table or code can come on top.`
         : 'Do the work now. Write only the finished piece.';
-    const turns: Turn[] = [
-      { role: 'system', content: this.background(worker) },
-      { role: 'user', content: [this.written(worker, position), task].filter(Boolean).join('\n\n') },
-    ];
-    if (carryingOn) {
+    const turns: Turn[] = held
+      ? [{ role: 'system', content: this.background(worker) }, ...held.turns.slice(1), { role: 'tool', tool_call_id: held.call, content: this.answerFor(held, answers) }]
+      : [
+          { role: 'system', content: this.background(worker) },
+          { role: 'user', content: [this.written(worker, position), task].filter(Boolean).join('\n\n') },
+        ];
+    if (held) {
+      // It has all of that in mind already.
+    } else if (carryingOn) {
       turns.push(
         { role: 'assistant', content: already },
         { role: 'user', content: 'You were interrupted there. Carry on with the next paragraph. Repeat nothing. If it was already complete, send only "Done."' },
@@ -903,7 +1035,10 @@ export class Workers {
         const asked = asText(input['question']);
         if (asked) {
           this.savePart(worker.id, position, { text });
-          this.askPerson(worker, asked, shortReplies(input['replies'], asked));
+          const replies = shortReplies(input['replies'], asked);
+          this.applied(answers);
+          this.hold(worker, position, turns, reply, raw, question!.id, [], replies);
+          this.askPerson(worker, asked, replies);
           return true;
         }
         if (handsOn && !reply.toolCalls.length && !raw.trim()) {
@@ -938,23 +1073,39 @@ export class Workers {
           text = before;
           this.live.set(key, text);
         }
-        turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls });
+        const results: Turn[] = [];
         for (const call of reply.toolCalls) {
           const capability = web.find((c) => c.tools.some((tool) => tool.function.name === call.function.name));
+          const ask = await capability?.needsYes?.(call.function.name, readArguments(call), worker);
+          if (capability && ask) {
+            signal.throwIfAborted();
+            this.savePart(worker.id, position, { text });
+            this.applied(answers);
+            this.hold(worker, position, turns, reply, raw, call.id, results, []);
+            this.askFor(worker, capability, call.function.name, ask);
+            this.post(this.get(worker.id)!, ask.question);
+            return true;
+          }
           if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(readArguments(call))}` });
           const content = capability
             ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened })
             : outside
               ? 'You can’t use that here.'
               : useTool(this.store, call, null);
-          turns.push({ role: 'tool', tool_call_id: call.id, content });
+          results.push({ role: 'tool', tool_call_id: call.id, content });
         }
+        turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...results);
         this.set(worker.id, { doing });
       }
       if (!text.trim()) throw new ModelError('The model stopped answering.', true);
       const title = titleNow(text, part.title);
       this.savePart(worker.id, position, { title, text: [oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), ...web.flatMap((each) => each.receipt?.(worker) ?? [])].join('\n\n'), state: 'done', fault: '' });
-      this.tellEveryone(worker.id);
+      if (held) {
+        // An answer they picked from the list was for this part. Anything else may matter to the parts before it.
+        const alone = !worker.parts.some(({ state }, i) => i !== position && state === 'done');
+        this.applied(answers.filter((answer) => alone || held.replies.includes(answer.text.trim())));
+      }
+      this.set(worker.id, { held: null });
       return false;
     } catch (error) {
       this.savePart(worker.id, position, { text: wholeParagraphs(text), state: 'writing' });
@@ -988,6 +1139,16 @@ export class Workers {
     if (this.pending(worker.id).length) return false;
     const text = this.onlyOpened(worker, summary.trim()) || worker.parts[0]!.text.split('\n\n')[0]!;
     if (!this.handsOn(worker)) this.set(worker.id, { basis: [describeBasis(this.get(worker.id)!), this.timesChecked(worker) === UNCHECKED && 'The model didn’t manage to check this piece.'].filter(Boolean).join(' ') });
+    const finished = { ...this.get(worker.id)!, summary: text };
+    for (const capability of this.having(worker)) {
+      const ask = await capability.whenDone?.(finished);
+      signal.throwIfAborted();
+      if (!ask) continue;
+      this.set(worker.id, { summary: text });
+      this.askFor(worker, capability, null, ask);
+      this.post(worker, text);
+      return true;
+    }
     this.finish(worker.id, 'done', null, text);
     return true;
   }
@@ -997,13 +1158,16 @@ export class Workers {
     this.post(worker, question);
   }
 
-  private finish(id: string, state: 'done' | 'failed' | 'stopped', error: string | null = null, summary?: string): void {
+  private finish(id: string, state: 'done' | 'failed' | 'stopped', error: string | null = null, says?: string, basis?: string): void {
     const abort = this.working.get(id);
     this.working.delete(id);
-    this.set(id, { state, error, asks: null, replies: '[]', doing: '', ended: Date.now(), ...(summary ? { summary } : {}) });
+    // What came of a yes or a no goes under the work. Its short version stays what it was.
+    const said = says ? (basis === undefined ? { summary: says } : { basis }) : {};
+    this.set(id, { state, error, asks: null, replies: '[]', approval: null, doing: '', ended: Date.now(), ...said });
     abort?.abort();
     const worker = this.get(id)!;
-    if (state === 'done') this.post(worker, worker.summary!);
+    if (state === 'done' && says !== worker.summary) this.post(worker, says!);
+    else if (state === 'done' && basis === undefined) this.post(worker, worker.summary!);
     if (state === 'failed') this.post(worker, [`I had to stop. ${error}`, whatIsKept(worker)].filter(Boolean).join(' '));
   }
 
@@ -1029,10 +1193,15 @@ export class Workers {
     return next;
   }
 
-  /** What it was given. Whoever builds can always look things up too, because code built on a wrong memory runs and is wrong. */
+  /**
+   * What it was given. Whoever builds from nothing can always look things up too, because code built on a wrong memory runs
+   * and is wrong. Whoever sees a project of theirs can't: a page could talk it into putting that code in a search.
+   */
   private having(worker: Worker): Capability[] {
     const builds = this.handsOn(worker);
-    return this.capabilities.filter(({ name, readsOutside }) => worker.can.includes(name) || (builds && readsOutside));
+    const given = this.capabilities.filter(({ name }) => worker.can.includes(name));
+    if (given.some(({ isPrivate }) => isPrivate)) return given.filter(({ readsOutside }) => !readsOutside);
+    return this.capabilities.filter((each) => given.includes(each) || (builds && each.readsOutside));
   }
 
   private handsOn(worker: Worker): boolean {
@@ -1057,7 +1226,7 @@ export class Workers {
         : '',
       notes.length ? `What the person has told the assistant before ("you" in these means the person):\n${notes.map((note) => `- ${describeNote(note)}`).join('\n')}` : '',
       `The task, "${worker.title}":\n${worker.task}`,
-      said.length ? `Said since the work started, oldest first. This overrules the task:\n${said.map(({ text }) => `- ${JSON.stringify(text)}`).join('\n')}` : '',
+      said.length ? `Said since the work started, oldest first. This overrules the task:\n${said.map((message) => `- ${this.withQuestion(message)}`).join('\n')}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
@@ -1077,6 +1246,12 @@ export class Workers {
   private pending(worker: string): Message[] {
     const rows = this.db.query('SELECT message FROM changes WHERE worker = ? AND applied = 0 ORDER BY rowid').all(worker);
     return (rows as { message: string }[]).map(({ message }) => this.store.message(message)!);
+  }
+
+  /** "Tonight" means nothing without what was asked. */
+  private withQuestion({ id, text }: Message): string {
+    const row = this.db.query('SELECT asked FROM changes WHERE message = ?').get(id) as { asked: string | null } | null;
+    return row?.asked ? `${JSON.stringify(text)}, when you asked ${JSON.stringify(row.asked)}` : JSON.stringify(text);
   }
 
   private applied(changes: Message[]): void {
@@ -1130,8 +1305,21 @@ export class Workers {
   private describe(row: Row): Worker {
     const parts = this.db.query('SELECT title, text, state, fault FROM parts WHERE worker = ? ORDER BY position').all(row.id);
     const name = this.db.query('SELECT name FROM models WHERE id = ?').get(row.model) as { name: string } | null;
-    return { ...row, can: JSON.parse(row.can) as string[], replies: JSON.parse(row.replies) as string[], pages: JSON.parse(row.pages) as string[], facts: row.facts === null ? null : (JSON.parse(row.facts) as Fact[]), modelName: name?.name ?? null, parts: parts as Part[] };
+    const { held: _, approval, ...plain } = row;
+    return { ...plain, approval: approval ? shown(JSON.parse(approval) as Pending) : null, can: JSON.parse(row.can) as string[], replies: JSON.parse(row.replies) as string[], pages: JSON.parse(row.pages) as string[], facts: row.facts === null ? null : (JSON.parse(row.facts) as Fact[]), modelName: name?.name ?? null, parts: parts as Part[] };
   }
+}
+
+function shown({ id, question, mind, yes, no }: Pending): Approval {
+  return { id, question, mind, yes, no };
+}
+
+/** Their own plain yes or no, with nothing else in it. Anything more is something to work on, not an answer. */
+export function plainAnswer(text: string, { yes, no }: Approval): boolean | null {
+  const said = text.toLowerCase().replace(/[.!,]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (said === yes.toLowerCase() || /^(yes|yep|yeah|ok|okay|sure|go ahead|do it)( please| go ahead| do it)?$/.test(said)) return true;
+  if (said === no.toLowerCase() || /^(no|nope|no thanks|not yet|not now|don['’]t)$/.test(said)) return false;
+  return null;
 }
 
 /** Answers short enough to press. A plain yes-or-no question has two even when the model gives none. */
@@ -1146,7 +1334,7 @@ export function shortReplies(given: unknown, question: string): string[] {
 
 /** The true state of a worker, in words a model can repeat. */
 export function describeWorker(worker: Worker, now = Date.now()): string {
-  const { number, title, state, doing, parts, asks, summary, error, at, ended } = worker;
+  const { number, title, state, doing, parts, asks, summary, error, at, ended, approval } = worker;
   const minutes = Math.max(1, Math.round((now - at) / 60_000));
   const done = parts.filter((part) => part.state === 'done').map((part) => part.title);
   const left = parts.filter((part) => part.state === 'waiting').map((part) => part.title);
@@ -1156,6 +1344,9 @@ export function describeWorker(worker: Worker, now = Date.now()): string {
   if (state === 'done') return `${name}: finished ${ago}. Its short version: ${JSON.stringify(summary)}`;
   if (state === 'failed') return `${name}: failed ${ago}. ${error}`;
   if (state === 'stopped') return `${name}: stopped by them ${ago}.`;
+  if (state === 'needs_you' && approval) {
+    return `${name}: waiting for them to press "${approval.yes}" or "${approval.no}" for ${JSON.stringify(approval.question)}. Nothing has happened yet, and nobody can press it for them.${summary ? ` Its short version: ${JSON.stringify(summary)}` : ''}`;
+  }
   if (state === 'needs_you') return `${name}: waiting for their answer to ${JSON.stringify(asks)}`;
   return [
     `${name}: working for ${minutes} min. Right now: ${doing}.`,

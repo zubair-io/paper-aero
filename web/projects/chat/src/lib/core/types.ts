@@ -36,6 +36,15 @@ export interface Part {
   state: 'waiting' | 'writing' | 'done';
 }
 
+export interface Approval {
+  id: string;
+  question: string;
+  /** What is worth knowing before a yes. */
+  mind: string[];
+  yes: string;
+  no: string;
+}
+
 export interface Worker {
   id: string;
   number: number;
@@ -48,6 +57,8 @@ export interface Worker {
   asks: string | null;
   /** Short answers to pick from. */
   replies: string[];
+  /** Something it may only do when you say so. */
+  approval: Approval | null;
   summary: string | null;
   error: string | null;
   difficulty: number;

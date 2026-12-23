@@ -14,6 +14,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
+      # Workers' commands are shut in with this, and the tests try to get out.
+      - run: sudo apt-get update -q && sudo apt-get install -yq bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bun install --frozen-lockfile && bun run typecheck && bun test
         working-directory: core
       - run: bun install --frozen-lockfile && bun run typecheck

@@ -100,7 +100,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, voiceM
       const text = words(body['text']);
       const attached = identifiers(body['files']);
       if (!text.trim() && !attached.length) throw new Bad("There's nothing in that message.");
-      const message = chat.say({ id, place: somewhere(body['place']), text, files: attached, tz: safeTimeZone(body['tz']) });
+      const message = chat.say({ id, place: somewhere(body['place']), text, files: attached, tz: safeTimeZone(body['tz']), spoken: body['spoken'] === true });
       return Response.json(message, { status: 201 });
     }
     const action = /^POST \/messages\/([^/]+)\/(stop|again)$/.exec(key);
@@ -157,6 +157,20 @@ export function createHandler({ store, chat, files, desk, notes, workers, voiceM
   }
 
   async function aboutWorkers(request: Request, key: string): Promise<Response> {
+    const asked = /^(GET|POST) \/workers\/([^/]+)\/approvals\/([^/]+)$/.exec(key);
+    if (asked) {
+      const [worker, approval] = [identifier(asked[2]), identifier(asked[3])];
+      const gone = new Bad('That question has changed or was answered already.', 409);
+      if (asked[1] === 'GET') {
+        const detail = workers.detailOf(worker, approval);
+        if (detail === null) throw gone;
+        return Response.json({ detail });
+      }
+      const { yes } = await json(request);
+      if (typeof yes !== 'boolean') throw new Bad("That request didn't make sense.");
+      if (!workers.decide(worker, approval, yes)) throw gone;
+      return nothing();
+    }
     const one = /^(POST|PUT) \/workers\/([^/]+)\/(stop|again|model)$/.exec(key);
     if (!one) throw new Bad('There is nothing here.', 404);
     const id = identifier(one[2]);

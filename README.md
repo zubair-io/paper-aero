@@ -2,7 +2,7 @@
 
 One conversation that never ends. Private to one person, on every device.
 
-This replaces the earlier Paper Aero, the Rust daemon and Mac app that ran coding sessions. It shares no code or data with it. The earlier app is in this repository's history, up to `c82495b`, and its data in `~/.paperaero` is never touched. Programming comes back later, as something you ask for in the chat.
+This replaces the earlier Paper Aero, the Rust daemon and Mac app that ran coding sessions. It shares no code or data with it. The earlier app is in this repository's history, up to `c82495b`, and its data in `~/.paperaero` is never touched.
 
 What it does now:
 
@@ -11,6 +11,8 @@ What it does now:
 - **Notes.** It keeps what you said is true, what was true before, and your own words as proof. Edit or forget any of them.
 - **The web.** Workers can read pages, as plain text, and search Wikipedia, or the whole web if you add a [Brave Search](https://brave.com/search/api/) key as `BRAVE_SEARCH_KEY`. A finished piece is checked before you see it: facts are looked up and linked, and the rest is marked as unchecked. Set `LOOK_UP=no` to keep workers off the web. They only open links they were shown, on the public web.
 - **Building.** Set `BUILD_FOLDER` and workers can write and run code. Each gets a folder of its own in there. The operating system shuts its commands in: no network, no reading your files, no changing anything else. It uses `sandbox-exec` on a Mac and [bubblewrap](https://github.com/containers/bubblewrap) on Linux, and stays off without them. The Docker image has no bubblewrap yet.
+- **Your projects.** Name git repositories in `PROJECTS` and workers can change them. Each worker gets a copy, made from the last commit, so a key you never committed isn't in it. A worker with a project can't reach the web. When it's done you see every change, and only your yes to those exact changes puts them in, as one commit under your name. If the project moved on meanwhile, the worker catches up and asks again. The history of the copy is kept where the worker can't write, because git runs what a repository's own settings tell it to.
+- **Questions and yeses.** A worker that needs an answer asks in the conversation and carries on from the same moment. What only you may allow has buttons. A model can't press them, and passing on a "yes" doesn't count.
 - **Your models.** Connect any provider that speaks the OpenAI format, Ollama included. Rate each model from 1 (quick) to 5 (clever). Work goes to one that is good enough, and to the plan with the most left.
 
 | Folder | What it is |

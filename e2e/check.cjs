@@ -1,6 +1,6 @@
 // Runs the built app against a real server and a scripted model provider, and saves pictures to shots/.
-const { spawn } = require('node:child_process');
-const { mkdirSync, mkdtempSync, rmSync } = require('node:fs');
+const { execFileSync, spawn } = require('node:child_process');
+const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const assert = require('node:assert/strict');
@@ -11,6 +11,18 @@ const shots = join(root, 'shots');
 const data = mkdtempSync(join(tmpdir(), 'paper-aero-e2e-'));
 const origin = 'http://localhost:8790';
 mkdirSync(shots, { recursive: true });
+
+/** A small project with a mistake in it, for a worker to put right. */
+const project = join(data, 'calculator');
+const git = (...args) => execFileSync('git', ['-C', project, ...args], { encoding: 'utf8' }).trim();
+mkdirSync(join(project, 'src'), { recursive: true });
+writeFileSync(join(project, 'src/add.sh'), 'echo $(($1 - $2))\n');
+writeFileSync(join(project, 'check.sh'), 'test "$(sh src/add.sh 2 2)" = 4 && echo right\n');
+git('init', '-q', '-b', 'main');
+git('config', 'user.name', 'Ada');
+git('config', 'user.email', 'ada@example.com');
+git('add', '-A');
+git('commit', '-qm', 'Start');
 
 const children = [];
 const pages = [];
@@ -38,6 +50,7 @@ const startServer = async () => {
     MODEL_NAME: 'scripted',
     MODEL_FROM: 'At home',
     MODEL_SLOTS: '6',
+    PROJECTS: project,
   });
   await until('server starts', () => server.log.includes('Paper Aero is at'));
   return server;
@@ -312,6 +325,34 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await until('the worker carries on', () => mac.locator('aero-work').getByText('The budget is').first().isVisible());
     await mac.goto(origin);
     await mac.locator('aero-fork').filter({ hasText: 'Done' }).last().waitFor({ timeout: 60000 });
+  });
+
+  await check('a worker changes a project in a copy, and only a yes to those changes puts them in', async () => {
+    const before = git('rev-parse', 'HEAD');
+    await mac.goto(origin);
+    await say(mac, 'Fix adding in my calculator.');
+    const asked = mac.getByRole('group', { name: 'Asked by Fix adding' });
+    await asked.waitFor({ timeout: 20000 });
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-15-may-it-go-in.png') });
+    assert.equal(git('rev-parse', 'HEAD'), before);
+    await asked.getByRole('button', { name: 'Show the details' }).click();
+    await asked.getByText('+echo $(($1 + $2))').waitFor();
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-16-the-changes.png') });
+    await phone.goto(origin);
+    const onPhone = phone.getByRole('group', { name: 'Asked by Fix adding' });
+    await onPhone.getByRole('button', { name: 'Show the details' }).click();
+    await onPhone.getByText('+echo $(($1 + $2))').waitFor();
+    await phone.waitForTimeout(800);
+    await phone.screenshot({ path: join(shots, 'phone-16-the-changes.png') });
+    await onPhone.getByRole('button', { name: 'Put it in' }).click();
+    await mac.getByText(/It’s in calculator, on main/).waitFor();
+    assert.equal(await asked.count(), 0);
+    assert.match(readFileSync(join(project, 'src/add.sh'), 'utf8'), /\+/);
+    assert.equal(git('log', '-1', '--format=%an %s'), 'Ada Fix adding');
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-17-in.png') });
   });
 
   await check('notes show what is true, what was true, and can be fixed and forgotten', async () => {
