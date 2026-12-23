@@ -3,12 +3,97 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::process::Stdio;
 use tokio::io::AsyncReadExt;
+
+pub const CHECK: &str =
+    "test -s Sources/main.swift && test -s Sources/Preview.swift && test -s Tests/main.swift";
 pub const SWIFTC: &str =
     "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc";
 const SDK: &str = "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk";
-
 const SAMPLE: &str = "iss030e122639.NEF";
+pub const MAX_TURN: i64 = 16384;
+const POLICY: resource_policy::Budget = resource_policy::Budget {
+    max_output: 120000,
+    max_elapsed_ms: 3600000,
+    max_turn: MAX_TURN,
+    min_free_bytes: 3 << 30,
+};
 static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+pub fn enabled(a: &App, k: &str) -> Result<bool> {
+    Ok(a.db
+        .lock()
+        .unwrap()
+        .prepare("select 1 from supervisor_config where session_id=? and recipe='isolated-m0'")?
+        .exists([k])?)
+}
+
+pub async fn budget(a: &App, k: &str, endpoint: Option<&str>) -> Result<Option<i64>> {
+    if !enabled(a, k)? {
+        return Ok(None);
+    }
+    let local = endpoint.map(recovery::local_host).unwrap_or(true);
+    let mut waiting = false;
+    while local {
+        ensure!(
+            a.rows(
+                "select 1 from sessions where id=? and status in ('running','review')",
+                &[k]
+            )?
+            .len()
+                == 1,
+            "Stopped during resource wait"
+        );
+        let remaining=a.rows("select (unixepoch()-created_at)*1000 as elapsed from supervisor_jobs where session_id=?",&[k])?;
+        ensure!(
+            remaining[0]["elapsed"].as_i64().unwrap_or(i64::MAX) < POLICY.max_elapsed_ms,
+            "Resource wait reached job budget"
+        );
+        let output = timeout(
+            Duration::from_secs(3),
+            Command::new("/usr/sbin/sysctl")
+                .args(["-n", "kern.memorystatus_vm_pressure_level"])
+                .env_clear()
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await??;
+        ensure!(
+            output.status.success(),
+            "Missing Mac memory pressure metric"
+        );
+        let level = std::str::from_utf8(&output.stdout)?.trim().parse::<u32>()?;
+        if !recovery::wait_for_memory(local, endpoint.is_none(), level) {
+            if waiting {
+                recovery::memory_event(a, k, "resumed", "Memory pressure normal. Resuming.")?;
+            }
+            break;
+        }
+        if !waiting {
+            recovery::memory_event(
+                a,
+                k,
+                "waiting",
+                "Waiting for Mac memory pressure to return to normal. Automatic retry within job budget.",
+            )?;
+            waiting = true;
+        }
+        sleep(Duration::from_secs(5)).await;
+    }
+    let dir = a.dir.clone();
+    let free = tokio::task::spawn_blocking(move || resource_policy::free_bytes(&dir)).await??;
+    let db = a.db.lock().unwrap();
+    let (output,elapsed):(i64,i64)=db.query_row("select tokens_out,(unixepoch()-j.created_at)*1000 from sessions s join supervisor_jobs j on s.id=j.session_id where s.id=?",[k],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    let cap = resource_policy::allowance(&POLICY, output, elapsed, free);
+    db.execute(
+        "insert into supervisor_events(session_id,event,detail) values(?,'budget',?)",
+        params![
+            k,
+            json!({"output":output,"ms":elapsed,"free":free,"cap":cap.as_ref().ok()}).to_string()
+        ],
+    )?;
+    Ok(Some(cap?))
+}
+
 fn read(root: &Path, name: &str, max: u64) -> Result<Vec<u8>> {
     use std::io::Read;
     let path = root.join(name);
@@ -81,7 +166,7 @@ pub async fn verify(root: &Path, folder: &Path, probe: &Path) -> Result<V> {
                 .ancestors()
                 .find(|p| p.exists())
                 .context("Missing volume")?
-        )? >= 3 << 30,
+        )? >= POLICY.min_free_bytes,
         "Low disk before compilation"
     );
     fs::create_dir_all(folder)?;

@@ -367,3 +367,13 @@ CREATE TABLE IF NOT EXISTS coordination (
  updated INTEGER NOT NULL DEFAULT (unixepoch())
 );
 CREATE INDEX IF NOT EXISTS coordination_root ON coordination(root);
+
+CREATE TABLE IF NOT EXISTS review_cycles (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    round INTEGER NOT NULL,
+    before_digest TEXT NOT NULL,
+    findings TEXT NOT NULL,
+    verified_digest TEXT,
+    evidence TEXT,
+    PRIMARY KEY(session_id,round)
+);

@@ -80,6 +80,25 @@ pub async fn digest(a: &App, k: &str) -> Result<String> {
     project_digest(a, field(&a.one("sessions", k)?, "project_id")?).await
 }
 pub fn view(a: &Server, project: &str, digest: &str) -> Result<V> {
+    let mut board = saved_checks(a, project, digest)?;
+    if let Some(run) = board["runs"].as_array_mut().and_then(|r| r.first_mut()) {
+        let sid = field(run, "session_id")?.to_owned();
+        if let Some(job)=a.rows("select j.state,j.detail,c.verified_hash from supervisor_config c join supervisor_jobs j using(session_id) where c.session_id=?", &[&sid])?.pop(){
+            let pending=job["state"]!="verified" || job["verified_hash"]!=digest;
+            run["supervisor"]=job;
+            if pending {
+                run["current"]=json!(false);
+                board["verified"]=json!(false);
+                for row in board["evidence"].as_array_mut().context("Missing evidence")? {
+                    row["current"]=json!(false);
+                }
+            }
+        }
+    }
+    Ok(board)
+}
+
+pub fn saved_checks(a: &Server, project: &str, digest: &str) -> Result<V> {
     // Clone before locking the database: writers hold the jobs lock while writing.
     let active: HashSet<String> = a.jobs.lock().unwrap().clone();
     let db = a.db.lock().unwrap();
@@ -461,7 +480,11 @@ fn report(db: &Connection, project: &str, digest: &str, active: &HashSet<String>
     let mut current = HashSet::new();
     for (index, run) in runs.iter().enumerate() {
         let sid = field(run, "session_id")?;
+        let recheck=query(db,"select round,verified_digest,evidence from review_cycles where session_id=? order by round desc limit 1",&[sid])?.pop();
         let mut valid = index == 0
+            && recheck
+                .as_ref()
+                .is_none_or(|r| r["verified_digest"] == digest)
             && missing_role(db, sid, digest)?.is_none()
             && !digest.is_empty()
             && !list.is_empty()
@@ -522,7 +545,7 @@ fn report(db: &Connection, project: &str, digest: &str, active: &HashSet<String>
                 |r| r.get(0),
             )
             .optional()?;
-        runs_out.push(json!({"visual":visual,"repair":repair,"review":review,"session_id":sid,"version":run["version"],"current":valid,"coder":run["coder"],"reviewer":run["reviewer"]}));
+        runs_out.push(json!({"recheck":recheck,"visual":visual,"repair":repair,"review":review,"session_id":sid,"version":run["version"],"current":valid,"coder":run["coder"],"reviewer":run["reviewer"]}));
     }
     for c in &mut evidence {
         c["current"] = json!(current.contains(field(c, "id")?));

@@ -22,3 +22,10 @@ Choose its ticket and open the run folder in Finder. Under PAPER_HOME/coordinati
 For validation, build the web app and daemon, run cargo test --locked, then run python3 tests/coordination.py and node web/route-check.cjs. The integration tests use throwaway profiles, a loopback provider, Apple Container and Chrome.
 
 Repairs use at most four exact textual replacements on the assigned file. All matches are resolved against the same saved input. Missing, ambiguous, overlapping or oversized changes are rejected together. A valid edit is written atomically, the prior revision is retained and the verifier runs again. The Mac verifier checks the implementation with independent fixtures before considering generated tests.
+
+## Next tests before broader use
+
+1. **Permissions.** Move general builds to disposable Mac workers. Test cancellation of full process trees, disk and memory exhaustion, and cleanup after a forced crash. Require separate approval for signing, device access and publication.
+2. **Reasoning cost.** Record time to first edit, repeated reads, output per verified change and context resets. Replay an unchanged task with the same entry points across models before comparing efficiency.
+3. **Capability discovery.** Generate the prompt, help output and dispatcher from one typed recipe. Test every advertised action against real permissions. Give a blocked session a concrete missing capability and a scoped resume action.
+4. **Verification.** Distinguish app failure, denied capture and hidden windows. Test a deliberately wrong image and a missing window. Add a reference desktop runner that measures actual visible pixels from a Finder open under controlled cache conditions. Keep the 250 ms decision open until measured. Windows and Linux require separate desktop trials.

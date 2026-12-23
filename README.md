@@ -161,3 +161,40 @@ The Mac needs Google Chrome and Node. Run the extended integration suite with `P
 A top-level session at a repository root with a GitHub origin can request
 `gh pr merge NUMBER --match-head-commit FULL_LOWERCASE_SHA --merge`.
 The Mac shows the target for approval and checks the PR again before sending the merge. A new head commit, changed target, draft or outstanding required checks stop the operation. Review the current PR before requesting another merge.
+
+## Independent repair checks on macOS
+
+The optional local supervisor in [runtime/review](runtime/review) runs against a dedicated Paper Aero profile. The first adapter covers Maple Preview M0 on a Mac. A direct, single-stage managed coding session keeps its session ID, model, project, original goal and saved checks across repairs. An ordinary chat follow-up still starts a new objective.
+
+The supervisor accepts session IDs and a trusted reference JPEG. It owns its engine process. Use an idle profile with a signed engine and paper-viewer side by side. It needs Python 3.10+, SwiftPM, Apple Container and existing screen capture authorization. Example from the repository root with environment variables set for the chosen profile and approved provider:
+
+```sh
+PAPER_HOME="$PROFILE" python3 runtime/review/supervise.py \
+  --engine "$ENGINE" --reference "$REFERENCE" --output "$PRIVATE_EVIDENCE" \
+  --reviewer "$REVIEW_ENDPOINT_ID" "$REVIEW_MODEL" "$SESSION_ID"
+```
+
+Use `--resume-repair` to retry eligible stalls once per distinct input snapshot, up to three times per session per invocation. Host approvals remain separate.
+
+The optional reviewer receives source files and the objective. Omit that flag for deterministic verification alone. No image files, earlier verdict or conversation history are attached to a review. Only use a provider approved for this source. The model has no tools and cannot issue build commands. Unknown claims require investigation. Only reproduced check IDs select the predefined repair instructions.
+
+**Host permissions.** Keep the evidence directory private, outside all mounted projects. A pending file names a snapshot for operator review. Inspect its complete Swift package, tests, scripts and launch behavior before renaming that exact .pending file to .approved. This authorizes root Swift tests and the verified viewer launch plus compilation, packaging and execution in a separate staging directory with your Mac account. The directory isolates files, not permissions. Only use trusted sources. Never approve by wildcard. The normal bridge timeout still applies. Changed inputs require new permission.
+
+**Evidence.** Each attempt saves release and missing-fixture logs, operator-owned XCTest results, a launch request intercepted via PATH, three explicit-file probes and one no-argument probe, then a receipt bound to the project digest. The fixture is the public Nikon iss030e122639.NEF. The two project APIs have different test adapters. A failing check opens a new round in the original session, up to three. A stale snapshot, missing evidence or unexpected host command stops verification. A clean result returns to human review. It does not merge, publish, certify cold-start time, or establish production readiness. Use an external controlled cold-start measurement for the 250 ms criterion.
+
+### Native project supervision
+
+The native Mac engine runs an opt-in Rust worker while the stdio app or a trusted local client owns the profile. Each enrolled direct managed goal has a durable SQLite job, event history and retry budget. A closed app does no work. Reopening the profile reconciles the saved state. Interrupted actions require investigation.
+
+Send these operations over native stdio, using the managed session ID as `id`.
+
+- `supervise` with `confirm: true` and `recipe: "managed"` monitors the saved project checks. Only an eligible Swift test goal with a recognized safe stop can resume automatically. Each input digest gets one such retry, with at most three across restarts. The worker never grants host permissions or accepts a goal.
+- `supervision` returns the job, recent events and, at approval or review, the current Swift input hash. The supervisor gates human acceptance on fresh evidence. A verified job covers the enrolled checks only. A blocked job remains available for diagnosis.
+- `recipe: "maple-m0"` also requires the isolated single-stage Mac viewer workspace described above, with a separate known reference JPEG at `PAPER_HOME/maple-reference.jpg`. The signed application supplies the Python test adapter and the screen probe. The adapter runs a single test suite and returns confirmed failure descriptions. Rust owns the decisions, follow-ups and termination. No Python supervisor process is required.
+- For that recipe, inspect the full source, dependencies, tests and scripts outside the sandbox. Only for trusted inputs, send `supervisorGrant` with `confirm: true` and the reviewed `inputs` hash. This is a one-use, 30-minute authorization to compile, test, package and launch those exact inputs on your Mac under your account. SwiftPM build output is excluded from staging. The normal bridge approval for the workspace Swift test and debug viewer is separate. Neither approval substitutes for the other.
+
+Evidence for each staged release attempt is in `PAPER_HOME/verification/<session>/<attempt>/`. An unfamiliar test failure blocks verification. A recognized regression goes back to the original coding session with a maximum of three repair rounds. The Maple recipe checks functional behavior only. Its timings include capture overhead and do not prove a cold launch. The independent model reviewer is separate from the deterministic Mac checks.
+
+If the test adapter exits inconclusively, inspect the saved logs and correct the verifier first. While the session is still in review, an operator can supply a new explicit grant with `retryVerification: true` and the current reviewed inputs. This only reopens a verification failure. It does not reset the recovery budget, restart a blocked coder, or authorize an interrupted operation. A captured portrait mismatch is a defect. A missing capture is inconclusive.
+
+The Maple recipe narrows the host command list to the root Swift test and its approval flow. A request for Swift test help returns the existing invocation. To reassess a previously blocked Swift test alias, send `reassessSupervisor` with `confirm: true`. The worker validates the request against the latest bridge audit, clears old release permissions and rechecks recovery policy in the restart transaction. A new test still requires a new approval. Incomplete managed model streams are retried at most twice per session before surfacing an error. Incomplete tool calls are never dispatched.
