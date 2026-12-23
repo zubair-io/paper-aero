@@ -134,6 +134,7 @@ const SHORT_WORDS = 600;
 /** How often a check may come back as talk before the piece goes out marked as unchecked. */
 const MOST_TALK = 2;
 const UNCHECKED = MOST_CHECKS + 1;
+const NOT_CHECKED = 'The model didn’t manage to check this piece.';
 const FINISH = `Then call check. In "problems", only what would mislead them, worst first. In "confirmed", the facts a page you opened bears out. Give the page's link as "source" for both. Leave style alone.`;
 
 const READ_UP = `Before anything is planned or written, find out what the work rests on. You may remember it wrongly, and everything after this is built on it.
@@ -1184,7 +1185,7 @@ export class Workers {
     });
     if (this.pending(worker.id).length) return false;
     const text = this.onlyOpened(worker, summary.trim()) || worker.parts[0]!.text.split('\n\n')[0]!;
-    if (!this.handsOn(worker)) this.set(worker.id, { basis: [describeBasis(this.get(worker.id)!, this.usesOf(worker)), this.timesChecked(worker) === UNCHECKED && 'The model didn’t manage to check this piece.'].filter(Boolean).join(' ') });
+    if (!this.handsOn(worker)) this.set(worker.id, { basis: [describeBasis(this.get(worker.id)!, this.usesOf(worker)), this.timesChecked(worker) === UNCHECKED && NOT_CHECKED].filter(Boolean).join(' ') });
     const finished = { ...this.get(worker.id)!, summary: text };
     for (const capability of this.having(worker)) {
       const ask = await capability.whenDone?.(finished);
@@ -1408,7 +1409,7 @@ export function describeWorker(worker: Worker, now = Date.now()): string {
   const ago = ended ? `${Math.max(1, Math.round((now - ended) / 60_000))} min ago` : '';
   // A project's short version was written before their yes or no, so what came of that goes with it.
   const since = can.some((each) => each.startsWith('project:')) && basis ? ` What came of it after that, which counts over the short version: ${JSON.stringify(basis)}` : '';
-  if (state === 'done') return `${name}: finished ${ago}. Its short version: ${JSON.stringify(summary)}${since}`;
+  if (state === 'done') return `${name}: finished ${ago}. Its short version: ${JSON.stringify(summary)}${since}${basis?.includes(NOT_CHECKED) ? ' The model couldn’t check this one, so say that when you tell them about it.' : ''}`;
   if (state === 'failed') return `${name}: failed ${ago}. ${error}`;
   if (state === 'stopped') return `${name}: stopped by them ${ago}.`;
   if (state === 'needs_you' && approval) {
