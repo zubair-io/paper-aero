@@ -39,3 +39,18 @@ cargo test && cargo clippy --all-targets && cargo fmt --check
 ```
 
 Colours, type and fonts come from Transit in the Maple repo: `scripts/pull-transit.sh <maple checkout>` refreshes `src/transit_tokens.rs` and `assets/fonts/` with the web app's copies.
+
+## Packages
+
+`.github/workflows/desktop.yml` checks and builds all of these when `desktop/` changes, starts the Linux and Windows ones, and keeps them as artifacts of the run. On macOS it only builds and tests. Nothing is published, and **nothing is signed**: Windows SmartScreen warns before it opens the installer or the app.
+
+| System | Files | Made by |
+| --- | --- | --- |
+| Linux, x86-64 | `.deb`, `.AppImage` | `packaging/linux/package.sh` |
+| Windows 10 and later, x64 | portable `.zip`, installer for the current user | `packaging/windows/package.ps1` |
+
+Build with `cargo build --release` from this folder first; each script says what else it needs and writes to `target/packages/`. `smoke.sh` and `smoke.ps1` next to them start the result and check that its window opens and it stays up.
+
+- The Linux packages need glibc 2.39 (Ubuntu 24.04, Debian 13) or later, because they are built on Ubuntu 24.04, and a Vulkan driver.
+- Opened from a menu, the app goes to `http://localhost:8787`. Set `PAPER_AERO_HOME` for another home.
+- The icon is the web app's; `packaging/icon.sh` copies it again when that changes.

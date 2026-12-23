@@ -1,4 +1,4 @@
-# Makes the portable .zip and the installer from a release build. Needs Inno Setup 6.
+# Makes the portable .zip and the installer from a release build. Needs Inno Setup 6.3 or later.
 #
 #   cargo build --release; packaging/windows/package.ps1 [-Output <folder>]
 param([string]$Output)
