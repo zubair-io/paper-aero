@@ -1390,14 +1390,16 @@ export function shortReplies(given: unknown, question: string): string[] {
 
 /** The true state of a worker, in words a model can repeat. */
 export function describeWorker(worker: Worker, now = Date.now()): string {
-  const { number, title, state, doing, parts, asks, summary, error, at, ended, approval } = worker;
+  const { number, title, state, doing, parts, asks, summary, error, at, ended, approval, can, basis } = worker;
   const minutes = Math.max(1, Math.round((now - at) / 60_000));
   const done = parts.filter((part) => part.state === 'done').map((part) => part.title);
   const left = parts.filter((part) => part.state === 'waiting').map((part) => part.title);
   const words = parts.reduce((sum, { text }) => sum + (text.match(/\S+/g)?.length ?? 0), 0);
   const name = `Worker ${number}, "${title}"`;
   const ago = ended ? `${Math.max(1, Math.round((now - ended) / 60_000))} min ago` : '';
-  if (state === 'done') return `${name}: finished ${ago}. Its short version: ${JSON.stringify(summary)}`;
+  // A project's short version was written before their yes or no, so what came of that goes with it.
+  const since = can.some((each) => each.startsWith('project:')) && basis ? ` What came of it after that, which counts over the short version: ${JSON.stringify(basis)}` : '';
+  if (state === 'done') return `${name}: finished ${ago}. Its short version: ${JSON.stringify(summary)}${since}`;
   if (state === 'failed') return `${name}: failed ${ago}. ${error}`;
   if (state === 'stopped') return `${name}: stopped by them ${ago}.`;
   if (state === 'needs_you' && approval) {
