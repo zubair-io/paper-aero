@@ -47,14 +47,14 @@ describe('speech models', () => {
     home.close();
   });
 
-  test('a busy Hugging Face is asked once more', async () => {
-    let busy = 1;
+  test('a busy Hugging Face is asked again until it answers', async () => {
+    let busy = 3;
     const { home, asked, get } = withDownloads(() =>
       busy-- > 0 ? new Response('slow down', { status: 429 }) : new Response('vad'),
     );
     const response = await get('/voice/models/onnx-community/silero-vad/onnx/model.onnx');
     expect(await response.text()).toBe('vad');
-    expect(asked).toHaveLength(2);
+    expect(asked).toHaveLength(4);
     home.close();
   });
 
