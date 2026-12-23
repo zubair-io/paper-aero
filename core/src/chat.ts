@@ -226,7 +226,7 @@ export class Chat {
     const answer = working.text.slice(lookingUp.length).trim();
     if (lookingUp && answer) working.text = [withoutPromise(lookingUp), answer].filter(Boolean).join('\n\n');
     // Whatever it said about starting isn't true yet, and the question is what they need to see.
-    if (asks && !/\?\W*$/.test(working.text)) working.text = asks;
+    if (asks) working.text = working.text.split(/(?<=[.!?…])\s+|\n+/).findLast((sentence) => /\?\W*$/.test(sentence)) ?? asks;
     if (about && working.answer) this.store.nameAnswer(working.answer, about);
     const follow = !acted && !worker && mayNeedMore(words, working.text, this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
@@ -433,7 +433,7 @@ function asQuestion(text: string): string {
 function withoutPromise(said: string): string {
   const sentences = said.trim().split(/(?<=[.!?…:])(?=\s)/);
   return sentences
-    .filter((sentence) => !/\b(let me|i['’]ll|i will|one moment|hold on|give me a)\b/i.test(sentence))
+    .filter((sentence) => !/\b(let me|i['’]ll|i will|one moment|hold on|give me a)\b|^\s*(checking|looking|searching|going (back|through)|digging)\b/i.test(sentence))
     .join('')
     .trim();
 }
