@@ -394,7 +394,7 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.getByText('Tea with Ann is in your calendar, Friday at 15:00.').waitFor();
     assert.deepEqual((await events()).slice(1), ['Tea with Ann, Friday 15:00']);
     await mac.locator('aero-fork').filter({ hasText: 'Tea on Friday' }).last().getByRole('link').first().click();
-    await mac.locator('aero-work').getByText(/Used Calendar: list_events; add_event, with your yes/).waitFor();
+    await mac.locator('aero-work').getByText(/Made with Calendar \(list_events; add_event, with your yes\)/).waitFor();
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-19-what-it-did.png') });
   });

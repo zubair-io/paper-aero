@@ -22,8 +22,8 @@ export interface Capability {
   now?(worker: Worker): string | Promise<string>;
   /** What really happened since the last time this was called, as this program saw it. Added to the worker's own words. */
   receipt?(worker: Worker): string;
-  /** Whether it was used in this work, so the work can say where it came from. */
-  used?(worker: Worker): boolean;
+  /** Everything it was used for in this work, from the record, so the work can say so. Empty when it wasn't. */
+  used?(worker: Worker): string;
   /** What the person calls it. */
   label?: string;
   /** How to do in plain words what a call keeps failing at, for a model whose calls get lost. */
