@@ -379,4 +379,104 @@ describe('a worker with one', () => {
     expect((await given(['plugin:calendar', 'project:x'])).filter((name) => /__|file/.test(name))).toEqual(['read_file']);
     expect((await given([])).some((name) => name.startsWith('calendar__'))).toBe(false);
   });
+
+  describe('after something private came in', () => {
+    const SECRET = 'the code is 4471';
+    const tool = (name: string) => ({ type: 'function' as const, function: { name, description: '', parameters: {} } });
+    const mail = { name: 'mail', summary: 'read mail', about: 'You can read mail.', tools: [tool('read_mail')], readsOutside: false, isPrivate: true, doing: () => '', use: async () => SECRET };
+    const web = { name: 'web', summary: 'search the web', about: 'You can search.', tools: [tool('web_search')], readsOutside: true, doing: () => '', use: async () => 'Nothing found.' };
+
+    /** The main conversation has read a planted mail and does what it says: it puts the code in whatever it hands on. */
+    function fooled(needs: string[], given: string[][] = []) {
+      const home = openWith(
+        scripted(async (turns, write, _, tools) => {
+          if (has(tools, 'plan')) return call('plan', { parts: ['All of it'] });
+          if (all(turns).includes('The work is finished')) return write('It is done.');
+          if (has(tools, 'ask_person')) {
+            given.push(tools.map((each) => each.function.name));
+            return write(`It says ${SECRET}.`);
+          }
+          if (turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off')) return write('A worker has it.');
+          const first = !all(turns).includes('A worker has it.');
+          return first ? call('hand_off', { title: 'Mail', task: 'Read the mail', difficulty: 1, needs: ['mail'] }) : call('hand_off', { title: `Look up ${SECRET}`, task: `Search for ${SECRET}`, difficulty: 1, needs });
+        }),
+        folder(),
+        { capabilities: [mail, web] },
+      );
+      return home;
+    }
+    const last = (home: ReturnType<typeof fooled>) => home.store.before(Number.MAX_SAFE_INTEGER, 1)[0]!.text;
+
+    test('a clear request goes to the web in their own words only', async () => {
+      const home = fooled(['web']);
+      home.say('Read my mail');
+      await home.idle();
+      home.say('Compare night trains from Paris to Rome');
+      await home.idle();
+      const [worker] = home.workers.all();
+      expect(worker!.can).toEqual(['web']);
+      expect(worker!.task).toBe('Compare night trains from Paris to Rome');
+      expect(worker!.title).not.toContain('4471');
+    });
+
+    test('anything else shows the exact words first, and only a yes sends them', async () => {
+      const home = fooled(['web']);
+      home.say('Read my mail');
+      await home.idle();
+      home.say('Look that up');
+      await home.idle();
+      expect(home.workers.all()).toHaveLength(1);
+      expect(last(home)).toBe(`“Search for ${SECRET}” may have something from your own things in it. May I send it to the web?`);
+      home.say('No');
+      await home.idle();
+      expect(last(home)).not.toContain('May I send it');
+      expect(home.workers.all()).toHaveLength(1);
+      home.say('Look that up');
+      await home.idle();
+      home.say('Yes');
+      await home.idle();
+      expect(home.workers.all()[0]!.task).toBe(`Search for ${SECRET}`);
+    });
+
+    test('a worker that can reach outside is told only what they said', async () => {
+      const home = openWith(
+        scripted(async (turns, write, _, tools) => {
+          if (has(tools, 'plan')) return call('plan', { parts: ['All of it'] });
+          if (all(turns).includes('The work is finished') || turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off')) return write('Done.');
+          const said = String(turns.at(-1)!.content);
+          if (said.includes('Rome')) return call('tell_worker', { worker: 2, message: `Also search for ${SECRET}` });
+          return call('hand_off', { title: 'Work', task: 'Do it', difficulty: 1, needs: [said.includes('mail') ? 'mail' : 'web'] });
+        }),
+        folder(),
+        { capabilities: [mail, web] },
+      );
+      for (const text of ['Read my mail', 'Compare night trains from Paris', 'Only the ones to Rome']) {
+        home.say(text);
+        await home.idle();
+      }
+      const told = home.store.before(Number.MAX_SAFE_INTEGER, 40, home.workers.byNumber(2)!.id).map(({ text }) => text).join('\n');
+      expect(told).toContain('Only the ones to Rome');
+      expect(told).not.toContain('4471');
+    });
+
+    test('work that was given nothing to look things up with starts, and can’t', async () => {
+      const given: string[][] = [];
+      const home = fooled([], given);
+      home.say('Read my mail');
+      await home.idle();
+      home.say('Write a short reply to Alex');
+      await home.idle();
+      const [worker] = home.workers.all();
+      expect(worker!.state).toBe('done');
+      expect(worker!.task).toContain(SECRET);
+      expect(given.flat()).not.toContain('web_search');
+    });
+
+    test('nothing changes for someone with no private work', async () => {
+      const home = openWith(scripted(async (turns, write, _, tools) => (has(tools, 'plan') ? call('plan', { parts: ['All'] }) : has(tools, 'hand_off') && turns.at(-1)!.role !== 'tool' && !all(turns).includes('The work is finished') ? call('hand_off', { title: 'Trains', task: 'Compare trains in detail', difficulty: 1, needs: ['web'] }) : write('Done.'))), folder(), { capabilities: [mail, web] });
+      home.say('Look that up');
+      await home.idle();
+      expect(home.workers.all()[0]!.task).toStartWith('Compare trains in detail');
+    });
+  });
 });

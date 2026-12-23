@@ -2,14 +2,15 @@ import type { Capability } from './capability.ts';
 import { buildTurns, toolsFor, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
-import { asksForMore, findFollowUp, findUnsaid, mayNeedMore } from './follow.ts';
+import { asksForMore, findFollowUp, findUnsaid, mayNeedMore, nameOf, standsAlone } from './follow.ts';
 import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
 import { ModelError, Unreadable, type ToolCall, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
-import { plainAnswer, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
+import { cleaned } from './web.ts';
+import { plainAnswer, SHUT_IN, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
 
 export type Update =
   | { type: 'message'; message: Message }
@@ -32,6 +33,10 @@ const TOOL_ROUNDS = 6;
 const MOST_QUESTIONS = 2;
 const ASKED_ALREADY =
   'You asked them that already, so don’t ask it again. If their newest message answers it, or says to go on without, hand that work off now with ask_first empty. If their newest message is about something else, that question still stands: leave that work waiting, and do what the newest message asks, with its own question if it needs one.';
+/** The question before words of the model go outside, once it has seen something private. What is between the marks is what goes. */
+const sendsOut = (task: string, where: string): string => `“${task}” may have something from your own things in it. May I send it to ${where}?`;
+const SENT_OUT = /^“([^”]*)” may have something from your own things in it\. May I send it to ([^]+)\?$/;
+const MOST_SENT = 600;
 const RETRY_AFTER_MS = [1_000, 4_000];
 /** A short message that only tells it to do something. Once that is said and done, more words only repeat it. */
 const isOneAsk = (text: string) => !text.includes('?') && text.length < 160 && text.trim().split(/[.!]\s+|\n+/).length <= 2;
@@ -245,7 +250,7 @@ export class Chat {
     // Whatever it said about starting isn't true yet, and the question is what they need to see.
     if (asks) {
       const put = lastQuestion(working.text);
-      working.text = put && !this.wasAsked(question, put) ? put : asks;
+      working.text = put && !SENT_OUT.test(asks) && !this.wasAsked(question, put) ? put : asks;
     }
     if (about && working.answer) this.store.nameAnswer(working.answer, about);
     const follow = !acted && !worker && mayNeedMore(words, working.text, this.workers.lately());
@@ -276,9 +281,12 @@ export class Chat {
       const next = await findFollowUp(this.desk, { ...question, text: words }, answer, workers, this.capabilities, abort.signal);
       if (abort.signal.aborted || !next) return;
       if (next.does === 'work') {
-        const { title, difficulty, needs } = next;
+        const { difficulty } = next;
+        const can = this.known(next.needs);
+        const alone = this.workers.carriesOut(can);
+        const title = alone ? nameOf(this.onlyTheirWords(question)) : next.title;
         if (this.workers.all().some((each) => each.question === question.id)) return;
-        this.workers.start({ title, task: words, question, difficulty, can: this.known(needs), tz });
+        this.workers.start({ title, task: alone ? this.onlyTheirWords(question) : words, question, difficulty, can, tz });
       } else this.passOn(next.worker, question.text);
       const answered = this.store.answerTo(question.id);
       const named = answered && this.store.nameAnswer(answered.id, next.does === 'work' ? next.title : next.worker.title);
@@ -338,6 +346,23 @@ export class Chat {
     return [...before.flatMap(([about, answer]) => [about.text, `(They were asked: ${answer.text.trim()})`]), question.text].join('\n\n');
   }
 
+  /** The same without what they were asked, because the model wrote that. */
+  private onlyTheirWords(question: Message): string {
+    return [...this.exchange(question).toReversed().map(([about]) => about.text), question.text].join('\n\n');
+  }
+
+  /** What may go outside without the model's own words in it: theirs, or exactly what they were shown and said yes to. */
+  private mayGoOut(question: Message, where: string): { title: string; task: string } | 'no' | null {
+    const [last] = this.exchange(question);
+    const [, shown, to] = (last && SENT_OUT.exec(last[1].text)) ?? [];
+    const answer = shown ? plainAnswer(question.text, { yes: 'Yes', no: 'No' }) : null;
+    if (answer === false) return 'no';
+    if (shown && answer) return to === where ? { title: nameOf(shown), task: shown } : null;
+    const asked = this.exchange(question).at(-1)?.[0] ?? question;
+    const clear = [asked, question].find(({ text }) => standsAlone(text));
+    return clear ? { title: nameOf(clear.text), task: this.onlyTheirWords(question) } : null;
+  }
+
   private known(needs: string[]): string[] {
     return this.capabilities.map(({ name }) => name).filter((name) => needs.includes(name));
   }
@@ -362,17 +387,26 @@ export class Chat {
         const own = asQuestion(asText(input['ask_first']));
         const repeats = own !== null && this.wasAsked(question, own);
         if (repeats && asksForMore(question.text)) return { content: `Not started. ${ASKED_ALREADY}` };
-        const first = unsaid ?? (repeats ? null : own);
+        const can = this.known(asList(input['needs']).map(asText));
+        const where = this.workers.carriesOut(can) ? this.workers.goesTo(can) : '';
+        const goes = where ? this.mayGoOut(question, where) : null;
+        if (goes === 'no') return { content: 'Not started. They said no to that, so nothing goes outside.', said: 'All right, nothing went out.', title };
+        const first = goes ? null : (unsaid ?? (repeats ? null : own));
         if (asked) return { content: 'Not started. Wait for their answer to your question.', said: asked, title };
         if (first && this.questionsInARow(question) < MOST_QUESTIONS) {
           return { content: `Not started, because you need their answer first. Ask them now, in one sentence, and nothing else: ${first}`, said: first, title, asked: first };
         }
+        if (where && !goes) {
+          const send = sendsOut(cleaned(task).replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim().slice(0, MOST_SENT), where);
+          return { content: 'Not started. They are asked first whether these words may go outside.', said: send, title, asked: send };
+        }
         const worker = this.workers.start({
-          title,
-          task: `${task}\n\nTheir own words:\n${words}`,
+          title: goes?.title ?? title,
+          task: goes?.task ?? `${task}\n\nTheir own words:\n${words}`,
           question,
           difficulty: Math.min(5, Math.max(1, Math.round(Number(input['difficulty'])) || 3)),
-          can: this.known(asList(input['needs']).map(asText)),
+          // Nothing it was given reaches outside, so nothing it does on its own accord may either.
+          can: !where && this.workers.carriesOut(can) ? [...can, SHUT_IN] : can,
           tz,
         });
         if (typeof worker === 'string') return { content: worker, said: worker };
@@ -389,7 +423,7 @@ export class Chat {
         if (worker.approval && /^\W*(they (said|say|answered)\W+)?(yes|yep|ok(ay)?|sure|go ahead|do it|approved?|merge|put)\b/i.test(text)) {
           return { content: `Not passed on. Only they can say yes to that, by pressing “${worker.approval.yes}”. Tell them so.`, said: `That one needs you to press “${worker.approval.yes}”.`, title: worker.title };
         }
-        this.passOn(worker, text);
+        this.passOn(worker, this.workers.carriesOut(worker.can) ? question.text : text);
         return {
           content: `Worker ${number} has it and is working out what it changes.`,
           said: `I passed that on to the worker on “${worker.title}”.`,
