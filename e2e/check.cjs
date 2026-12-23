@@ -64,6 +64,7 @@ async function check(name, act) {
 
 (async () => {
   run(__dirname, ['provider.ts'], { PORT: '8799' });
+  run(__dirname, ['calendar.ts'], { PORT: '8798' });
   let server = await startServer();
   const browser = await chromium.launch();
   const phoneContext = await browser.newContext({ ...devices['iPhone 15 Pro'], colorScheme: 'dark' });
@@ -353,6 +354,49 @@ Investigate how we could achieve this. While you're working, I want to continue 
     assert.equal(git('log', '-1', '--format=%an %s'), 'Ada Fix adding');
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-17-in.png') });
+  });
+
+  await check('a plug-in can be connected, reads by itself, and asks before it changes anything', async () => {
+    const events = () => fetch('http://127.0.0.1:8798').then((r) => r.json());
+    await mac.goto(origin);
+    await mac.getByRole('link', { name: 'Models' }).click();
+    await mac.getByRole('link', { name: /^Plug-ins/ }).click();
+    const page = mac.locator('aero-plugins');
+    await page.getByLabel('What to call it').fill('Calendar');
+    await page.getByLabel('What it’s for').fill('what I have planned');
+    await page.getByLabel('Address').fill('http://127.0.0.1:8798/mcp');
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await page.getByText('It needs a key').waitFor();
+    await page.getByLabel('Key, if it needs one').fill('calendar-key');
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await page.getByRole('heading', { name: 'Calendar' }).waitFor();
+    const rule = (name) => page.getByLabel(name).evaluate((el) => el.selectedOptions[0].text);
+    assert.deepEqual([await rule('List events'), await rule('Add event')], ['Goes ahead', 'Asks you']);
+    await page.getByLabel('Clear day').selectOption('Off');
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-18-plug-ins.png') });
+    await phone.goto(`${origin}/plugins`);
+    await phone.getByRole('heading', { name: 'Calendar' }).waitFor();
+    assert.equal(await phone.getByLabel('Clear day').evaluate((el) => el.value), 'off');
+    await phone.waitForTimeout(300);
+    await phone.screenshot({ path: join(shots, 'phone-18-plug-ins.png') });
+    await phone.goto(origin);
+    await say(phone, 'Put tea with Ann in my calendar on Friday.');
+    const asked = phone.getByRole('group', { name: 'Asked by Tea on Friday' });
+    await phone.getByText(/May I use Calendar to do “add event”/).first().waitFor({ timeout: 20000 });
+    assert.equal((await events()).length, 1);
+    await asked.getByRole('button', { name: 'Show the details' }).click();
+    await asked.getByText('"title": "Tea with Ann"').waitFor();
+    await phone.waitForTimeout(800);
+    await phone.screenshot({ path: join(shots, 'phone-19-may-it-add.png') });
+    await asked.getByRole('button', { name: 'Yes, do it' }).click();
+    await mac.goto(origin);
+    await mac.getByText('Tea with Ann is in your calendar, Friday at 15:00.').waitFor();
+    assert.deepEqual((await events()).slice(1), ['Tea with Ann, Friday 15:00']);
+    await mac.locator('aero-fork').filter({ hasText: 'Tea on Friday' }).last().getByRole('link').first().click();
+    await mac.locator('aero-work').getByText(/Used Calendar: list_events; add_event, with your yes/).waitFor();
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-19-what-it-did.png') });
   });
 
   await check('notes show what is true, what was true, and can be fixed and forgotten', async () => {

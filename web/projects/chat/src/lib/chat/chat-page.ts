@@ -27,6 +27,7 @@ import { DocumentView } from '../pages/document';
 import { ModelsPage } from '../pages/models';
 import { Notes } from '../pages/notes';
 import { PhotoView } from '../pages/photo';
+import { PluginsPage } from '../pages/plugins';
 import { Search } from '../pages/search';
 import { Work } from '../pages/work';
 import { TalkPage } from '../voice/talk-page';
@@ -42,6 +43,7 @@ const PAGES: Readonly<Record<string, string>> = {
   work: 'Work',
   notes: 'Notes',
   models: 'Models',
+  plugins: 'Plug-ins',
   search: 'Search',
   document: 'Document',
   photo: 'Photo',
@@ -59,6 +61,7 @@ const PAGES: Readonly<Record<string, string>> = {
     ModelsPage,
     Notes,
     PhotoView,
+    PluginsPage,
     RouterLink,
     Said,
     Search,

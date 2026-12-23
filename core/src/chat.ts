@@ -50,10 +50,14 @@ export class Chat {
     private readonly desk: Desk,
     private readonly notes: Notes,
     private readonly workers: Workers,
-    private readonly capabilities: Capability[],
+    private readonly able: () => Capability[],
     private readonly announce: (update: Update) => void,
     private readonly retryAfter: number[] = RETRY_AFTER_MS,
   ) {}
+
+  private get capabilities(): Capability[] {
+    return this.able();
+  }
 
   /** Picks up whatever was being answered when the server last stopped. */
   resume(): void {
