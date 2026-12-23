@@ -11,6 +11,8 @@ export type FollowUp =
 
 const ASKS_FOR_WORK =
   /\b(investigate|research|look into|find out|compare|review|analy[sz]e|evaluate|assess|plan|propose|design|draft|write|summari[sz]e|report|build|code|program|implement)\b/i;
+/** Something new to do, so not an answer to what was asked last. */
+export const asksForMore = (text: string): boolean => ASKS_FOR_WORK.test(text) || /^\W*(and|also|please|have|get|put|add|in my)\b|\bworkers?\b/i.test(text);
 /** A correction reaches the only worker even when the model sees nothing to do: it's cheap to hear and costly to miss. */
 const CORRECTS = /^\W*(actually|instead|correction|change|make (it|that)|no,|wait|i meant)\b/i;
 const PROMISES =

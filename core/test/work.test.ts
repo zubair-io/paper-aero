@@ -518,7 +518,38 @@ describe('workers', () => {
     expect(home.workers.all()).toHaveLength(2);
   });
 
-  test('it never asks a third question in a row', async () => {
+  test('two pieces of work each get their own question, and none is asked twice', async () => {
+    const people = 'How many people are coming?';
+    const size = 'How many terabytes do you have?';
+    const told: string[] = [];
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'plan')) return call('plan', { parts: ['All of it'] });
+        if (!has(tools, 'hand_off')) return write('Done.');
+        const words = last(turns);
+        const dinner = (ask_first: string) => call('hand_off', { ask_first, title: 'Dinner', task: 'Plan a dinner', difficulty: 2 });
+        if (turns.at(-1)!.role === 'tool') {
+          const said = String(turns.at(-1)!.content);
+          told.push(said);
+          if (/^Not started\. You asked them that already/.test(said)) return call('hand_off', { ask_first: size, title: 'Photo backup', task: 'Compare two ways', difficulty: 2 });
+          return;
+        }
+        // It holds on to the first question while they ask for something else, as a small model does.
+        if (/terabytes/.test(words)) write(people);
+        return dinner(people);
+      }),
+    );
+    const first = home.say('Plan a dinner. Ask me how many people are coming.');
+    await home.idle();
+    expect(home.store.answerTo(first.id)!.text).toBe(people);
+    const second = home.say('And have another worker compare two ways to back up my photos. Ask me how many terabytes I have.');
+    await home.idle();
+    expect(told.some((each) => each.startsWith('Not started. You asked them that already'))).toBe(true);
+    expect(home.store.answerTo(second.id)!.text).toBe(size);
+    expect(home.workers.all()).toHaveLength(0);
+  });
+
+  test('a question that was answered isn’t asked again, whatever the model still wants to ask', async () => {
     const home = openWith(
       scripted(async (turns, write, _, tools) => {
         if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
@@ -527,12 +558,44 @@ describe('workers', () => {
         return call('hand_off', { ask_first: 'Which one?', title: 'Birch speed', task: 'Why is Birch slow', difficulty: 3 });
       }),
     );
+    for (const text of ['Investigate it.', 'The big one.']) {
+      home.say(text);
+      await home.idle();
+    }
+    expect(home.workers.all()).toHaveLength(1);
+    expect(home.store.latest(20).filter(({ text }) => text === 'Which one?')).toHaveLength(1);
+  });
+
+  test('a question said without a tool isn’t said twice either', async () => {
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (!has(tools, 'hand_off')) return;
+        return write(/Not from them/.test(String(turns.at(-1)!.content)) ? 'How many terabytes do you have?' : 'How many people are coming?');
+      }),
+    );
+    home.say('Plan a dinner.');
+    await home.idle();
+    const second = home.say('And compare two ways to back up my photos.');
+    await home.idle();
+    expect(home.store.answerTo(second.id)!.text).toBe('How many terabytes do you have?');
+  });
+
+  test('it never asks a third question in a row', async () => {
+    let asked = 0;
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+        if (!has(tools, 'hand_off')) return write('Load less.');
+        if (turns.at(-1)!.role === 'tool') return;
+        return call('hand_off', { ask_first: ['Which one?', 'What size?', 'What colour?'][asked++]!, title: 'Birch speed', task: 'Why is Birch slow', difficulty: 3 });
+      }),
+    );
     for (const text of ['Investigate it.', 'The big one.', 'That one.']) {
       home.say(text);
       await home.idle();
     }
     expect(home.workers.all()).toHaveLength(1);
-    expect(home.store.latest(20).filter(({ text }) => text === 'Which one?')).toHaveLength(2);
+    expect(home.store.latest(20).filter(({ author, text }) => author === 'chat' && text.endsWith('?'))).toHaveLength(2);
   });
 
   test('a changed number leaves the titles too', async () => {

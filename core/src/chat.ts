@@ -2,7 +2,7 @@ import type { Capability } from './capability.ts';
 import { buildTurns, toolsFor, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
-import { findFollowUp, findUnsaid, mayNeedMore } from './follow.ts';
+import { asksForMore, findFollowUp, findUnsaid, mayNeedMore } from './follow.ts';
 import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
@@ -30,6 +30,8 @@ const SAVE_EVERY_MS = 250;
 const TOOL_ROUNDS = 6;
 /** It may ask before starting work, but never keeps someone waiting with one question after another. */
 const MOST_QUESTIONS = 2;
+const ASKED_ALREADY =
+  'You asked them that already, so don’t ask it again. If their newest message answers it, or says to go on without, hand that work off now with ask_first empty. If their newest message is about something else, that question still stands: leave that work waiting, and do what the newest message asks, with its own question if it needs one.';
 const RETRY_AFTER_MS = [1_000, 4_000];
 /** A short message that only tells it to do something. Once that is said and done, more words only repeat it. */
 const isOneAsk = (text: string) => !text.includes('?') && text.length < 160 && text.trim().split(/[.!]\s+|\n+/).length <= 2;
@@ -164,6 +166,7 @@ export class Chat {
     let settled = false;
     let lookingUp = '';
     let asks = '';
+    let repeated = false;
     const words = this.theirWords(question);
 
     for (let round = 0; ; round++) {
@@ -206,7 +209,14 @@ export class Chat {
       show(true);
       used.tokensIn += reply.tokensIn;
       used.tokensOut += reply.tokensOut;
-      if (!reply.toolCalls.length) break;
+      if (!reply.toolCalls.length) {
+        const again = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !question.text.includes('?') && this.wasAsked(question, lastQuestion(working.text));
+        if (!again) break;
+        repeated = true;
+        lookingUp = working.text;
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `(Not from them: ${ASKED_ALREADY})` });
+        continue;
+      }
       let failed = false;
       const unsaid = asks ? null : await this.unsaid(reply.toolCalls, question, words, abort.signal);
       if (!this.working.has(run.id)) return;
@@ -231,9 +241,12 @@ export class Chat {
     }
     if (!working.text.trim()) throw new ModelError('The model had nothing to say.', true);
     const answer = working.text.slice(lookingUp.length).trim();
-    if (lookingUp && answer) working.text = [withoutPromise(lookingUp), answer].filter(Boolean).join('\n\n');
+    if (lookingUp && answer) working.text = [repeated ? '' : withoutPromise(lookingUp), answer].filter(Boolean).join('\n\n');
     // Whatever it said about starting isn't true yet, and the question is what they need to see.
-    if (asks) working.text = lastQuestion(working.text) || asks;
+    if (asks) {
+      const put = lastQuestion(working.text);
+      working.text = put && !this.wasAsked(question, put) ? put : asks;
+    }
     if (about && working.answer) this.store.nameAnswer(working.answer, about);
     const follow = !acted && !worker && mayNeedMore(words, working.text, this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
@@ -280,7 +293,7 @@ export class Chat {
 
   /** Asked as a separate small form, because a model that is busy handing work off doesn't stop to wonder. */
   private async unsaid(calls: ToolCall[], question: Message, words: string, signal: AbortSignal): Promise<string | null> {
-    const starting = calls.find(({ function: { name } }) => name === 'hand_off');
+    const starting = calls.find((call) => call.function.name === 'hand_off' && !this.wasAsked(question, asText(readArguments(call)['ask_first'])));
     if (!starting || this.questionsInARow(question) >= MOST_QUESTIONS) return null;
     // Someone who has the project's code here makes it.
     if (asList(readArguments(starting)['needs']).some((need) => asText(need).startsWith('project:'))) return null;
@@ -292,7 +305,14 @@ export class Chat {
       if (signal.aborted) throw error;
       return null;
     });
-    return ask && before.some(({ author, text }) => author === 'chat' && text.toLowerCase().includes(ask.toLowerCase())) ? null : ask;
+    return ask && this.wasAsked(question, ask) ? null : ask;
+  }
+
+  /** A question asked twice reads as not listening. What they said in between was an answer, or about something else. */
+  private wasAsked(question: Message, ask: string): boolean {
+    if (!ask) return false;
+    const asked = this.store.before(question.ord, 80, question.place).filter(({ author }) => author === 'chat');
+    return asked.some(({ text }) => text.toLowerCase().includes(ask.toLowerCase()) || sameWords(lastQuestion(text), ask));
   }
 
   /** What was said just before, newest first: every answer that was a question, with the message it was about. */
@@ -339,7 +359,10 @@ export class Chat {
         if (!title || !task) return { content: 'A worker needs a title and a task.' };
         const already = this.workers.all().find((w) => w.question === question.id && w.title === title);
         if (already) return { content: `Worker ${already.number} is already on that.` };
-        const first = unsaid ?? asQuestion(asText(input['ask_first']));
+        const own = asQuestion(asText(input['ask_first']));
+        const repeats = own !== null && this.wasAsked(question, own);
+        if (repeats && asksForMore(question.text)) return { content: `Not started. ${ASKED_ALREADY}` };
+        const first = unsaid ?? (repeats ? null : own);
         if (asked) return { content: 'Not started. Wait for their answer to your question.', said: asked, title };
         if (first && this.questionsInARow(question) < MOST_QUESTIONS) {
           return { content: `Not started, because you need their answer first. Ask them now, in one sentence, and nothing else: ${first}`, said: first, title, asked: first };
@@ -452,6 +475,13 @@ export class Chat {
 /** A sentence only starts at a capital, and never after "e.g.", so a question keeps its examples. */
 export function lastQuestion(text: string): string {
   return text.split(/(?<=(?<!\b(?:e\.g|i\.e|etc|vs|approx))[.!?…])\s+(?=["“‘(*_]*\p{Lu})|\n+/u).findLast((sentence) => /\?\W*$/.test(sentence))?.trim() ?? '';
+}
+
+/** The same question, give or take a word. */
+function sameWords(one: string, other: string): boolean {
+  const [a, b] = [one, other].map((text) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])) as [Set<string>, Set<string>];
+  const both = [...a].filter((word) => b.has(word)).length;
+  return both > 0 && both / (a.size + b.size - both) >= 0.8;
 }
 
 /** "Let me check that" is worth reading while it checks, and not once the answer is there. */
