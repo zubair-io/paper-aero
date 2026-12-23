@@ -17,6 +17,7 @@ import { PaDecision } from "./ui/decision";
 import { PaApprovals } from "./needs/approvals";
 import { PaNeeds } from "./needs/needs";
 import { PaMap } from "./map/map";
+import { Route } from "./route/route";
 import { PaHome } from "./home/home";
 import { PaProof } from "./proof/proof";
 import { PaTalk } from "./talk/talk";
@@ -110,6 +111,12 @@ class Paper {
     audit: [],
   };
   page = "project";
+  classic = false;
+  coordinator = {};
+  focusWork = {};
+  routeDraft = {};
+  workNumber?: number;
+  previousWork: any;
   mcpScope = "";
   mcpRows: any[] = [];
   mcpPreview: any;
@@ -1006,6 +1013,11 @@ class Paper {
       this.previousDraft = undefined;
       this.managerDraft = false;
     }
+    if (page !== "new" && this.previousWork) {
+      Object.assign(this, this.previousWork);
+      this.previousWork = undefined;
+      this.workNumber = undefined;
+    }
     this.page = page;
     this.menu = "";
     this.search = "";
@@ -1054,7 +1066,7 @@ class Paper {
   }
   select(pid) {
     if (this.pid !== pid) {
-      if (this.managerDraft) this.go("project");
+      if (this.managerDraft || this.previousWork) this.go("project");
       this.task = "";
       this.brief = "";
     }
@@ -1575,6 +1587,7 @@ class Paper {
         }
         const id = await this.api(resume ? "restart" : "start", {
           id: resume || project,
+          work: resume ? undefined : this.workNumber,
           task: text,
           goal:
             !resume && !this.review && this.goalMode
@@ -1680,6 +1693,7 @@ Component({
     PaNeeds,
     PaMap,
     PaHome,
+    Route,
     PaProof,
     PaTalk,
     PaGoalTabs,

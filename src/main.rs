@@ -30,16 +30,26 @@ mod planner;
 mod pricing;
 mod progress;
 mod providers;
+mod recheck;
+mod recovery;
 mod repair;
+mod retry;
+mod supervisor;
+mod supervisor_host;
 use notify::Watcher;
 mod agent;
+mod autonomous;
 mod bridge;
+mod coordinator;
 mod device;
+mod extract;
 mod fixture;
 mod followup;
 mod goals;
 mod graph;
 mod home;
+mod isolated_m0;
+mod isolation;
 mod land;
 mod lines;
 mod mac;
@@ -49,10 +59,12 @@ mod merge_request;
 mod milestones;
 mod operations;
 mod recipe;
+mod resource_policy;
 mod sources;
 mod team;
 mod viewer;
 mod visual;
+mod work;
 type App = Arc<Server>;
 struct Server {
     jobs: Mutex<std::collections::HashSet<String>>,
@@ -175,14 +187,26 @@ async fn api(State(a): State<App>, h: HeaderMap, Json(v): Json<V>) -> Response {
 async fn action(a: App, v: V) -> Result<V> {
     let key = v["id"].as_str().unwrap_or("");
 
+    if matches!(v["op"].as_str(), Some("chat" | "restart" | "switch"))
+        && !a
+            .rows("select 1 from coordination where session=?", &[key])?
+            .is_empty()
+    {
+        bail!(
+            "This is an isolated coordination record. Use the project conversation to request another run."
+        )
+    }
     match field(&v, "op")? {
+        "reassessSupervisor" | "supervise" | "supervision" | "supervisorGrant" => {
+            return supervisor_host::request(&a, key, &v).await;
+        }
         "mcp" => return mcp::settings(&a, &v).await,
         "spend" => return meter::report(&a, key, &v["days"]),
         "setRates" => meter::save(&a, &v)?,
         "draftManager" => return planner::action(&a, key, &v).await,
         "state" => {
             return Ok(
-                json!({"delegates":a.rows("select project_id,endpoint_id,model,name from project_models join endpoints on endpoints.id=endpoint_id where disabled=0",&[])?,"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select s.*,(select count(*) from model_usage where session_id=s.id and usd is null) as unpriced,g.check_cmd,g.required_mac,g.review as goal_review,(select version from manager_runs where session_id=s.id) as manager_version,p.version as plan_version,g.steps,g.attempts,g.evidence,p.stages,p.stage,p.spent_ms,p.time_limit_ms,p.wait_ms,p.allowance,(select result from goal_checks where session_id=s.id order by rowid desc limit 1) as verification from sessions s left join goals g on g.session_id=s.id left join goal_plans p on p.session_id=s.id order by s.rowid desc",&[])?,"audit":a.rows("select b.*,o.status as operation_status from bridge_audit_logs b left join operations o on b.id=o.id order by b.rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
+                json!({"delegates":a.rows("select project_id,endpoint_id,model,name from project_models join endpoints on endpoints.id=endpoint_id where disabled=0",&[])?,"folders":a.rows("select project_id,path,mount,writable from project_folders order by rowid",&[])?,"projects":a.rows("select * from projects order by name",&[])?,"chatgpt":a.rows("select active from chatgpt",&[])?[0]["active"],"endpoints":a.rows("select * from endpoints where disabled=0 and (kind!='chatgpt' or (select active from chatgpt)=1) order by name",&[])?,"sessions":a.rows("select s.*,(select round from review_cycles where session_id=s.id order by round desc limit 1) as repair_round,(select verified_digest is null from review_cycles where session_id=s.id order by round desc limit 1) as awaiting_recheck,(select count(*) from model_usage where session_id=s.id and usd is null) as unpriced,g.check_cmd,g.required_mac,g.review as goal_review,(select version from manager_runs where session_id=s.id) as manager_version,p.version as plan_version,g.steps,g.attempts,g.evidence,p.stages,p.stage,p.spent_ms,p.time_limit_ms,p.wait_ms,p.allowance,(select result from goal_checks where session_id=s.id order by rowid desc limit 1) as verification from sessions s left join goals g on g.session_id=s.id left join goal_plans p on p.session_id=s.id order by s.rowid desc",&[])?,"audit":a.rows("select b.*,o.status as operation_status from bridge_audit_logs b left join operations o on b.id=o.id order by b.rowid desc limit 500",&[])?,"messages":a.rows("select * from messages where session_id=? order by rowid",&[key])?}),
             );
         }
         "delegate" => {
@@ -359,7 +383,28 @@ async fn action(a: App, v: V) -> Result<V> {
             return Ok(o);
         }
         "catalog" => return providers::catalog(&a, key).await,
-        "chat" => {
+        "reviewSnapshot" => return recheck::review(&a, key, &v).await,
+        "recordRecheck" => {
+            ensure!(
+                a.origin.is_empty(),
+                "Only the local verifier can record a recheck"
+            );
+            let hash = manager::digest(&a, key).await?;
+            let evidence = field(&v, "evidence")?;
+            ensure!(
+                v["digest"] == hash
+                    && v["passed"] == true
+                    && evidence.len() <= 8192
+                    && !evidence.trim().is_empty(),
+                "Missing or stale verifier evidence"
+            );
+            ensure!(a.change("update review_cycles set verified_digest=?2,evidence=?3 where session_id=?1 and round=?4 and verified_digest is null and before_digest!=?2 and round=(select max(round) from review_cycles where session_id=?1) and exists(select 1 from sessions where id=?1 and status='review')",params![key,hash,evidence,v["round"].as_i64()])?==1,"No matching review round");
+            agent::message(&a, key, "system", evidence, &V::Null, &V::Null)?;
+        }
+        "chat" | "repairFindings" => {
+            if v["op"] == "repairFindings" {
+                ensure!(a.origin.is_empty(), "Expected a local verifier");
+            }
             let text = field(&v, "text")?;
             ensure!(text.len() <= 128 * 1024, "Message exceeds 128 KiB");
             let s = a.one("sessions", key)?;
@@ -394,7 +439,16 @@ async fn action(a: App, v: V) -> Result<V> {
                     mode,
                     model: s["model_choice"].as_str(),
                     resume: Some(key),
-                    follow_up: Some((text, field(&s, "model")?)),
+                    work: None,
+                    follow_up: Some((
+                        text,
+                        field(&s, "model")?,
+                        if v["op"] == "repairFindings" {
+                            Some(field(&v, "digest")?)
+                        } else {
+                            None
+                        },
+                    )),
                 },
             )
             .await;
@@ -431,6 +485,10 @@ async fn action(a: App, v: V) -> Result<V> {
                     mode,
                     model: v["model"].as_str(),
                     resume: previous.as_ref().map(|_| key),
+                    work: v
+                        .get("work")
+                        .map(|n| n.as_i64().context("Invalid work number"))
+                        .transpose()?,
                     follow_up: None,
                 },
             )
@@ -460,6 +518,23 @@ async fn action(a: App, v: V) -> Result<V> {
         }
         "operations" => return Ok(json!(operations::history(&a, key)?)),
         "goalGraph" => return graph::view(&a, key, field(&v, "project")?),
+        "workList" => {
+            let mut result = work::list(&a, key)?;
+            if v["preferences"] == true {
+                let rows=a.rows("select endpoint from project_coordinator c join endpoints e on e.id=c.endpoint where project=? and e.disabled=0",&[key])?;
+                result["endpoint"] = rows
+                    .first()
+                    .map(|r| r["endpoint"].clone())
+                    .unwrap_or(V::Null);
+            }
+            return Ok(result);
+        }
+        "workProvider" => return work::provider(&a, key, &v),
+        "workTrack" => return work::track(&a.db.lock().unwrap(), key, &v),
+        "workUpdate" => return work::update(&a.db.lock().unwrap(), key, &v),
+        "workAsk" => return work::ask(&a, key, &v).await,
+        "coordinate" => return autonomous::start(&a, &v),
+        "coordinationFolder" => return autonomous::reveal(&a, key, field(&v, "session")?).await,
         "homeFeed" => return home::feed(&a, key),
         "homeSay" => return home::say(&a, key, field(&v, "text")?),
         "landPreview" => return land::preview(&a, key, field(&v, "project")?).await,
@@ -510,6 +585,11 @@ async fn action(a: App, v: V) -> Result<V> {
                 let session = a.one("sessions", key)?;
                 let project = field(&session, "project_id")?;
                 let hash = manager::project_digest(&a, project).await?;
+                ensure!(
+                    !recheck::pending(&a, key, &hash)?,
+                    "Review findings require fresh independent verification"
+                );
+                ensure!(a.rows("select 1 from supervisor_config c join supervisor_jobs j using(session_id) where c.session_id=? and (j.state!='verified' or coalesce(c.verified_hash,'')!=?)",&[key,&hash])?.is_empty(),"Supervisor requires fresh verification");
                 viewer::require_pass(&a, key, &hash)?;
                 let board = manager::view(&a, project, &hash)?;
                 ensure!(
@@ -706,7 +786,10 @@ async fn main() -> Result<()> {
         update goal_plans set spent_ms=spent_ms+(select max(0,elapsed_ms) from sessions where id=goal_plans.session_id)
         where session_id in (select id from sessions where status in ('running','waiting_approval'));
     ")?;
+    supervisor_host::install(&db)?;
+    recovery::install(&db)?;
     operations::recover(&db)?;
+    db.execute("update coordination set phase='blocked', detail='Engine interrupted. Inspect saved evidence before retrying.' where phase in ('planning','coding','verifying','repairing','queued','written')",[])?;
     db.execute_batch("commit")?;
     let pipe = env::args().nth(1).as_deref() == Some("--stdio");
     let listener = if pipe {
@@ -773,8 +856,13 @@ async fn main() -> Result<()> {
             tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{}}
         })
         .await?;
-    } else if let Err(e) = native::serve(server.clone()).await {
-        eprintln!("{e}")
+    } else {
+        let worker = tokio::spawn(supervisor_host::run(server.clone()));
+        if let Err(e) = native::serve(server.clone()).await {
+            eprintln!("{e}")
+        }
+        worker.abort();
+        let _ = worker.await;
     }
     let active = server.rows(
         "select id from sessions where status in ('running','waiting_approval')",

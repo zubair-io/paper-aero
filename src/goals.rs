@@ -437,7 +437,7 @@ pub fn expired(a: &App, k: &str) -> Result<bool> {
 const SWIFT_TEST_MARKER: &str = "# require: swift test";
 
 /// True when any line of `text` is exactly the opt-in marker.
-fn swift_test_marker(text: impl AsRef<str>) -> bool {
+pub(crate) fn swift_test_marker(text: impl AsRef<str>) -> bool {
     text.as_ref()
         .lines()
         .any(|line| line.trim() == SWIFT_TEST_MARKER)

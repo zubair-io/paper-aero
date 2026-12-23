@@ -33,6 +33,9 @@
     }
   </select></ng-template
 >
+@if (page === "project" && project && !classic) {
+  <pa-route [app]="this" />
+} @else {
 <div
   class="layout"
   [class.full]="wide || page === 'new'"
@@ -594,6 +597,7 @@
       <section class="projectHome">
         <header>
           <h1>{{ project.name }}</h1>
+          <button (click)="classic=false">Timeline</button>
           @if (!phone) {
             <button
               aria-label="Project options"
@@ -1291,7 +1295,6 @@
           />
         </button>
         <div class="sheet" (click)="menu = ''">
-          <div class="rules"></div>
           <div class="col">
             <input
               class="ptitle"
@@ -1677,6 +1680,9 @@
               <button (click)="extendGoal(s.id)">Extend budget</button>
             }
             @if (s.status === "review" && !phone) {
+              @if (s.awaiting_recheck) {
+                <p>Repair {{ s.repair_round }} · Waiting for independent checks</p>
+              }
               <pa-decision
                 [focus]="!pending.length"
                 [label]="s.verification === 'passed' ? 'Checks passed · ready for your review' : 'Ready for your review'"
@@ -1684,7 +1690,7 @@
                 object="this goal"
                 why="Confirm the original deliverables before accepting. Read the proof first."
                 [primary]="
-                  !s.manager_version || s.plan_version === 1
+                  !s.awaiting_recheck && (!s.manager_version || s.plan_version === 1)
                     ? s.verification === 'finding'
                       ? 'Accept negative finding'
                       : 'Accept completed goal'
@@ -1923,6 +1929,7 @@
       <ng-container *ngTemplateOutlet="icon; context: { $implicit: 'moon' }" />
     </button>
   </footer>
+}
 }
 <ng-template #hostList>
   @for (item of host | keyvalue; track item.key) {

@@ -136,6 +136,30 @@ pub fn swift_snapshot(root: &Path) -> Result<String> {
     snapshot_inner(root, None, true)
 }
 
+pub fn stage_swift(root: &Path, dest: &Path, expected: &str) -> Result<()> {
+    ensure!(
+        snapshot_inner(root, Some(dest), true)? == expected,
+        "Approved sources changed"
+    );
+    ensure!(snapshot(dest, None)? == expected, "Staged sources changed");
+    Ok(())
+}
+
+#[test]
+fn staging_binds_approval_to_inputs() -> Result<()> {
+    let src = tempfile::tempdir()?;
+    fs::write(src.path().join("Package.swift"), "original")?;
+    let hash = swift_snapshot(src.path())?;
+    fs::create_dir(src.path().join(".build"))?;
+    fs::write(src.path().join(".build/untrusted"), "ignored")?;
+    let dst = tempfile::tempdir()?;
+    stage_swift(src.path(), dst.path(), &hash)?;
+    assert!(!dst.path().join(".build").exists());
+    fs::write(src.path().join("Package.swift"), "changed")?;
+    assert!(stage_swift(src.path(), tempfile::tempdir()?.path(), &hash).is_err());
+    Ok(())
+}
+
 fn snapshot_inner(root: &Path, dest: Option<&Path>, skip_build: bool) -> Result<String> {
     fn visit(
         root: &Path,

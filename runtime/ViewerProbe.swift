@@ -41,11 +41,20 @@ struct ViewerProbe {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: exe)
         proc.arguments = bundled ? [] : [sample]
+        let isolation = ProcessInfo.processInfo.environment["PAPER_VIEWER_PROFILE"]
+        if let profile = isolation {
+            guard let root = ProcessInfo.processInfo.environment["PAPER_VIEWER_ROOT"], !root.isEmpty else { return 4 }
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+            proc.arguments = ["-D", "WORK="+root, "-D", "EXEC="+exe, "-f", profile, exe] + (bundled ? [] : [sample])
+            proc.environment = ["HOME":root, "TMPDIR":root+"/", "PATH":"/usr/bin:/bin:/usr/sbin:/sbin"]
+            proc.currentDirectoryURL = URL(fileURLWithPath:root)
+            proc.standardInput = FileHandle.nullDevice
+        }
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
         let t0 = DispatchTime.now().uptimeNanoseconds // monotonic
         do { try proc.run() } catch { return 4 }
-        defer { if proc.isRunning { proc.terminate() } }
+        defer { if proc.isRunning { if isolation != nil { kill(proc.processIdentifier, SIGKILL) } else { proc.terminate() } } }
 
         // Poll SCShareableContent for a regular window owned by our child PID.
         // Match each candidate against the reference inside the loop; save and
@@ -87,7 +96,7 @@ struct ViewerProbe {
         let deadline = DispatchTime.now().uptimeNanoseconds + 6 * NSEC_PER_SEC
         var matched = false
         while DispatchTime.now().uptimeNanoseconds < deadline {
-            if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+            if let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: isolation == nil),
                let win = content.windows.first(where: {
                    $0.owningApplication?.processID == pid && $0.windowLayer == 0 &&
                    $0.frame.width >= 300 && $0.frame.height >= 240
