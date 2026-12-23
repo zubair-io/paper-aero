@@ -22,6 +22,10 @@ export interface Capability {
   now?(worker: Worker): string;
   /** What really happened since the last time this was called, as this program saw it. Added to the worker's own words. */
   receipt?(worker: Worker): string;
+  /** How to do in plain words what a call keeps failing at, for a model whose calls get lost. */
+  inWords?: string;
+  /** The steps it wrote that way. */
+  fromWords?(said: string): { tool: string; input: Record<string, unknown> }[];
   use(tool: string, input: Record<string, unknown>, context: Use): Promise<string>;
 }
 

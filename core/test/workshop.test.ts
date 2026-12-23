@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Turn } from '../src/model.ts';
+import { Unreadable, type Turn } from '../src/model.ts';
 import { fitted, wholePiece, type Worker } from '../src/workers.ts';
-import { workshop } from '../src/workshop.ts';
+import { filesIn, workshop } from '../src/workshop.ts';
 import { call, cleanUp, folder, has, openWith, scripted } from './help.ts';
 
 afterEach(cleanUp);
@@ -116,6 +116,33 @@ describe.skipIf(!canShut)('building', () => {
     expect(heard[1]).toStartWith('Nothing came from you.');
     expect(worker!.parts.map(({ text }) => text.split('\n')[0])).toEqual(['This step isn’t finished. The model stopped answering part-way through it.', 'Two is there. Run it with bun.']);
     expect(short).toContain('Some steps were never finished.');
+  });
+
+  test('a file written in words is saved, for a model whose long calls come out broken', async () => {
+    let lost = 0;
+    let taught = '';
+    const model = scripted(async (turns: Turn[], write, _, tools) => {
+      if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Hello', task: 'Build hello', difficulty: 2, needs: ['build'] });
+      if (has(tools, 'plan')) return call('plan', { parts: ['One'] });
+      if (last(turns).startsWith('Now write the record')) return write('It prints hello.');
+      if (!has(tools, 'run')) return write('Done.');
+      if (!lost++) throw new Unreadable();
+      if (last(turns).startsWith('Saved')) return turns.at(-1)!.role === 'tool' ? write('It works.') : call('run', { command: 'sh hello.sh' });
+      taught = last(turns);
+      write('Here it is.\nFILE: hello.sh\n```sh\necho "hello"\n```\nEND FILE\n');
+    });
+    const home = openWith(model, folder(), { capabilities: [workshop({ folder: folder() })!] });
+    home.say('Build something that says hello.');
+    await home.idle();
+    expect(taught).toContain('END FILE');
+    expect(home.workers.all()[0]!.parts[0]!.text).toContain('`sh hello.sh` worked');
+  });
+
+  test('files in words are read whole, with or without a fence', () => {
+    expect(filesIn('**FILE: `a/b.c`**\nint x;\nEND FILE\n\nFILE: README.md\n# Hi\n```sh\nrun\n```\nMore\nEND FILE')).toEqual([
+      { tool: 'write_file', input: { path: 'a/b.c', text: 'int x;\n' } },
+      { tool: 'write_file', input: { path: 'README.md', text: '# Hi\n```sh\nrun\n```\nMore\n' } },
+    ]);
   });
 
   test('a worker builds in steps, and its record holds what really ran', async () => {

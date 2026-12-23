@@ -21,6 +21,12 @@ const MOST_FILE = 200_000;
 const MOST_LISTED = 200;
 const NOT_LISTED = new Set(['node_modules', '.git', '.build', '.tmp', 'dist', 'target']);
 
+/** Some models can't write a long file inside a tool call: the call comes out broken, every time. In plain words it always works. */
+const FILE_IN_WORDS = `Write the file in your answer instead of calling write_file, exactly like this, and it is saved:
+FILE: src/main.ts
+all of the file
+END FILE`;
+
 class Refused extends Error {}
 
 const text = (description: string) => ({ type: 'string', description });
@@ -116,6 +122,8 @@ A test you made with the same numbers and beliefs as the code proves nothing, be
       if (typeof input['path'] !== 'string' || input['path'] === '.') return 'Looking at its files';
       return `${'text' in input || 'new' in input ? 'Writing' : 'Reading'} ${input['path'].slice(0, 60)}`;
     },
+    inWords: FILE_IN_WORDS,
+    fromWords: filesIn,
     async use(name, input, { worker, signal }) {
       try {
         return await act(name, input, worker, signal);
@@ -141,6 +149,13 @@ A test you made with the same numbers and beliefs as the code proves nothing, be
       ].join('\n\n');
     },
   };
+}
+
+export function filesIn(said: string): { tool: string; input: { path: string; text: string } }[] {
+  return [...said.matchAll(/^[*#` \t]*FILE:[ \t]*[*`]*([^\n*`]+?)[*` \t]*\n([\s\S]*?)^[*#` \t]*END[ _]FILE\b.*$/gm)].map(([, path, body]) => {
+    const fenced = /^\s*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n?\1\s*$/.exec(body!);
+    return { tool: 'write_file', input: { path: path!, text: (fenced ? fenced[2]! : body!).replace(/\n*$/, '\n') } };
+  });
 }
 
 function slug(title: string): string {

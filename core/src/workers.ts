@@ -603,7 +603,7 @@ export class Workers {
         if (!reply) {
           text = before;
           this.live.set(key, text);
-          turns.push({ role: 'user', content: UNREAD });
+          turns.push({ role: 'user', content: [UNREAD, ...web.flatMap(({ inWords }) => (inWords ? [`If the call was for a long file: ${inWords}`] : []))].join('\n\n') });
           continue;
         }
         const question = reply.toolCalls.find(({ function: { name } }) => name === 'ask_person');
@@ -621,6 +621,17 @@ export class Workers {
           }
           room /= 2;
           turns.push({ role: 'user', content: NOTHING_CAME });
+          continue;
+        }
+        const inWords = recording ? [] : web.flatMap((capability) => (capability.fromWords?.(raw) ?? []).map((step) => ({ capability, ...step })));
+        if (inWords.length && !reply.toolCalls.length) {
+          const did: string[] = [];
+          for (const { capability, tool, input } of inWords) {
+            this.set(worker.id, { doing: `${doing}. ${capability.doing(input)}` });
+            did.push(await capability.use(tool, input, { worker, signal, opened: (link) => this.opened(worker.id, link) }));
+          }
+          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `${did.join('\n')}\n\nGo on with this step.` });
+          this.set(worker.id, { doing });
           continue;
         }
         if (!reply.toolCalls.length && handsOn && !recording) {
