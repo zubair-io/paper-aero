@@ -226,7 +226,7 @@ export class Chat {
     const answer = working.text.slice(lookingUp.length).trim();
     if (lookingUp && answer) working.text = [withoutPromise(lookingUp), answer].filter(Boolean).join('\n\n');
     // Whatever it said about starting isn't true yet, and the question is what they need to see.
-    if (asks) working.text = working.text.split(/(?<=[.!?…])\s+|\n+/).findLast((sentence) => /\?\W*$/.test(sentence)) ?? asks;
+    if (asks) working.text = lastQuestion(working.text) || asks;
     if (about && working.answer) this.store.nameAnswer(working.answer, about);
     const follow = !acted && !worker && mayNeedMore(words, working.text, this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
@@ -430,6 +430,11 @@ function asQuestion(text: string): string {
   if (text.includes('?')) return text;
   const asks = /^(who|what|which|where|when|why|how|do|does|did|is|are|can|could|will|would|should|have|has)\b/i.test(text) && text.split(/\s+/).length > 2;
   return asks ? `${text.replace(/[.\s]+$/, '')}?` : '';
+}
+
+/** A sentence only starts at a capital, and never after "e.g.", so a question keeps its examples. */
+export function lastQuestion(text: string): string {
+  return text.split(/(?<=(?<!\b(?:e\.g|i\.e|etc|vs|approx))[.!?…])\s+(?=["“‘(*_]*\p{Lu})|\n+/u).findLast((sentence) => /\?\W*$/.test(sentence))?.trim() ?? '';
 }
 
 /** "Let me check that" is worth reading while it checks, and not once the answer is there. */

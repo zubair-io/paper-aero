@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { Capability } from '../src/capability.ts';
 import { mayNeedMore } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
+import { lastQuestion } from '../src/chat.ts';
 import { describeWorker, oneLinkEach, wholePiece } from '../src/workers.ts';
 import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
 
@@ -324,6 +325,13 @@ describe('workers', () => {
     expect(oneLinkEach(`One ${link('a_(b)')}. Two ${link('a_(b)')}. Three ${link('c')}, four [there](https://example.com/c).`)).toBe(
       `One ${link('a_(b)')}. Two. Three ${link('c')}, four [there](https://example.com/c).`,
     );
+  });
+
+  test('a question is shown whole, examples and all', () => {
+    const question = 'What will she use it for (e.g. school, video, or something else)?';
+    expect(lastQuestion(`Handing that off for a proper look… ${question}`)).toBe(question);
+    expect(lastQuestion('I’ll hand that over. Is it slow to open, i.e. PDFs hang?\n')).toBe('Is it slow to open, i.e. PDFs hang?');
+    expect(lastQuestion('On it.')).toBe('');
   });
 
   test('work on their own app waits until they say whether they make it', async () => {
