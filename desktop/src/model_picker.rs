@@ -113,7 +113,7 @@ impl Render for ModelPicker {
                 row.children(named.then(|| {
                     div()
                         .flex_none()
-                        .mr(px(4.0))
+                        .mr(px(2.0))
                         .text_color(theme.ink_3)
                         .child("Talking to")
                 }))

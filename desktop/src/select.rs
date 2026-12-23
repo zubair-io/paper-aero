@@ -175,7 +175,7 @@ impl Select {
             .child(
                 canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {})
                     .absolute()
-                    .size_full(),
+                    .inset_0(),
             )
             .into_any_element()
     }
@@ -322,7 +322,10 @@ impl Render for Select {
             .min_w_0()
             .cursor_pointer()
             .rounded(px(if field { 10.0 } else { 6.0 }))
-            .when(field, |select| select.w_full().bg(theme.yours))
+            .map(|select| match field {
+                true => select.w_full().bg(theme.yours),
+                false => select.px(px(6.0)).py(px(4.0)),
+            })
             .hover(|select| select.text_color(theme.ink))
             .map(|select| ring(select, theme))
             .child(self.render_button())

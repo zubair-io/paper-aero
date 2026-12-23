@@ -542,16 +542,22 @@ impl ModelsPage {
     }
 
     fn worded(&self, button: Stateful<Div>, words: impl Into<SharedString>) -> Stateful<Div> {
+        self.plain(button).child(words.into())
+    }
+
+    /// Looks like words alone. The ring has room around them, and they still line up with the page.
+    fn plain(&self, button: Stateful<Div>) -> Stateful<Div> {
         let ink = self.theme.ink;
         button
             .min_h(px(44.0))
+            .mx(px(-8.0))
+            .px(px(6.0))
             .flex()
             .items_center()
             .text_size(px(13.0))
             .font_weight(FontWeight::BOLD)
             .text_color(self.theme.ink_2)
             .hover(|button| button.text_color(ink))
-            .child(words.into())
     }
 
     fn labelled(&self, label: &'static str, field: impl IntoElement) -> Div {
@@ -808,7 +814,8 @@ impl ModelsPage {
             })
             .min_w_0()
             .min_h(px(44.0))
-            .pr(px(8.0))
+            .mx(px(-8.0))
+            .px(px(6.0))
             .flex()
             .items_center()
             .gap(px(14.0))
@@ -897,7 +904,7 @@ impl ModelsPage {
         };
         let pressed = connection.clone();
         let summary = self
-            .button(format!("plan-{}", connection.id), "", window, cx)
+            .plain(self.pressable(format!("plan-{}", connection.id), window, cx))
             .aria_label(words)
             .aria_expanded(form.is_some())
             .gap(px(6.0))
@@ -946,7 +953,7 @@ impl ModelsPage {
             .child(
                 self.button(format!("save-{id}"), "Save", window, cx)
                     .min_h(px(48.0))
-                    .px(px(8.0))
+                    .mx_0()
                     .on_click(cx.listener(move |page, _, _, cx| page.save_plan(&saved, cx))),
             );
         let address = may_connect.then(|| {
@@ -1101,6 +1108,7 @@ impl ModelsPage {
             .child(
                 self.button("connect", words, window, cx)
                     .min_h(px(48.0))
+                    .mx_0()
                     .justify_center()
                     .rounded(px(10.0))
                     .bg(theme.accent_fill)
