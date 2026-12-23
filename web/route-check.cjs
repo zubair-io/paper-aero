@@ -227,8 +227,9 @@ update work_items set session='original' where number=1;`);
   assert.equal(await p.locator(".bar textarea").inputValue(), "Line one\n");
   const rect = await p.locator(".bar").boundingBox();
   assert(rect.x >= 0 && rect.x + rect.width <= 393 && rect.height >= 78);
+  await p.locator(".brand").click();
   await p
-    .locator(".row button")
+    .locator("dialog .entry")
     .filter({ hasText: "white balance" })
     .first()
     .click();
@@ -240,7 +241,8 @@ update work_items set session='original' where number=1;`);
   await p.locator(".action").filter({ hasText: "Review request" }).click();
   await draft.waitFor();
   await p.keyboard.press("Escape");
-  await p.locator(".model").filter({hasText:"tiny"}).waitFor();
+  await p.setViewportSize({ width: 1280, height: 831 });
+  await p.locator(".model").filter({ hasText: "tiny" }).waitFor();
   await send("Build a simple answer");
   await click("Run autonomously…");
   await click("Authorize and run");

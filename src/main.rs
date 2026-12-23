@@ -32,25 +32,24 @@ mod progress;
 mod providers;
 mod recheck;
 mod recovery;
-mod retry;
 mod repair;
+mod retry;
 mod supervisor;
 mod supervisor_host;
 use notify::Watcher;
 mod agent;
+mod autonomous;
 mod bridge;
+mod coordinator;
 mod device;
+mod extract;
 mod fixture;
 mod followup;
 mod goals;
 mod graph;
 mod home;
-mod autonomous;
-mod coordinator;
-mod extract;
-mod isolation;
 mod isolated_m0;
-mod resource_policy;
+mod isolation;
 mod land;
 mod lines;
 mod mac;
@@ -60,6 +59,7 @@ mod merge_request;
 mod milestones;
 mod operations;
 mod recipe;
+mod resource_policy;
 mod sources;
 mod team;
 mod viewer;
@@ -187,8 +187,14 @@ async fn api(State(a): State<App>, h: HeaderMap, Json(v): Json<V>) -> Response {
 async fn action(a: App, v: V) -> Result<V> {
     let key = v["id"].as_str().unwrap_or("");
 
-    if matches!(v["op"].as_str(),Some("chat"|"restart"|"switch")) && !a.rows("select 1 from coordination where session=?",&[key])?.is_empty() {
-        bail!("This is an isolated coordination record. Use the project conversation to request another run.")
+    if matches!(v["op"].as_str(), Some("chat" | "restart" | "switch"))
+        && !a
+            .rows("select 1 from coordination where session=?", &[key])?
+            .is_empty()
+    {
+        bail!(
+            "This is an isolated coordination record. Use the project conversation to request another run."
+        )
     }
     match field(&v, "op")? {
         "reassessSupervisor" | "supervise" | "supervision" | "supervisorGrant" => {
@@ -527,8 +533,8 @@ async fn action(a: App, v: V) -> Result<V> {
         "workTrack" => return work::track(&a.db.lock().unwrap(), key, &v),
         "workUpdate" => return work::update(&a.db.lock().unwrap(), key, &v),
         "workAsk" => return work::ask(&a, key, &v).await,
-        "coordinate" => return autonomous::start(&a,&v),
-        "coordinationFolder" => return autonomous::reveal(&a,key,field(&v,"session")?).await,
+        "coordinate" => return autonomous::start(&a, &v),
+        "coordinationFolder" => return autonomous::reveal(&a, key, field(&v, "session")?).await,
         "homeFeed" => return home::feed(&a, key),
         "homeSay" => return home::say(&a, key, field(&v, "text")?),
         "landPreview" => return land::preview(&a, key, field(&v, "project")?).await,
