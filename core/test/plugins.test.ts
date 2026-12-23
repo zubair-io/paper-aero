@@ -191,8 +191,7 @@ describe('a worker with one', () => {
     expect(worker!.state).toBe('done');
     expect(worker!.parts[0]!.text).toContain('[here](https://calendar.example/events/7)');
     expect(worker!.parts[0]!.text).not.toContain('evil.example');
-    expect(worker!.parts[0]!.text).toContain('*Used Calendar: list_events.*');
-    expect(worker!.basis).toStartWith('Made with Calendar');
+    expect(worker!.basis).toStartWith('Made with Calendar (list_events). Anything it didn’t give');
     expect(home.plugins.all()[0]).toMatchObject({ used: 1 });
   });
 
@@ -215,7 +214,7 @@ describe('a worker with one', () => {
     expect(home.workers.decide(id, approval!.id, true)).toBe(false);
     await home.idle();
     expect(server.events).toHaveLength(1);
-    expect(home.workers.get(id)!.parts[0]!.text).toContain('*Used Calendar: add_event, with your yes.*');
+    expect(home.workers.get(id)!.basis).toStartWith('Made with Calendar (add_event, with your yes).');
   });
 
   test('does the same thing a second time only when it insists, and says so when it asks', async () => {
@@ -244,6 +243,70 @@ describe('a worker with one', () => {
     await home.idle();
     expect(server.events).toHaveLength(2);
     expect(home.workers.get(first.id)!.state).toBe('done');
+  });
+
+  test('something small in two parts isn’t gone over again, and something long is', async () => {
+    const server = calendar();
+    const checksOf = async (words: string) => {
+      let checks = 0;
+      const home = openWith(
+        scripted(async (turns, write, _, tools) => {
+          if (has(tools, 'plan')) return call('plan', { parts: ['The day', 'The evening'] });
+          if (has(tools, 'compare')) return call('compare', { clashes: [] });
+          if (all(turns).includes('The work is finished')) return write('It is done.');
+          if (has(tools, 'ask_person')) return write(words);
+          if (!has(tools, 'hand_off')) return void checks++;
+          if (turns.at(-1)!.role === 'tool') return write('A worker has it.');
+          return call('hand_off', { title: 'My day', task: 'Look after the day', difficulty: 2, needs: ['plugin:calendar'] });
+        }),
+        folder(),
+      );
+      await connect(home, server.url);
+      home.say('What is on today?');
+      await home.idle();
+      expect(home.workers.all()[0]!.state).toBe('done');
+      return checks;
+    };
+    expect(await checksOf('Dentist at ten.')).toBe(0);
+    expect(await checksOf('Dentist at ten. '.repeat(120))).toBeGreaterThan(0);
+  });
+
+  test('work that was stopped still says what it used', async () => {
+    const server = calendar();
+    const home = withCalendar((turns, _, write) => {
+      if (turns.at(-1)!.role === 'tool') return call('ask_person', { question: 'Which day?' });
+      return all(turns).includes('ask_person') ? write('Fine.') : call('calendar__list_events', {});
+    });
+    await connect(home, server.url);
+    home.say('What is on?');
+    await until('it asks', () => home.workers.all()[0]?.asks);
+    await home.idle();
+    const { id } = home.workers.all()[0]!;
+    home.workers.stop(id);
+    expect(home.workers.get(id)).toMatchObject({ state: 'stopped', basis: 'Before it stopped, it used Calendar (list_events).' });
+  });
+
+  test('each part that tries the same again is told, and none of them asks again', async () => {
+    const server = calendar();
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'plan')) return call('plan', { parts: ['One', 'Two', 'Three'] });
+        if (all(turns).includes('The work is finished')) return write('It is done.');
+        if (has(tools, 'ask_person')) return turns.at(-1)!.role === 'tool' ? write('Added.') : call('calendar__add_event', { title: 'Tea' });
+        if (turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off')) return write('A worker has it.');
+        return call('hand_off', { title: 'My day', task: 'Add tea', difficulty: 1, needs: ['plugin:calendar'] });
+      }),
+      folder(),
+    );
+    await connect(home, server.url);
+    home.say('Put tea in my calendar');
+    await until('it asks', () => home.workers.all()[0]?.approval);
+    await home.idle();
+    const { id, approval } = home.workers.all()[0]!;
+    home.workers.decide(id, approval!.id, true);
+    await home.idle();
+    expect(home.workers.get(id)!.state).toBe('done');
+    expect(server.events).toHaveLength(1);
   });
 
   test('a no means nothing happens', async () => {

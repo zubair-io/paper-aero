@@ -147,7 +147,7 @@ try {
   ];
   console.log(`# A day with ${model}\n\n${facts.map(([what, held]) => `- ${held ? '✓' : '✗'} ${what}`).join('\n')}\n\nAnswers in the main conversation took ${waits.join(', ')} seconds.\n`);
   console.log(`## What I was asked to allow\n\n${approvals.map(({ question, detail, yes }) => `**${yes ? 'Yes' : 'No'}** to ${question}\n\n\`\`\`\n${detail}\n\`\`\``).join('\n\n') || 'Nothing.'}\n`);
-  console.log(`## The work\n\n${workers.map((worker) => `### ${worker.number}. ${worker.title} (${worker.state}, can: ${worker.can.join(', ') || 'nothing more'})\n\nTask: ${worker.task}\n\n${wholePiece(worker)}\n\n${worker.basis}`).join('\n\n')}\n`);
+  console.log(`## The work\n\n${workers.map((worker) => `### ${worker.number}. ${worker.title} (${worker.state}, can: ${worker.can.join(', ') || 'nothing more'})\n\nTask: ${worker.task}\n\n${wholePiece(worker)}`).join('\n\n')}\n`);
   console.log(`## As it went\n\n${log.map((line) => `- ${line.replaceAll('\n', ' ')}`).join('\n')}`);
 } finally {
   home.close();

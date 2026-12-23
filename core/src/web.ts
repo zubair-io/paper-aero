@@ -81,7 +81,8 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
     readsOutside: true,
     doing: (input) => {
       const link = asText(input['link']);
-      return URL.canParse(link) ? `Reading ${new URL(link).hostname}` : `Searching ${searchKey ? 'the web' : 'Wikipedia'}`;
+      const words = asText(input['words']).replace(/\s+/g, ' ').slice(0, 60);
+      return URL.canParse(link) ? `Reading ${new URL(link).hostname}` : `Searching ${searchKey ? 'the web' : 'Wikipedia'}${words && ` for “${words}”`}`;
     },
     async use(tool, input, { worker, signal, opened }) {
       const visit = visits.get(worker.id) ?? { links: new Set(), searches: 0, pages: 0 };

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Capability } from '../src/capability.ts';
 import type { Turn } from '../src/model.ts';
 import { projectAt } from '../src/project.ts';
-import type { Worker } from '../src/workers.ts';
+import { describeWorker, type Worker } from '../src/workers.ts';
 import { workshop } from '../src/workshop.ts';
 import { call, cleanUp, folder, has, openWith, scripted } from './help.ts';
 
@@ -194,6 +194,7 @@ describe.skipIf(!probe)('saying yes', () => {
     expect(added(at)).toBe(true);
     expect(waiting()).toMatchObject({ state: 'done', approval: null, summary: 'It adds now.' });
     expect(waiting().basis).toContain('It’s in');
+    expect(describeWorker(waiting())).toMatch(/which counts over the short version: "It’s in /);
     expect(git(at, 'log', '--format=%s')).toBe('Fix adding\nStart');
   });
 
