@@ -59,10 +59,26 @@ export class TalkPage implements OnDestroy {
       )
     : null;
 
+  /** Workers already told about, by the version of them that was told. */
+  private readonly told = new Map<string, number>();
+
   constructor() {
     effect(() => {
       this.conversation.messages(MAIN);
       this.talk?.refresh();
+    });
+    effect(() => {
+      const waiting = this.conversation.workers().filter(({ state }) => state === 'needs_you');
+      if (this.state().mood === 'off' || this.state().mood === 'waking') return;
+      waiting
+        .filter(({ id, rev }) => this.told.get(id) !== rev)
+        .forEach((worker) => {
+          this.told.set(worker.id, worker.rev);
+          // A spoken yes never answers it: what someone says only ever goes into the chat as words.
+          this.talk?.tell(
+            `${worker.title} is waiting for you: ${worker.asks ?? 'it has a question'}. Answer it on the screen.`,
+          );
+        });
     });
   }
 

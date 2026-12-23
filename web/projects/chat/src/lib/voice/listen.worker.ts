@@ -1,5 +1,10 @@
 /// <reference lib="webworker" />
-import { env, pipeline, type AutomaticSpeechRecognitionPipeline } from '@huggingface/transformers';
+import {
+  env,
+  pipeline,
+  WhisperFeatureExtractor,
+  type AutomaticSpeechRecognitionPipeline,
+} from '@huggingface/transformers';
 import { env as ort, InferenceSession, Tensor } from 'onnxruntime-web/webgpu';
 import type { FromListener, ToListener } from './listener-messages';
 
@@ -11,13 +16,18 @@ const SILENCE = 0.35;
 /** Frames of speech before it counts as someone talking, and before it counts as meaning it. */
 const STARTED_AFTER = Math.ceil(90 / FRAME_MS);
 const HELD_AFTER = Math.ceil(400 / FRAME_MS);
-/** Quiet this long ends a turn. A model that hears meaning, not just sound, comes later. */
-const TURN_ENDS_AFTER = Math.ceil(700 / FRAME_MS);
+/** After this much quiet, Smart Turn listens to how the words ended and says whether they're done. */
+const ASK_AFTER = Math.ceil(300 / FRAME_MS);
+/** Quiet this long ends a turn even if it sounded unfinished. */
+const TURN_ENDS_AFTER = Math.ceil(2500 / FRAME_MS);
+const DONE = 0.5;
+const TURN_S = 8;
 const KEEP_BEFORE = Math.ceil(300 / FRAME_MS);
 const SHORTEST = Math.ceil(250 / FRAME_MS);
 const LONGEST_S = 30;
 const SPEECH_MODEL = 'onnx-community/moonshine-base-ONNX';
 const VAD_FILE = 'onnx-community/silero-vad/onnx/model.onnx';
+const TURN_FILE = 'pipecat-ai/smart-turn-v3/smart-turn-v3.2-cpu.onnx';
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const waiting = new Map<number, (response: Response) => void>();
@@ -38,6 +48,17 @@ let vad: InferenceSession | null = null;
 let vadState = new Tensor('float32', new Float32Array(2 * 128), [2, 1, 128]);
 const vadRate = new Tensor('int64', BigInt64Array.from([BigInt(RATE)]), []);
 let transcribe: AutomaticSpeechRecognitionPipeline | null = null;
+let turnModel: InferenceSession | null = null;
+const turnFeatures = new WhisperFeatureExtractor({
+  feature_size: 80,
+  sampling_rate: RATE,
+  hop_length: 160,
+  n_fft: 400,
+  chunk_length: TURN_S,
+  n_samples: TURN_S * RATE,
+  nb_max_frames: (TURN_S * RATE) / 160,
+  padding_value: 0,
+});
 
 let before: Float32Array[] = [];
 let turn: Float32Array[] = [];
@@ -45,6 +66,7 @@ let speechFrames = 0;
 let quietFrames = 0;
 let talking = false;
 let heldSent = false;
+let askedThisPause = false;
 let busy: Promise<void> = Promise.resolve();
 
 async function load(models: string, runtime: string): Promise<void> {
@@ -53,16 +75,37 @@ async function load(models: string, runtime: string): Promise<void> {
   env.allowLocalModels = false;
   env.fetch = (input: string | URL) => fetchThroughPage(String(input));
   ort.wasm.wasmPaths = runtime;
-  const vadFile = await fetchThroughPage(`${models}${VAD_FILE}`);
-  if (!vadFile.ok) throw new Error(`the server answered ${vadFile.status} for the voice activity model`);
-  vad = await InferenceSession.create(new Uint8Array(await vadFile.arrayBuffer()), {
-    executionProviders: ['wasm'],
-  });
+  [vad, turnModel] = await Promise.all([session(models, VAD_FILE), session(models, TURN_FILE)]);
   transcribe = await pipeline('automatic-speech-recognition', SPEECH_MODEL, {
     device: 'wasm',
     dtype: { encoder_model: 'q8', decoder_model_merged: 'q8' },
   });
   await transcribe(new Float32Array(RATE / 2));
+}
+
+async function session(models: string, file: string): Promise<InferenceSession> {
+  const response = await fetchThroughPage(`${models}${file}`);
+  if (!response.ok) throw new Error(`the server answered ${response.status} for ${file}`);
+  return InferenceSession.create(new Uint8Array(await response.arrayBuffer()), {
+    executionProviders: ['wasm'],
+  });
+}
+
+/** Smart Turn's chance that the words so far are a whole turn, from how they sounded, not what they said. */
+async function finishedChance(audio: Float32Array): Promise<number> {
+  const last = new Float32Array(TURN_S * RATE);
+  const tail = audio.subarray(Math.max(0, audio.length - last.length));
+  last.set(tail, last.length - tail.length);
+  const { input_features } = await turnFeatures(normalised(last));
+  const out = await turnModel!.run({ [turnModel!.inputNames[0]!]: input_features });
+  return (out[turnModel!.outputNames[0]!]!.data as Float32Array)[0]!;
+}
+
+function normalised(audio: Float32Array): Float32Array {
+  const mean = audio.reduce((sum, x) => sum + x, 0) / audio.length;
+  const variance = audio.reduce((sum, x) => sum + (x - mean) ** 2, 0) / audio.length;
+  const scale = 1 / Math.sqrt(variance + 1e-7);
+  return audio.map((x) => (x - mean) * scale);
 }
 
 async function speechChance(frame: Float32Array): Promise<number> {
@@ -92,18 +135,25 @@ async function hear(frame: Float32Array): Promise<void> {
   turn.push(frame);
   speechFrames = chance >= SPEECH ? speechFrames + 1 : speechFrames;
   quietFrames = chance < SILENCE ? quietFrames + 1 : 0;
+  if (quietFrames === 0) askedThisPause = false;
   if (!heldSent && speechFrames >= HELD_AFTER) {
     heldSent = true;
     post({ type: 'held' });
   }
   const tooLong = turn.length * FRAME >= LONGEST_S * RATE;
-  if (quietFrames < TURN_ENDS_AFTER && !tooLong) return;
+  if (!tooLong && quietFrames < TURN_ENDS_AFTER && !(await soundsFinished())) return;
   const audio = join(turn);
   const spoke = speechFrames;
   talking = false;
   turn = [];
   speechFrames = 0;
   post({ type: 'heard', text: spoke < SHORTEST ? '' : await toText(audio) });
+}
+
+async function soundsFinished(): Promise<boolean> {
+  if (quietFrames < ASK_AFTER || askedThisPause) return false;
+  askedThisPause = true;
+  return (await finishedChance(join(turn))) >= DONE;
 }
 
 async function toText(audio: Float32Array): Promise<string> {
@@ -133,7 +183,7 @@ scope.onmessage = ({ data }: MessageEvent<ToListener>) => {
       waiting.delete(data.id);
       break;
     case 'audio':
-      if (!vad || !transcribe) return;
+      if (!vad || !turnModel || !transcribe) return;
       busy = busy
         .then(() => hear(data.frame))
         .catch((error: unknown) => {

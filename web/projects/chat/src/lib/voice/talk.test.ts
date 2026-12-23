@@ -149,6 +149,17 @@ describe('Talk', () => {
     expect(voice.queue).toEqual(["That didn't work. The chat says why."]);
   });
 
+  test('tells about a worker waiting for a yes, and goes back to listening', async () => {
+    const { voice, talk, sent } = setUp();
+    await talk.begin();
+    talk.tell('Worker 2 needs a yes. It’s on the screen.');
+    expect(voice.queue).toEqual(['Worker 2 needs a yes. It’s on the screen.']);
+    expect(talk.now.mood).toBe('speaking');
+    voice.finishOne();
+    expect(talk.now.mood).toBe('listening');
+    expect(sent).toEqual([]);
+  });
+
   test('a problem opening the microphone ends it with the reason', async () => {
     const voice = new FakeVoice();
     voice.begin = async () => {

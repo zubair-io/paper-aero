@@ -132,6 +132,12 @@ export class Talk {
       this.set({ mood: 'listening' });
   }
 
+  /** Says something that isn't part of an answer, such as a worker waiting for a yes on the screen. */
+  tell(sentence: string): void {
+    if (this.state.mood === 'off' || this.state.mood === 'waking') return;
+    this.speak(sentence);
+  }
+
   private speak(sentence: string): void {
     this.pending = [...this.pending, sentence];
     this.voice.say(sentence);
@@ -208,7 +214,7 @@ export class Talk {
     this.pending = [];
     this.quietAt = Date.now();
     if (this.state.mood !== 'speaking') return;
-    this.set({ mood: this.finished ? 'listening' : 'thinking', saying: '' });
+    this.set({ mood: this.question && !this.finished ? 'thinking' : 'listening', saying: '' });
   }
 
   private isEcho(words: string, wasInterrupted: boolean): boolean {

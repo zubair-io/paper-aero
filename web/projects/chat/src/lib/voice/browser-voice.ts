@@ -52,6 +52,7 @@ class BrowserVoice implements Voice {
     });
     this.audio = new AudioContext({ sampleRate: RATE });
     await this.audio.resume();
+    await voicesLoaded();
     const worker = new Worker(new URL('./listen.worker', import.meta.url), { type: 'module' });
     this.worker = worker;
     worker.onmessage = ({ data }: MessageEvent<FromListener>) => this.fromListener(data);
@@ -62,28 +63,30 @@ class BrowserVoice implements Voice {
 
   say(sentence: string): void {
     const generation = this.generation;
-    const utterance = new SpeechSynthesisUtterance(sentence);
     const voice = englishVoice();
-    if (voice) utterance.voice = voice;
-    utterance.lang = voice?.lang ?? 'en-US';
     const finished = () => {
       if (generation !== this.generation) return;
       this.speaking--;
       this.events?.said(sentence);
       if (this.speaking === 0) this.events?.quiet();
     };
+    this.speaking++;
+    if (!voice) {
+      // Without a voice of its own the browser may pick one that sends the words to its maker's servers.
+      this.events?.problem('This device has no English voice of its own to speak with.');
+      queueMicrotask(finished);
+      return;
+    }
+    const utterance = new SpeechSynthesisUtterance(sentence);
+    utterance.voice = voice;
+    utterance.lang = voice.lang;
     utterance.onend = finished;
     utterance.onerror = ({ error }) => {
       if (generation === this.generation && error !== 'interrupted' && error !== 'canceled') {
-        this.events?.problem(
-          voice
-            ? `This device couldn’t speak (${error}).`
-            : 'This device has no English voice to speak with.',
-        );
+        this.events?.problem(`This device couldn’t speak (${error}).`);
       }
       finished();
     };
-    this.speaking++;
     speechSynthesis.speak(utterance);
   }
 
@@ -175,4 +178,17 @@ function englishVoice(): SpeechSynthesisVoice | undefined {
     .getVoices()
     .filter(({ lang, localService }) => lang.startsWith('en') && localService);
   return voices.find(({ default: isDefault }) => isDefault) ?? voices[0];
+}
+
+/** Chrome fills in its list of voices a moment after the page asks for it. */
+function voicesLoaded(): Promise<void> {
+  if (speechSynthesis.getVoices().length) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      speechSynthesis.removeEventListener('voiceschanged', done);
+      resolve();
+    };
+    speechSynthesis.addEventListener('voiceschanged', done);
+    setTimeout(done, 1500);
+  });
 }
