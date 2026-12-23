@@ -101,7 +101,7 @@ async function check(name, act) {
 
   await check('without signing in, nothing can be read', async () => {
     const stranger = await browser.newContext();
-    for (const path of ['/api/open', '/api/updates?after=0', '/api/search?words=a']) {
+    for (const path of ['/api/open', '/api/updates?after=0', '/api/search?words=a', '/api/voice/models/onnx-community/silero-vad/onnx/model.onnx']) {
       assert.equal((await stranger.request.get(origin + path)).status(), 401, path);
     }
     const forged = await phoneContext.request.post(`${origin}/api/messages`, { headers: { origin: 'https://evil.example' }, data: {} });
@@ -142,6 +142,17 @@ async function check(name, act) {
     await phone.getByText('I’m here.').waitFor();
     const width = await phone.locator('aero-said img').last().evaluate((img) => img.decode().then(() => img.naturalWidth));
     assert.ok(width > 0);
+  });
+
+  await check('an empty box offers talking, which opens its own screen', async () => {
+    await phone.getByRole('link', { name: 'Talk' }).click();
+    await phone.getByRole('button', { name: 'Start talking' }).waitFor();
+    await phone.screenshot({ path: join(shots, 'phone-9-talk.png') });
+    await phone.getByRole('link', { name: 'Close' }).click();
+    await phone.getByRole('button', { name: 'Start talking' }).waitFor({ state: 'detached' });
+    await box(phone).fill('typing');
+    await until('send takes the place of talk', async () => (await phone.getByRole('link', { name: 'Talk' }).count()) === 0);
+    await box(phone).fill('');
   });
 
   let mac;

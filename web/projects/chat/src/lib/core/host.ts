@@ -2,6 +2,7 @@ import { computed, inject, Injectable, InjectionToken, type Signal } from '@angu
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router } from '@angular/router';
 import { filter, map, startWith } from 'rxjs';
+import type { Voice } from '../voice/voice';
 
 /** What the app around the conversation tells it. */
 export interface Host {
@@ -16,6 +17,8 @@ export interface Host {
   connectAt?: string;
   /** More links for the top bar: an icon path, 24 by 24. */
   links?: { to: string; name: string; icon: string }[];
+  /** Speech, for talking to the conversation out loud. Without it there's no way to talk. */
+  voice?: Voice;
 }
 
 export const PAPER_AERO = new InjectionToken<Host>('PAPER_AERO');

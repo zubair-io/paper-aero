@@ -5,6 +5,7 @@ import type { Chat, Update } from './chat.ts';
 import { ModelError } from './model.ts';
 import type { Notes } from './notes.ts';
 import { MAIN, MissingFile, type Store } from './store.ts';
+import type { VoiceModels } from './voice-models.ts';
 import type { Workers } from './workers.ts';
 
 const PAGE = 100;
@@ -26,6 +27,7 @@ export interface Parts {
   desk: Desk;
   notes: Notes;
   workers: Workers;
+  voiceModels: VoiceModels;
   announce: (update: Update) => void;
   listen: (listener: (update: Update) => void) => () => void;
 }
@@ -46,7 +48,7 @@ export interface Handler {
   disconnect(device: string): void;
 }
 
-export function createHandler({ store, chat, files, desk, notes, workers, announce, listen }: Parts): Handler {
+export function createHandler({ store, chat, files, desk, notes, workers, voiceModels, announce, listen }: Parts): Handler {
   const streams = new Map<string, Set<() => void>>();
   return {
     disconnect: (device) => streams.get(device)?.forEach((close) => close()),
@@ -122,10 +124,24 @@ export function createHandler({ store, chat, files, desk, notes, workers, announ
       if (file[1] === 'PUT' && !file[3]) return addFile(request, url, id);
       if (file[1] === 'GET') return file[3] ? fileText(id) : photo(id);
     }
+    const voiceFile = /^GET \/voice\/models\/(.+)$/.exec(key);
+    if (voiceFile) return speechModel(voiceFile[1]!);
     if (/^\w+ \/notes/.test(key)) return aboutNotes(request, key);
     if (/^\w+ \/workers/.test(key)) return aboutWorkers(request, key);
     if (/^\w+ \/(models|connections|defaults)/.test(key)) return aboutModels(request, key, device);
     throw new Bad('There is nothing here.', 404);
+  }
+
+  async function speechModel(path: string): Promise<Response> {
+    try {
+      const response = await voiceModels.file(path);
+      if (!response) throw new Bad('There is nothing here.', 404);
+      return response;
+    } catch (error) {
+      if (error instanceof Bad) throw error;
+      console.error(`Fetching the speech model file ${path} failed:`, error);
+      throw new Bad("The speech models couldn't be fetched. Try again in a moment.", 502);
+    }
   }
 
   async function aboutNotes(request: Request, key: string): Promise<Response> {

@@ -1,0 +1,24 @@
+@let now = state();
+<aero-close />
+<div class="stage" [attr.data-mood]="now.mood">
+  <div class="mark" aria-hidden="true"><i></i></div>
+  <h1 aria-live="polite">{{ title() }}</h1>
+  <div class="words" aria-live="polite">
+    @if (now.saying) {
+      <p class="saying">{{ now.saying }}</p>
+    } @else if (now.heard) {
+      <p class="heard">{{ now.heard }}</p>
+    }
+  </div>
+  @if (now.problem; as problem) {
+    <p class="problem" role="alert">{{ problem }}</p>
+  }
+  @if (!voice) {
+    <p class="quiet">This app has no way to talk yet.</p>
+  } @else if (now.mood === 'off') {
+    <button type="button" class="go" (click)="start()">Start talking</button>
+    <p class="quiet">Listening happens on this device. Only your words go into the chat.</p>
+  } @else {
+    <button type="button" class="end" (click)="stop()">End</button>
+  }
+</div>
