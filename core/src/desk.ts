@@ -42,6 +42,8 @@ export interface HostConnection {
   /** How many answers it can give at once. Left out, a server at home gets one and the others six. */
   slots?: number | undefined;
   models?: string[];
+  /** Runs before every request. Throws when this address may not be used, or not any more. */
+  check?: () => Promise<void>;
 }
 
 export interface Request {
@@ -80,6 +82,7 @@ export class Desk {
   private readonly learned = new Set<string>();
   /** Keys that belong to the app around this one stay in memory, so there's no second copy to look after. */
   private readonly hostKeys = new Map<string, string | null>();
+  private readonly checks = new Map<string, () => Promise<void>>();
 
   constructor(
     private readonly store: Store,
@@ -190,6 +193,7 @@ export class Desk {
 
   async ask({ model, connection }: Choice, request: Request): Promise<Reply> {
     const { turns, tools = [], purpose, priority, signal, effort, onText = () => {} } = request;
+    await this.check(connection);
     const isOllama = await this.isOllama(connection);
     const lane = this.lane(connection);
     return lane.run(priority, signal, async (signal) => {
@@ -228,7 +232,9 @@ export class Desk {
   async look(id: string): Promise<{ found: number }> {
     const connection = this.connections().find((c) => c.id === id);
     if (!connection) throw new ModelError('That connection is gone.', false);
+    await this.check(connection);
     const response = await fetch(`${base(connection.url)}/models`, {
+      redirect: 'error',
       headers: connection.key ? { authorization: `Bearer ${connection.key}` } : {},
       signal: AbortSignal.timeout(LOOK_MS),
     }).catch(() => {
@@ -306,6 +312,8 @@ export class Desk {
 
   removeConnection(id: string): void {
     this.db.query('DELETE FROM connections WHERE id = ?').run(id);
+    this.hostKeys.delete(id);
+    this.checks.delete(id);
     this.lanes.delete(id);
     this.ollama.delete(id);
   }
@@ -328,7 +336,9 @@ export class Desk {
       this.connections()
         .filter(({ id, fromHost }) => fromHost && !wanted.has(id))
         .forEach(({ id }) => this.removeConnection(id));
-      for (const { models = [], ...connection } of host) {
+      for (const { models = [], check, ...connection } of host) {
+        if (check) this.checks.set(connection.id, check);
+        else this.checks.delete(connection.id);
         const old = this.connections().find(({ id }) => id === connection.id);
         this.hostKeys.set(connection.id, connection.key);
         const same = old && old.name === connection.name && old.url === base(connection.url) && (connection.slots ?? old.slots) === old.slots;
@@ -343,6 +353,12 @@ export class Desk {
       .forEach(({ id }) => {
         this.look(id).catch((error: unknown) => console.error(error instanceof ModelError ? error.message : error));
       });
+  }
+
+  private async check({ id, name }: Connection): Promise<void> {
+    await this.checks.get(id)?.().catch(() => {
+      throw new ModelError(`${name} can't be used at that address.`, false);
+    });
   }
 
   private open(): Omit<Choice, 'why'>[] {

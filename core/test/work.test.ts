@@ -371,6 +371,11 @@ describe('choosing a model', () => {
     expect(JSON.stringify(connections)).not.toContain('secret');
     expect((await ask('DELETE', '/connections/ollama-1')).status).toBe(403);
 
+    home.desk.keepInStep([{ ...host, check: () => Promise.reject(new Error('private address')) }]);
+    const asked = home.desk.ask(home.desk.forChat(), { turns: [], purpose: 'test', priority: 0, signal: new AbortController().signal });
+    expect(asked).rejects.toThrow("At home can't be used at that address.");
+    await asked.catch(() => {});
+
     home.desk.keepInStep([]);
     expect(home.desk.models()).toEqual([]);
   });

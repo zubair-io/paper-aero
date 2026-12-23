@@ -86,6 +86,8 @@ export class CompatibleModel implements Model {
     try {
       const response = await fetch(`${this.url.replace(/\/$/, '')}/chat/completions`, {
         method: 'POST',
+        // Following one could take the key, or the request, somewhere nobody chose.
+        redirect: 'error',
         headers: {
           'content-type': 'application/json',
           ...(this.key ? { authorization: `Bearer ${this.key}` } : {}),
