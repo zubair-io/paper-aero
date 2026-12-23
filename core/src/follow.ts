@@ -87,7 +87,8 @@ export async function findFollowUp(
       ],
     },
   );
-  if (fields?.['does'] === 'work' && ASKS_FOR_WORK.test(question.text)) {
+  const waitsForThem = /\?\W*$/.test(answer) && !PROMISES.test(answer);
+  if (fields?.['does'] === 'work' && !waitsForThem && ASKS_FOR_WORK.test(question.text)) {
     const title = asText(fields['title']).slice(0, 80) || nameOf(question.text);
     return { does: 'work', title, difficulty: Math.min(5, Math.max(1, Math.round(Number(fields['difficulty'])) || 3)), needs: asList(fields['needs']).map(asText) };
   }

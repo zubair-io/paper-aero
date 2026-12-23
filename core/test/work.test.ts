@@ -142,7 +142,7 @@ describe('workers', () => {
     await home.idle();
     const done = home.workers.byNumber(1)!;
     expect(done).toMatchObject({ state: 'done', question: asked.id, title: 'Fast opening', summary: 'Decode the embedded preview first.' });
-    expect(wholePiece(done)).toStartWith('# Fast opening\n\n## Launch\n\nAbout 1, for 250 ms.\n\n## Memory\n\nAbout 2, for 250 ms.\n\n*Nothing here was looked up.');
+    expect(wholePiece(done)).toStartWith('# Fast opening\n\nDecode the embedded preview first.\n\n## Launch\n\nAbout 1, for 250 ms.\n\n## Memory\n\nAbout 2, for 250 ms.\n\n*Nothing here was looked up.');
     expect(home.store.latest(10).filter(({ worker }) => worker)).toMatchObject([{ text: 'Decode the embedded preview first.', subject: 'Fast opening' }]);
     expect(home.store.latest(10, done.id).map(({ author }) => author)).toEqual(['main']);
   });
@@ -251,6 +251,73 @@ describe('workers', () => {
     hold.open();
     await home.idle();
     expect(home.workers.byNumber(1)!.parts.map(({ title }) => title)).toEqual(['Launch', 'Memory', 'Batteries']);
+  });
+
+  test('a correction rewrites the part it changes, even when the model asks for a new one', async () => {
+    const model = scripted(async (turns, write, _, tools) => {
+      if (has(tools, 'plan')) return call('plan', { parts: ['Quick settings checks', 'Structural fixes'] });
+      if (has(tools, 'revise')) return call('revise', { rewrite: [], add: ['Quick checks', 'Structural fix', 'Router placement'] });
+      if (last(turns).includes('The work is finished')) return write('Move the cache.');
+      if (has(tools, 'hand_off')) {
+        if (turns.at(-1)!.role === 'tool') return write('On it.');
+        return last(turns).startsWith('Investigate') ? call('hand_off', { title: 'Folder speed', task: 'Why is it slow', difficulty: 3 }) : call('tell_worker', { worker: 1, message: 'It is wireless.' });
+      }
+      return write(system(turns).includes('It is wireless.') ? 'For wireless.' : 'For a cable.');
+    });
+    const home = openWith(model);
+    home.say('Investigate why my folder is slow');
+    await home.idle();
+    home.say('It is wireless.');
+    await home.idle();
+    expect(home.workers.byNumber(1)!.parts.map(({ title, text }) => [title, text])).toEqual([
+      ['Quick settings checks', 'For wireless.'],
+      ['Structural fixes', 'For wireless.'],
+      ['Router placement', 'For wireless.'],
+    ]);
+  });
+
+  test('it asks before work that would start from a guess, once, and hands over everything they said', async () => {
+    const question = 'Do you make Birch, or only use it?';
+    let first = '';
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+        if (!has(tools, 'hand_off')) return write('Load less.');
+        if (turns.at(-1)!.role === 'tool') {
+          first ||= String(turns.at(-1)!.content);
+          return write(/you need their answer/.test(String(turns.at(-1)!.content)) ? question : 'On it.');
+        }
+        write('I’ll hand that over now.');
+        return call('hand_off', { ask_first: /I make it/.test(last(turns)) ? '' : question, title: 'Birch speed', task: 'Why is Birch slow', difficulty: 3 });
+      }),
+    );
+    const asked = home.say('Investigate why Birch is slow.');
+    await home.idle();
+    expect(first).toContain(question);
+    expect(home.store.answerTo(asked.id)!.text).toBe(question);
+    expect(home.workers.all()).toHaveLength(0);
+    home.say('I make it.');
+    await home.idle();
+    const [worker] = home.workers.all();
+    expect(worker).toMatchObject({ title: 'Birch speed', state: 'done' });
+    expect(worker!.task).toEndWith(`Their own words:\nInvestigate why Birch is slow.\n\n(They were asked: ${question})\n\nI make it.`);
+  });
+
+  test('it never asks a third question in a row', async () => {
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+        if (!has(tools, 'hand_off')) return write('Load less.');
+        if (turns.at(-1)!.role === 'tool') return;
+        return call('hand_off', { ask_first: 'Which one?', title: 'Birch speed', task: 'Why is Birch slow', difficulty: 3 });
+      }),
+    );
+    for (const text of ['Investigate it.', 'The big one.', 'That one.']) {
+      home.say(text);
+      await home.idle();
+    }
+    expect(home.workers.all()).toHaveLength(1);
+    expect(home.store.latest(20).filter(({ text }) => text === 'Which one?')).toHaveLength(2);
   });
 
   test('a changed number leaves the titles too', async () => {

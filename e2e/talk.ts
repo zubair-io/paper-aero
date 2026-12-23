@@ -17,7 +17,12 @@ if (!url || !model) throw new Error('Give the address of a provider and the name
 
 /** `RESTART` closes everything mid-work and opens it again, as a server that was restarted would. */
 const RESTART = Symbol('restart');
-const CONVERSATIONS: Record<string, (string | typeof RESTART)[]> = {
+/** Said only when the last answer was a question. */
+interface IfAsked {
+  ifAsked: string;
+}
+
+const CONVERSATIONS: Record<string, (string | typeof RESTART | IfAsked)[]> = {
   target: [
     `Remember that Airport has been renamed to Transit.
 All my applications should use the Transit design system.
@@ -41,6 +46,7 @@ While you're working, I want to continue chatting.`,
   hard: [
     'I want photos to feel faster.',
     'I mean Maple, my photo app, when I open a folder with about 4,000 RAW files on a network drive. Look into it properly.',
+    { ifAsked: 'I build it. It’s my own app, so anything in it can change.' },
     'Separately, compare SQLite and plain JSON files for keeping my notes. I have about 20,000 of them and edit them on three devices.',
     'For the photos, assume the drive is Wi-Fi only.',
     RESTART,
@@ -97,7 +103,10 @@ watch(home);
 const answered = async (id: string) => {
   while (home.store.message(id)!.state === 'answering') await Bun.sleep(50);
 };
-for (const text of conversation) {
+let lastAnswer = '';
+for (const next of conversation) {
+  if (typeof next === 'object' && !/\?\W*$/.test(lastAnswer)) continue;
+  const text = typeof next === 'object' ? next.ifAsked : next;
   if (typeof text === 'symbol') {
     console.error(`[${clock()}] restarting`);
     home.close();
@@ -108,6 +117,7 @@ for (const text of conversation) {
   const { id, at } = home.chat.say({ id: crypto.randomUUID(), text, files: [], tz: 'America/New_York' });
   console.error(`[${clock()}] said: ${text.slice(0, 60).replace(/\n/g, ' ')}`);
   await answered(id);
+  lastAnswer = home.store.answerTo(id)?.text ?? '';
   console.error(`[${clock()}] answered. First words after ${(((firstWords.get(id) ?? Date.now()) - at) / 1000).toFixed(1)} s`);
   await Bun.sleep(Number(pause) * 1000);
 }

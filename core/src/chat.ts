@@ -28,6 +28,8 @@ interface Working {
 
 const SAVE_EVERY_MS = 250;
 const TOOL_ROUNDS = 6;
+/** It may ask before starting work, but never keeps someone waiting with one question after another. */
+const MOST_QUESTIONS = 2;
 const RETRY_AFTER_MS = [1_000, 4_000];
 /** A short message that only tells it to do something. Once that is said and done, more words only repeat it. */
 const isOneAsk = (text: string) => !text.includes('?') && text.length < 160 && text.trim().split(/[.!]\s+|\n+/).length <= 2;
@@ -154,6 +156,8 @@ export class Chat {
     let about: string | undefined;
     let settled = false;
     let lookingUp = '';
+    let asks = '';
+    const words = this.theirWords(question);
 
     for (let round = 0; ; round++) {
       let raw = '';
@@ -198,15 +202,16 @@ export class Chat {
       if (!reply.toolCalls.length) break;
       let failed = false;
       const results = reply.toolCalls.map((call): Turn => {
-        const { said, content, title } = this.act(call, question, run.tz);
+        const { said, content, title, asked } = this.act(call, question, run.tz, words, asks);
+        asks ||= asked ?? '';
         about ??= title;
         failed ||= title === undefined;
         fallback ||= said ?? '';
         acted ||= said !== undefined;
         return { role: 'tool', tool_call_id: call.id, content };
       });
-      if (failed && !acted) lookingUp = working.text;
-      settled = !failed && isOneAsk(question.text);
+      if ((failed && !acted) || asks) lookingUp = working.text;
+      settled = !failed && !asks && isOneAsk(question.text);
       turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...afterSaying(readHeader(raw, true)!.body, results));
     }
     if (!working.text.trim() && fallback) {
@@ -219,7 +224,7 @@ export class Chat {
     const answer = working.text.slice(lookingUp.length).trim();
     if (lookingUp && answer) working.text = [withoutPromise(lookingUp), answer].filter(Boolean).join('\n\n');
     if (about && working.answer) this.store.nameAnswer(working.answer, about);
-    const follow = !acted && !worker && mayNeedMore(question.text, working.text, this.workers.lately());
+    const follow = !acted && !worker && mayNeedMore(words, working.text, this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
     this.end(run, 'done', used);
     if (follow) void this.followUp(question, working.text, run.tz);
@@ -228,15 +233,16 @@ export class Chat {
   /** Makes true what the answer said would happen, when the model talked about it instead of doing it. */
   private async followUp(question: Message, answer: string, tz: string): Promise<void> {
     const workers = this.workers.lately();
+    const words = this.theirWords(question);
     const abort = new AbortController();
     this.following.add(abort);
     try {
-      const next = await findFollowUp(this.desk, question, answer, workers, this.capabilities, abort.signal);
+      const next = await findFollowUp(this.desk, { ...question, text: words }, answer, workers, this.capabilities, abort.signal);
       if (abort.signal.aborted || !next) return;
       if (next.does === 'work') {
         const { title, difficulty, needs } = next;
         if (this.workers.all().some((each) => each.question === question.id)) return;
-        this.workers.start({ title, task: question.text, question, difficulty, can: this.known(needs), tz });
+        this.workers.start({ title, task: words, question, difficulty, can: this.known(needs), tz });
       } else this.passOn(next.worker, question.text);
       const answered = this.store.answerTo(question.id);
       const named = answered && this.store.nameAnswer(answered.id, next.does === 'work' ? next.title : next.worker.title);
@@ -247,6 +253,29 @@ export class Chat {
       this.following.delete(abort);
       if (!abort.signal.aborted) this.store.saveSetting(TO_FOLLOW + question.id, null);
     }
+  }
+
+  /** What was said just before, newest first: every answer that was a question, with the message it was about. */
+  private exchange(question: Message): [Message, Message][] {
+    const said = this.store.before(question.ord, 20, question.place).filter(({ worker }) => !worker).toReversed();
+    const pairs: [Message, Message][] = [];
+    for (let i = 0; i + 1 < said.length; i += 2) {
+      const [answer, about] = [said[i]!, said[i + 1]!];
+      if (answer.author !== 'chat' || about.author !== 'me' || !/\?\W*$/.test(answer.text)) break;
+      pairs.push([about, answer]);
+    }
+    return pairs;
+  }
+
+  private questionsInARow(question: Message): number {
+    return this.exchange(question).length;
+  }
+
+  /** The request in their words. When they were asked something first, it is spread over a few messages. */
+  private theirWords(question: Message): string {
+    const before = this.exchange(question).toReversed();
+    if (!before.length) return question.text;
+    return [...before.flatMap(([about, answer]) => [about.text, `(They were asked: ${answer.text.trim()})`]), question.text].join('\n\n');
   }
 
   private known(needs: string[]): string[] {
@@ -260,7 +289,7 @@ export class Chat {
   }
 
   /** Does what the model asked for. `said` is what to tell them if the model then says nothing itself. */
-  private act(call: ToolCall, question: Message, tz: string): { content: string; said?: string; title?: string } {
+  private act(call: ToolCall, question: Message, tz: string, words: string, asked: string): { content: string; said?: string; title?: string; asked?: string } {
     const input = readArguments(call);
     const number = Number(input['worker']);
     switch (call.function.name) {
@@ -270,9 +299,14 @@ export class Chat {
         if (!title || !task) return { content: 'A worker needs a title and a task.' };
         const already = this.workers.all().find((w) => w.question === question.id && w.title === title);
         if (already) return { content: `Worker ${already.number} is already on that.` };
+        const first = asText(input['ask_first']);
+        if (asked) return { content: 'Not started. Wait for their answer to your question.', said: asked, title };
+        if (first.includes('?') && this.questionsInARow(question) < MOST_QUESTIONS) {
+          return { content: `Not started, because you need their answer first. Ask them now, in one sentence, and nothing else: ${first}`, said: first, title, asked: first };
+        }
         const worker = this.workers.start({
           title,
-          task: `${task}\n\nTheir own words:\n${question.text}`,
+          task: `${task}\n\nTheir own words:\n${words}`,
           question,
           difficulty: Math.min(5, Math.max(1, Math.round(Number(input['difficulty'])) || 3)),
           can: this.known(asList(input['needs']).map(asText)),

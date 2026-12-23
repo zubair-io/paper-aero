@@ -57,6 +57,13 @@ const TOOL_ROUNDS = 12;
 const MOST_UNREAD = 4;
 const UNREAD = 'Your last tool call could not be read, so nothing happened. Make that one call again. If you have nothing left to do, write your answer without a tool.';
 const NOTHING_CAME = 'Nothing came from you. You have what you need: make the next tool call now, a different one from the last, or write the record of this step.';
+const RECORD = `Now write the record of this step for someone who wasn't there and wants to use it, in under 100 words: what there is, how to run it, what it did when you ran it, and what doesn't work or wasn't tried. Leave out how you got there, your own test mistakes and the code.`;
+const SHORT = `Write what the person reads first, in under 100 words and with no heading:
+1. The answer, in one to three plain sentences.
+2. A line starting "**Do first:**" with the one thing to do first.
+3. A line starting "**Not sure:**" with what the answer rests on that you guessed or couldn't check.
+Leave out a line that has nothing to say. They can open the full piece from here, so don't describe it.`;
+const NOT_ALL = 'Some steps were never finished. Open with whether there is something that works. Say in plain words what exists and what doesn’t, and make "Do first" the next step you suggest.';
 const UNFINISHED = 'This step isn’t finished. The model stopped answering part-way through it.';
 /** Building something takes many small steps. */
 const HANDS_ON_ROUNDS = 40;
@@ -121,6 +128,7 @@ const RULES = `You are a worker. You were handed one piece of work by an assista
 
 - Do the real work. Be specific: numbers, names, steps, trade-offs.
 - Never let a guess read like a fact. A number you worked out or remember is "about 40 ms, my estimate" or "from memory", said once for a whole table when it covers all of it. "Measured" is only for what you ran yourself.
+- Work out how they stand to each thing they name. Someone who makes it needs to know what to change in it. Someone who uses it needs to know what to do with it.
 - Write plainly, in Markdown. Lead with what matters. No introductions, no "in this section", no repeating of other parts.
 - Never claim to have measured, run, built or looked up something you didn't. If something needs measuring, say how to measure it.
 - When something they said later changes the task, the later words win.
@@ -347,7 +355,7 @@ export class Workers {
             role: 'user',
             content: this.handsOn(worker)
               ? `Split this work into steps by calling plan. Use one step if it's small, and at most 5. Each step leaves something that runs, and the next one builds on it. Make the smallest thing that does the job first, and end with a step that tests the whole thing against what was asked, with something you didn't make yourself where there is any. Title each step in two to five words, by what it makes.`
-              : `Split this work into parts by calling plan. Use one part if it's small, and at most 6. Each part is a different question that the task needs answered, titled in two to five words. Don't add an introduction, a summary or a conclusion: those are written for you.`,
+              : `Split this work into parts by calling plan. Use one part if it's small, and at most 5. Each part is a different question that the task needs answered, titled in two to five words. Don't add an introduction, a summary or a conclusion: those are written for you.`,
           },
         ],
       },
@@ -376,7 +384,7 @@ export class Workers {
         required: ['rewrite'],
         fields: {
           rewrite: { type: 'array', items: { type: 'integer' }, description: 'Numbers of written parts that are now wrong or incomplete' },
-          add: { type: 'array', items: { type: 'string' }, description: 'Titles of new parts it needs' },
+          add: { type: 'array', items: { type: 'string' }, description: 'Titles of new parts, only for a question no part above answers. A part that has to change belongs in rewrite' },
           remove: { type: 'array', items: { type: 'integer' }, description: 'Numbers of parts no longer wanted' },
           rename: {
             type: 'array',
@@ -408,15 +416,16 @@ export class Workers {
         return [Number(part) - 1, asText(title).slice(0, 80)] as const;
       }),
     );
+    const added: string[] = [];
+    for (const title of asList(fields?.['add']).map(asText).filter(Boolean)) {
+      const there = worker.parts.findIndex((part, i) => !remove.has(i) && isAlike(renamed.get(i) || part.title, title));
+      if (there !== -1) rewrite.add(there);
+      else if (!added.some((other) => isAlike(other, title))) added.push(title.slice(0, 80));
+    }
     const kept = worker.parts
       .map((part, i): Part => ({ ...part, title: renamed.get(i) || part.title, state: rewrite.has(i) || part.state === 'writing' ? 'waiting' : part.state }))
       .filter((_, i) => !remove.has(i));
-    const taken = new Set(kept.map(({ title }) => title.toLowerCase()));
-    const added = asList(fields?.['add'])
-      .map(asText)
-      .filter((title) => title && !taken.has(title.toLowerCase()) && taken.add(title.toLowerCase()))
-      .map((title): Part => ({ title: title.slice(0, 80), text: '', state: 'waiting', fault: '' }));
-    const next = [...kept, ...added].slice(0, MOST_PARTS + 4);
+    const next = [...kept, ...added.map((title): Part => ({ title, text: '', state: 'waiting', fault: '' }))].slice(0, MOST_PARTS + 4);
     this.savePlan(worker.id, next.length ? next : worker.parts);
     this.set(worker.id, { checked: 0 });
     this.applied(changes);
@@ -500,9 +509,9 @@ export class Workers {
     const outside = web.some(({ readsOutside }) => readsOutside);
     const tools = [...(outside ? [] : privateTools), ...web.flatMap((capability) => capability.tools), ASK_PERSON];
     const task = handsOn
-      ? `Do step ${position + 1} now, "${part.title}", with your tools. ${web.map((each) => each.now?.(worker) ?? '').join('')}\n\nRun what you make. When the step really works, or you have tried hard and it doesn't, stop using tools and write the record of it, in under 120 words: what there is now, how to run it, what you saw when you ran it, and what doesn't work yet. Don't paste the code.`
+      ? `Do step ${position + 1} now, "${part.title}", with your tools. ${web.map((each) => each.now?.(worker) ?? '').join('')}\n\nRun what you make. When the step really works, or you have tried hard and it doesn't, stop using tools.`
       : worker.parts.length > 1
-        ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. About 150 to 400 words, unless it needs a table, numbers or code.`
+        ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. About 80 to 250 words, and shorter if that says it. A table or code can come on top.`
         : 'Do the work now. Write only the finished piece.';
     const turns: Turn[] = [
       { role: 'system', content: this.background(worker) },
@@ -540,6 +549,8 @@ export class Workers {
     };
     const most = handsOn ? HANDS_ON_ROUNDS : TOOL_ROUNDS;
     let unread = 0;
+    let recording = false;
+    let spoken = '';
     let room = this.room(worker);
     try {
       for (let round = 0; ; round++) {
@@ -557,7 +568,7 @@ export class Workers {
           signal,
           effort: 'medium',
           turns: handsOn ? fitted(turns, room) : turns,
-          tools: round < most ? tools : [],
+          tools: round < most && !recording ? tools : [],
           onText: (words) => {
             raw += words;
             if (/^\s*D?o?n?e?\.?\s*$/.test(raw) && carryingOn) return;
@@ -585,11 +596,17 @@ export class Workers {
         if (handsOn && !reply.toolCalls.length && !raw.trim()) {
           // Often there was too much to read. It's also how some models get stuck on one thing.
           if (++unread > MOST_UNREAD || round >= most) {
-            write(UNFINISHED);
+            write(recording ? spoken : UNFINISHED);
             break;
           }
           room /= 2;
           turns.push({ role: 'user', content: NOTHING_CAME });
+          continue;
+        }
+        if (!reply.toolCalls.length && handsOn && !recording) {
+          recording = true;
+          spoken = raw;
+          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: RECORD });
           continue;
         }
         if (!reply.toolCalls.length) break;
@@ -606,7 +623,7 @@ export class Workers {
         }
         this.set(worker.id, { doing });
       }
-      if (!text.trim()) throw new ModelError('The model had nothing to say.', true);
+      if (!text.trim()) throw new ModelError('The model stopped answering.', true);
       this.savePart(worker.id, position, { text: [withoutTitle(text, part.title), ...web.flatMap((each) => each.receipt?.(worker) ?? [])].join('\n\n'), state: 'done', fault: '' });
       this.tellEveryone(worker.id);
       return false;
@@ -621,6 +638,7 @@ export class Workers {
   private async summarise(worker: Worker, signal: AbortSignal): Promise<boolean> {
     this.set(worker.id, { state: 'working', doing: 'Writing the short version' });
     let summary = '';
+    const unfinished = worker.parts.some(({ text }) => text.startsWith(UNFINISHED)) ? ` ${NOT_ALL}` : '';
     const choice = this.choice(worker);
     await this.desk.ask(choice, {
       purpose: 'worker',
@@ -631,7 +649,7 @@ export class Workers {
         { role: 'system', content: this.background(worker) },
         {
           role: 'user',
-          content: `${this.written(worker, -1)}\n\nThe work is finished. Write what the person reads first: the answer, then the two or three things that matter most, in under 90 words. Plain sentences or a short list. No heading. They can open the full piece from here, so don't describe it. Say it's an estimate where the piece says so.${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
+          content: `${this.written(worker, -1)}\n\nThe work is finished. ${SHORT}${unfinished}${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
         },
       ],
       onText: (text) => (summary += text),
@@ -654,7 +672,7 @@ export class Workers {
     abort?.abort();
     const worker = this.get(id)!;
     if (state === 'done') this.post(worker, worker.summary!);
-    if (state === 'failed') this.post(worker, `I had to stop. ${error}`);
+    if (state === 'failed') this.post(worker, [`I had to stop. ${error}`, whatIsKept(worker)].filter(Boolean).join(' '));
   }
 
   /** A worker speaks in the main conversation only when it has a result, a question or a failure. */
@@ -794,9 +812,24 @@ export function describeWorker(worker: Worker, now = Date.now()): string {
 }
 
 /** The finished piece as one document. */
-export function wholePiece({ title, parts, basis }: Worker): string {
+export function wholePiece({ title, parts, basis, state, summary }: Worker): string {
   if (parts.length === 1) return `# ${title}\n\n${parts[0]!.text}`;
-  return [`# ${title}`, ...parts.map((part) => `## ${part.title}\n\n${part.text}`), ...(basis ? [`*${basis}*`] : [])].join('\n\n');
+  return [`# ${title}`, ...(state === 'done' && summary ? [summary] : []), ...parts.map((part) => `## ${part.title}\n\n${part.text}`), ...(basis ? [`*${basis}*`] : [])].join('\n\n');
+}
+
+function whatIsKept({ parts }: Worker): string {
+  const done = parts.filter(({ state }) => state === 'done').length;
+  return done ? `${done} of ${parts.length} parts are done and kept. Tell me to carry on and I’ll pick it up from there.` : '';
+}
+
+const SMALL_WORDS = new Set(['a', 'an', 'and', 'the', 'of', 'for', 'to', 'in', 'on', 'or', 'with', 'how']);
+
+/** Asked what to add, a model often names a part that is already there in slightly other words. */
+export function isAlike(one: string, other: string): boolean {
+  const words = (title: string) => new Set((title.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map((word) => word.replace(/(es|s|e)$/, '')).filter((word) => !SMALL_WORDS.has(word)));
+  const [a, b] = [words(one), words(other)];
+  const shared = [...a].filter((word) => b.has(word)).length;
+  return shared > 0 && shared / Math.max(a.size, b.size) > 0.6;
 }
 
 function describeBasis(pages: number): string {

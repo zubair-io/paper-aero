@@ -60,6 +60,11 @@ function mainTools(capabilities: Capability[], workers: Worker[]): Tool[] {
       parameters: {
         type: 'object',
         properties: {
+          ask_first: {
+            type: 'string',
+            description:
+              'The one question whose answer would turn the work into different work, when neither this conversation nor the notes answer it. Check above all how they stand to the thing they name: someone who makes it can change it, someone who only uses it can’t. Empty when you know enough, which is most of the time.',
+          },
           title: { type: 'string', description: 'Two to five words' },
           task: {
             type: 'string',
@@ -77,7 +82,7 @@ function mainTools(capabilities: Capability[], workers: Worker[]): Tool[] {
               }
             : {}),
         },
-        required: ['title', 'task', 'difficulty'],
+        required: ['ask_first', 'title', 'task', 'difficulty'],
       },
     },
   };
@@ -148,6 +153,7 @@ ${MANNER}
 
 Workers:
 - When they ask you to investigate, research, plan, compare, review, build or write something long, call hand_off, once per separate piece of work. Call it before you write anything. Then say in one or two sentences what you handed over. Don't start on the work yourself, and don't promise a time.
+- A worker that starts from a wrong guess wastes all of its work. If the whole answer turns on something only they can tell you, ask that one question instead of handing off, and hand off when they answer.
 - A worker's result, question or failure appears in this conversation by itself.
 - If something they say changes work that is going on or finished, call tell_worker in the same answer, and say that you passed it on.
 - For "where are we", answer only from the list of workers below. It is always up to date. Say what is finished, what is being worked on and what is left. Never guess progress.

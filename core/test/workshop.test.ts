@@ -8,6 +8,7 @@ import { call, cleanUp, folder, has, openWith, scripted } from './help.ts';
 
 afterEach(cleanUp);
 
+const last = (turns: Turn[]) => String(turns.findLast(({ role }) => role === 'user')!.content);
 const here = folder();
 const canShut = workshop({ folder: here }) !== null;
 
@@ -93,10 +94,15 @@ describe.skipIf(!canShut)('building', () => {
   test('a model that goes quiet is spoken to, and one that stays quiet leaves an honest record and the next step', async () => {
     const heard: string[] = [];
     let quiet = 0;
+    let short = '';
     const model = scripted(async (turns: Turn[], write, _, tools) => {
       if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Hello', task: 'Build hello', difficulty: 2, needs: ['build'] });
       if (has(tools, 'plan')) return call('plan', { parts: ['One', 'Two'] });
-      if (!has(tools, 'run')) return write('Half of it is there.');
+      if (last(turns).startsWith('Now write the record')) return write('Two is there. Run it with bun.');
+      if (!has(tools, 'run')) {
+        short = last(turns);
+        return write('Half of it is there.');
+      }
       heard.push(String(turns.at(-1)!.content));
       if (JSON.stringify(turns).includes('Do step 1')) return void quiet++;
       write('Two is there.');
@@ -108,7 +114,8 @@ describe.skipIf(!canShut)('building', () => {
     expect(worker!.state).toBe('done');
     expect(quiet).toBe(5);
     expect(heard[1]).toStartWith('Nothing came from you.');
-    expect(worker!.parts.map(({ text }) => text.split('\n')[0])).toEqual(['This step isn’t finished. The model stopped answering part-way through it.', 'Two is there.']);
+    expect(worker!.parts.map(({ text }) => text.split('\n')[0])).toEqual(['This step isn’t finished. The model stopped answering part-way through it.', 'Two is there. Run it with bun.']);
+    expect(short).toContain('Some steps were never finished.');
   });
 
   test('a worker builds in steps, and its record holds what really ran', async () => {
@@ -119,9 +126,10 @@ describe.skipIf(!canShut)('building', () => {
         return call('hand_off', { title: 'Hello', task: 'Build hello', difficulty: 2, needs: ['build'] });
       }
       if (has(tools, 'plan')) return call('plan', { parts: ['Say hello'] });
+      if (last(turns).startsWith('Now write the record')) return write('It prints hello.');
       if (!has(tools, 'run')) return write('It says hello.');
       const done = turns.filter(({ role }) => role === 'tool').length;
-      write(['Let me write it. ', 'Now I run it. ', 'It prints hello. Everything passed.'][done]!);
+      write(['Let me write it. ', 'Now I run it. ', 'My first try had a typo in my own test.'][done]!);
       if (done === 0) return call('write_file', { path: 'hello.ts', text: 'console.log("hello")' });
       if (done === 1) return call('run', { command: 'bun hello.ts' });
     });
@@ -131,8 +139,9 @@ describe.skipIf(!canShut)('building', () => {
     const [worker] = home.workers.all();
     expect(worker!.state).toBe('done');
     const piece = wholePiece(worker!);
-    expect(piece).toStartWith('# Hello\n\nIt prints hello. Everything passed.\n\nWhat it ran:\n\n- `bun hello.ts` worked');
+    expect(piece).toStartWith('# Hello\n\nIt prints hello.\n\nWhat it ran:\n\n- `bun hello.ts` worked');
     expect(piece).not.toContain('Let me write it');
+    expect(piece).not.toContain('typo');
   });
 });
 
