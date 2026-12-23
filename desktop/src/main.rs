@@ -12,6 +12,7 @@ mod text_box;
 mod theme;
 #[allow(dead_code)]
 mod transit_tokens;
+mod when;
 
 use gpui::{
     App, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions, actions,

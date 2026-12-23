@@ -131,6 +131,8 @@ pub struct TextBox {
     placeholder: SharedString,
     many_lines: bool,
     holds_pastes: bool,
+    size: f32,
+    line: f32,
     selecting: bool,
     layout: Option<Layout>,
 }
@@ -141,11 +143,12 @@ impl EventEmitter<TextBoxEvent> for TextBox {}
 struct Layout {
     lines: Vec<(usize, WrappedLine)>,
     bounds: Bounds<Pixels>,
+    line_height: Pixels,
 }
 
 impl Layout {
     fn position(&self, offset: usize) -> Point<Pixels> {
-        let line_height = px(LINE);
+        let line_height = self.line_height;
         let mut top = px(0.0);
         for (start, line) in &self.lines {
             let end = start + line.len();
@@ -161,7 +164,7 @@ impl Layout {
     }
 
     fn offset(&self, position: Point<Pixels>) -> usize {
-        let line_height = px(LINE);
+        let line_height = self.line_height;
         let local = position - self.bounds.origin;
         let mut top = px(0.0);
         for (index, (start, line)) in self.lines.iter().enumerate() {
@@ -189,6 +192,8 @@ impl TextBox {
             placeholder: placeholder.into(),
             many_lines: false,
             holds_pastes: false,
+            size: SIZE,
+            line: LINE,
             selecting: false,
             layout: None,
         }
@@ -200,8 +205,20 @@ impl TextBox {
         self
     }
 
+    /// Starts with these words, and the caret after them.
+    pub fn with_text(mut self, text: &str) -> Self {
+        self.editing = Editing::with_text(text);
+        self
+    }
+
     pub fn holding_pastes(mut self) -> Self {
         self.holds_pastes = true;
+        self
+    }
+
+    /// Words of another size, on lines of another height.
+    pub fn sized(mut self, size: f32, line: f32) -> Self {
+        (self.size, self.line) = (size, line);
         self
     }
 
@@ -248,7 +265,7 @@ impl TextBox {
     fn vertical(&mut self, lines: f32, select: bool, cx: &mut Context<Self>) {
         let Some(layout) = &self.layout else { return };
         let here = layout.position(self.editing.caret());
-        let target = point(here.x, here.y + px(LINE * lines + LINE / 2.0));
+        let target = point(here.x, here.y + px(self.line * lines + self.line / 2.0));
         let to = if target.y < layout.bounds.top() {
             0
         } else if target.y > layout.bounds.bottom() {
@@ -371,10 +388,10 @@ impl Render for TextBox {
             )
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
-            .max_h(px(LINE * 12.0))
+            .max_h(px(self.line * 12.0))
             .overflow_hidden()
-            .text_size(px(SIZE))
-            .line_height(px(LINE))
+            .text_size(px(self.size))
+            .line_height(px(self.line))
             .child(BoxText {
                 text_box: cx.entity(),
                 ink: theme.ink,
@@ -484,7 +501,7 @@ impl EntityInputHandler for TextBox {
         let end = layout.position(range.end);
         Some(Bounds::from_corners(
             start,
-            point(end.x.max(start.x + px(1.0)), end.y + px(LINE)),
+            point(end.x.max(start.x + px(1.0)), end.y + layout.line_height),
         ))
     }
 
@@ -554,7 +571,7 @@ impl BoxText {
         };
         let lines = window
             .text_system()
-            .shape_text(text.clone(), px(SIZE), &runs, Some(width), None)
+            .shape_text(text.clone(), px(text_box.size), &runs, Some(width), None)
             .unwrap_or_default();
         let mut start = 0;
         lines
@@ -585,8 +602,9 @@ impl Element for BoxText {
         _: Option<&GlobalElementId>,
         _: Option<&gpui::InspectorElementId>,
         window: &mut Window,
-        _: &mut App,
+        cx: &mut App,
     ) -> (LayoutId, ()) {
+        let line_height = px(self.text_box.read(cx).line);
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         let measure = BoxText {
@@ -604,9 +622,9 @@ impl Element for BoxText {
             let lines = measure.shape(width, window, cx);
             let height = lines
                 .iter()
-                .map(|(_, line)| line.size(px(LINE)).height)
+                .map(|(_, line)| line.size(line_height).height)
                 .fold(px(0.0), |sum, height| sum + height)
-                .max(px(LINE));
+                .max(line_height);
             size(width, height)
         });
         (layout, ())
@@ -641,6 +659,7 @@ impl Element for BoxText {
         let selected = text_box.editing.selected.clone();
         let caret = text_box.editing.caret();
         let empty = text_box.editing.text.is_empty();
+        let line_height = px(text_box.line);
         window.handle_input(
             &focus,
             ElementInputHandler::new(bounds, self.text_box.clone()),
@@ -649,11 +668,12 @@ impl Element for BoxText {
         let layout = Layout {
             lines: std::mem::take(&mut drawn.lines),
             bounds,
+            line_height,
         };
         if !selected.is_empty() && !empty {
             let start = layout.position(selected.start);
             let end = layout.position(selected.end);
-            let row = px(LINE);
+            let row = line_height;
             let mut top = start.y;
             while top <= end.y {
                 let left = if top == start.y {
@@ -673,13 +693,13 @@ impl Element for BoxText {
         for (_, line) in &layout.lines {
             let _ = line.paint(
                 point(bounds.left(), top),
-                px(LINE),
+                line_height,
                 TextAlign::Left,
                 Some(bounds),
                 window,
                 cx,
             );
-            top += line.size(px(LINE)).height;
+            top += line.size(line_height).height;
         }
         if focus.is_focused(window) {
             let at = if empty {
@@ -688,7 +708,10 @@ impl Element for BoxText {
                 layout.position(caret)
             };
             window.paint_quad(fill(
-                Bounds::new(point(at.x, at.y + px(3.0)), size(px(2.0), px(LINE - 6.0))),
+                Bounds::new(
+                    point(at.x, at.y + px(3.0)),
+                    size(px(2.0), line_height - px(6.0)),
+                ),
                 self.caret,
             ));
         }

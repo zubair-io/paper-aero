@@ -9,8 +9,8 @@ use crate::conversation::Conversation;
 use crate::home::Client;
 use crate::theme::{LIGHT, Theme};
 use gpui::{
-    AnyElement, AnyView, App, Context, Entity, EventEmitter, KeyBinding, Role, SharedString,
-    Subscription, Window, actions, div, prelude::*, px,
+    AnyElement, AnyView, App, Context, Entity, EventEmitter, KeyBinding, Role, ScrollHandle,
+    SharedString, Subscription, Window, actions, div, prelude::*, px,
 };
 
 actions!(pages, [Close, OpenSearch]);
@@ -110,6 +110,17 @@ pub fn sheet<V: Render + EventEmitter<Go>>(
     body: impl IntoElement,
     cx: &mut Context<V>,
 ) -> AnyElement {
+    scrolled_sheet(theme, title, body, &ScrollHandle::new(), cx)
+}
+
+/// A `sheet` whose page moves it, through a handle the page keeps.
+pub fn scrolled_sheet<V: Render + EventEmitter<Go>>(
+    theme: &Theme,
+    title: Option<SharedString>,
+    body: impl IntoElement,
+    scroll: &ScrollHandle,
+    cx: &mut Context<V>,
+) -> AnyElement {
     div()
         .size_full()
         .relative()
@@ -118,6 +129,7 @@ pub fn sheet<V: Render + EventEmitter<Go>>(
                 .id("sheet")
                 .size_full()
                 .overflow_y_scroll()
+                .track_scroll(scroll)
                 .flex()
                 .flex_col()
                 .items_center()
