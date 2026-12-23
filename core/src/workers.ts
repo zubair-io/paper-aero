@@ -816,7 +816,7 @@ export class Workers {
   /** Where work that was given these can send words, for a person to read. Empty when it was given nothing that reaches outside. */
   goesTo(can: string[]): string {
     const reach = this.having({ can }).filter(({ readsOutside }) => readsOutside);
-    return reach.map(({ name }) => (name.startsWith('plugin:') ? name.slice('plugin:'.length) : `the ${name}`)).join(' and ');
+    return reach.map(({ name, label }) => label ?? `the ${name}`).join(' and ');
   }
 
   private usesPrivate(worker: Pick<Worker, 'can'>): boolean {

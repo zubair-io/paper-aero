@@ -1,5 +1,6 @@
 import type { Device } from '../src/handler.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
+import { standsAlone } from '../src/follow.ts';
 import type { Tool, Turn } from '../src/model.ts';
 import { Mcp } from '../src/mcp.ts';
 import { call, cleanUp, everything, folder, has, openWith, scripted, until } from './help.ts';
@@ -436,6 +437,11 @@ describe('a worker with one', () => {
       home.say('Yes');
       await home.idle();
       expect(home.workers.all()[0]!.task).toBe(`Search for ${SECRET}`);
+    });
+
+    test('what says by itself what is wanted, and what doesn’t', () => {
+      for (const clear of ['Pin “Dinner on Thursday” to my board.', 'Search the web for trains to Rome', 'Can you check the weather in Paris tomorrow?']) expect([clear, standsAlone(clear)]).toEqual([clear, true]);
+      for (const unclear of ['Search the web for the restaurant he mentions', 'Look up the same thing again please', 'Yes, go ahead', 'The second option sounds good to me']) expect([unclear, standsAlone(unclear)]).toEqual([unclear, false]);
     });
 
     test('a worker that can reach outside is told only what they said', async () => {
