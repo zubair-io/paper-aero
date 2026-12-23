@@ -53,6 +53,11 @@ function act(tools: string[], words: string, all: string): Call | Words | null {
       },
     };
   }
+  if (/The task, .{0,2}Fix adding/.test(all)) return fix(tools, words, all);
+  if (tools.includes('hand_off') && /^Fix adding/.test(words)) {
+    return { name: 'hand_off', input: { title: 'Fix adding', task: 'add() in src/add.ts takes away instead of adding.', difficulty: 2, needs: ['project:calculator'] } };
+  }
+  if (tools.includes('before_start') && /Fix adding/.test(all)) return { name: 'before_start', input: { thing: 'calculator', kind: 'own_product', role: 'makes_it' } };
   if (tools.includes('before_start')) return { name: 'before_start', input: { thing: 'Maple Preview', kind: 'own_product', role: 'makes_it' } };
   if (tools.includes('plan')) return { name: 'plan', input: { parts: PARTS } };
   if (tools.includes('revise')) return { name: 'revise', input: { rewrite: [1] } };
@@ -74,6 +79,16 @@ function act(tools: string[], words: string, all: string): Call | Words | null {
     return { name: 'tell_worker', input: { worker: 1, message: 'The target is now 200 ms, not 250 ms.' } };
   }
   return null;
+}
+
+/** One worker that finds the mistake, puts it right and runs the check. */
+function fix(tools: string[], words: string, all: string): Call | Words | null {
+  if (tools.includes('plan')) return { name: 'plan', input: { parts: ['Add, not take away'] } };
+  if (words.startsWith('Now write the record')) return { answer: '`add` used a minus. It uses a plus now, and `sh check.sh` prints "right".' };
+  if (!tools.includes('run')) return { answer: '**Works:** adding is right again, and the check passes.' };
+  if (!/Changed src/.test(all)) return { name: 'change_file', input: { path: 'src/add.sh', old: '$1 - $2', new: '$1 + $2' } };
+  if (!/It worked/.test(all)) return { name: 'run', input: { command: 'sh check.sh' } };
+  return { answer: 'It works.' };
 }
 
 function afterwards(name: string): Words {
@@ -98,7 +113,7 @@ Bun.serve({
     const words = typeof last === 'string' ? last : last.map(({ text }) => text ?? '').join(' ');
     const called = messages.at(-1)!.role === 'tool' ? messages.at(-2)!.tool_calls![0]!.function.name : null;
     const names = tools.map((tool) => tool.function.name);
-    const action = called ? afterwards(called) : act(names, words, JSON.stringify(messages));
+    const action = called && (names.includes('hand_off') || names.includes('change_work')) ? afterwards(called) : act(names, words, JSON.stringify(messages));
     const { answer, wait = 0, pace = 8 }: Words = action && 'answer' in action ? action : SCRIPT.find(({ when }) => when.test(words))!;
     const body = new ReadableStream({
       async start(controller) {

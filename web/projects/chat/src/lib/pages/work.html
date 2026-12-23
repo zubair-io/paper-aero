@@ -19,6 +19,7 @@
       @if (work.asks) {
         <p class="question">{{ work.asks }}</p>
         <aero-replies [worker]="work" />
+        <aero-approval class="approval" [worker]="work" />
       }
       <details>
         <summary>What it was asked</summary>
@@ -30,7 +31,7 @@
           }
         </p>
       </details>
-      @if (work.state === 'done' && work.summary) {
+      @if ((work.state === 'done' || work.approval) && work.summary) {
         <aero-markdown class="summary" [text]="work.summary" />
       }
       @for (part of work.parts; track $index) {

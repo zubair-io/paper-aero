@@ -7,7 +7,7 @@ export function describeState(worker: Worker): string {
     case 'done':
       return `Done · ${countWords(worker).toLocaleString()} words${parts.length > 1 ? ` in ${parts.length} parts` : ''}`;
     case 'needs_you':
-      return 'Waiting for your answer';
+      return worker.approval ? 'Waiting for your yes' : 'Waiting for your answer';
     case 'failed':
       return error ?? 'Failed';
     case 'stopped':

@@ -676,6 +676,72 @@ describe('workers', () => {
     expect(home.workers.byNumber(1)).toMatchObject({ state: 'done', replies: [], parts: [{ text: 'For the Mac.' }] });
   });
 
+  test('an answer comes back to the same moment, with the question it belongs to', async () => {
+    let after: Turn[] = [];
+    let revised = 0;
+    const model = scripted(async (turns, write, _, tools) => {
+      if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { ask_first: '', title: 'Speed test', task: 'Time it', difficulty: 2 });
+      if (has(tools, 'plan')) return call('plan', { parts: ['Time it'] });
+      if (has(tools, 'revise')) revised++;
+      if (!has(tools, 'ask_person')) return write('Tonight it is.');
+      const said = turns.at(-1)!;
+      if (said.role !== 'tool') return call('search_conversation', { words: 'photos' });
+      if (!turns.some(({ role, ...rest }) => role === 'assistant' && JSON.stringify(rest).includes('ask_person'))) return call('ask_person', { question: 'When can it run?', replies: ['Tonight', 'Tomorrow'] });
+      after = turns;
+      write('It runs tonight.');
+    });
+    const home = openWith(model);
+    home.say('Time how fast photos open.');
+    await home.idle();
+    const [worker] = home.workers.all();
+    expect(worker!.state).toBe('needs_you');
+    home.say('Tonight', [], worker!.id);
+    await home.idle();
+    expect(after.map(({ role }) => role)).toEqual(['system', 'user', 'assistant', 'tool', 'assistant', 'tool']);
+    expect(after.at(-1)!.content).toContain('They answered: "Tonight"');
+    expect(String(after[0]!.content)).toContain('"Tonight", when you asked "When can it run?"');
+    expect(revised).toBe(0);
+    expect(home.workers.all()[0]!.state).toBe('done');
+  });
+
+  test('a call that needs a yes is done once, exactly as it was shown, and never without one', async () => {
+    const done: unknown[] = [];
+    const lamp: Capability = {
+      name: 'lamp',
+      summary: 'switch the lamp',
+      about: 'You can switch the lamp.',
+      readsOutside: false,
+      tools: [{ type: 'function', function: { name: 'switch_lamp', description: 'Switch it', parameters: { type: 'object', properties: { to: { type: 'string' } } } } }],
+      doing: () => 'Switching the lamp',
+      needsYes: async (_, input) => ({ question: `Switch the lamp ${String(input['to'])}?`, detail: JSON.stringify(input), mind: [], yes: 'Switch it', no: 'Leave it', input }),
+      use: async (_, input) => (done.push(input), 'The lamp is on.'),
+    };
+    const heard: string[] = [];
+    const model = scripted(async (turns, write, _, tools) => {
+      if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { ask_first: '', title: 'Lamp', task: 'Lamp on', difficulty: 1, needs: ['lamp'] });
+      if (has(tools, 'plan')) return call('plan', { parts: ['Lamp'] });
+      if (!has(tools, 'switch_lamp')) return write('Sorted.');
+      const said = turns.at(-1)!;
+      if (said.role !== 'tool') return call('switch_lamp', { to: 'on' });
+      heard.push(said.content);
+      write('Sorted.');
+    });
+    for (const yes of [true, false]) {
+      const home = openWith(model, undefined, { capabilities: [lamp] });
+      home.say('Lamp on please, and check it.');
+      await home.idle();
+      const [worker] = home.workers.all();
+      expect(worker!).toMatchObject({ state: 'needs_you', asks: 'Switch the lamp on?' });
+      expect(done).toHaveLength(yes ? 0 : 1);
+      home.workers.decide(worker!.id, worker!.approval!.id, yes);
+      await home.idle();
+      expect(home.workers.all()[0]!.state).toBe('done');
+    }
+    expect(done).toEqual([{ to: 'on' }]);
+    expect(heard[0]).toBe('They said yes, and it was done. The lamp is on.');
+    expect(heard[1]).toContain('They said no');
+  });
+
   test('a plain yes-or-no question can be answered with a press, an open one cannot', () => {
     expect(shortReplies(undefined, 'I need your Mac for an hour. Can it run tonight?')).toEqual(['Yes', 'No']);
     expect(shortReplies(['Tonight', 'Tomorrow'], 'When can it run?')).toEqual(['Tonight', 'Tomorrow']);

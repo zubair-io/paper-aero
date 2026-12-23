@@ -2,13 +2,14 @@ import { booleanAttribute, ChangeDetectionStrategy, Component, inject, input } f
 import { RouterLink } from '@angular/router';
 import { Places } from '../core/host';
 import type { Worker } from '../core/types';
+import { ApprovalCard } from './approval';
 import { Replies } from './replies';
 import { describeState } from './work-state';
 
 /** Work that left the conversation: a line from the answer above to each worker, which you can open. */
 @Component({
   selector: 'aero-fork',
-  imports: [Replies, RouterLink],
+  imports: [ApprovalCard, Replies, RouterLink],
   template: `<ul>
     @for (worker of workers(); track worker.id) {
       <li [attr.data-work]="worker.id" [class]="worker.state">
@@ -22,6 +23,7 @@ import { describeState } from './work-state';
         </a>
         @if (!speaking()) {
           <aero-replies [worker]="worker" />
+          <aero-approval [worker]="worker" />
         }
       </li>
     }

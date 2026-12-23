@@ -19,7 +19,7 @@ export interface Capability {
   /** True when it makes things instead of writing about them, so its words are a record of what it did. */
   handsOn?: boolean;
   /** How things stand before a part begins, so it doesn't have to go and look. */
-  now?(worker: Worker): string;
+  now?(worker: Worker): string | Promise<string>;
   /** What really happened since the last time this was called, as this program saw it. Added to the worker's own words. */
   receipt?(worker: Worker): string;
   /** How to do in plain words what a call keeps failing at, for a model whose calls get lost. */
@@ -27,6 +27,34 @@ export interface Capability {
   /** The steps it wrote that way. */
   fromWords?(said: string): { tool: string; input: Record<string, unknown> }[];
   use(tool: string, input: Record<string, unknown>, context: Use): Promise<string>;
+  /** True when it shows a worker something private, so that worker can never also reach outside. */
+  isPrivate?: boolean;
+  /** What to ask before this call may happen, or null when it's free to. */
+  needsYes?(tool: string, input: Record<string, unknown>, worker: Worker): Promise<Ask | null>;
+  /** What to ask when the work is finished, such as whether it may go in. */
+  whenDone?(worker: Worker): Promise<Ask | null>;
+  /** Does what they said yes to. Only ever called by this program, with the input that was in the question. */
+  afterYes?(input: Record<string, unknown>, context: Use): Promise<After>;
+}
+
+/** Something only the person can allow. What they see and what then happens are the same thing. */
+export interface Ask {
+  question: string;
+  /** Exactly what would happen, in full, as plain text. */
+  detail: string;
+  /** What is worth knowing before saying yes. */
+  mind: string[];
+  yes: string;
+  no: string;
+  input: Record<string, unknown>;
+}
+
+export interface After {
+  said: string;
+  /** Set when it didn't happen and the worker has to do something first. */
+  task?: string;
+  /** Set when it didn't happen for a reason that is the person's to clear, so the question stays. */
+  blocked?: boolean;
 }
 
 export interface Use {
