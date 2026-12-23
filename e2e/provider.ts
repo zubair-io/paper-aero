@@ -63,7 +63,7 @@ function act(tools: string[], words: string, all: string): Call | Words | null {
     if (!/They said yes/.test(all)) return { name: 'calendar__add_event', input: { title: 'Tea with Ann', day: 'Friday', at: '15:00' } };
     return { answer: 'Tea with Ann is on Friday at 15:00, after [the dentist](http://127.0.0.1:8798/events/7).' };
   }
-  if (/The task, .{0,2}Tea on Friday/.test(all)) return tools.includes('plan') ? { name: 'plan', input: { parts: ['Tea on Friday'] } } : { answer: 'Tea with Ann is in your calendar, Friday at 15:00.' };
+  if (/The task, .{0,2}Put tea with Ann in my calendar/.test(all)) return tools.includes('plan') ? { name: 'plan', input: { parts: ['Tea on Friday'] } } : { answer: 'Tea with Ann is in your calendar, Friday at 15:00.' };
   if (tools.includes('hand_off') && /^Put tea/.test(words)) {
     return { name: 'hand_off', input: { title: 'Tea on Friday', task: 'Put tea with Ann in the calendar on Friday, after what is there.', difficulty: 1, needs: ['plugin:calendar'] } };
   }
