@@ -198,6 +198,32 @@ describe('workers', () => {
     expect(home.store.latest(10, home.workers.byNumber(1)!.id).map(({ text }) => text)).toContain('Change the target to 200 ms.');
   });
 
+  test('a promise still gets its worker when the server stops right after it was made', async () => {
+    const at = folder();
+    const model = (judge: () => Promise<unknown>) =>
+      everything(async (_, write, __, tools) => {
+        if (has(tools, 'keep_notes')) return;
+        if (has(tools, 'follow_up')) {
+          await judge();
+          return call('follow_up', { does: 'work', title: 'Fast opening', difficulty: 3 });
+        }
+        if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+        return write('I’ll start investigating.');
+      });
+    const before = openWith(model(() => new Promise(() => {})), at);
+    const { id } = before.say('Investigate how to open a RAW in 250 ms.');
+    await until('it answers', () => before.store.message(id)!.state !== 'answering');
+    before.close();
+
+    const after = openWith(model(async () => {}), at);
+    await after.idle();
+    expect(after.workers.all()).toMatchObject([{ title: 'Fast opening', state: 'done' }]);
+    after.close();
+    const again = openWith(model(async () => {}), at);
+    await again.idle();
+    expect(again.workers.all()).toHaveLength(1);
+  });
+
   test('a plain question never starts work, and a correction reaches the only worker even when the model misses it', async () => {
     expect(mayNeedMore('What did we rename the design system to?', 'Transit. I’ll look into it.', [])).toBe(false);
     expect(mayNeedMore('Can you compare the two?', 'Sure.', [])).toBe(true);

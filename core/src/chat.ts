@@ -32,6 +32,9 @@ const RETRY_AFTER_MS = [1_000, 4_000];
 /** What a model sends after using a tool when it has already said everything. Never shown. */
 const NOTHING_TO_ADD = '(nothing to add)';
 
+/** An answer that still has to be checked for things it promised. Kept, so a restart can't lose one. */
+const TO_FOLLOW = 'to follow ';
+
 /** Answers messages. Each one is answered on its own, so a new message never waits for the last. */
 export class Chat {
   private readonly working = new Map<string, Working>();
@@ -53,6 +56,12 @@ export class Chat {
     for (const run of this.store.workingRuns()) {
       if (run.answer) this.store.writeAnswer(run.answer, '');
       this.start(run);
+    }
+    for (const { name, value } of this.store.settingsNamed(TO_FOLLOW)) {
+      const question = this.store.message(name.slice(TO_FOLLOW.length));
+      const answer = question && this.store.answerTo(question.id);
+      if (answer) void this.followUp(question, answer.text, value);
+      else this.store.saveSetting(name, null);
     }
   }
 
@@ -191,14 +200,15 @@ export class Chat {
       this.write(working, '', fallback);
     }
     if (!working.text.trim()) throw new ModelError('The model had nothing to say.', true);
+    const follow = !acted && !worker && mayNeedMore(question.text, working.text, this.workers.lately());
+    if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
     this.end(run, 'done', used);
-    if (!acted && !worker) void this.followUp(question, working.text, run.tz);
+    if (follow) void this.followUp(question, working.text, run.tz);
   }
 
   /** Makes true what the answer said would happen, when the model talked about it instead of doing it. */
   private async followUp(question: Message, answer: string, tz: string): Promise<void> {
     const workers = this.workers.lately();
-    if (!mayNeedMore(question.text, answer, workers)) return;
     const abort = new AbortController();
     this.following.add(abort);
     try {
@@ -206,12 +216,14 @@ export class Chat {
       if (abort.signal.aborted || !next) return;
       if (next.does === 'work') {
         const { title, difficulty, needs } = next;
+        if (this.workers.all().some((each) => each.question === question.id)) return;
         this.workers.start({ title, task: question.text, question, difficulty, can: this.known(needs), tz });
       } else this.passOn(next.worker, question.text);
     } catch (error) {
       if (!abort.signal.aborted) console.error('Follow-up failed:', error instanceof ModelError ? error.message : error);
     } finally {
       this.following.delete(abort);
+      if (!abort.signal.aborted) this.store.saveSetting(TO_FOLLOW + question.id, null);
     }
   }
 

@@ -93,6 +93,11 @@ export class Store {
     return (row as { value: number }).value;
   }
 
+  answerTo(question: string): Message | null {
+    const row = this.db.query("SELECT id FROM messages WHERE reply_to = ? AND author = 'chat' ORDER BY ord DESC LIMIT 1").get(question) as { id: string } | null;
+    return row && this.message(row.id);
+  }
+
   message(id: string): Message | null {
     const row = this.db.query('SELECT * FROM messages WHERE id = ?').get(id) as MessageRow | null;
     return row && this.withFiles([row])[0]!;
@@ -206,6 +211,10 @@ export class Store {
   setting(name: string): string | null {
     const row = this.db.query('SELECT value FROM settings WHERE name = ?').get(name) as { value: string } | null;
     return row?.value ?? null;
+  }
+
+  settingsNamed(start: string): { name: string; value: string }[] {
+    return this.db.query('SELECT name, value FROM settings WHERE substr(name, 1, length(?1)) = ?1 ORDER BY rowid').all(start) as { name: string; value: string }[];
   }
 
   saveSetting(name: string, value: string | null): void {
