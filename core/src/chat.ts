@@ -3,7 +3,7 @@ import { buildTurns, toolsFor, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
 import { findFollowUp, findUnsaid, mayNeedMore } from './follow.ts';
-import { asList, asText, readArguments } from './form.ts';
+import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
 import { ModelError, Unreadable, type ToolCall, type Turn } from './model.ts';
@@ -282,6 +282,8 @@ export class Chat {
   private async unsaid(calls: ToolCall[], question: Message, words: string, signal: AbortSignal): Promise<string | null> {
     const starting = calls.find(({ function: { name } }) => name === 'hand_off');
     if (!starting || this.questionsInARow(question) >= MOST_QUESTIONS) return null;
+    // Someone who has the project's code here makes it.
+    if (asList(readArguments(starting)['needs']).some((need) => asText(need).startsWith('project:'))) return null;
     const title = asText(readArguments(starting)['title']);
     const notes = this.notes.forText(`${title} ${words}`).map((note) => describeNote(note));
     const before = this.store.before(question.ord, 80, question.place);
@@ -445,13 +447,6 @@ export class Chat {
     const changed = this.store.endRun(run, { state, ...(working.answer ? { text: working.text } : {}), ...detail });
     changed.forEach((message) => this.announce({ type: 'message', message }));
   }
-}
-
-/** Asked for a question or nothing, models also write "None needed", or a question without its mark. */
-function asQuestion(text: string): string {
-  if (text.includes('?')) return text;
-  const asks = /^(who|what|which|where|when|why|how|do|does|did|is|are|can|could|will|would|should|have|has)\b/i.test(text) && text.split(/\s+/).length > 2;
-  return asks ? `${text.replace(/[.\s]+$/, '')}?` : '';
 }
 
 /** A sentence only starts at a capital, and never after "e.g.", so a question keeps its examples. */

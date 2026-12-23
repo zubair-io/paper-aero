@@ -199,6 +199,10 @@ const MIGRATIONS = [
   );
   CREATE INDEX plugin_calls_by_worker ON plugin_calls (worker, plugin);
   `,
+  // A fingerprint of what the call was given, to notice the same one again.
+  `
+  ALTER TABLE plugin_calls ADD COLUMN given TEXT;
+  `,
   `
   ALTER TABLE messages ADD COLUMN spoken INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE messages ADD COLUMN heard INTEGER;

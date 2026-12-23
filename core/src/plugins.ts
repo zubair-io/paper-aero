@@ -3,6 +3,7 @@ import type { Capability } from './capability.ts';
 import { Mcp, McpError, type McpTool } from './mcp.ts';
 import type { Worker } from './workers.ts';
 import { cleaned, fenced, isPublic, URLS } from './web.ts';
+import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 
 /** Whether a worker may just do it, has to ask each time, or can't at all. */
@@ -64,6 +65,8 @@ const SUMMARY_TOOLS = 12;
 export class Plugins {
   private readonly clients = new Map<string, Mcp>();
   private ready: Capability[] | null = null;
+  /** Repeats a worker was told about, so one that means it can go on. */
+  private readonly told = new Set<string>();
 
   constructor(
     private readonly db: Database,
@@ -153,15 +156,21 @@ export class Plugins {
       readsOutside: true,
       isPrivate: true,
       doing: () => `Using ${row.name}`,
-      needsYes: async (called, input) => {
+      needsYes: async (called, input, worker) => {
         const tool = byName.get(called);
         if (!tool || tool.rule !== 'ask' || missing(tool, input).length) return null;
+        const before = this.doneBefore(row, worker, tool, input);
+        // Nothing will happen, so there is nothing to allow.
+        if (before && !this.told.has(before)) return null;
         const what = plainName(tool.name).replace(/[_-]+/g, ' ');
         const brief = Object.entries(input).flatMap(([name, value]) => (value && typeof value !== 'object' ? [`${name}: ${visible(String(value)).slice(0, 80)}`] : []));
         return {
           question: `May I use ${row.name} to do “${what}”?${brief.length ? ` With ${brief.join(', ').slice(0, 240)}.` : ''}`,
           detail: `${row.name}: ${visible(tool.name)}\n\n${visible(JSON.stringify(input, null, 2))}${tool.description ? `\n\nWhat ${row.name} says this does:\n${visible(tool.description).slice(0, 1_500)}` : ''}`,
-          mind: tool.destroys ? [`${row.name} says this can change or delete what is already there.`] : [],
+          mind: [
+            ...(before ? ['Exactly this was already done once in this work, so it would happen a second time.'] : []),
+            ...(tool.destroys ? [`${row.name} says this can change or delete what is already there.`] : []),
+          ],
           yes: 'Yes, do it',
           no: 'Not now',
           input,
@@ -172,9 +181,15 @@ export class Plugins {
         if (!tool) return `${row.name} has no such tool.`;
         const lacks = missing(tool, input);
         if (lacks.length) return `That needs ${lacks.join(' and ')} as well. Nothing was done.`;
+        const before = this.doneBefore(row, worker, tool, input);
+        if (before && !approved && !this.told.has(before)) {
+          this.told.add(before);
+          return 'You already did exactly this earlier in this work, and it worked, so it was not done again. Go on as it is. Only if it really has to happen a second time, call it once more.';
+        }
         // Whoever calls this has asked already. If something forgot to, it stops here.
         if (tool.rule !== 'free' && !approved) return 'That needs the person’s yes, so nothing was done.';
-        const note = (outcome: string) => this.db.query('INSERT INTO plugin_calls (plugin, worker, tool, approved, outcome, at) VALUES (?, ?, ?, ?, ?, ?)').run(row.id, worker.id, tool.name, approved ? 1 : 0, outcome, Date.now());
+        const note = (outcome: string) => this.db.query('INSERT INTO plugin_calls (plugin, worker, tool, approved, outcome, at, given) VALUES (?, ?, ?, ?, ?, ?, ?)').run(row.id, worker.id, tool.name, approved ? 1 : 0, outcome, Date.now(), fingerprint(input));
+        if (before) this.told.delete(before);
         try {
           const { said, worked } = await this.client(row).call(tool.name, input, signal);
           note(worked ? 'done' : 'failed');
@@ -195,6 +210,14 @@ export class Plugins {
       used: ({ id }) => this.db.query("SELECT 1 FROM plugin_calls WHERE plugin = ? AND worker = ? AND outcome = 'done'").get(row.id, id) !== null,
       label: row.name,
     };
+  }
+
+  /** A part that is written again must not act again. Null for looking something up, which is free to happen any number of times. */
+  private doneBefore(row: Row, worker: Worker, tool: ToolRow, input: Record<string, unknown>): string | null {
+    if (tool.reads_only) return null;
+    const given = fingerprint(input);
+    const done = this.db.query("SELECT 1 FROM plugin_calls WHERE plugin = ? AND worker = ? AND tool = ? AND given = ? AND outcome = 'done'").get(row.id, worker.id, tool.name, given);
+    return done ? [row.id, worker.id, tool.name, given].join(' ') : null;
   }
 
   /** What was really asked of it since the last part, from the record and not from what the model says it did. */
@@ -274,6 +297,14 @@ function withoutSecrets(url: string): string {
 function missing({ schema }: ToolRow, input: Record<string, unknown>): string[] {
   const { required } = JSON.parse(schema) as { required?: unknown };
   return Array.isArray(required) ? required.map(String).filter((name) => input[name] === undefined || input[name] === null) : [];
+}
+
+/** The same for the same input, in whatever order a model wrote it. */
+function fingerprint(input: Record<string, unknown>): string {
+  const sorted = JSON.stringify(input, (_, value: unknown) =>
+    value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value,
+  );
+  return createHash('sha256').update(sorted).digest('hex');
 }
 
 function plainName(name: string): string {
