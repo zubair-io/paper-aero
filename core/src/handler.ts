@@ -159,6 +159,8 @@ export function createHandler({ store, chat, files, desk, notes, workers, announ
       Response.json({
         connections: desk.connections().map(({ key: secret, ...connection }) => ({
           ...connection,
+          // Where a server is, on someone's network, is for whoever set it up.
+          url: device.mayConnect ? connection.url : '',
           hasKey: secret !== null,
           used: desk.used({ key: secret, ...connection }),
           left: desk.left({ key: secret, ...connection }),
@@ -185,19 +187,25 @@ export function createHandler({ store, chat, files, desk, notes, workers, announ
       return answer();
     }
 
-    if (!device.mayConnect) throw new Bad('Only the owner of this server can change connections.', 403);
+    const limit = /^PUT \/connections\/([\w-]+)\/limit$/.exec(key);
+    if (limit) {
+      const connection = desk.connections().find(({ id }) => id === limit[1]);
+      if (!connection) throw new Bad('That connection is gone.', 404);
+      const { tokenLimit, period } = await json(request);
+      const limited = typeof tokenLimit === 'number' && Number.isSafeInteger(tokenLimit) && tokenLimit > 0;
+      if (limited && !['day', 'week', 'month'].includes(String(period))) throw new Bad('A limit is per day, week or month.');
+      desk.setLimit(connection.id, limited ? tokenLimit : null, limited ? (period as Period) : null);
+      return answer();
+    }
+
+    if (!device.mayConnect) throw new Bad('Connections are looked after in the settings of the app around this one.', 403);
     if (key === 'POST /connections') {
       const body = await json(request);
       const id = crypto.randomUUID();
       desk.saveConnection({ id, name: line(body['name']), url: address(body['url']), key: words(body['key'] ?? '').trim() || null });
       const wanted = typeof body['model'] === 'string' ? body['model'].trim().slice(0, 200) : '';
-      const first = !desk.models().some(({ inUse }) => inUse);
       try {
         await desk.look(id);
-        if (first && !wanted) {
-          const [best] = desk.models().filter(({ connection }) => connection === id).toReversed();
-          if (best) desk.changeModel(best.id, { inUse: true });
-        }
       } catch (error) {
         if (!wanted) {
           desk.removeConnection(id);
@@ -207,8 +215,8 @@ export function createHandler({ store, chat, files, desk, notes, workers, announ
       if (wanted) desk.addModel(id, wanted, true);
       return answer();
     }
-    const connection = /^(PATCH|DELETE|POST) \/connections\/([^/]+)(\/look|\/models)?$/.exec(key);
-    const id = connection && identifier(connection[2]);
+    const connection = /^(PATCH|DELETE|POST) \/connections\/([\w-]+)(\/look|\/models)?$/.exec(key);
+    const id = connection?.[2];
     const old = desk.connections().find((c) => c.id === id);
     if (!connection || !id) throw new Bad('There is nothing here.', 404);
     if (!old) throw new Bad('That connection is gone.', 404);
@@ -226,9 +234,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, announ
       desk.removeConnection(id);
       return answer();
     }
-    const { tokenLimit, period, slots } = body;
-    const limited = typeof tokenLimit === 'number' && Number.isSafeInteger(tokenLimit) && tokenLimit > 0;
-    if (limited && !['day', 'week', 'month'].includes(String(period))) throw new Bad('A limit is per day, week or month.');
+    const { slots } = body;
     if (slots !== undefined && !(Number.isInteger(slots) && Number(slots) >= 1 && Number(slots) <= 50)) throw new Bad('Answers at once is 1 to 50.');
     desk.saveConnection({
       ...old,
@@ -236,7 +242,6 @@ export function createHandler({ store, chat, files, desk, notes, workers, announ
       ...(body['name'] === undefined || old.fromHost ? {} : { name: line(body['name']) }),
       ...(body['url'] === undefined || old.fromHost ? {} : { url: address(body['url']) }),
       key: typeof body['key'] === 'string' && !old.fromHost ? words(body['key']).trim() || null : old.key,
-      ...(tokenLimit === undefined ? {} : { tokenLimit: limited ? tokenLimit : null, period: limited ? (period as Period) : null }),
     });
     return answer();
   }

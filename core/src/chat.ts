@@ -198,17 +198,21 @@ export class Chat {
     const abort = new AbortController();
     this.following.add(abort);
     try {
-      const next = await findFollowUp(this.desk, question, answer, workers, abort.signal);
+      const next = await findFollowUp(this.desk, question, answer, workers, this.capabilities, abort.signal);
       if (abort.signal.aborted || !next) return;
       if (next.does === 'work') {
-        const { title, difficulty } = next;
-        this.workers.start({ title, task: question.text, question, difficulty, can: [], tz });
+        const { title, difficulty, needs } = next;
+        this.workers.start({ title, task: question.text, question, difficulty, can: this.known(needs), tz });
       } else this.passOn(next.worker, question.text);
     } catch (error) {
       if (!abort.signal.aborted) console.error('Follow-up failed:', error instanceof ModelError ? error.message : error);
     } finally {
       this.following.delete(abort);
     }
+  }
+
+  private known(needs: string[]): string[] {
+    return this.capabilities.map(({ name }) => name).filter((name) => needs.includes(name));
   }
 
   private passOn(worker: Worker, text: string): void {
@@ -228,13 +232,12 @@ export class Chat {
         if (!title || !task) return { content: 'A worker needs a title and a task.' };
         const already = this.workers.all().find((w) => w.question === question.id && w.title === title);
         if (already) return { content: `Worker ${already.number} is already on that.` };
-        const wanted = asList(input['needs']).map(asText);
         const worker = this.workers.start({
           title,
           task: `${task}\n\nTheir own words:\n${question.text}`,
           question,
           difficulty: Math.min(5, Math.max(1, Math.round(Number(input['difficulty'])) || 3)),
-          can: this.capabilities.map(({ name }) => name).filter((name) => wanted.includes(name)),
+          can: this.known(asList(input['needs']).map(asText)),
           tz,
         });
         if (typeof worker === 'string') return { content: worker, said: worker };

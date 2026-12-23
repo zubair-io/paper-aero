@@ -9,6 +9,7 @@ What it does now:
 - **One conversation.** Send as many messages as you like. Each is answered on its own, and it carries on where it was after a restart.
 - **Workers.** Longer work goes to a worker beside the conversation. Open one to read along and talk to it. Change a target in the conversation and the worker rewrites only what that touches.
 - **Notes.** It keeps what you said is true, what was true before, and your own words as proof. Edit or forget any of them.
+- **The web.** Workers can read pages, as plain text, and search if you add a [Brave Search](https://brave.com/search/api/) key as `BRAVE_SEARCH_KEY`. They only open links they were shown, on the public web.
 - **Your models.** Connect any provider that speaks the OpenAI format, Ollama included. Rate each model from 1 (quick) to 5 (clever). Work goes to one that is good enough, and to the plan with the most left.
 
 | Folder | What it is |

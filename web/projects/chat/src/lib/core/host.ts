@@ -12,6 +12,8 @@ export interface Host {
   signedIn: Signal<boolean>;
   /** Called when the connection drops, so the app can check that it's still signed in. */
   lost?: () => void;
+  /** Where models are connected, when that's the job of the app around this one: `/settings/ai` */
+  connectAt?: string;
   /** More links for the top bar: an icon path, 24 by 24. */
   links?: { to: string; name: string; icon: string }[];
 }

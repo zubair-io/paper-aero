@@ -78,6 +78,8 @@ export class Desk {
   private readonly lanes = new Map<string, Lane>();
   private readonly ollama = new Map<string, Promise<boolean>>();
   private readonly learned = new Set<string>();
+  /** Keys that belong to the app around this one stay in memory, so there's no second copy to look after. */
+  private readonly hostKeys = new Map<string, string | null>();
 
   constructor(
     private readonly store: Store,
@@ -93,6 +95,7 @@ export class Desk {
     return (this.db.query('SELECT * FROM connections ORDER BY rowid').all() as ConnectionRow[]).map(
       ({ from_host, token_limit, empty_until, ...row }) => ({
         ...row,
+        key: from_host === 1 ? (this.hostKeys.get(row.id) ?? null) : row.key,
         fromHost: from_host === 1,
         tokenLimit: token_limit,
         emptyUntil: empty_until,
@@ -238,6 +241,7 @@ export class Desk {
     }
     const names = body.data.flatMap(({ id }) => (typeof id === 'string' && !NOT_CHAT.test(id) ? [id.replace(/^models\//, '')] : []));
     names.forEach((name) => this.addModel(id, name, false));
+    this.useSomething(id);
     return { found: names.length };
   }
 
@@ -295,13 +299,29 @@ export class Desk {
     this.ollama.delete(input.id);
   }
 
+  /** How much of a plan may be used each day, week or month. It starts counting as not used up. */
+  setLimit(id: string, tokenLimit: number | null, period: Period | null): void {
+    this.db.query('UPDATE connections SET token_limit = ?, period = ?, empty_until = 0 WHERE id = ?').run(tokenLimit, period, id);
+  }
+
   removeConnection(id: string): void {
     this.db.query('DELETE FROM connections WHERE id = ?').run(id);
     this.lanes.delete(id);
     this.ollama.delete(id);
   }
 
-  /** Takes over the connections of the app around this one. Limits, ratings and choices made here stay. */
+  /** A new home can answer straight away: the cleverest model it found is switched on. */
+  private useSomething(connection?: string): void {
+    const all = this.models();
+    if (all.some(({ inUse }) => inUse)) return;
+    const best = all.findLast((model) => !connection || model.connection === connection);
+    if (best) this.changeModel(best.id, { inUse: true });
+  }
+
+  /**
+   * Takes over the connections of the app around this one. Limits, ratings and choices made here stay.
+   * A connection it knows no models of is asked for them.
+   */
   keepInStep(host: HostConnection[]): void {
     this.db.transaction(() => {
       const wanted = new Set(host.map(({ id }) => id));
@@ -310,13 +330,19 @@ export class Desk {
         .forEach(({ id }) => this.removeConnection(id));
       for (const { models = [], ...connection } of host) {
         const old = this.connections().find(({ id }) => id === connection.id);
-        const same = old && old.name === connection.name && old.url === base(connection.url) && old.key === connection.key && (connection.slots ?? old.slots) === old.slots;
-        if (!same) this.saveConnection({ ...connection, fromHost: true });
+        this.hostKeys.set(connection.id, connection.key);
+        const same = old && old.name === connection.name && old.url === base(connection.url) && (connection.slots ?? old.slots) === old.slots;
+        if (!same) this.saveConnection({ ...connection, key: null, fromHost: true });
         models.forEach((name) => this.addModel(connection.id, name, false));
       }
-      const all = this.models();
-      if (all.length && !all.some(({ inUse }) => inUse)) this.changeModel(all[0]!.id, { inUse: true });
+      this.useSomething();
     })();
+    const known = new Set(this.models().map(({ connection }) => connection));
+    host
+      .filter(({ id }) => !known.has(id))
+      .forEach(({ id }) => {
+        this.look(id).catch((error: unknown) => console.error(error instanceof ModelError ? error.message : error));
+      });
   }
 
   private open(): Omit<Choice, 'why'>[] {

@@ -1,4 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { Places } from '../core/host';
 import { ModelChoices } from '../core/models';
 import { reason } from '../core/reason';
 import type { Connection, ModelInfo } from '../core/types';
@@ -23,13 +25,14 @@ const RATINGS = [
 /** Which models you've connected, how clever each one is, and how much of each plan is left. */
 @Component({
   selector: 'aero-models',
-  imports: [Close],
+  imports: [Close, RouterLink],
   templateUrl: './models.html',
   styleUrl: './models.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ModelsPage {
   protected readonly models = inject(ModelChoices);
+  protected readonly connectAt = inject(Places).host.connectAt;
   protected readonly providers = PROVIDERS;
   protected readonly ratings = RATINGS;
   protected readonly provider = signal<(typeof PROVIDERS)[number] | null>(null);
@@ -77,11 +80,15 @@ export class ModelsPage {
     void this.act(() => this.models.change(model.id, { inUse }));
   }
 
-  protected limit(connection: Connection, millions: string, period: string, slots: string): void {
-    const tokenLimit = Math.round(Number(millions) * 1_000_000) || null;
-    void this.act(() =>
-      this.models.changeConnection(connection.id, { tokenLimit, period, slots: Number(slots) }),
-    );
+  protected limit(connection: Connection, event: Event): void {
+    const form = new FormData(event.target as HTMLFormElement);
+    const slots = form.get('slots');
+    const period = String(form.get('period'));
+    const tokenLimit = Math.round(Number(form.get('millions')) * 1_000_000) || null;
+    void this.act(async () => {
+      if (slots) await this.models.changeConnection(connection.id, { slots: Number(slots) });
+      await this.models.setLimit(connection.id, tokenLimit, period);
+    });
   }
 
   protected async connect(url: string, key: string, model: string, name: string): Promise<void> {

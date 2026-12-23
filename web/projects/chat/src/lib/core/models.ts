@@ -32,6 +32,12 @@ export class ModelChoices {
     return this.take(this.http.patch<Models>(this.places.api(`/connections/${id}`), change));
   }
 
+  setLimit(id: string, tokenLimit: number | null, period: string): Promise<void> {
+    return this.take(
+      this.http.put<Models>(this.places.api(`/connections/${id}/limit`), { tokenLimit, period }),
+    );
+  }
+
   disconnect(id: string): Promise<void> {
     return this.take(this.http.delete<Models>(this.places.api(`/connections/${id}`)));
   }

@@ -1,15 +1,18 @@
+import type { Capability } from './capability.ts';
 import type { Desk } from './desk.ts';
-import { asText, fillIn } from './form.ts';
+import { asList, asText, fillIn } from './form.ts';
 import { NOW } from './lane.ts';
 import type { Message } from './store.ts';
 import { describeWorker, type Worker } from './workers.ts';
 
 export type FollowUp =
-  | { does: 'work'; title: string; difficulty: number }
+  | { does: 'work'; title: string; difficulty: number; needs: string[] }
   | { does: 'tell'; worker: Worker };
 
 const ASKS_FOR_WORK =
   /\b(investigate|research|look into|find out|compare|review|analy[sz]e|evaluate|assess|plan|propose|design|draft|write|summari[sz]e|report)\b/i;
+/** A correction reaches the only worker even when the model sees nothing to do: it's cheap to hear and costly to miss. */
+const CORRECTS = /^\W*(actually|instead|correction|change|make (it|that)|no,|wait|i meant)\b/i;
 const PROMISES =
   /\b(worker|in the background|keep you (posted|updated|informed)|get back to you|pass(ed)? (it|that|this) on|(i['’]?ll|i will|let me|i['’]?m going to|i['’]?m|i['’]?ve) (now )?(start|begin|begun|started|investigat\w*|research\w*|look\w* into|work\w* on|adjust\w*|updat\w*|continu\w*|need to research))\b/i;
 
@@ -22,9 +25,11 @@ Choose what "does" should be:
 
 /** Whether it's worth asking. Most messages are plainly just talk, and cost nothing here. */
 export function mayNeedMore(question: string, answer: string, workers: Worker[]): boolean {
-  const onlyAsks = /\?\s*$/.test(question) && question.length < 160;
+  const isShortQuestion = /\?\s*$/.test(question) && question.length < 160;
+  const onlyAsks = isShortQuestion && !/\b(can|could|would|will) you\b/i.test(question);
+  if (onlyAsks) return false;
   if (ASKS_FOR_WORK.test(question)) return true;
-  return !onlyAsks && (PROMISES.test(answer) || workers.length > 0);
+  return PROMISES.test(answer) || workers.length > 0;
 }
 
 /**
@@ -36,6 +41,7 @@ export async function findFollowUp(
   question: Message,
   answer: string,
   workers: Worker[],
+  capabilities: Capability[],
   signal: AbortSignal,
 ): Promise<FollowUp | null> {
   const fields = await fillIn(
@@ -49,6 +55,15 @@ export async function findFollowUp(
         does: { type: 'string', enum: ['nothing', 'work', 'tell'] },
         title: { type: 'string', description: 'For "work": what it is, in two to five words' },
         difficulty: { type: 'integer', description: 'For "work": 1 trivial, 3 normal, 5 needs the very best model' },
+        ...(capabilities.length
+          ? {
+              needs: {
+                type: 'array',
+                items: { type: 'string', enum: capabilities.map(({ name }) => name) },
+                description: `For "work": what it takes. ${capabilities.map(({ name, summary }) => `${name}: ${summary}`).join('. ')}`,
+              },
+            }
+          : {}),
         worker: { type: 'integer', description: 'For "tell": the number of the worker' },
       },
     },
@@ -73,16 +88,18 @@ export async function findFollowUp(
     },
   );
   if (fields?.['does'] === 'work' && ASKS_FOR_WORK.test(question.text)) {
-    const title = asText(fields['title']).slice(0, 80) || firstWords(question.text);
-    return { does: 'work', title, difficulty: Math.min(5, Math.max(1, Math.round(Number(fields['difficulty'])) || 3)) };
+    const title = asText(fields['title']).slice(0, 80) || nameOf(question.text);
+    return { does: 'work', title, difficulty: Math.min(5, Math.max(1, Math.round(Number(fields['difficulty'])) || 3)), needs: asList(fields['needs']).map(asText) };
   }
   if (fields?.['does'] === 'tell') {
     const worker = workers.find(({ number }) => number === Number(fields['worker'])) ?? (workers.length === 1 ? workers[0] : null);
-    return worker ? { does: 'tell', worker } : null;
+    if (worker) return { does: 'tell', worker };
   }
-  return null;
+  return CORRECTS.test(question.text) && workers.length === 1 ? { does: 'tell', worker: workers[0]! } : null;
 }
 
-function firstWords(text: string): string {
-  return text.split(/\s+/).slice(0, 5).join(' ').slice(0, 80);
+/** The start of the sentence that asks for the work, rather than whatever the message opens with. */
+function nameOf(text: string): string {
+  const asks = text.split(/(?<=[.!?])\s+|\n{2,}/).find((sentence) => ASKS_FOR_WORK.test(sentence)) ?? text;
+  return asks.trim().split(/\s+/).slice(0, 6).join(' ').slice(0, 80);
 }

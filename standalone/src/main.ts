@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { MAX_FILE_BYTES, openHome } from '../../core/src/index.ts';
+import { MAX_FILE_BYTES, openHome, web } from '../../core/src/index.ts';
 import { Auth, newSetupCode } from './auth.ts';
 import { createServer } from './server.ts';
 
@@ -20,6 +20,7 @@ const { MODEL_URL: url, MODEL_NAME: model, MODEL_KEY: key } = env;
 mkdirSync(folder, { recursive: true, mode: 0o700 });
 const home = openHome({
   folder,
+  capabilities: [web({ searchKey: env['BRAVE_SEARCH_KEY'] })],
   connections: url && model ? [{ id: 'env', name: env['MODEL_FROM'] ?? new URL(url).hostname, url, key: key || null, slots: Number(env['MODEL_SLOTS']) || undefined, models: [model] }] : [],
 });
 const setupCode = newSetupCode();

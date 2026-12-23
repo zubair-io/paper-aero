@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { mayNeedMore } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
 import { describeWorker, wholePiece } from '../src/workers.ts';
 import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
@@ -162,6 +163,28 @@ describe('workers', () => {
     await home.idle();
     expect(home.workers.all()).toHaveLength(1);
     expect(home.store.latest(10, home.workers.byNumber(1)!.id).map(({ text }) => text)).toContain('Change the target to 200 ms.');
+  });
+
+  test('a plain question never starts work, and a correction reaches the only worker even when the model misses it', async () => {
+    expect(mayNeedMore('What did we rename the design system to?', 'Transit. I’ll look into it.', [])).toBe(false);
+    expect(mayNeedMore('Can you compare the two?', 'Sure.', [])).toBe(true);
+
+    const planning = gate();
+    const home = openWith(
+      everything(async (turns, write, _, tools) => {
+        if (has(tools, 'follow_up')) return call('follow_up', { does: /Investigate/.test(last(turns)) ? 'work' : 'nothing' });
+        if (has(tools, 'keep_notes')) return;
+        if (!system(turns).startsWith('You are the other side')) await planning.opened;
+        return write('I will look into it.');
+      }),
+    );
+    home.say('I am building Maple Preview. Investigate how to open a photo in 250 ms.');
+    await until('a worker starts', () => home.workers.byNumber(1));
+    expect(home.workers.byNumber(1)!.title).toBe('Investigate how to open a photo');
+    home.say('Actually, change the target to 200 ms.');
+    await until('it hears', () => home.store.latest(10, home.workers.byNumber(1)!.id).some(({ text }) => text.includes('200 ms')));
+    planning.open();
+    await home.idle();
   });
 
   test('a change reaches a worker in the middle of a part, and only what it touches is written again', async () => {
@@ -331,5 +354,24 @@ describe('choosing a model', () => {
     home.say('Hello');
     await home.idle();
     expect(home.desk.left(home.desk.connections()[0]!)).toBe(0);
+  });
+
+  test('a host keeps its keys, and someone who only uses its connections never sees where they are', async () => {
+    const home = openWith(null);
+    const host = { id: 'ollama-1', name: 'At home', url: 'http://10.0.0.9:11434/v1', key: 'secret', models: ['quick', 'clever'] };
+    home.desk.keepInStep([host]);
+    expect(home.desk.byId(home.desk.defaults().chat)!.connection.key).toBe('secret');
+    expect(JSON.stringify(home.store.db.query('SELECT * FROM connections').all())).not.toContain('secret');
+
+    const ask = (method: string, path: string, body?: object) =>
+      home.handle(new Request(`http://home${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }), path, { id: 'phone', mayConnect: false });
+    const answer = await ask('PUT', '/connections/ollama-1/limit', { tokenLimit: 5_000, period: 'week' });
+    const { connections } = (await answer.json()) as { connections: object[] };
+    expect(connections).toMatchObject([{ url: '', tokenLimit: 5_000, period: 'week', left: 1, hasKey: true }]);
+    expect(JSON.stringify(connections)).not.toContain('secret');
+    expect((await ask('DELETE', '/connections/ollama-1')).status).toBe(403);
+
+    home.desk.keepInStep([]);
+    expect(home.desk.models()).toEqual([]);
   });
 });
