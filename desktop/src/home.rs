@@ -1,5 +1,5 @@
 //! The home Paper Aero talks to: the core's HTTP API, the same one the web app uses.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread;
@@ -71,9 +71,27 @@ pub struct Worker {
     pub question: String,
     pub state: WorkerState,
     pub doing: String,
+    pub asks: Option<String>,
+    /// Short answers to what it asks, to pick from. Often none.
+    #[serde(default)]
+    pub replies: Vec<String>,
+    /// Something it may only do when you say so.
+    #[serde(default)]
+    pub approval: Option<Approval>,
     pub error: Option<String>,
     #[serde(default)]
     pub parts: Vec<Part>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Approval {
+    pub id: String,
+    pub question: String,
+    /// What is worth knowing before a yes.
+    #[serde(default)]
+    pub mind: Vec<String>,
+    pub yes: String,
+    pub no: String,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -97,6 +115,17 @@ pub struct Opened {
     pub rev: i64,
     pub messages: Vec<Message>,
     pub workers: Vec<Worker>,
+    pub draft: Draft,
+}
+
+/// What is in the box, kept on the home so another device can carry on with it.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Draft {
+    pub place: String,
+    pub text: String,
+    #[serde(default)]
+    pub files: Vec<FileInfo>,
+    pub rev: i64,
 }
 
 /// News from the home as it happens. Kinds this app doesn't show yet (drafts, notes) are `Other`.
@@ -121,6 +150,11 @@ pub enum Update {
         from: usize,
         text: String,
     },
+    Draft {
+        draft: Draft,
+        /// The window that wrote it, so a window doesn't take back its own words.
+        device: String,
+    },
     Now {
         rev: i64,
     },
@@ -143,6 +177,129 @@ pub enum Event {
 /// Tells the connection thread to start the stream again from an earlier point, when words arrive
 /// for text this app doesn't have.
 pub struct Resync(pub i64);
+
+/// Requests that change something on the home. Each blocks, so run them off the window's thread.
+#[derive(Clone)]
+pub struct Client {
+    api: String,
+    origin: String,
+    agent: ureq::Agent,
+}
+
+impl Client {
+    pub fn new(address: &str) -> Self {
+        let origin = address.trim_end_matches('/').to_string();
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(60)))
+            .build()
+            .new_agent();
+        Self {
+            api: format!("{origin}/api"),
+            origin,
+            agent,
+        }
+    }
+
+    /// Says something in `place`: the main conversation or a worker's id.
+    pub fn say(&self, said: &Said) -> Result<(), String> {
+        self.agent
+            .post(format!("{}/messages", self.api))
+            .header("origin", &self.origin)
+            .send_json(said)
+            .map(drop)
+            .map_err(|error| refusal(error, "The message wasn't sent"))
+    }
+
+    pub fn save_draft(&self, draft: &DraftSave) -> Result<(), String> {
+        self.agent
+            .put(format!("{}/draft", self.api))
+            .header("origin", &self.origin)
+            .send_json(draft)
+            .map(drop)
+            .map_err(|error| refusal(error, "The draft wasn't saved"))
+    }
+
+    pub fn upload(
+        &self,
+        id: &str,
+        name: &str,
+        mime: &str,
+        bytes: &[u8],
+    ) -> Result<FileInfo, String> {
+        self.agent
+            .put(format!("{}/files/{id}", self.api))
+            .query("name", name)
+            .header("origin", &self.origin)
+            .header("content-type", mime)
+            .send(bytes)
+            .map_err(|error| refusal(error, &format!("{name} wasn't added")))?
+            .body_mut()
+            .read_json::<FileInfo>()
+            .map_err(|error| error.to_string())
+    }
+}
+
+impl Client {
+    /// Exactly what would happen on a yes: a git diff, or plain words.
+    pub fn approval_detail(&self, worker: &str, approval: &str) -> Result<String, String> {
+        #[derive(Deserialize)]
+        struct Detail {
+            detail: String,
+        }
+        self.agent
+            .get(format!(
+                "{}/workers/{worker}/approvals/{approval}",
+                self.api
+            ))
+            .call()
+            .map_err(|error| refusal(error, "The details didn't load"))?
+            .body_mut()
+            .read_json::<Detail>()
+            .map(|detail| detail.detail)
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn decide(&self, worker: &str, approval: &str, yes: bool) -> Result<(), String> {
+        self.agent
+            .post(format!(
+                "{}/workers/{worker}/approvals/{approval}",
+                self.api
+            ))
+            .header("origin", &self.origin)
+            .send_json(serde_json::json!({ "yes": yes }))
+            .map(drop)
+            .map_err(|error| refusal(error, "That didn't get through"))
+    }
+}
+
+fn refusal(error: ureq::Error, what: &str) -> String {
+    match error {
+        ureq::Error::StatusCode(409) => {
+            "That question has changed or was answered already.".to_string()
+        }
+        ureq::Error::StatusCode(413) => format!("{what}: it is over 25 MB."),
+        ureq::Error::StatusCode(415) => format!("{what}: the home can't read that kind of file."),
+        ureq::Error::StatusCode(code) => format!("{what} (the home answered {code})."),
+        _ => format!("{what}: the home can't be reached."),
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Said {
+    pub id: String,
+    pub place: String,
+    pub text: String,
+    pub files: Vec<String>,
+    pub tz: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DraftSave {
+    pub text: String,
+    pub files: Vec<String>,
+    pub place: String,
+    pub from: String,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -310,6 +467,7 @@ fn rev_of(update: &Update) -> i64 {
     match update {
         Update::Message { message } => message.rev,
         Update::Worker { worker } => worker.rev,
+        Update::Draft { draft, .. } => draft.rev,
         Update::Now { rev } => *rev,
         _ => 0,
     }
@@ -324,15 +482,21 @@ mod tests {
         let words: Update =
             serde_json::from_str(r#"{"type":"words","id":"a","from":3,"text":"lo"}"#).unwrap();
         assert!(matches!(words, Update::Words { from: 3, .. }));
-        let draft: Update =
-            serde_json::from_str(r#"{"type":"draft","draft":{},"device":""}"#).unwrap();
-        assert!(matches!(draft, Update::Other));
-        let worker: Update = serde_json::from_str(
-            r#"{"type":"worker","worker":{"id":"w","number":1,"rev":4,"title":"Window","task":"","question":"q","state":"needs_you","doing":"","asks":null,"summary":null,"error":null,"difficulty":2,"model":null,"modelName":null,"why":"","at":0,"ended":null,"basis":"","parts":[{"title":"A","text":"x","state":"done"}]}}"#,
+        let draft: Update = serde_json::from_str(
+            r#"{"type":"draft","draft":{"place":"main","text":"hi","files":[],"rev":3},"device":"w1"}"#,
         )
         .unwrap();
         assert!(
-            matches!(worker, Update::Worker { worker } if worker.state == WorkerState::NeedsYou && worker.parts.len() == 1)
+            matches!(draft, Update::Draft { draft, device } if draft.text == "hi" && device == "w1")
+        );
+        let notes: Update = serde_json::from_str(r#"{"type":"notes"}"#).unwrap();
+        assert!(matches!(notes, Update::Other));
+        let worker: Update = serde_json::from_str(
+            r#"{"type":"worker","worker":{"id":"w","number":1,"rev":4,"title":"Window","task":"","question":"q","state":"needs_you","doing":"","asks":"Tonight?","replies":["Yes","Not tonight"],"summary":null,"error":null,"difficulty":2,"model":null,"modelName":null,"why":"","at":0,"ended":null,"basis":"","parts":[{"title":"A","text":"x","state":"done"}]}}"#,
+        )
+        .unwrap();
+        assert!(
+            matches!(worker, Update::Worker { worker } if worker.state == WorkerState::NeedsYou && worker.parts.len() == 1 && worker.replies == ["Yes", "Not tonight"])
         );
     }
 }

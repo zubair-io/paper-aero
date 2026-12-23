@@ -14,9 +14,12 @@ pub struct Theme {
     pub ink: Hsla,
     pub ink_2: Hsla,
     pub ink_3: Hsla,
+    /// Your own words and the box you type them in: ink at 14 % on the page.
+    pub yours: Hsla,
+    /// Paper Aero's own signal blue, for what wants you (web: `--accent`, `--accent-fill`).
+    pub accent: Hsla,
+    pub accent_fill: Hsla,
     pub active: Hsla,
-    pub changed: Hsla,
-    pub done: Hsla,
 }
 
 impl Theme {
@@ -33,9 +36,10 @@ impl Theme {
             ink,
             ink_2: ink.opacity(step("ink_2")),
             ink_3: ink.opacity(step("ink_3")),
+            yours: mix(ink, colour(dark.base), 0.14),
+            accent: colour("#86a2ff"),
+            accent_fill: colour("#5b7ff0"),
             active: colour(dark.active),
-            changed: colour(dark.changed),
-            done: colour(dark.done),
         }
     }
 }
@@ -45,6 +49,18 @@ fn step(name: &str) -> f32 {
         .iter()
         .find(|(step, _)| *step == name)
         .map_or(1.0, |(_, alpha)| *alpha as f32)
+}
+
+fn mix(over: Hsla, under: Hsla, amount: f32) -> Hsla {
+    let (over, under) = (over.to_rgb(), under.to_rgb());
+    let blend = |a: f32, b: f32| a * amount + b * (1.0 - amount);
+    Rgba {
+        r: blend(over.r, under.r),
+        g: blend(over.g, under.g),
+        b: blend(over.b, under.b),
+        a: 1.0,
+    }
+    .into()
 }
 
 /// A `#rrggbb` token. Every colour this app reads is one.

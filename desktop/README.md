@@ -4,7 +4,15 @@ The one conversation as a desktop app for Mac, Windows and Linux, drawn with [GP
 
 It is a client of a home, the same `core/` API the web app talks to. Nothing of the conversation lives in the app.
 
-What it does today: opens the conversation, follows it live (answers appear as they are written), shows your words, answers with Markdown, the newest answer's first short sentence set large, and the work an answer started with what each worker is doing. Copy an answer from under it. Typing, workers' own pages, models, notes and search come next, in that order.
+What it does today:
+
+- Opens the conversation and follows it live: answers appear as they are written.
+- Lays it out like the web app's simple chat: your words in a bubble, the newest answer's first short sentence set large, and a line from an answer to the work it started, with what each worker is doing. Work you can't see is listed above the box.
+- A box to type in, with the keys you expect on each system, input methods, undo, copy and paste. Enter sends, Shift-Enter starts a new line. A long paste becomes a document, as on the web. Add files with + or Cmd/Ctrl-O.
+- The draft is shared with your other devices, both ways.
+- Answers a worker's question with its short replies, and a worker's request for a yes with the same card as the web: yes, no, and exactly what would happen.
+
+Workers' own pages, models, notes and search come next, in that order.
 
 ## Run it
 

@@ -1,6 +1,8 @@
 //! Paper Aero for the desktop: the one conversation, drawn with GPUI, talking to a home.
 mod chat;
+mod composer;
 mod conversation;
+mod editing;
 mod home;
 mod markdown;
 mod theme;
@@ -46,6 +48,7 @@ fn main() {
             eprintln!("could not load Lato: {error}");
         }
         cx.on_action(|_: &Quit, cx| cx.quit());
+        composer::bind_keys(cx);
         cx.bind_keys([
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("ctrl-q", Quit, None),
@@ -69,7 +72,7 @@ fn main() {
                 app_id: Some("aero.paper.app".into()),
                 ..Default::default()
             },
-            move |_, cx| cx.new(|cx| chat::Chat::new(address, cx)),
+            move |window, cx| cx.new(|cx| chat::Chat::new(address, window, cx)),
         )
         .detach_and_log_err(cx);
         cx.activate(true);
