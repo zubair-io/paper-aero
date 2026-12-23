@@ -198,6 +198,12 @@ export function createHandler({ store, chat, files, desk, notes, workers, announ
       return answer();
     }
 
+    const looks = /^POST \/connections\/([\w-]+)\/look$/.exec(key);
+    if (looks) {
+      await desk.look(looks[1]!);
+      return answer();
+    }
+
     if (!device.mayConnect) throw new Bad('Connections are looked after in the settings of the app around this one.', 403);
     if (key === 'POST /connections') {
       const body = await json(request);
@@ -215,15 +221,11 @@ export function createHandler({ store, chat, files, desk, notes, workers, announ
       if (wanted) desk.addModel(id, wanted, true);
       return answer();
     }
-    const connection = /^(PATCH|DELETE|POST) \/connections\/([\w-]+)(\/look|\/models)?$/.exec(key);
+    const connection = /^(PATCH|DELETE|POST) \/connections\/([\w-]+)(\/models)?$/.exec(key);
     const id = connection?.[2];
     const old = desk.connections().find((c) => c.id === id);
     if (!connection || !id) throw new Bad('There is nothing here.', 404);
     if (!old) throw new Bad('That connection is gone.', 404);
-    if (connection[3] === '/look') {
-      await desk.look(id);
-      return answer();
-    }
     const body = await json(request);
     if (connection[3] === '/models') {
       desk.addModel(id, line(body['name']), true);

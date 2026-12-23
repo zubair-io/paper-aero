@@ -148,13 +148,13 @@
             </form>
             @if (all.mayConnect) {
               <p class="address">{{ connection.url }}</p>
-              <div class="buttons">
-                <button type="button" (click)="act(lookAgain(connection.id))">Look for new models</button>
-                @if (!connection.fromHost) {
-                  <button type="button" (click)="act(disconnect(connection.id))">Disconnect</button>
-                }
-              </div>
             }
+            <div class="buttons">
+              <button type="button" (click)="act(lookAgain(connection.id))">Look for new models</button>
+              @if (all.mayConnect && !connection.fromHost) {
+                <button type="button" (click)="act(disconnect(connection.id))">Disconnect</button>
+              }
+            </div>
           </details>
         }
       </section>
