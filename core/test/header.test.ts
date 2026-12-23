@@ -17,3 +17,13 @@ test('an answer without a header is left alone', () => {
   expect(readHeader('Su', false)).toBeNull();
   expect(readHeader('Su', true)?.body).toBe('Su');
 });
+
+test('a known subject without its label is still the header, and never the whole answer', () => {
+  const known = ['Transit', 'Maple Preview'];
+  const whole = 'Maple Preview\n\nIt was 250 ms.';
+  for (let cut = 0; cut <= 'Maple Preview\n\n'.length; cut++) expect(readHeader(whole.slice(0, cut), false, known)).toBeNull();
+  expect(readHeader(whole, false, known)).toEqual({ subject: 'Maple Preview', alsoAnswers: [], body: 'It was 250 ms.' });
+  expect(readHeader('Transit', true, known)).toEqual({ subject: null, alsoAnswers: [], body: 'Transit' });
+  expect(readHeader('Transit. You renamed it.', false, known)?.body).toBe('Transit. You renamed it.');
+  expect(readHeader('Maple Preview opens fast.', false, known)?.body).toBe('Maple Preview opens fast.');
+});

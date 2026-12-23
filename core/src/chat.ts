@@ -136,6 +136,7 @@ export class Chat {
     };
     const turns = buildTurns(situation);
     const tools = toolsFor(situation);
+    const known = [...new Set([...this.store.before(question.ord, 80, question.place).flatMap(({ subject }) => subject ?? []), ...situation.notes.map(({ about }) => about)])];
     const used = { model: choice.model.name, tokensIn: 0, tokensOut: 0 };
     let fallback = '';
     let acted = false;
@@ -144,7 +145,7 @@ export class Chat {
       let raw = '';
       const before = working.text;
       const show = (complete: boolean) => {
-        const header = readHeader(raw, complete);
+        const header = readHeader(raw, complete, known);
         if (!header || !header.body) return;
         if (before && NOTHING_TO_ADD.startsWith(header.body.trim().toLowerCase())) return;
         if (!working.answer) {
