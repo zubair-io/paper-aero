@@ -404,6 +404,54 @@ pub fn time_zone() -> String {
     iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".into())
 }
 
+impl Client {
+    /// Asks the home for something. When it refuses, the problem is in its own words, or else
+    /// `otherwise`, as in the web app's `reason`.
+    pub fn ask<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+        otherwise: &str,
+    ) -> Result<T, String> {
+        self.answer(method, path, body)
+            .map_err(|reason| reason.unwrap_or_else(|| otherwise.to_string()))
+    }
+
+    fn answer<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<T, Option<String>> {
+        #[derive(Deserialize)]
+        struct Refused {
+            error: String,
+        }
+        let body = match body {
+            Some(json) => ureq::SendBody::from_json(&json).map_err(|_| None)?,
+            None => ureq::SendBody::none(),
+        };
+        let request = ureq::http::Request::builder()
+            .method(method)
+            .uri(format!("{}{path}", self.api))
+            .header("origin", &self.origin)
+            .body(body)
+            .map_err(|_| None)?;
+        let request = self
+            .agent
+            .configure_request(request)
+            .http_status_as_error(false)
+            .build();
+        let mut response = self.agent.run(request).map_err(|_| None)?;
+        if response.status().is_success() {
+            return response.body_mut().read_json().map_err(|_| None);
+        }
+        let refused = response.body_mut().read_json::<Refused>();
+        Err(refused.ok().map(|refused| refused.error))
+    }
+}
+
 fn refusal(error: ureq::Error, what: &str) -> String {
     match error {
         ureq::Error::StatusCode(409) => {

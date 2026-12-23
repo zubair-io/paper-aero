@@ -1,7 +1,6 @@
 //! Paper Aero for the desktop: the one conversation, drawn with GPUI, talking to a home.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod chat;
-mod clock;
 mod composer;
 mod conversation;
 mod editing;
@@ -15,6 +14,7 @@ mod text_box;
 mod theme;
 #[allow(dead_code)]
 mod transit_tokens;
+mod when;
 
 use gpui::{
     App, Bounds, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowBounds, WindowOptions, actions,

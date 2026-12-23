@@ -1,7 +1,6 @@
 //! One worker: what it was asked, how it is going, what it wrote, and a conversation about it.
 use super::{COLUMN, Go, close_button};
 use crate::chat::{MARKED_FOR, PAGE, PageDown, PageUp};
-use crate::clock::describe_time;
 use crate::composer::{Composer, Sent};
 use crate::conversation::{Line, describe};
 use crate::exchange::{Draw, Exchange, Redrawn, in_column, small_button};
@@ -9,6 +8,7 @@ use crate::home::{Act, Author, Part, PartState, Worker, WorkerState};
 use crate::prose;
 use crate::rows;
 use crate::theme::{LIGHT, Theme};
+use crate::when::describe_time;
 use gpui::{
     AnyElement, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FollowMode,
     ListAlignment, ListState, Role, SharedString, Subscription, Window, div, list, prelude::*, px,
