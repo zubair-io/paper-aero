@@ -84,6 +84,8 @@ export class Desk {
   private readonly hostKeys = new Map<string, string | null>();
   private readonly closed = new AbortController();
   private readonly checks = new Map<string, () => Promise<void>>();
+  /** Told when a request has to wait for its turn. What it gives back is called when the wait is over. */
+  onWait?: (signal: AbortSignal) => (() => void) | undefined;
 
   constructor(
     private readonly store: Store,
@@ -197,7 +199,9 @@ export class Desk {
     await this.check(connection);
     const isOllama = await this.isOllama(connection);
     const lane = this.lane(connection);
+    const waited = lane.full ? this.onWait?.(signal) : undefined;
     return lane.run(priority, signal, async (signal) => {
+      waited?.();
       const started = this.now();
       let heard = 0;
       const save = (tokensIn: number, tokensOut: number) =>
@@ -226,7 +230,7 @@ export class Desk {
         }
         throw error;
       }
-    });
+    }).finally(() => waited?.());
   }
 
   /** Asks a provider which models it has. New ones start switched off, except the first ever. */

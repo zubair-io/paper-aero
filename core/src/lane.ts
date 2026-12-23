@@ -22,6 +22,10 @@ export class Lane {
 
   constructor(public slots: number) {}
 
+  get full(): boolean {
+    return this.running.size >= this.slots;
+  }
+
   async run<T>(priority: Priority, signal: AbortSignal, act: (signal: AbortSignal) => Promise<T>): Promise<T> {
     const place = await this.wait(priority, signal);
     try {

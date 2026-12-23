@@ -134,6 +134,8 @@ const SHORT_WORDS = 600;
 /** How often a check may come back as talk before the piece goes out marked as unchecked. */
 const MOST_TALK = 2;
 const UNCHECKED = MOST_CHECKS + 1;
+/** A shorter wait than this isn't worth a word. */
+const IN_LINE_MS = 2_000;
 const NOT_CHECKED = 'The model didn’t manage to check this piece.';
 const FINISH = `Then call check. In "problems", only what would mislead them, worst first. In "confirmed", the facts a page you opened bears out. Give the page's link as "source" for both. Leave style alone.`;
 
@@ -253,6 +255,7 @@ const ASK_PERSON: Tool = {
 export class Workers {
   private readonly working = new Map<string, AbortController>();
   private readonly live = new Map<string, string>();
+  private readonly inLine = new Set<string>();
 
   constructor(
     private readonly store: Store,
@@ -261,7 +264,9 @@ export class Workers {
     private readonly able: () => Capability[],
     private readonly announce: (update: WorkerUpdate | { type: 'message'; message: Message }) => void,
     private readonly retryAfter: number[] = RETRY_AFTER_MS,
-  ) {}
+  ) {
+    desk.onWait = (signal) => this.waitsFor(signal);
+  }
 
   private get db() {
     return this.store.db;
@@ -425,6 +430,20 @@ export class Workers {
     return {
       ...worker,
       parts: worker.parts.map((part, i) => ({ ...part, text: this.live.get(`${worker.id}/${i}`) ?? part.text })),
+    };
+  }
+
+  /** Taking turns on one computer can take minutes, and looks just like being stuck unless it says so. */
+  private waitsFor(signal: AbortSignal): (() => void) | undefined {
+    const [id] = [...this.working].find(([, abort]) => abort.signal === signal) ?? [];
+    if (!id) return undefined;
+    const timer = setTimeout(() => {
+      this.inLine.add(id);
+      this.tellEveryone(id);
+    }, IN_LINE_MS);
+    return () => {
+      clearTimeout(timer);
+      if (this.inLine.delete(id) && this.working.has(id)) this.tellEveryone(id);
     };
   }
 
@@ -915,8 +934,9 @@ export class Workers {
     for (let round = 0; round < CHECK_ROUNDS; round++) {
       const last = round === CHECK_ROUNDS - 1;
       let raw = '';
-      const reply: Reply | null = await this.desk
-        .ask(this.choice(worker), {
+      const request = (): Promise<Reply> => {
+        raw = '';
+        return this.desk.ask(this.choice(worker), {
           purpose: 'worker',
           priority: LATER,
           signal,
@@ -925,14 +945,19 @@ export class Workers {
           // Without tools there is no call that can break.
           tools: inPlainWords ? [] : last ? [form] : [...outside.flatMap(({ tools }) => tools), form],
           onText: (words) => (raw += words),
-        })
-        .catch((error: unknown): Reply | null => {
-          if (error instanceof TooLong && ++squeezed <= MOST_SQUEEZES) return null;
-          if (!(error instanceof Unreadable) || ++unread > MOST_UNREAD) throw error;
-          inPlainWords = unread > 1;
-          turns.push({ role: 'user', content: inPlainWords ? inWords : UNREAD });
-          return null;
+        }).catch((error: unknown) => {
+          // Making room for an answer is no reason to forget what was read, or to stop reading.
+          if (error instanceof SteppedAside) return request();
+          throw error;
         });
+      };
+      const reply = await request().catch((error: unknown): Reply | null => {
+        if (error instanceof TooLong && ++squeezed <= MOST_SQUEEZES) return null;
+        if (!(error instanceof Unreadable) || ++unread > MOST_UNREAD) throw error;
+        inPlainWords = unread > 1;
+        turns.push({ role: 'user', content: inPlainWords ? inWords : UNREAD });
+        return null;
+      });
       inPlainWords &&= !reply;
       if (!reply) {
         room = this.room(worker) / 2 ** squeezed;
@@ -1372,7 +1397,8 @@ export class Workers {
     const parts = this.db.query('SELECT title, text, state, fault FROM parts WHERE worker = ? ORDER BY position').all(row.id);
     const name = this.db.query('SELECT name FROM models WHERE id = ?').get(row.model) as { name: string } | null;
     const { held: _, approval, ...plain } = row;
-    return { ...plain, approval: approval ? shown(JSON.parse(approval) as Pending) : null, can: JSON.parse(row.can) as string[], replies: JSON.parse(row.replies) as string[], pages: JSON.parse(row.pages) as string[], facts: row.facts === null ? null : (JSON.parse(row.facts) as Fact[]), modelName: name?.name ?? null, parts: parts as Part[] };
+    const doing = row.state === 'working' && this.inLine.has(row.id) ? `${row.doing}. Waiting for its turn with the model` : row.doing;
+    return { ...plain, doing, approval: approval ? shown(JSON.parse(approval) as Pending) : null, can: JSON.parse(row.can) as string[], replies: JSON.parse(row.replies) as string[], pages: JSON.parse(row.pages) as string[], facts: row.facts === null ? null : (JSON.parse(row.facts) as Fact[]), modelName: name?.name ?? null, parts: parts as Part[] };
   }
 }
 
