@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Turn } from '../src/model.ts';
 import { fitted, wholePiece, type Worker } from '../src/workers.ts';
@@ -18,7 +18,7 @@ describe.skipIf(!canShut)('building', () => {
     const worker = { id: 'w', number: 3, title: 'Open a RAW: fast!' } as Worker;
     const use = (name: string, input: Record<string, unknown> = {}, signal = new AbortController().signal) =>
       build.use(name, input, { worker, signal });
-    return { build, worker, use, at, place: join(at, '3-open-a-raw-fast') };
+    return { build, worker, use, at, place: join(realpathSync(at), '3-open-a-raw-fast') };
   };
 
   test('writes, changes, runs and keeps an honest list of what ran', async () => {

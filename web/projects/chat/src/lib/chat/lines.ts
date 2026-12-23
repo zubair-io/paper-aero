@@ -7,7 +7,7 @@ export interface Line {
   message: Message;
   /** Shown when time has passed since the last line. */
   time: string | null;
-  /** Shown beside a question when the subject changes. */
+  /** Shown above a question when the subject changes. */
   subject: string | null;
   /** The question an answer belongs to, when it isn't directly above. */
   about: Message | null;
@@ -88,13 +88,18 @@ export function describeTime(at: Date, now: Date): string {
   return `${date}, ${time}`;
 }
 
-/** The first sentence of the newest answer is set large, so the answer itself is what you see first. */
-export function splitLead(text: string): { lead: string; rest: string } {
+const MERELY_POLITE = /^(got it|done|ok(ay)?|sure|noted|understood|will do|thanks|sounds good|i(['’]ll|['’]ve| will| have| passed)|a worker)\b/i;
+
+/** The first sentence of the newest answer is set large when it's a short answer, so that is what you see first. */
+export function splitLead(text: string, finished: boolean): { lead: string; rest: string } {
   const none = { lead: '', rest: text };
   if (/^(#|[-*+] |\d+[.)] |```|\||>)/.test(text)) return none;
   const paragraph = text.split(/\n/, 1)[0]!;
-  const sentence = /^.{12,}?[.!?](?=\s|$)/.exec(paragraph)?.[0] ?? paragraph;
-  if (sentence.length > 120) return none;
+  const ended = /^.{12,}?[.!?](?=\s|$)/.exec(paragraph)?.[0];
+  // Until its first sentence ends nobody knows how long it is, and large words shouldn't shrink again.
+  if (!ended && !finished && paragraph === text) return none;
+  const sentence = ended ?? paragraph;
+  if (sentence.length > 70 || MERELY_POLITE.test(sentence)) return none;
   const unbalanced = (sentence.match(/\*\*|`/g)?.length ?? 0) % 2 === 1;
   return unbalanced ? none : { lead: sentence, rest: text.slice(sentence.length).trimStart() };
 }

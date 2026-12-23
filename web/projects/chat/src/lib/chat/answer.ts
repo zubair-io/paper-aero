@@ -17,7 +17,7 @@ export class Answer {
 
   protected readonly parts = computed(() => {
     const { message, newest } = this.line();
-    return newest ? splitLead(message.text) : { lead: '', rest: message.text };
+    return newest ? splitLead(message.text, message.state !== 'writing') : { lead: '', rest: message.text };
   });
   protected readonly about = computed(() => {
     const { about } = this.line();

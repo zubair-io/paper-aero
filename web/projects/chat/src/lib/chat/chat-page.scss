@@ -19,7 +19,7 @@ nav {
   left: 0;
   display: flex;
   padding: calc(env(safe-area-inset-top) + 6px) 8px 14px var(--edge);
-  background: linear-gradient(var(--transit-base) 60%, transparent);
+  background: linear-gradient(var(--transit-base) calc(100% - 12px), transparent);
   pointer-events: none;
 
   a {
