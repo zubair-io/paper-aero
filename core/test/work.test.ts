@@ -203,7 +203,7 @@ describe('workers', () => {
       tools: [{ type: 'function', function: { name: 'open_page', description: '', parameters: {} } }],
       readsOutside: true,
       doing: () => 'Reading',
-      use: async (_tool, _input, { opened }) => (opened?.(page), 'The 35 weighs 300 g.'),
+      use: async (_tool, _input, { opened }) => opened!(page, 'The 35 weighs 300 g.', async () => ''),
     };
     const home = openWith(
       scripted(async (turns, write, _, tools) => {
@@ -276,10 +276,12 @@ describe('workers', () => {
     }
   });
 
-  test('it reads up before it plans, and keeps only words that are on a page it opened', async () => {
+  test('it reads up before it plans, and keeps only words that are on the page', async () => {
     const page = 'https://example.com/lenses';
-    const seen: string[] = [];
+    const asked: string[] = [];
+    const pages: string[] = [];
     let planned = '';
+    let heard = '';
     const lookUp: Capability = {
       name: 'web',
       summary: 'read pages',
@@ -287,17 +289,21 @@ describe('workers', () => {
       tools: [{ type: 'function', function: { name: 'open_page', description: '', parameters: {} } }],
       readsOutside: true,
       doing: () => 'Reading',
-      use: async (_tool, _input, { opened }) => (opened?.(page), 'The 35 mm lens\nweighs 300 g, without its hood.'),
+      use: async (_tool, _input, { opened }) => opened!(page, 'The 35 mm lens\nweighs 300 g, without its hood. It has: a table of prices', async (words) => `Rows for ${words}: The 35 mm lens | Price: 900`),
     };
-    const real = { fact: 'It weighs 300 g.', words: 'The 35 mm lens weighs 300 g', source: page };
     const home = openWith(
       scripted(async (turns, write, _, tools) => {
         if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Lenses', task: 'Compare lenses', difficulty: 2 });
-        if (has(tools, 'facts')) {
-          seen.push(String(turns.at(-1)!.content));
-          if (seen.length === 1) return call('facts', { facts: [] });
-          if (seen.length === 2) return call('open_page', { link: page });
-          return call('facts', { facts: [real, { fact: 'It costs 900.', words: 'The 35 mm lens costs 900', source: page }, { ...real, source: 'https://made.up/' }] });
+        if (has(tools, 'keep_facts')) {
+          pages.push(last(turns));
+          if (pages.length > 1) return call('keep_facts', { facts: [{ words: 'The 35 mm lens | Price: 900', fact: 'The 35 mm lens costs 950.' }] });
+          return call('keep_facts', { facts: [{ words: 'The 35 mm lens weighs 300 g', fact: 'It weighs 300 g.' }, { words: 'The 35 mm lens weighs 200 g', fact: 'It weighs 200 g.' }], look_for: 'price' });
+        }
+        if (has(tools, 'ready')) {
+          asked.push(String(turns.at(-1)!.content));
+          if (asked.length === 2) return call('open_page', { link: page });
+          if (asked.length === 3) heard = asked[2]!;
+          return call('ready', { missing: '' });
         }
         if (has(tools, 'plan')) return (planned = system(turns)), call('plan', { parts: ['Weight'] });
         return write('It weighs 300 g.');
@@ -307,11 +313,13 @@ describe('workers', () => {
     );
     home.say('Compare my lenses.');
     await home.idle();
-    expect(seen[1]).toContain('You haven\'t read a page');
-    expect(seen[3]).toContain('Not on any page you opened: "The 35 mm lens costs 900"');
-    expect(seen).toHaveLength(4);
-    expect(home.workers.byNumber(1)!.facts).toEqual([real]);
-    expect(planned).toContain('The page says: "The 35 mm lens weighs 300 g" https://example.com/lenses');
+    expect(asked[1]).toContain('You haven\'t read a page');
+    expect(heard).toBe(`Kept from ${page}, for the whole work:\n- It weighs 300 g.\n- The 35 mm lens | Price: 900`);
+    expect(asked[3]).toContain('Which of them aren\'t in the facts');
+    expect(asked).toHaveLength(4);
+    expect(pages[1]).toContain('Rows for price');
+    expect(home.workers.byNumber(1)!.facts!.map(({ fact }) => fact)).toEqual(['It weighs 300 g.', 'The 35 mm lens | Price: 900']);
+    expect(planned).toContain(`From ${page}\n- It weighs 300 g.`);
     expect(isOnPage('about 4 minutes … near Luxor', 'It lasts about 4 minutes, 38 seconds. Longest near Luxor.')).toBe(true);
     expect(isOnPage('about 4 minutes 3', 'It lasts about 4 minutes, 38 seconds.')).toBe(false);
   });

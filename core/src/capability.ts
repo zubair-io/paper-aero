@@ -32,6 +32,9 @@ export interface Capability {
 export interface Use {
   worker: Worker;
   signal: AbortSignal;
-  /** Told about each page that was really read, so nothing else can be given as a source. */
-  opened?: (link: string) => void;
+  /**
+   * Told about each page that was really read, so nothing else can be given as a source. What it answers stands in for
+   * the page. `more` reads other passages of the same page.
+   */
+  opened?: (link: string, page: string, more: (lookFor: string) => Promise<string>) => Promise<string>;
 }

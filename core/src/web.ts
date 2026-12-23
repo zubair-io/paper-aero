@@ -2,7 +2,7 @@ import { lookup } from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import { BlockList, isIP } from 'node:net';
-import type { Capability } from './capability.ts';
+import type { Capability, Use } from './capability.ts';
 import { asText } from './form.ts';
 import type { Tool } from './model.ts';
 
@@ -33,11 +33,11 @@ interface Visit {
 }
 
 const MOST_SEARCHES = 12;
-const MOST_PAGES = 20;
+const MOST_PAGES = 40;
 const MOST_HOPS = 5;
 const MOST_BYTES = 2_000_000;
 const PAGE_CHARS = 14_000;
-const FIRST_CHARS = 6_000;
+const FIRST_CHARS = 9_000;
 const TIMEOUT_MS = 12_000;
 const URLS = /https?:\/\/[^\s<>"'`)\]]+/g;
 const PERSONAL = /[\w.+-]+@[\w-]+\.\w{2,}|(?:\d[ -]?){12,}|\+\d[\d ()-]{8,}/;
@@ -95,8 +95,7 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
         }
         const link = asText(input['link']);
         const page = await read(link, asText(input['look_for']), visit, signal);
-        opened?.(link);
-        return page;
+        return (await opened?.(link, page, (words) => read(link, words, visit, signal))) ?? page;
       } catch (error) {
         if (signal.aborted) throw error;
         return error instanceof Refused ? error.message : 'That didn’t open. Try another source.';
@@ -105,11 +104,11 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
   };
 
   /** Smaller models take the two lines under a result for the page itself, so the first page comes with the results. */
-  async function readFirst(link: string, words: string, visit: Visit, signal: AbortSignal, opened?: (link: string) => void): Promise<string> {
+  async function readFirst(link: string, words: string, visit: Visit, signal: AbortSignal, opened: Use['opened']): Promise<string> {
     try {
       const page = await read(link, words, visit, signal, FIRST_CHARS);
-      opened?.(link);
-      return `The likeliest of these, already opened for you. ${page}`;
+      const kept = await opened?.(link, page, (more) => read(link, more, visit, signal));
+      return `The likeliest of these, already opened for you. ${kept ?? page}`;
     } catch (error) {
       if (signal.aborted) throw error;
       return '';

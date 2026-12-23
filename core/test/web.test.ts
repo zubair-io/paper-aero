@@ -75,7 +75,7 @@ describe('the web', () => {
   test('without a key it searches Wikipedia, and finds the passage that matters on a long page', async () => {
     const reader = web({ mayOpen: here, wikipediaAt: `${server.url}` });
     const opened: string[] = [];
-    const context = { worker: worker('Which cameras write EXR3?'), signal, opened: (link: string) => opened.push(link) };
+    const context = { worker: worker('Which cameras write EXR3?'), signal, opened: async (link: string, page: string) => (opened.push(link), page) };
     const link = `${server.url}wiki/Raw_image_format`;
     expect(await reader.use('web_search', { words: 'raw formats' }, context)).toContain(`${link}\nRaw image format\nA raw file`);
     expect(await reader.use('web_search', { words: 'EXR3 image' }, context)).toContain('already opened for you. ' );
