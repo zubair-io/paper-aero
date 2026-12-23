@@ -66,10 +66,10 @@ describe.skipIf(!canShut)('building', () => {
   test('its files are shown before a part begins, and one folder of them can be asked for', async () => {
     const { build, worker, use } = open();
     const now = () => build.now!(worker);
-    expect(now()).toBe('Your folder is empty.');
+    expect(await now()).toBe('Your folder is empty.');
     await use('write_file', { path: 'src/a.ts', text: '1' });
     await use('write_file', { path: 'b.ts', text: '2' });
-    expect(now()).toBe('Your folder now:\nb.ts (1 bytes)\nsrc/a.ts (1 bytes)');
+    expect(await now()).toBe('Your folder now:\nb.ts (1 bytes)\nsrc/a.ts (1 bytes)');
     expect(await use('list_files', { path: 'src' })).toBe('src/a.ts (1 bytes)');
     expect(await use('list_files', { path: '.' })).toContain('b.ts');
   });

@@ -21,6 +21,12 @@
   @if (line().message.worker) {
     @for (worker of line().work; track worker.id) {
       <aero-replies class="replies" [worker]="worker" />
+      @if (worker.approval; as approval) {
+        @if (approval.question !== line().message.text) {
+          <p class="asks">{{ approval.question }}</p>
+        }
+        <aero-approval [worker]="worker" />
+      }
     }
   } @else {
     <aero-fork [workers]="line().work" />

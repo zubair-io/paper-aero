@@ -11,6 +11,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
+import { ApprovalCard } from '../chat/approval';
 import { Answer } from '../chat/answer';
 import { Composer } from '../chat/composer';
 import { describeTime, toLines } from '../chat/lines';
@@ -26,7 +27,7 @@ const NEAR_END = 120;
 /** One worker: what it was asked, what it has written, and a conversation about it. */
 @Component({
   selector: 'aero-work',
-  imports: [Answer, Close, Composer, Markdown, Replies, Said],
+  imports: [Answer, ApprovalCard, Close, Composer, Markdown, Replies, Said],
   templateUrl: './work.html',
   styleUrl: './work.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
