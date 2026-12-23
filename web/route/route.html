@@ -138,7 +138,7 @@
         </button>
         @if (photos) {
           <button (click)="show('Compare')"><kbd>Space</kbd>Compare</button>
-        } @else if (current?.session) {
+        } @else if (current?.session && !current.phase) {
           <button (click)="app.go('proof', current.session)">Proof ↗</button
           ><button (click)="app.go('map', current.session)">Map ↗</button>
         }
@@ -305,6 +305,55 @@
         >
           Track work ↗
         </button>
+        @if (!demo && !parent) {
+          <button
+            class="cta"
+            [disabled]="busy || !objective.trim()"
+            (click)="show('Autonomous run')"
+          >
+            Run autonomously…
+          </button>
+        }
+      }
+      @case ("Autonomous run") {
+        <p>{{ objective }}</p>
+        @if (provider) {
+          <small>{{ provider.name }} · {{ provider.default_model }}</small>
+          <button class="entry" (click)="withPrd = !withPrd">
+            {{ withPrd ? "✓" : "○" }} Include project PRD.md
+          </button>
+          <button class="entry" (click)="recipe = 'sources'">
+            {{ recipe === "sources" ? "✓" : "○" }} Generate sources only ·
+            verification will remain blocked
+          </button>
+          <button class="entry" (click)="recipe = 'offline'">
+            {{ recipe === "offline" ? "✓" : "○" }} Run project Verify.sh on
+            generated sources in an offline container
+          </button>
+          <button class="entry" (click)="recipe = 'mac-viewer'">
+            {{ recipe === "mac-viewer" ? "✓" : "○" }} Mac RAW viewer · compile,
+            test and capture the sandboxed viewer
+          </button>
+          @if (recipe === "mac-viewer") {
+            <p>
+              Requires the reference iss030e122639.NEF in the project. The image
+              stays on this Mac. Cold launch requires separate measurement.
+            </p>
+          }
+          <p>
+            Send the request{{ withPrd ? ", PRD.md" : "" }}, generated source
+            and diagnostics to this provider. Allow up to six workers and two
+            repairs per worker within 40 minutes. Usage may incur charges. Work
+            stays in a separate output folder.
+          </p>
+          <button class="cta" [disabled]="busy" (click)="coordinate()">
+            Authorize and run
+          </button>
+        } @else {
+          <button class="cta" (click)="show('Coordinator')">
+            Select a compatible provider
+          </button>
+        }
       }
       @case ("Request") {
         @if (current; as w) {
@@ -329,7 +378,26 @@
             }
           }
           @if (!demo) {
-            @if (w.session) {
+            @if (w.phase) {
+              <small>{{ w.artifact }} · {{ w.phase }}</small>
+              <p>{{ w.detail }}</p>
+              @if (!app.phone) {
+                <button
+                  class="entry"
+                  (click)="run('coordinationFolder', { session: w.session })"
+                >
+                  Show sources and evidence in Finder ↗
+                </button>
+              }
+              @if (!app.phone && w.status === "running") {
+                <button class="entry" (click)="run('stop', { id: w.session })">
+                  Stop run
+                </button>
+              }
+              <button class="entry" (click)="app.go('session', w.session)">
+                View transcript ↗
+              </button>
+            } @else if (w.session) {
               <button class="entry" (click)="app.go('session', w.session)">
                 Open session ↗
               </button>

@@ -21,8 +21,8 @@ pub fn attach(
 }
 
 pub fn list(a: &Server, project: &str) -> Result<V> {
-    let items=a.rows("select w.*,s.status,coalesce(parent.session=w.session,0) as linked
-        from work_items w left join work_items parent on parent.number=w.parent
+    let items=a.rows("select w.*,c.phase,c.updated,c.detail,c.artifact,s.status,coalesce(parent.session=w.session,0) as linked
+        from work_items w left join coordination c on c.session=w.session left join work_items parent on parent.number=w.parent
         left join sessions s on s.id=w.session and s.project_id=w.project where w.project=? order by w.number desc",&[project])?;
     let turns=a.rows("select h.id,h.content,h.created_at as t,r.answer,r.model,t.work,f.reason as failure from home_messages h left join coordinator_failures f on f.note=h.id left join work_topics t on t.note=h.id left join coordinator_replies r on r.note=h.id where project_id=? order by h.rowid desc limit 200",&[project])?;
     Ok(json!({"items":items,"turns":turns}))
@@ -60,7 +60,7 @@ pub fn track(db: &Connection, project: &str, v: &V) -> Result<V> {
 pub fn update(db: &Connection, project: &str, v: &V) -> Result<V> {
     let n = v["number"].as_i64().context("Missing work number")?;
     let changed=match field(v,"action")? {
-        "continue"=> db.execute("update work_items set session=(select p.session from work_items p where p.number=work_items.parent and p.project=?1) where project=?1 and number=?2 and session is null and decision is null and exists(select 1 from work_items p where p.number=work_items.parent and p.project=?1 and p.session is not null)",params![project,n])?,
+        "continue"=> db.execute("update work_items set session=(select p.session from work_items p where p.number=work_items.parent and p.project=?1) where project=?1 and number=?2 and session is null and decision is null and exists(select 1 from work_items p where p.number=work_items.parent and p.project=?1 and p.session is not null and not exists(select 1 from coordination where session=p.session))",params![project,n])?,
         "close"=>db.execute("update work_items set decision='Closed' where project=? and number=? and decision is null",params![project,n])?,
         "reopen"=>db.execute("update work_items set decision=null where project=? and number=? and decision is not null",params![project,n])?,
         _=>bail!("Unknown action"),

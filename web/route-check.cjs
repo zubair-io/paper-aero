@@ -35,7 +35,19 @@ const gate = new Promise((resolve) => {
       }
       res.end(
         JSON.stringify({
-          choices: [{ message: { content: "Fixture response" } }],
+          choices: [
+            {
+              message: {
+                content: body.response_format
+                  ? JSON.stringify({
+                      stages: [
+                        { title: "Write the answer", file: "output.txt" },
+                      ],
+                    })
+                  : "Fixture response",
+              },
+            },
+          ],
         }),
       );
     })
@@ -227,6 +239,22 @@ update work_items set session='original' where number=1;`);
   await p.reload();
   await p.locator(".action").filter({ hasText: "Review request" }).click();
   await draft.waitFor();
+  await p.keyboard.press("Escape");
+  await p.locator(".model").filter({hasText:"tiny"}).waitFor();
+  await send("Build a simple answer");
+  await click("Run autonomously…");
+  await click("Authorize and run");
+  await p
+    .getByText("Inspect blocker", { exact: true })
+    .waitFor({ timeout: 11000 });
+  await click("Inspect blocker");
+  await p
+    .getByText(/No independent verifier configured/)
+    .last()
+    .waitFor();
+  const work = (await api("workList", { id })).items;
+  assert.equal(work[0].parent, work[1].number);
+  assert.equal(work[1].phase, "blocked");
   console.log("Live OK");
 })()
   .catch((e) => {

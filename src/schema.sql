@@ -358,3 +358,12 @@ CREATE TABLE IF NOT EXISTS coordinator_failures (
  note TEXT PRIMARY KEY REFERENCES home_messages(id) ON DELETE CASCADE,
  reason TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS coordination (
+ session TEXT PRIMARY KEY REFERENCES sessions(id),
+ root TEXT NOT NULL REFERENCES sessions(id),
+ phase TEXT NOT NULL,
+ artifact TEXT,
+ detail TEXT NOT NULL DEFAULT '',
+ updated INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS coordination_root ON coordination(root);
