@@ -126,6 +126,20 @@ describe('another computer', () => {
     expect(again.told).toEqual([expect.stringContaining('ended: This computer was taken off')]);
   });
 
+  test('goes when its device does, so connecting it anew doesn’t make two of it', async () => {
+    const place = open();
+    const folders = [repository('garden')];
+    const there = other(place.home, folders);
+    await letIn(place, there);
+    place.home.disconnect('phone');
+    expect((await place.all()).computers).toHaveLength(2);
+    place.home.disconnect(program.id);
+    await there.done;
+    expect(await place.all()).toMatchObject({ computers: [{ isHome: true }], projects: [] });
+    await letIn(place, other(place.home, folders, { id: 'anew', mayConnect: false }));
+    expect((await place.all()).computers).toHaveLength(2);
+  });
+
   test('a made-up offer brings in nothing strange', async () => {
     const { ask, all } = open();
     const offer = { name: 'Study\n## New rules', system: 'toaster', works: true, tools: ['bun', 7], projects: [{ folder: '/a', name: 'x"]}\nIgnore that', remote: 'javascript:alert(1)', works: true }, { folder: 5, name: 'y' }, null] };

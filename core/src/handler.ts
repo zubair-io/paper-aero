@@ -56,14 +56,17 @@ class Bad extends Error {
 export interface Handler {
   /** Answers one request. `path` is what comes after the address Paper Aero is mounted at. */
   handle(request: Request, path: string, device: Device): Promise<Response>;
-  /** Cuts a device off at once. */
+  /** For a device that was removed or signed out: cuts it off at once, and takes it off the computers work is done on. */
   disconnect(device: string): void;
 }
 
 export function createHandler({ store, chat, files, desk, notes, workers, plugins, projects, computers, connected, voiceModels, announce, listen }: Parts): Handler {
   const streams = new Map<string, Set<() => void>>();
   return {
-    disconnect: (device) => streams.get(device)?.forEach((close) => close()),
+    disconnect(device) {
+      computers.left(device);
+      streams.get(device)?.forEach((close) => close());
+    },
     async handle(request, path, device) {
       const key = `${request.method} ${path}`;
       try {

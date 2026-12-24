@@ -135,6 +135,12 @@ export class Computers {
     this.changed();
   }
 
+  /** Its key is gone, so it can't come back as the same one. */
+  left(device: string): void {
+    const known = this.of(device);
+    if (known && known.state !== 'out') this.takeOff(known.id);
+  }
+
   /** The line orders go out on. `doing` is what the computer still has in hand, so what got lost there isn't waited for. */
   connect(device: string, doing: string[], send: (order: Order) => void): () => void {
     const row = this.of(device);
