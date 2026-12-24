@@ -266,13 +266,18 @@ function layOutTools(tools: string, { rustup, toolchains, node }: Found): void {
 /** Where the compiler for shaders is on a Mac. It's looked up each time, because the folder's name changes with its version. */
 async function findMetal(): Promise<string | null> {
   if (process.platform !== 'darwin') return null;
-  try {
-    const child = Bun.spawn(['/usr/bin/xcrun', '--sdk', 'macosx', '--find', 'metal'], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' });
-    const path = (await new Response(child.stdout).text()).trim();
-    return (await child.exited) === 0 && isFile(path) ? path : null;
-  } catch {
-    return null;
-  }
+  const find = async (...how: string[]) => {
+    try {
+      const child = Bun.spawn(['/usr/bin/xcrun', ...how, '--sdk', 'macosx', '--find', 'metal'], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' });
+      const path = (await new Response(child.stdout).text()).trim();
+      return (await child.exited) === 0 && isFile(path) ? path : null;
+    } catch {
+      return null;
+    }
+  };
+  const path = await find();
+  // The one in Xcode itself often only looks for the real one, and xcrun can remember it by mistake.
+  return path?.includes('/XcodeDefault.xctoolchain/') ? ((await find('--no-cache')) ?? path) : path;
 }
 
 /**
@@ -283,7 +288,7 @@ export function xcrunWith(metal: string): string {
   const quoted = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
   return `#!/bin/sh
 case "$1 $2" in
-  '-sdk macosx' | '--sdk macosx') skip=3 tool=$3 ;;
+  '-sdk macosx' | '--sdk macosx' | '-sdk '*/MacOSX*.sdk | '--sdk '*/MacOSX*.sdk) skip=3 tool=$3 ;;
   *) skip=1 tool=$1 ;;
 esac
 case "$tool" in
