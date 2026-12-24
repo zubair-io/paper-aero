@@ -66,6 +66,8 @@ private struct Trouble: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       Text(title).font(Look.display).foregroundStyle(Look.ink)
+        // A long name goes on to the next line instead of ending in dots.
+        .fixedSize(horizontal: false, vertical: true)
       Text(words).font(Look.body).foregroundStyle(Look.quiet)
       Button("Try again", action: again).buttonStyle(MainButton()).padding(.top, 8)
       Button("Open another", action: choose).buttonStyle(PlainButton())

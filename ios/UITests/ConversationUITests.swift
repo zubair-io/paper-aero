@@ -1,10 +1,11 @@
 import XCTest
 
 /// Runs against a real home on this Mac, started by check.sh, which hands over the links.
+@MainActor
 final class ConversationUITests: XCTestCase {
   private let app = XCUIApplication()
 
-  override func setUp() {
+  override func setUp() async throws {
     continueAfterFailure = false
   }
 
@@ -27,7 +28,6 @@ final class ConversationUITests: XCTestCase {
     yes.tap()
   }
 
-  @MainActor
   func testACodeOpensTheConversationAndItStaysOpen() throws {
     app.launch()
     XCTAssertTrue(app.buttons["Open"].waitForExistence(timeout: 10))
@@ -41,14 +41,23 @@ final class ConversationUITests: XCTestCase {
     connect(try link("LINK"))
     let box = app.webViews.textViews.firstMatch
     XCTAssertTrue(box.waitForExistence(timeout: 20))
+    XCTAssertTrue(app.webViews.staticTexts["What’s on your mind?"].waitForExistence(timeout: 10))
     keep("3-conversation")
     box.tap()
-    box.typeText("Hello from the phone")
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    app.webViews.staticTexts["What’s on your mind?"].tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
+    box.tap()
+    // Before typing, because that puts the keys away in a simulator that has the Mac's keyboard.
+    XCTAssertTrue(app.keyboards.keys["a"].waitForExistence(timeout: 10) || app.keyboards.keys["A"].exists)
     keep("4-keyboard")
     XCTAssertTrue(box.isHittable)
-    XCTAssertLessThan(box.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
+    let gap = app.keyboards.firstMatch.frame.minY - box.frame.maxY
+    XCTAssertTrue((0..<80).contains(gap), "The box is \(gap) points above the keyboard")
+    box.typeText("Hello from the phone")
     app.webViews.buttons["Send"].tap()
     XCTAssertTrue(app.webViews.staticTexts["Hello from the phone"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.webViews.staticTexts["I’m here."].waitForExistence(timeout: 10))
     keep("5-sent")
 
     app.terminate()

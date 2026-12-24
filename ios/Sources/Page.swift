@@ -36,7 +36,7 @@ final class Page: NSObject {
     // Talk reads answers aloud after a pause, long after the tap that started it.
     configuration.mediaTypesRequiringUserActionForPlayback = []
     configuration.defaultWebpagePreferences.preferredContentMode = .mobile
-    web = WKWebView(frame: .zero, configuration: configuration)
+    web = PageWebView(frame: .zero, configuration: configuration)
     super.init()
     web.navigationDelegate = self
     web.uiDelegate = self
@@ -158,6 +158,31 @@ extension Page: WKUIDelegate {
     let isHome = origin.protocol == "https" && origin.host == home.name && (origin.port == 0 ? 443 : origin.port) == home.origin.port ?? 443
     return isHome && type == .microphone ? .grant : .deny
   }
+}
+
+/// Leaves out the bar with arrows that iOS puts between a page and the keyboard, so the box to type in is
+/// right above the keys. That bar could also close the keyboard, so here a tap beside the box does.
+private final class PageWebView: WKWebView, UIGestureRecognizerDelegate {
+  override var inputAccessoryView: UIView? { nil }
+
+  override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+    super.init(frame: frame, configuration: configuration)
+    let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+    tap.cancelsTouchesInView = false
+    tap.delegate = self
+    addGestureRecognizer(tap)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { nil }
+
+  @objc private func tapped(_ tap: UITapGestureRecognizer) {
+    let point = tap.location(in: self)
+    let blur = "const at = document.elementFromPoint(x, y); if (!at?.closest('form, input, textarea, button, a, label, [contenteditable]')) document.activeElement?.blur()"
+    callAsyncJavaScript(blur, arguments: ["x": point.x, "y": point.y], in: nil, in: .defaultClient)
+  }
+
+  func gestureRecognizer(_ own: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
 struct PageView: UIViewRepresentable {

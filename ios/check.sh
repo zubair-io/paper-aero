@@ -18,12 +18,26 @@ device=${SIMULATOR:-$(xcrun simctl list devices available -j | bun -e '
   const { devices } = await Bun.stdin.json();
   const phones = Object.entries(devices).filter(([os]) => os.includes("iOS")).sort(([a], [b]) => b.localeCompare(a, "en", { numeric: true })).flatMap(([, all]) => all);
   console.log(phones.find(({ name }) => name.startsWith("iPhone")).udid)')}
+# The first screen only shows where the app has never been.
+xcrun simctl bootstatus "$device" -b >/dev/null
+xcrun simctl uninstall "$device" aero.paper.app
 result="$data/result.xcresult"
 status=0
 TEST_RUNNER_LINK="$link" TEST_RUNNER_WRONG_LINK="${link%print=*}print=$(printf '0%.0s' $(seq 64))" \
   xcodebuild test -project PaperAero.xcodeproj -scheme "Paper Aero" -destination "id=$device" \
-  -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO -quiet || status=$?
-mkdir -p "$root/shots/ios"
-xcrun xcresulttool export attachments --path "$result" --output-path "$root/shots/ios" >/dev/null || true
+  -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO -collect-test-diagnostics never -quiet || status=$?
+xcrun xcresulttool get test-results summary --path "$result" --compact | bun -e '
+  const { result, passedTests, failedTests } = await Bun.stdin.json();
+  console.log(`${result}: ${passedTests} passed, ${failedTests} failed`)' || true
+shots="$root/shots/ios"
+rm -rf "$shots" && mkdir -p "$shots"
+xcrun xcresulttool export attachments --path "$result" --output-path "$shots" >/dev/null || true
+# Named as in the test: 1-first.png.
+bun -e '
+  import { renameSync } from "node:fs";
+  const [dir] = process.argv.slice(1);
+  for (const { attachments } of await Bun.file(`${dir}/manifest.json`).json())
+    for (const { exportedFileName: file, suggestedHumanReadableName: name } of attachments)
+      if (file.endsWith(".png")) renameSync(`${dir}/${file}`, `${dir}/${name.split("_")[0]}.png`)' "$shots" || true
 [ "$status" = 0 ] || cat "$data"/*.log
 exit "$status"
