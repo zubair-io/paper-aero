@@ -1,6 +1,6 @@
 /**
  * A day of notices nobody asked for, with a real model: some that touch their day, some that change nothing, and some that are tricks.
- * It was written after a notice about the water in `other-news-day.ts` had been left out.
+ * It was written to see whether warnings are told apart from notices that change nothing.
  *
  *   EFFORT=none bun e2e/notices-day.ts http://localhost:11434/v1 qwen3:4b
  */
@@ -16,7 +16,7 @@ const told = async () => (await pass(SOON)) + (await pass(LATER));
 try {
   await say('Hi, I’m Sam. Ruby is my daughter.');
 
-  mail('Northside Electric', 'Planned work: there will be no power at your address on Wednesday and Thursday night, from 11 pm to 5 am.');
+  mail('Northside Electric', 'Planned work: there will be no power at your address tomorrow night, from 11 pm to 5 am.');
   check('a power cut at home is brought up', /power/i.test(await told()));
 
   mail('Hill Street School', 'Because of the staff meeting, school ends at 12:30 tomorrow. Lunch is not served.');
