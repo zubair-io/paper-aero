@@ -96,6 +96,14 @@ export class ConnectionsPage {
     void this.take(this.http.put<Connected>(this.places.api(`/projects/${id}/harness`), { harness }));
   }
 
+  protected allow({ id }: KnownProject, minutes: string): void {
+    void this.take(
+      this.http.put<Connected>(this.places.api(`/projects/${id}/minutes`), {
+        minutes: Number(minutes),
+      }),
+    );
+  }
+
   protected isHere({ places }: KnownProject): boolean {
     return places.some(({ computer }) => computer === this.home()?.id);
   }

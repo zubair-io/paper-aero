@@ -184,3 +184,11 @@ export function describeFiles({ change, make, read, apart }: StepFiles, now: Fil
     named.length ? `These are for this step too, and too long to show here. Find the place with search_files and read only that: ${named.join(', ')}.` : '',
   ].filter(Boolean).join('\n\n');
 }
+
+const IS_FILE = /^[\w@][\w@./+-]*\.(ts|tsx|js|jsx|mjs|cjs|json|html|css|scss|md|txt|py|rs|go|swift|kt|java|c|h|cc|cpp|hpp|cs|rb|php|sh|sql|toml|ya?ml|xml|csv|wgsl|metal)$/i;
+
+/** The files a text names in `code`, outside its blocks of code. */
+export function pathsIn(text: string): string[] {
+  const words = text.replace(/^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\s*\1.*$/gm, '');
+  return [...new Set([...words.matchAll(/`([^`\s]+)`/g)].map(([, said]) => said!.replace(/^\.\//, '').replace(/:\d+(-\d+)?$/, '')))].filter((path) => IS_FILE.test(path) && !path.includes('..')).slice(0, 20);
+}

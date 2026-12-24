@@ -248,7 +248,8 @@ for (let i = 0; i < 90; i++) { const { status } = await fetch(baseUrl + '/chat/c
     /** With a made-up Pi: `before` happens while the copy is made, and `guide` while what it should know is gathered. */
     const take = (stop: AbortController, { before, guide, start }: { before?: () => void; guide?: () => void; start: () => ReturnType<House['start']> }) => {
       const project = {
-        house: async () => (before?.(), { start, ran: () => {} }),
+        house: async () => (before?.(), { start, ran: () => {}, longestMs: 20 }),
+        doing: () => '',
         now: async () => (guide?.(), await Bun.sleep(5), ''),
       } as unknown as Capability;
       return pi(standIn()).take({ worker: { id: 'worker', parts: [{ title: 'Try' }] }, position: 0, doing: '', given: [project], files: null, held: null, answers: [], words: { add: () => {}, backTo: () => {} }, now: () => {}, brief: () => 'Try it', model: { context: 8_192, ask: async () => ({ toolCalls: [] }) }, most: 5, signal: stop.signal } as unknown as Step);
@@ -274,6 +275,19 @@ for (let i = 0; i < 90; i++) { const { status } = await fetch(baseUrl + '/chat/c
     test('when Pi ends before it was told anything', async () => {
       const broken = () => ({ ...running(), listen: async () => 'Needs a newer version' });
       await expect(take(new AbortController(), { start: broken })).rejects.toThrow('Pi stopped by itself. The last it said: Needs a newer version');
+    });
+
+    test('from a command that runs for longer than the project allows', async () => {
+      const told: Record<string, unknown>[] = [];
+      const slow = () => running((message, hear) => {
+        told.push(message as Record<string, unknown>);
+        const say = (event: object) => hear(JSON.stringify(event));
+        if (told.length === 1) say({ type: 'tool_execution_start', toolCallId: '1', toolName: 'bash', args: { command: 'make all' } });
+        else say({ type: 'agent_settled' });
+      });
+      expect(await take(new AbortController(), { start: slow })).toMatchObject({ how: 'finished' });
+      expect(told[1]).toEqual({ type: 'abort' });
+      expect(told[2]!['message']).toContain('so it was stopped: make all');
     });
 
     test('when Pi ends between two things it’s told', async () => {

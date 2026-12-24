@@ -102,6 +102,16 @@
                   }
                 }
               }
+              @if (all.mayAdd && isHere(project)) {
+                <label class="harness">
+                  A command may run for
+                  <select #minutes [disabled]="busy()" (change)="allow(project, minutes.value)">
+                    @for (each of [2, 10, 30, 60]; track each) {
+                      <option [value]="each" [selected]="each === project.minutes">{{ each }} minutes</option>
+                    }
+                  </select>
+                </label>
+              }
             </div>
             @for (place of project.places; track place.computer) {
               @if (all.mayAdd && !place.fromSettings && place.computer === home()?.id) {

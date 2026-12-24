@@ -36,6 +36,8 @@ export interface KnownProject {
   places: ProjectPlace[];
   /** What does the steps of work on it. Empty for Paper Aero's own way. */
   harness: string;
+  /** How many minutes a worker's command may run on this computer. */
+  minutes: number;
 }
 
 interface Row {
@@ -59,6 +61,10 @@ export const NOT_ON = 'Projects aren’t switched on here.';
 export const NO_WALLS = 'Commands can’t be shut in on this computer, so workers can’t change projects here. Linux needs bubblewrap for that.';
 
 const HARNESS = 'harness ';
+const MINUTES = 'minutes ';
+/** How long a command of a worker may run. The first is for a project where nothing was picked. */
+export const MAY_RUN = [2, 10, 30, 60];
+const MINUTE_MS = 60_000;
 const DEEPEST = 3;
 const MOST_LOOKED_AT = 3_000;
 const MOST_FOUND = 300;
@@ -115,7 +121,7 @@ export class Projects {
     this.refresh();
     const others = this.computers.all();
     const places = this.places();
-    return this.rows().map((row) => ({ ...row, harness: this.harnessOf(row.id), places: places.filter(({ project }) => project === row.id).map((place) => this.about(place, others)) }));
+    return this.rows().map((row) => ({ ...row, harness: this.harnessOf(row.id), minutes: this.minutesOf(row.id), places: places.filter(({ project }) => project === row.id).map((place) => this.about(place, others)) }));
   }
 
   /** Projects in the folders that may be looked in, that aren't there yet. */
@@ -148,15 +154,33 @@ export class Projects {
 
   /** Picks what does the steps of work on a project. Empty for Paper Aero's own way. */
   use(id: string, harness: string): void {
+    this.pick(HARNESS, id, harness);
+  }
+
+  /** Picks how long a command may run in work on a project. */
+  allow(id: string, minutes: number): void {
+    if (!MAY_RUN.includes(minutes)) throw new ProjectProblem(`Pick one of ${MAY_RUN.join(', ')} minutes.`);
+    this.pick(MINUTES, id, minutes === MAY_RUN[0] ? '' : String(minutes));
+  }
+
+  private pick(what: string, id: string, value: string): void {
     if (!this.rows().some((row) => row.id === id)) throw new ProjectProblem('That project isn’t there any more.');
-    if (harness && !this.places(HOME).some(({ project }) => project === id)) throw new ProjectProblem('That only works for a project on the computer Paper Aero runs on.');
-    this.db.query('DELETE FROM settings WHERE name = ?').run(HARNESS + id);
-    if (harness) this.db.query('INSERT INTO settings VALUES (?, ?)').run(HARNESS + id, harness);
+    if (value && !this.places(HOME).some(({ project }) => project === id)) throw new ProjectProblem('That only works for a project on the computer Paper Aero runs on.');
+    this.db.query('DELETE FROM settings WHERE name = ?').run(what + id);
+    if (value) this.db.query('INSERT INTO settings VALUES (?, ?)').run(what + id, value);
     this.refresh();
   }
 
   private harnessOf(id: string): string {
-    return (this.db.query('SELECT value FROM settings WHERE name = ?').get(HARNESS + id) as { value: string } | null)?.value ?? '';
+    return this.picked(HARNESS, id) ?? '';
+  }
+
+  private minutesOf(id: string): number {
+    return Number(this.picked(MINUTES, id) ?? MAY_RUN[0]);
+  }
+
+  private picked(what: string, id: string): string | undefined {
+    return (this.db.query('SELECT value FROM settings WHERE name = ?').get(what + id) as { value: string } | null)?.value;
   }
 
   /** The folder itself is left as it is. */
@@ -196,7 +220,7 @@ export class Projects {
     const [first] = [...inOrder, ...places.filter(({ computer }) => computer !== HOME)];
     if (!first) return null;
     const there = others.find(({ id }) => id === first.computer);
-    const { summary, about, tools, doing, ...rest } = describeShop(name, there?.tools ?? toolsHere(), there?.system ?? systemHere());
+    const { summary, about, tools, doing, ...rest } = describeShop(name, there?.tools ?? toolsHere(), there?.system ?? systemHere(), there ? undefined : this.minutesOf(id) * MINUTE_MS);
     const where = there ? (usable.length ? ` It is on ${there.name}, another computer of theirs` : ` It can’t be changed now: ${whyNot(there, first.folder)} Tell them that instead of starting`) : '';
     const names = this.namesOf(places, others);
     const also = inOrder.length > 1 ? inOrder : [];
@@ -330,7 +354,8 @@ export class Projects {
   private forget({ computer, folder }: Place): void {
     this.db.query('DELETE FROM project_places WHERE computer = ? AND folder = ?').run(computer, folder);
     this.db.query('DELETE FROM projects WHERE id NOT IN (SELECT project FROM project_places)').run();
-    this.db.query('DELETE FROM settings WHERE substr(name, 1, length(?1)) = ?1 AND substr(name, length(?1) + 1) NOT IN (SELECT id FROM projects)').run(HARNESS);
+    const unused = this.db.query('DELETE FROM settings WHERE substr(name, 1, length(?1)) = ?1 AND substr(name, length(?1) + 1) NOT IN (SELECT id FROM projects)');
+    [HARNESS, MINUTES].forEach((what) => unused.run(what));
   }
 
   /** Workers are given a project by its name, so no two have the same. */
@@ -350,7 +375,7 @@ export class Projects {
     const before = this.shops.get(folder);
     if (typeof before === 'object') return before;
     const { name } = this.rows().find(({ id }) => id === project)!;
-    return workshop({ folder: join(this.options.copies, project), project: { name, path: folder } })!;
+    return workshop({ folder: join(this.options.copies, project), project: { name, path: folder }, longestMs: () => this.minutesOf(project) * MINUTE_MS })!;
   }
 
   private isAllowed(path: string): boolean {
