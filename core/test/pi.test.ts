@@ -2,9 +2,9 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { ModelError, TooLong, Unreadable, type Tool, type Turn } from '../src/model.ts';
-import type { Capability } from '../src/capability.ts';
+import type { Capability, House } from '../src/capability.ts';
 import { openDoor } from '../src/door.ts';
-import type { OtherHarness } from '../src/harness.ts';
+import type { OtherHarness, Step } from '../src/harness.ts';
 import { pi } from '../src/pi.ts';
 import { SteppedAside } from '../src/lane.ts';
 import { canShut } from '../src/workshop.ts';
@@ -243,6 +243,69 @@ for (let i = 0; i < 90; i++) { const { status } = await fetch(baseUrl + '/chat/c
       expect(textOf(heard[1]!.turns)).toContain('You were interrupted in this step');
     }, 60_000);
   });
+
+  describe('comes back', () => {
+    /** With a made-up Pi: `before` happens while the copy is made, and `guide` while what it should know is gathered. */
+    const take = (stop: AbortController, { before, guide, start }: { before?: () => void; guide?: () => void; start: () => ReturnType<House['start']> }) => {
+      const project = {
+        house: async () => (before?.(), { start, ran: () => {} }),
+        now: async () => (guide?.(), await Bun.sleep(5), ''),
+      } as unknown as Capability;
+      return pi(standIn()).take({ worker: { id: 'worker', parts: [{ title: 'Try' }] }, position: 0, doing: '', given: [project], files: null, held: null, answers: [], words: { add: () => {}, backTo: () => {} }, now: () => {}, brief: () => 'Try it', model: { context: 8_192, ask: async () => ({ toolCalls: [] }) }, most: 5, signal: stop.signal } as unknown as Step);
+    };
+    const running = (tell: (message: object, hear: (line: string) => void, over: (last: string) => void) => void = () => {}) => {
+      const { promise, resolve } = Promise.withResolvers<string>();
+      let hear = (_: string) => {};
+      return { tell: (message: object) => tell(message, hear, resolve), listen: (each: typeof hear) => ((hear = each), promise), end: () => resolve('') };
+    };
+
+    test('when it’s stopped while the copy is made, without starting', async () => {
+      const stop = new AbortController();
+      let started = false;
+      await expect(take(stop, { before: () => stop.abort(new Error('stopped')), start: () => ((started = true), running()) })).rejects.toThrow('stopped');
+      expect(started).toBe(false);
+    });
+
+    test('when it’s stopped before it was told anything', async () => {
+      const stop = new AbortController();
+      await expect(take(stop, { guide: () => stop.abort(new Error('stopped')), start: () => running() })).rejects.toThrow('stopped');
+    });
+
+    test('when Pi ends before it was told anything', async () => {
+      const broken = () => ({ ...running(), listen: async () => 'Needs a newer version' });
+      await expect(take(new AbortController(), { start: broken })).rejects.toThrow('Pi stopped by itself. The last it said: Needs a newer version');
+    });
+
+    test('when Pi ends between two things it’s told', async () => {
+      let told = 0;
+      const once = () => running((_message, hear, over) => {
+        if (++told > 1) return;
+        hear(JSON.stringify({ type: 'message_end', message: { role: 'assistant', stopReason: 'length' } }));
+        over('Gone');
+        hear(JSON.stringify({ type: 'agent_settled' }));
+      });
+      await expect(take(new AbortController(), { start: once })).rejects.toThrow('The last it said: Gone');
+    });
+  });
+
+  test('an install that can’t run fails the step with what it said, and nothing hangs', async () => {
+    const place = standIn();
+    writeFileSync(join(place, 'node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js'), "console.error('Needs a newer version'); process.exit(1);");
+    const { home, heard, id, worker } = open(place, () => 'No.');
+    home.projects.use(id, 'pi');
+    home.say('Turn adding round.');
+    await home.idle();
+    expect(heard).toHaveLength(0);
+    expect(worker()).toMatchObject({ state: 'failed', error: expect.stringContaining('Needs a newer version') });
+  }, 60_000);
+
+  test('a folder it can’t clear away changes nothing about the step', async () => {
+    const { home, id, worker } = open(standIn(), (_turns, n) => (n === 1 ? bash('mkdir -p "$HOME/kept/in" && chmod 500 "$HOME/kept" && echo x > note.md') : 'Done.'));
+    home.projects.use(id, 'pi');
+    home.say('Turn adding round.');
+    await home.idle();
+    expect(worker().parts[0]).toMatchObject({ state: 'done', text: expect.stringContaining('`note.md`') });
+  }, 60_000);
 
   test('leaves a step that needs more than it can use to Paper Aero’s own way, and says so', async () => {
     const calendar = { name: 'calendar', label: 'Calendar', summary: 'see the calendar', about: 'You can see the calendar.', tools: [], readsOutside: false, isPrivate: true, doing: () => '', use: async () => '' } satisfies Capability;

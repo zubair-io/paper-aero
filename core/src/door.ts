@@ -33,8 +33,9 @@ const TOO_LONG = 'This model’s maximum context length was exceeded: the prompt
  * Speaks the format of OpenAI's chat completions to a harness, and asks the one model it's for. Whatever else a harness
  * asks for isn't there. It listens on a file, or on a port of this computer only. Any command the harness runs can find
  * the key and ask too, so `most` counts every request, and nothing goes through that a provider would open or look up.
+ * After `until` the model is asked nothing more.
  */
-export function openDoor(model: ToModel, file: string | null, most: number): Door {
+export function openDoor(model: ToModel, file: string | null, most: number, until?: AbortSignal): Door {
   const pass = crypto.randomUUID();
   const closed = new AbortController();
   let trouble: unknown = null;
@@ -70,7 +71,7 @@ export function openDoor(model: ToModel, file: string | null, most: number): Doo
       if (sent.length) withoutTools = false;
       trouble = null;
       const gone = new AbortController();
-      const signal = AbortSignal.any([closed.signal, gone.signal]);
+      const signal = AbortSignal.any([closed.signal, gone.signal, ...(until ? [until] : [])]);
       const words = new TextEncoder();
       return new Response(
         new ReadableStream<Uint8Array>({

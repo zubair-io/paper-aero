@@ -47,6 +47,7 @@ export function pi(place: string): OtherHarness {
       if (!command) throw new ModelError('Pi isn’t installed here any more.', false);
       const house = await step.given.find(({ house }) => house)?.house!(step.worker);
       if (!house) throw new ModelError('Pi can only work on projects on the computer Paper Aero runs on.', false);
+      step.signal.throwIfAborted();
       return work(step, house, command);
     },
   };
@@ -76,7 +77,7 @@ async function work(step: Step, house: House, command: string): Promise<Outcome>
   const { worker, position, given, files, words, signal, model } = step;
   const own = realpathSync(mkdtempSync(join(tmpdir(), 'aero-')));
   const file = process.platform === 'linux' ? join(own, 'model') : null;
-  const door = openDoor(model, file, step.most + MORE_REQUESTS);
+  const door = openDoor(model, file, step.most + MORE_REQUESTS, signal);
   let child: ReturnType<House['start']> | null = null;
   try {
     const quarter = Math.floor(model.context / 4);
@@ -104,6 +105,7 @@ async function work(step: Step, house: House, command: string): Promise<Outcome>
 
     const talk = follow(child, step, house);
     const guide = (await Promise.all(given.map((each) => each.now?.(worker, Math.min(GUIDE_CHARS, model.context / 2)) ?? ''))).filter(Boolean);
+    signal.throwIfAborted();
     const named = files && [...files.change, ...files.make, ...files.read].length
       ? `The files this step is about. To change: ${listed(files.change)}. To make: ${listed(files.make)}. To read: ${listed(files.read)}.`
       : '';
@@ -155,7 +157,12 @@ async function work(step: Step, house: House, command: string): Promise<Outcome>
   } finally {
     child?.end();
     door.close();
-    rmSync(own, { recursive: true, force: true });
+    try {
+      rmSync(own, { recursive: true, force: true });
+    } catch (error) {
+      // A command can leave a folder there that nothing may be taken out of. The step is done all the same.
+      console.error(`Couldn’t clear away ${own}:`, error);
+    }
   }
 }
 
@@ -175,6 +182,8 @@ function follow(child: ReturnType<House['start']>, { given, doing, now, most, si
   const running = new Map<string, { command: string; timer: Timer }>();
   let turns = 0;
   let settle: { done: () => void; failed: (error: unknown) => void } | null = null;
+  /** Why it ended, once it has. It can do so while nobody waits for it. */
+  let ended: { why: unknown } | null = null;
   const halt = () => {
     child.tell({ type: 'abort' });
     const { failed } = settle!;
@@ -192,6 +201,7 @@ function follow(child: ReturnType<House['start']>, { given, doing, now, most, si
     /** Its last answer ended for lack of room. */
     cut: false,
     async say(message: string): Promise<void> {
+      if (ended) throw ended.why;
       talk.said = '';
       talk.late = '';
       talk.cut = false;
@@ -252,9 +262,10 @@ function follow(child: ReturnType<House['start']>, { given, doing, now, most, si
     } catch {
       // Not one of its messages.
     }
-  }).then((last) => {
+  }).catch(String).then((last) => {
     running.forEach(({ timer }) => clearTimeout(timer));
-    settle?.failed(signal.aborted ? signal.reason : new ModelError(`Pi stopped by itself.${last ? ` The last it said: ${last}` : ''}`, true));
+    ended = { why: signal.aborted ? signal.reason : new ModelError(`Pi stopped by itself.${last ? ` The last it said: ${last}` : ''}`, true) };
+    settle?.failed(ended.why);
   });
   signal.addEventListener('abort', child.end, { once: true });
   return talk;
