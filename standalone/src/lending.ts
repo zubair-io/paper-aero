@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { connect } from 'node:tls';
 
@@ -7,6 +7,8 @@ export interface HomeKey {
   origin: string;
   api: string;
   pair: string;
+  /** Where to say that this computer is done with it. Not every home has one. */
+  leave?: string;
   token: string;
   /** Only when the token runs out: trades it for the next one. */
   refresh?: string;
@@ -40,6 +42,10 @@ export class Lending {
     this.write('folders.json', [...new Set(folders)]);
   }
 
+  forget(): void {
+    ['home.json', 'folders.json'].forEach((name) => rmSync(join(this.folder, name), { force: true }));
+  }
+
   private read<T>(name: string): T | null {
     try {
       return JSON.parse(readFileSync(join(this.folder, name), 'utf8')) as T;
@@ -61,21 +67,19 @@ export class Lending {
 /** Trades a link for a key, as in CONNECTING.md. */
 export async function pairWith(link: string, name: string): Promise<HomeKey> {
   const said = URL.canParse(link.trim()) ? new URL(link.trim()) : null;
-  const [address, code, print] = ['home', 'code', 'print'].map((each) => said?.searchParams.get(each) ?? '');
+  const [address, code, print, proof] = ['home', 'code', 'print', 'proof'].map((each) => said?.searchParams.get(each) ?? '');
   if (said?.protocol !== 'paperaero:' || !address || !URL.canParse(address) || !code) throw new LendingProblem('That isn’t a link from Paper Aero. Make one under Devices, where Paper Aero runs.');
   const { origin, protocol, hostname } = new URL(address);
   if (protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(hostname)) throw new LendingProblem('That address isn’t https, so a key could be read on its way.');
   const certificate = print ? await certificateAt(origin, print) : undefined;
   const tls = certificate ? { tls: { ca: certificate } } : {};
-  const about = (await get(`${origin}/.well-known/paper-aero.json`, tls)) as { version?: unknown; api?: unknown; pair?: unknown };
+  const about = (await get(`${origin}/.well-known/paper-aero.json`, tls)) as { version?: unknown; api?: unknown; pair?: unknown; leave?: unknown };
   if (about.version !== 1) throw new LendingProblem('That Paper Aero is newer than this program. Update this one first.');
-  const [api, pair] = [about.api, about.pair].map((path) => {
-    if (typeof path !== 'string' || !/^\/(?![/\\])/.test(path)) throw new LendingProblem('What answers there doesn’t look like a Paper Aero.');
-    return path;
-  }) as [string, string];
-  const { token, refresh } = (await get(`${origin}${pair}`, { ...tls, method: 'POST', body: JSON.stringify({ code, name, token: true }) })) as { token?: unknown; refresh?: unknown };
+  const [api, pair] = [pathFrom(about.api), pathFrom(about.pair)];
+  const leave = about.leave === undefined ? undefined : pathFrom(about.leave);
+  const { token, refresh } = (await get(`${origin}${pair}`, { ...tls, method: 'POST', body: JSON.stringify({ code, name, token: true, ...(proof ? { proof } : {}) }) })) as { token?: unknown; refresh?: unknown };
   if (typeof token !== 'string') throw new LendingProblem('It gave no key.');
-  return { origin, api, pair, token, ...(typeof refresh === 'string' ? { refresh } : {}), ...(certificate ? { certificate } : {}) };
+  return { origin, api, pair, ...(leave ? { leave } : {}), token, ...(typeof refresh === 'string' ? { refresh } : {}), ...(certificate ? { certificate } : {}) };
 }
 
 /** Asks the home with this computer's key, and gets the next key when this one has run out. */
@@ -101,6 +105,26 @@ export function callerFor(lending: Lending): (path: string, init?: RequestInit) 
     if (keyOf(lending).token === token) await (renewing ??= renew().finally(() => (renewing = null)));
     return keyOf(lending).token === token ? response : ask(path, init);
   };
+}
+
+/** Ends this computer's sign-in there. False when the home couldn't be told. */
+export async function leave(lending: Lending): Promise<boolean> {
+  if (!keyOf(lending).leave) return false;
+  try {
+    // Gets the next key first, when this one has run out.
+    await callerFor(lending)('/open', { signal: AbortSignal.timeout(WAIT_MS) }).then((response) => response.body?.cancel());
+    const { origin, leave: path, token, certificate } = keyOf(lending);
+    const response = await fetch(`${origin}${path}`, { method: 'POST', redirect: 'error', headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(WAIT_MS), ...(certificate ? { tls: { ca: certificate } } : {}) });
+    return response.ok || response.status === 401;
+  } catch {
+    return false;
+  }
+}
+
+/** A path on the same address, so the key never goes anywhere else. */
+function pathFrom(path: unknown): string {
+  if (typeof path !== 'string' || !/^\/(?![/\\])/.test(path)) throw new LendingProblem('What answers there doesn’t look like a Paper Aero.');
+  return path;
 }
 
 function keyOf(lending: Lending): HomeKey {

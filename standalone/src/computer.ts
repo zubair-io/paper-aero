@@ -1,27 +1,36 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { lend, nameHere, projectAt } from '../../core/src/index.ts';
-import { callerFor, Lending, LendingProblem, pairWith } from './lending.ts';
+import { lend, nameHere, offeredFrom, projectAt } from '../../core/src/index.ts';
+import { callerFor, leave, Lending, LendingProblem, pairWith } from './lending.ts';
 
 const HOW = `Lets a Paper Aero on another computer work on projects on this one.
 
-  connect <link>   connect to the Paper Aero that made the link, under Devices
+  connect <link>   connect to the Paper Aero that made the link, under Devices. With - it reads the link from what is typed in
+  disconnect       end that, and forget the folders
   add <folder>     let it work on the git repository in this folder
   remove <folder>  stop that
-  list             which folders those are
-  start            stay connected (--json: say how it stands as lines of JSON)
+  list             which folders those are (--json: with the home, and what is wrong with a folder)
+  start            stay connected (--json: say how it stands as lines of JSON, and end when the input is closed)
 
 Its commands are shut in to a copy, and a change goes in only with your yes, given at home.`;
 
 const lending = new Lending(resolve(process.env['DATA'] ?? join(homedir(), '.paper-aero-computer')));
 const name = process.env['COMPUTER_NAME'] || nameHere();
+const copies = join(lending.folder, 'copies');
 
 async function main([what, ...rest]: string[]): Promise<void> {
   const given = rest.filter((each) => each !== '--json').join(' ');
   switch (what) {
     case 'connect':
-      lending.key = await pairWith(given, `${name}, for projects`);
+      lending.key = await pairWith(given === '-' ? await Bun.stdin.text() : given, `${name}, for projects`);
       return console.log(`Connected to ${lending.key!.origin}. Now start it, and say yes to ${name} there, under Connections.`);
+    case 'disconnect': {
+      if (!lending.key) throw new LendingProblem('This computer isn’t connected to a Paper Aero.');
+      const { origin } = lending.key;
+      const wasTold = await leave(lending);
+      lending.forget();
+      return console.log(`This computer is disconnected.${wasTold ? '' : ` ${origin} couldn’t be told, so remove it there too, under Devices.`} The copies workers made are still in ${copies}.`);
+    }
     case 'add': {
       const project = given ? projectAt(resolve(given)) : null;
       if (!project) throw new LendingProblem('That isn’t the top folder of a git repository with a commit in it.');
@@ -35,7 +44,8 @@ async function main([what, ...rest]: string[]): Promise<void> {
       return console.log('It’s taken away. The folder itself is as it was.');
     }
     case 'list':
-      return console.log(lending.folders.join('\n') || 'None yet.');
+      if (!rest.includes('--json')) return console.log(lending.folders.join('\n') || 'None yet.');
+      return console.log(JSON.stringify({ home: lending.key?.origin ?? null, folders: offeredFrom(lending.folders).map(({ folder, name, why }) => ({ folder, name, why })) }));
     case 'start':
       return start(rest.includes('--json'));
     default:
@@ -51,7 +61,7 @@ async function start(asJson: boolean): Promise<void> {
   const lent = lend({
     call: callerFor(lending),
     folders: () => lending.folders,
-    copies: join(lending.folder, 'copies'),
+    copies,
     name,
     tell: (state, why) => {
       if (state === before) return;
@@ -60,6 +70,8 @@ async function start(asJson: boolean): Promise<void> {
     },
   });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, lent.close);
+  // Whoever started it holds the other end, so it doesn't go on without them.
+  if (asJson) void Bun.stdin.text().then(lent.close, lent.close);
   await lent.done;
   // A command that is still being stopped doesn't hold this up.
   process.exit(before === 'ended' ? 1 : 0);

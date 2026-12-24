@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import type { Capability } from './capability.ts';
-import type { Answers, Job, Lent, Order, System } from './computers.ts';
+import type { Answers, Job, Lent, LentProject, Order, System } from './computers.ts';
 import { projectAt, remoteOf } from './project.ts';
 import { NO_WALLS } from './projects.ts';
 import type { Worker } from './workers.ts';
@@ -25,6 +25,14 @@ const SYSTEMS: Partial<Record<NodeJS.Platform, System>> = { darwin: 'mac', linux
 export const systemHere = (): System => SYSTEMS[process.platform] ?? 'other';
 export const nameHere = (): string => hostname().replace(/\.(local|lan|home)$/i, '');
 
+/** What a home is told of these folders, with what is wrong with one in `why`. */
+export const offeredFrom = (folders: string[]): LentProject[] =>
+  folders.map((folder) => {
+    const project = projectAt(folder);
+    const why = !existsSync(folder) ? 'Its folder isn’t there now.' : project ? null : 'Its folder isn’t the top of a git repository with a commit in it.';
+    return { folder, name: project?.name ?? folder.split(/[/\\]/).at(-1)!, remote: project && remoteOf(project.path), works: canShut() && why === null, why: why ?? (canShut() ? null : NO_WALLS) };
+  });
+
 const RETRY_MS = 3_000;
 const LOOK_MS = 5_000;
 const QUIET_MS = 45_000;
@@ -45,11 +53,7 @@ export function lend({ call, folders, copies, name = nameHere(), tell = () => {}
     works: canShut(),
     why: canShut() ? null : NO_WALLS,
     tools: toolsHere(),
-    projects: folders().map((folder) => {
-      const project = projectAt(folder);
-      const why = !existsSync(folder) ? 'Its folder isn’t there now.' : project ? null : 'Its folder isn’t the top of a git repository with a commit in it.';
-      return { folder, name: project?.name ?? folder.split(/[/\\]/).at(-1)!, remote: project && remoteOf(project.path), works: canShut() && why === null, why: why ?? (canShut() ? null : NO_WALLS) };
-    }),
+    projects: offeredFrom(folders()),
   });
 
   const shopAt = (folder: string): Capability => {

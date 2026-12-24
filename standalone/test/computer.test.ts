@@ -48,10 +48,10 @@ function serve() {
     tls: { key, cert },
     async fetch(request) {
       const url = new URL(request.url);
-      if (url.pathname === '/.well-known/paper-aero.json') return Response.json({ version: 1, page: '/', api: '/inner/api', pair: '/let-in' });
+      if (url.pathname === '/.well-known/paper-aero.json') return Response.json({ version: 1, page: '/', api: '/inner/api', pair: '/let-in', leave: '/bye' });
       if (url.pathname === '/let-in') {
-        const { code, refresh } = (await request.json()) as { code?: string; refresh?: string };
-        if (code === 'right') return Response.json({ token: keys.token, refresh: keys.refresh });
+        const { code, proof, refresh } = (await request.json()) as { code?: string; proof?: string; refresh?: string };
+        if (code === 'right' || (code === 'bound' && proof === 'mine')) return Response.json({ token: keys.token, refresh: keys.refresh });
         if (!refresh || refresh !== keys.refresh) return Response.json({ error: 'That code was used already.' }, { status: refresh ? 401 : 403 });
         keys.traded++;
         keys.token = `token-${keys.traded}`;
@@ -59,23 +59,29 @@ function serve() {
         return Response.json({ token: keys.token, refresh: keys.refresh });
       }
       if (request.headers.get('authorization') !== `Bearer ${keys.token}`) return Response.json({ error: 'Sign in first.' }, { status: 401 });
+      if (url.pathname === '/bye') {
+        keys.token = 'gone';
+        return Response.json({});
+      }
       return home.handle(request, url.pathname.slice('/inner/api'.length), { id: 'program', mayConnect: false });
     },
   });
   undo.push(() => (server.stop(true), home.close()));
   const origin = `https://localhost:${server.port}`;
   const link = (more: Record<string, string> = {}) => `paperaero://pair?${new URLSearchParams({ home: origin, code: 'right', print, ...more })}`;
-  return { home, keys, link };
+  return { home, keys, link, stop: () => server.stop(true) };
 }
 
 function program(data = folder()) {
-  const start = (...line: string[]) => Bun.spawn(['bun', join(import.meta.dir, '../src/computer.ts'), ...line], { env: { PATH: process.env['PATH'], HOME: folder(), DATA: data, COMPUTER_NAME: 'Study' }, stdout: 'pipe', stderr: 'pipe' });
-  const run = async (...line: string[]) => {
+  const start = (...line: string[]) => Bun.spawn(['bun', join(import.meta.dir, '../src/computer.ts'), ...line], { env: { PATH: process.env['PATH'], HOME: folder(), DATA: data, COMPUTER_NAME: 'Study' }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
+  const type = async (typed: string, ...line: string[]) => {
     const child = start(...line);
+    if (typed) child.stdin.write(typed);
+    child.stdin.end();
     const [out, wrong, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
     return { said: out + wrong, code };
   };
-  return { data, start, run };
+  return { data, start, type, run: (...line: string[]) => type('', ...line) };
 }
 
 async function until(what: string, check: () => unknown): Promise<void> {
@@ -113,6 +119,40 @@ describe('the program on another computer', () => {
     home.computers.takeOff(computer!.id);
     expect(await child.exited).toBe(1);
     expect(said.trim().split('\n').at(-1)).toContain('"ended"');
+  }, 20_000);
+
+  test('can be run by an app: a link that isn’t in its arguments, answers as JSON, and an end when the app goes', async () => {
+    const { home, keys, link } = serve();
+    const { data, run, type, start } = program();
+    const garden = repository('garden');
+    expect(JSON.parse((await run('list', '--json')).said)).toEqual({ home: null, folders: [] });
+    expect((await type(link({ code: 'bound' }), 'connect', '-')).code).toBe(1);
+    expect((await type(`${link({ code: 'bound', proof: 'mine' })}\n`, 'connect', '-')).code).toBe(0);
+    await run('add', garden);
+    const { home: at, folders } = JSON.parse((await run('list', '--json')).said);
+    expect(at).toStartWith('https://localhost:');
+    expect(folders).toEqual([{ folder: garden, name: 'garden', why: null }]);
+
+    const child = start('start', '--json');
+    undo.push(() => child.kill('SIGKILL'));
+    await until('it asks', () => home.computers.all()[0]?.on);
+    child.stdin.end();
+    expect(await child.exited).toBe(0);
+
+    keys.token = 'something else';
+    const { said, code } = await run('disconnect');
+    expect({ code, wasTold: !said.includes('couldn’t be told'), key: keys.token }).toEqual({ code: 0, wasTold: true, key: 'gone' });
+    expect(JSON.parse((await run('list', '--json')).said)).toEqual({ home: null, folders: [] });
+    expect(statSync(data).isDirectory()).toBe(true);
+  }, 20_000);
+
+  test('can be disconnected when the home isn’t there', async () => {
+    const { link, stop } = serve();
+    const { run } = program();
+    await run('connect', link());
+    stop();
+    expect(await run('disconnect')).toMatchObject({ code: 0, said: expect.stringContaining('couldn’t be told') });
+    expect((await run('start')).said).toContain('isn’t connected');
   }, 20_000);
 
   test('gives its code only to the home in the link', async () => {
