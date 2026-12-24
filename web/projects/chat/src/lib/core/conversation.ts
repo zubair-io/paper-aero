@@ -50,6 +50,7 @@ export class Conversation {
   readonly unsent = signal<NotSent[]>([]);
   /** Goes up whenever a note was kept, changed or forgotten. */
   readonly notesChanged = signal(0);
+  readonly connectedChanged = signal(0);
   readonly workers = computed(() => [...this.workersById().values()].sort((a, b) => a.number - b.number));
   readonly busyWorkers = computed(() => this.workers().filter(({ state }) => BUSY.has(state)));
   private readonly sorted = computed(() => {
@@ -363,6 +364,9 @@ export class Conversation {
       }
       case 'notes':
         this.notesChanged.update((n) => n + 1);
+        break;
+      case 'connected':
+        this.connectedChanged.update((n) => n + 1);
         break;
       case 'now':
         this.rev = update.rev;

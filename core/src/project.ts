@@ -195,6 +195,14 @@ export function projectAt(folder: string): Project | null {
   return top.success && head.success && realpathSync(top.stdout.toString().trim()) === path ? { name: basename(path), path } : null;
 }
 
+/** Where a project is shared, without a sign-in someone may have put in the address. Null when it's nowhere, or only on this computer. */
+export function remoteOf(path: string): string | null {
+  const { stdout } = Bun.spawnSync(['git', '-C', path, 'config', '--get', 'remote.origin.url'], { env: quietly(), stderr: 'ignore' });
+  const address = stdout.toString().trim();
+  const [, host, rest] = /^(?:\w+:\/\/(?:[^@/]*@)?|[^@/:]+@)([^/:]+)(?::\d+(?=\/))?[/:](.+)$/.exec(address) ?? [];
+  return host && rest ? `${host.toLowerCase()}/${rest.replace(/[?#].*$/, '').replace(/^\/+|\/+$/g, '').replace(/\.git$/, '')}` : null;
+}
+
 const NOBODY = { GIT_AUTHOR_NAME: 'Paper Aero', GIT_AUTHOR_EMAIL: 'paper-aero@localhost', GIT_COMMITTER_NAME: 'Paper Aero', GIT_COMMITTER_EMAIL: 'paper-aero@localhost' };
 
 function readEntry(line: string): Entry {

@@ -17,6 +17,7 @@ export type Update =
   | { type: 'words'; id: string; from: number; text: string }
   | { type: 'draft'; draft: Draft; device: string }
   | { type: 'notes' }
+  | { type: 'connected' }
   | WorkerUpdate;
 
 interface Working {
@@ -29,6 +30,7 @@ interface Working {
 
 const SAVE_EVERY_MS = 250;
 const TOOL_ROUNDS = 6;
+const isProject = ({ handsOn, isPrivate }: Capability): boolean => handsOn === true && isPrivate === true;
 /** It may ask before starting work, but never keeps someone waiting with one question after another. */
 const MOST_QUESTIONS = 2;
 const ASKED_ALREADY =
@@ -400,8 +402,11 @@ export class Chat {
     return calls.map((call) => (call === last ? full : call));
   }
 
+  /** A worker has one folder to work in, so it gets one project, or none and room to build in. */
   private known(needs: string[]): string[] {
-    return this.capabilities.map(({ name }) => name).filter((name) => needs.includes(name));
+    const wanted = this.capabilities.filter(({ name }) => needs.includes(name));
+    const [folder] = [...wanted.filter(isProject), ...wanted.filter(({ handsOn }) => handsOn)];
+    return wanted.filter((each) => !each.handsOn || each === folder).map(({ name }) => name);
   }
 
   private passOn(worker: Worker, text: string): void {
@@ -424,7 +429,10 @@ export class Chat {
         const own = asQuestion(asText(input['ask_first']));
         const repeats = own !== null && this.wasAsked(question, own);
         if (repeats && asksForMore(question.text)) return { content: `Not started. ${ASKED_ALREADY}` };
-        const can = this.known(asList(input['needs']).map(asText));
+        const needs = asList(input['needs']).map(asText);
+        const several = this.capabilities.filter((each) => isProject(each) && needs.includes(each.name));
+        if (several.length > 1) return { content: `Not started. A worker changes one project. Call hand_off once for each: ${several.map(({ name }) => name).join(', ')}.` };
+        const can = this.known(needs);
         const { now, after } = this.workers.inTurns(can);
         const where = this.workers.carriesOut(now) ? this.workers.goesTo(now) : '';
         const goes = where ? this.mayGoOut(question, where) : null;

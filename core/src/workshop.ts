@@ -53,6 +53,9 @@ const TOOLS = [
   tool('run', 'Run a shell command in your folder and see what it prints. It has no network and is stopped after two minutes.', { command: text('One command line') }, ['command']),
 ];
 
+/** Whether this computer has a way to shut commands in. */
+export const canShut = (): boolean => findShut() !== null;
+
 /**
  * Lets a worker write and run code. Commands are shut in by the operating system: they can change only
  * the worker's folder, can't read the person's files, and have no network. Null where there's no way to do that.
@@ -351,7 +354,12 @@ function toolsHere(): string[] {
   return names.filter((name) => Bun.which(name, { PATH: ON_PATH.join(':') }));
 }
 
-function findShut(): Shut | null {
+let known: Shut | null = null;
+
+/** Looked for again until there is one, so it's enough to install it. */
+const findShut = (): Shut | null => (known ??= tryShut());
+
+function tryShut(): Shut | null {
   const works = (shut: Shut, probe: string) => {
     try {
       return Bun.spawnSync(shut(probe, 'exit 0'), { cwd: probe, env: surroundings(probe), stdout: 'ignore', stderr: 'ignore' }).success;

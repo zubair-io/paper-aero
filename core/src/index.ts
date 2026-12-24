@@ -6,4 +6,5 @@ export { fenced, web, type WebOptions } from './web.ts';
 export { openHome, type Home, type HomeOptions } from './home.ts';
 export type { ProgramOptions } from './program.ts';
 export { projectAt, type Project } from './project.ts';
+export type { ProjectsOptions } from './projects.ts';
 export { workshop, type WorkshopOptions } from './workshop.ts';
