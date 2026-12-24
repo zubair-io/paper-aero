@@ -7,6 +7,7 @@ import { asList, asQuestion, asText, fillIn, findObject, fingerprint, readArgume
 import { PUT_AWAY, RECORD, UNFINISHED, type Harness, type Held, type OtherHarness, type Outcome, type Step, type Words } from './harness.ts';
 import { LATER, SteppedAside } from './lane.ts';
 import type { LaterClock } from './later.ts';
+import { HAS_TOLD } from './news.ts';
 import { ModelError, TooLong, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
 import { describeNote, type Note, type Notes } from './notes.ts';
 import { MAIN, type Message, type Store } from './store.ts';
@@ -1105,6 +1106,8 @@ export class Workers {
   carriesOut(can: string[]): boolean {
     const outside = [...this.having({ can }), ...this.outside({ can })].some(({ readsOutside }) => readsOutside);
     if (!outside) return false;
+    // What came in and was brought up is somebody's private words too.
+    if (this.store.setting(HAS_TOLD) !== null) return true;
     const seen = this.db.query("SELECT DISTINCT can FROM workers").all() as { can: string }[];
     // What isn't here any more counts as private, since nobody can tell.
     const isPrivate = (name: string) => this.capabilities.every((each) => each.name !== name || each.isPrivate);

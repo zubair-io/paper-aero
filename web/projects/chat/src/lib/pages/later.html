@@ -1,6 +1,9 @@
 <aero-close />
 <section class="sheet">
   <h1>Later</h1>
+  @if (speaks()) {
+    <a class="next" [routerLink]="places.to('notifications')">Notifications, and speaking up by itself</a>
+  }
   @if (problem(); as words) {
     <p role="alert">{{ words }}</p>
   }

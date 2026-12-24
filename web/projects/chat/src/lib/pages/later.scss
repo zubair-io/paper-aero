@@ -5,6 +5,15 @@ ul {
   padding: 0;
   list-style: none;
 }
+.next {
+  display: inline-block;
+  min-height: 44px;
+  margin-bottom: 20px;
+  font: var(--transit-label-font);
+  line-height: 44px;
+  text-decoration: none;
+  color: var(--accent);
+}
 li {
   padding-bottom: 20px;
 }

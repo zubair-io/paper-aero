@@ -252,3 +252,15 @@ export interface Connected {
   harnesses: { id: string; label: string; about: string; why: string | null }[];
   data: DataSource[];
 }
+
+export interface NoticeSettings {
+  speaksUp: boolean;
+  notify: 'all' | 'needed' | 'none';
+  /** Whether a notification says what it's about. */
+  details: boolean;
+  quiet: { from: string; to: string } | null;
+  /** Whether the app around Paper Aero shows notifications. */
+  canNotify: boolean;
+  /** Whether it hands over what comes in. */
+  hasNews: boolean;
+}
