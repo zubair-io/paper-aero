@@ -14,7 +14,7 @@ import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts
 import { describeTime } from './time.ts';
 import { UnansweredQuestions, type Unanswered } from './unanswered.ts';
 import { cleaned } from './web.ts';
-import { plainAnswer, readingFor, SHUT_IN, taskOf, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
+import { type Approval, plainAnswer, readingFor, SHUT_IN, taskOf, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
 
 export type Update =
   /** `news` is set when it came by itself and isn't an answer, so an app can let them know. */
@@ -172,8 +172,8 @@ export class Chat {
     const { run, abort } = working;
     const question = this.store.message(run.question)!;
     const worker = question.place === MAIN ? null : this.workers.get(question.place);
-    const onlyYesOrNo = worker?.approval && !worker.approval.unfinished && plainAnswer(question.text, worker.approval) !== null;
-    if (worker?.state === 'needs_you' && !onlyYesOrNo) this.workers.tell(worker.id, question);
+    const plain = worker?.approval ? answerTo(question.text, worker.approval) : null;
+    if (worker?.state === 'needs_you' && plain === null) this.workers.tell(worker.id, question);
     const open = this.openBefore(question);
     const choice = this.desk.forChat();
     const situation: Situation = {
@@ -331,10 +331,10 @@ export class Chat {
     const worker = question.place === MAIN ? null : this.workers.get(question.place);
     const waiting = worker ? [worker] : this.workers.all().filter(({ approval }) => approval);
     const [one] = waiting;
-    if (waiting.length !== 1 || !one?.approval || one.approval.unfinished) return;
+    if (waiting.length !== 1 || !one?.approval) return;
     const before = this.store.before(question.ord, 1, question.place)[0];
     if (!worker && before?.worker !== one.id) return;
-    const yes = plainAnswer(question.text, one.approval);
+    const yes = answerTo(question.text, one.approval);
     if (yes !== null) this.workers.decide(one.id, one.approval.id, yes);
   }
 
@@ -676,4 +676,10 @@ function afterSaying(said: string, results: Turn[]): Turn[] {
   if (!said.trim()) return results;
   const reminder = `They have already read this from you: ${JSON.stringify(said.trim())} Don't say any of it again in other words. Add only what it leaves out. If that's nothing, send only "${NOTHING_TO_ADD}".`;
   return results.map((turn, i) => (i === results.length - 1 ? { ...turn, content: `${turn.content}\n\n${reminder}` } : turn));
+}
+
+/** Their plain yes or no. A yes to unfinished work could also mean carry on, so that takes the button. */
+function answerTo(text: string, approval: Approval): boolean | null {
+  const yes = plainAnswer(text, approval);
+  return yes && approval.unfinished ? null : yes;
 }

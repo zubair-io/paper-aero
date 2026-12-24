@@ -1731,9 +1731,12 @@ export class Workers {
     const shop = this.filesOf(worker);
     const named = shop ? pathsIn(record) : [];
     if (!shop || !named.length) return '';
-    const missing = (await shop.filesNow!(worker, named, 0)).filter(({ size }) => size === null).map(({ path }) => path);
+    // It's only a remark, so a computer that can't look costs nothing but that.
+    const now = await shop.filesNow!(worker, named, 0).catch(() => []);
+    const missing = now.filter(({ size }) => size === null).map(({ path }) => path);
     // A name without its folder is still the right file.
-    const found = missing.length ? ((await shop.filesFor!(worker, missing))?.found ?? []) : [];
+    const found = missing.length ? await shop.filesFor!(worker, missing).then((files) => files?.found, () => null) : [];
+    if (!found) return '';
     const gone = missing.filter((path) => !found.some((each) => each.path.endsWith(`/${path}`)));
     return gone.length ? `(Paper Aero looked: there is no ${gone.map((path) => `\`${path}\``).join(' or ')} in the folder now.)` : '';
   }

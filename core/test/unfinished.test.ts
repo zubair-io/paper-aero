@@ -29,9 +29,11 @@ test('only what looks like a file of the project counts as one', () => {
 
 describe.skipIf(!canShut)('work that stops early', () => {
   /** Fixes adding in its first step. `second` is what its next one does, by how often it was asked. */
-  const start = async (second: (n: number, turns: Turn[]) => ReturnType<typeof call> | string, more: { change?: boolean; record?: string; short?: () => string } = {}) => {
+  const start = async (second: (n: number, turns: Turn[]) => ReturnType<typeof call> | string, more: { change?: boolean; cannotLook?: boolean; record?: string; short?: () => string } = {}) => {
     const at = project();
     const shop = workshop({ folder: folder(), project: projectAt(at)! })!;
+    const look = shop.filesNow!;
+    if (more.cannotLook) shop.filesNow = (worker, paths, room) => (room ? look(worker, paths, room) : Promise.reject(new ModelError('This computer’s Paper Aero is too old for that.', false)));
     const asked: Turn[][] = [];
     const model = scripted(async (turns, write, _, tools) => {
       const last = turns.at(-1)!;
@@ -89,6 +91,15 @@ describe.skipIf(!canShut)('work that stops early', () => {
     expect(added()).toBe(false);
   });
 
+  test('a typed no stops it too, and starts nothing', async () => {
+    const { home, worker, asked } = await start(stuck);
+    const before = asked.length;
+    home.chat.say({ id: crypto.randomUUID(), place: worker().id, text: 'Not now', files: [], tz: 'UTC' });
+    await home.idle();
+    expect(worker()).toMatchObject({ state: 'stopped', approval: null });
+    expect(asked).toHaveLength(before);
+  });
+
   test('told to carry on, it does', async () => {
     let works = false;
     const { home, worker } = await start((_, turns) => (works ? (turns.at(-1)!.role === 'tool' ? 'Done.' : call('run', { command: 'true' })) : stuck()));
@@ -134,5 +145,7 @@ describe.skipIf(!canShut)('work that stops early', () => {
     const { worker } = await start((_, turns) => (turns.at(-1)!.role === 'tool' ? 'Done.' : call('run', { command: 'true' })), { record: 'Fixed `add.ts` and tested it in `test/add.test.ts`.' });
     expect(worker().parts[0]!.text).toContain('there is no `test/add.test.ts` in the folder now');
     expect(worker().parts[0]!.text).not.toContain('no `add.ts`');
+    const old = await start((_, turns) => (turns.at(-1)!.role === 'tool' ? 'Done.' : call('run', { command: 'true' })), { cannotLook: true, record: 'Tested it in `test/add.test.ts`.' });
+    expect(old.worker()).toMatchObject({ state: 'needs_you', summary: 'It adds now.' });
   });
 });
