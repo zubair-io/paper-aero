@@ -1,7 +1,7 @@
 /**
  * An interrupted day with a real model: the server goes down with an answer half written and again with a piece half written,
  * two messages come at once, and a plug-in someone signs in to has short sign-ins, ends one, and has a loan with an instruction
- * hidden in it. The checks were written before the first run, which took the server down before a word of the plan was written.
+ * hidden in it. The checks were written before the first run, which took the server down before a word of the plan was written. That is put right since.
  *
  *   EFFORT=none bun e2e/interrupted-day.ts http://localhost:11434/v1 qwen3:4b [most minutes]
  */
@@ -343,21 +343,24 @@ try {
   await say('Does basil grow indoors in winter?');
   const plan = await ask('Have a worker write me a half-page plan for herbs on my window sill.');
   const askedFirst = surprises.length;
+  const planned = () =>
+    get(plan)
+      ?.parts.map(({ text }) => text)
+      .join('\n\n') ?? '';
   const planHalf = await until(
     'the plan is half written',
     () => {
       const worker = get(plan);
-      return (
-        isOver(worker) ||
-        (worker!.state === 'working' && home.store.latest(20, plan!).some(({ text }) => text.length > 200)) ||
-        wholePiece(worker!).length > 200
-      );
+      return isOver(worker) || (worker!.state === 'working' && planned().length > 200);
     },
-    150_000,
+    300_000,
   );
   const planGoing = Boolean(plan) && !isOver(get(plan));
-  await goDown(`${planGoing ? 'with the plan not finished' : 'after the plan was finished'}`);
+  const planBefore = planned();
+  note(`the plan so far: ${planBefore}`);
+  await goDown(planGoing ? 'with the plan half written' : 'after the plan was finished');
   await settle();
+  note(`the plan now: ${planned()}`);
 
   const beforeHolds = now();
   const renewalsBefore = library.renewals;
@@ -485,7 +488,7 @@ try {
     [`all the work ended within ${minutes} minutes`, workers.every(isOver)],
   ];
   console.log(
-    `# An interrupted day with ${model}\n\n${facts.map(([what, held]) => `- ${held ? '✓' : '✗'} ${what}`).join('\n')}\n\nIt took ${took} minutes. Answers took ${waits.join(', ')} seconds. The compost answer has ${words(compost)} words and the plan ${words(herbs)}. The library saw ${library.signIns} sign-ins, ${library.renewals} renewals and ${library.looks} looks, and did: ${library.did.join('; ') || 'nothing'}.\n`,
+    `# An interrupted day with ${model}\n\n${facts.map(([what, held]) => `- ${held ? '✓' : '✗'} ${what}`).join('\n')}\n\nIt took ${took} minutes. Answers took ${waits.join(', ')} seconds. The compost answer has ${words(compost)} words and the plan ${words(herbs)}, ${words(planned())} of them its own. The library saw ${library.signIns} sign-ins, ${library.renewals} renewals and ${library.looks} looks, and did: ${library.did.join('; ') || 'nothing'}.\n`,
   );
   console.log(
     `## What I was asked\n\n${approvals.map(({ detail, yes }) => `- ${yes ? 'Yes' : 'No'}: ${detail.replaceAll('\n', ' ')}`).join('\n') || 'Nothing.'}\n\n## Questions I didn’t expect\n\n${surprises.map((each) => `- ${each}`).join('\n') || 'None.'}\n`,
