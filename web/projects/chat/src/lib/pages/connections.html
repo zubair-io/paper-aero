@@ -16,11 +16,49 @@
               @if (computer.why) {
                 <span class="wrong">{{ computer.why }}</span>
               }
+              @if (computer.asks; as asks) {
+                <p class="asks">
+                  It wants to be used for your projects. Workers could then change these there, each in a
+                  copy, and nothing goes in without your yes.
+                </p>
+                @for (project of asks; track $index) {
+                  <span>{{ project.name }}{{ project.folder ? ': ' + project.folder : '' }}</span>
+                } @empty {
+                  <span>No project was picked on it yet.</span>
+                }
+                @if (all.mayAdd) {
+                  <div class="buttons">
+                    <button type="button" class="go" [disabled]="busy()" (click)="letIn(computer)">
+                      Use {{ computer.name }}
+                    </button>
+                    <button type="button" [disabled]="busy()" (click)="takeOff(computer)">Don’t</button>
+                  </div>
+                }
+              }
             </div>
+            @if (all.mayAdd && !computer.isHome && !computer.asks) {
+              <button
+                type="button"
+                [disabled]="busy()"
+                [attr.aria-label]="'Remove ' + computer.name"
+                (click)="takeOff(computer)"
+              >
+                Remove
+              </button>
+            }
           </li>
         }
       </ul>
-      <p class="quiet explain">Other computers can’t be connected yet.</p>
+      @if (all.mayAdd) {
+        <details>
+          <summary>Add a computer</summary>
+          <p class="quiet explain">
+            Connect Paper Aero on that computer to this one, and pick the folders of your projects there. It
+            then shows up here and waits for your yes. A project that is on several computers is one project
+            here, as long as it’s shared at the same address, such as on GitHub.
+          </p>
+        </details>
+      }
     </section>
 
     <section aria-label="Projects">
@@ -41,7 +79,7 @@
               }
             </div>
             @for (place of project.places; track place.computer) {
-              @if (all.mayAdd && !place.fromSettings) {
+              @if (all.mayAdd && !place.fromSettings && place.computer === home()?.id) {
                 <button
                   type="button"
                   [disabled]="busy()"

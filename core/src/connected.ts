@@ -1,19 +1,22 @@
 import { hostname } from 'node:os';
 import type { Capability } from './capability.ts';
+import type { Computers, LentProject, System } from './computers.ts';
 import type { Plugin, Plugins } from './plugins.ts';
-import { HOME, NO_WALLS, type KnownProject, type Projects } from './projects.ts';
+import { HOME, NO_WALLS, NOT_ON, type KnownProject, type Projects } from './projects.ts';
 import { canShut } from './workshop.ts';
 
 export interface Computer {
   id: string;
   name: string;
-  system: 'mac' | 'linux' | 'windows' | 'other';
+  system: System;
   isHome: boolean;
   on: boolean;
   seen: number | null;
   /** Whether workers can change projects there, and if not, why, as a sentence. */
   works: boolean;
   why: string | null;
+  /** Set while it waits for the person's yes: the projects they picked on it. Nothing is asked of it before that. */
+  asks: Pick<LentProject, 'name' | 'folder' | 'remote'>[] | null;
 }
 
 export interface DataSource {
@@ -33,18 +36,23 @@ export class Connected {
   constructor(
     private readonly plugins: Plugins,
     private readonly projects: Projects,
+    private readonly others: Computers,
     private readonly capabilities: Capability[],
     private readonly name = hostname().replace(/\.(local|lan|home)$/i, ''),
   ) {}
 
   /** Folders and addresses only go to someone who may change them. */
   all(mayAdd: boolean): { mayAdd: boolean; computers: Computer[]; projects: KnownProject[]; data: DataSource[] } {
-    const why = !this.projects.isOn ? 'Projects aren’t switched on here.' : canShut() ? null : NO_WALLS;
-    const home: Computer = { id: HOME, name: this.name, system: SYSTEMS[process.platform] ?? 'other', isHome: true, on: true, seen: null, works: why === null, why };
+    const why = !this.projects.isOn ? NOT_ON : canShut() ? null : NO_WALLS;
+    const home: Computer = { id: HOME, name: this.name, system: SYSTEMS[process.platform] ?? 'other', isHome: true, on: true, seen: null, works: why === null, why, asks: null };
+    const others = this.others.all().map(({ id, name, system, on, seen, works, why, isIn, projects }): Computer => ({
+      id, name, system, isHome: false, on, seen, works, why,
+      asks: isIn ? null : projects.map(({ name, folder, remote }) => ({ name, folder: mayAdd ? folder : '', remote })),
+    }));
     const projects = this.projects.all();
     return {
       mayAdd,
-      computers: [home],
+      computers: [home, ...others],
       projects: mayAdd ? projects : projects.map((project) => ({ ...project, places: project.places.map((place) => ({ ...place, folder: '' })) })),
       data: [...this.capabilities.filter(({ handsOn }) => !handsOn).map(fromHost), ...this.plugins.all().map((plugin) => fromPlugin(plugin, mayAdd))],
     };

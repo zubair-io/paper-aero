@@ -1319,7 +1319,7 @@ export class Workers {
       }
       if (!text.trim()) throw new ModelError('The model stopped answering.', true);
       const title = titleNow(text, part.title);
-      this.savePart(worker.id, position, { title, text: [notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), ...web.flatMap((each) => each.receipt?.(worker) ?? [])].join('\n\n'), state: 'done', fault: '' });
+      this.savePart(worker.id, position, { title, text: [notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), ...(await Promise.all(web.map((each) => each.receipt?.(worker) ?? ''))).filter(Boolean)].join('\n\n'), state: 'done', fault: '' });
       if (held) {
         // An answer they picked from the list was for this part. Anything else may matter to the parts before it.
         const alone = !worker.parts.some(({ state }, i) => i !== position && state === 'done');
