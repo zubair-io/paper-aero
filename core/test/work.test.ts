@@ -483,6 +483,7 @@ describe('workers', () => {
     expect(notAgain(`### Again\n\n${due}\n\n### Next\n\nYes.\n\n${code}\n\nRenew it before then.`, before)).toBe(`### Next\n\nYes.\n\n${code}\n\nRenew it before then.`);
     expect(notAgain('### Due\n\nPiranesi is due much later.\n\n- one\n\n  more of it', before)).toBe('### Due\n\nPiranesi is due much later.\n\n- one\n\n  more of it');
     expect(notAgain(`### Due\n\n${due}`, before)).toBe(`### Due\n\n${due}`);
+    expect(notAgain(`This is what there is:\n\n${due}\n\nNothing else.`, before)).toBe(`This is what there is:\n\n${due}\n\nNothing else.`);
   });
 
   test('a link to a page it never opened is taken away', () => {

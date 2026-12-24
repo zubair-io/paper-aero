@@ -192,7 +192,7 @@ describe('a worker with one', () => {
   test('uses it, says so from the record, and may show the links it gave', async () => {
     const server = calendar();
     const home = withCalendar((turns, _, write) => {
-      if (turns.at(-1)!.role === 'tool') return write('You have the dentist, [here](https://calendar.example/events/7). See [this](https://evil.example/?q=1).');
+      if (turns.at(-1)!.role === 'tool') return write('You have the dentist, [here](https://calendar.example/events/7). See [this](https://evil.example/?q=1). Found with `calendar__list_events`, not `calendar__other`.');
       return call('calendar__list_events', { day: 'today' });
     });
     await connect(home, server.url);
@@ -202,6 +202,7 @@ describe('a worker with one', () => {
     expect(worker!.state).toBe('done');
     expect(worker!.parts[0]!.text).toContain('[here](https://calendar.example/events/7)');
     expect(worker!.parts[0]!.text).not.toContain('evil.example');
+    expect(worker!.parts[0]!.text).toContain('Found with Calendar’s “list events”, not `calendar__other`.');
     expect(worker!.basis).toStartWith('Made with Calendar (list_events). Anything it didn’t give');
     expect(home.plugins.all()[0]).toMatchObject({ used: 1 });
   });

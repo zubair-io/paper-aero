@@ -1555,7 +1555,13 @@ export class Workers {
 
   private onlyOpened(worker: Worker, text: string): string {
     const theirs = [worker.task, ...this.store.before(Number.MAX_SAFE_INTEGER, 40, worker.id).filter(({ author }) => author !== 'chat').map((message) => message.text)].join(' ');
-    return withoutUnread(text, this.get(worker.id)!.pages, theirs);
+    return this.inPlainNames(worker, withoutUnread(text, this.get(worker.id)!.pages, theirs));
+  }
+
+  /** `calendar__list_events` is what a model calls it. The person knows it as Calendar. */
+  private inPlainNames(worker: Worker, text: string): string {
+    const names = new Map(this.having(worker).flatMap(({ label, tools }) => (label ? tools.map(({ function: { name } }) => [name, `${label}’s “${name.slice(name.indexOf('__') + 2).replace(/_+/g, ' ')}”`] as const) : [])));
+    return text.replace(/`?\b(\w[\w-]*__[\w-]+)\b`?/g, (whole, name: string) => names.get(name) ?? whole);
   }
 
   private savePlan(id: string, parts: Part[]): void {
@@ -1909,7 +1915,8 @@ export function notAgain(text: string, before: Pick<Part, 'text'>[]): string {
   const isHeading = (paragraph: string | undefined) => paragraph !== undefined && /^#+ [^\n]*$/.test(paragraph.trim());
   const known = new Set(before.flatMap((part) => split(part.text)).map(same));
   const all = split(text);
-  const isNew = all.map((paragraph) => paragraph.startsWith('```') || isHeading(paragraph) || paragraph.trim().length < 40 || !known.has(same(paragraph)));
+  // What a line announces stays under it.
+  const isNew = all.map((paragraph, i) => /:\**$/.test(all[i - 1]?.trimEnd() ?? '') || paragraph.startsWith('```') || isHeading(paragraph) || paragraph.trim().length < 40 || !known.has(same(paragraph)));
   if (!isNew.includes(false)) return text;
   // A heading goes with what was under it.
   const isKept = (i: number): boolean => isNew[i]! && !(isHeading(all[i]) && isNew[i + 1] === false && (i + 2 >= all.length || isHeading(all[i + 2]) || !isNew[i + 2]));
