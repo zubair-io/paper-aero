@@ -72,6 +72,8 @@ const connectCompatible: Connect = ({ url, key }, name, isOllama) =>
 const CHAT_MODEL = 'chat model';
 const WORKER_MODEL = 'worker model';
 const LOOK_MS = 8_000;
+/** A model can be loaded anew with another size at any time. */
+const LEARNED_FOR_MS = 5 * 60_000;
 const USED_UP_MS = 3_600_000;
 const NEARLY_EMPTY = 0.15;
 const NOT_CHAT = /embed|whisper|tts|dall-e|image|moderation|rerank|transcribe|audio|realtime|bge-|sora/i;
@@ -80,7 +82,8 @@ const NOT_CHAT = /embed|whisper|tts|dall-e|image|moderation|rerank|transcribe|au
 export class Desk {
   private readonly lanes = new Map<string, Lane>();
   private readonly ollama = new Map<string, Promise<boolean>>();
-  private readonly learned = new Set<string>();
+  /** When each model’s size was last asked for. */
+  private readonly learned = new Map<string, number>();
   /** Keys that belong to the app around this one stay in memory, so there's no second copy to look after. */
   private readonly hostKeys = new Map<string, string | null>();
   private readonly closed = new AbortController();
@@ -222,7 +225,7 @@ export class Desk {
           effort,
         );
         save(reply.tokensIn, reply.tokensOut);
-        if (isOllama && !this.learned.has(model.id)) void this.learnContext(connection, model);
+        if (isOllama && this.now() - (this.learned.get(model.id) ?? -Infinity) > LEARNED_FOR_MS) void this.learnContext(connection, model);
         return reply;
       } catch (error) {
         if (heard) save(Math.ceil(JSON.stringify(turns).length / 4), Math.ceil(heard / 4));
@@ -407,7 +410,7 @@ export class Desk {
     const body = (await response?.json().catch(() => null)) as { models?: { name: string; context_length?: number }[] } | null;
     const loaded = body?.models?.find(({ name }) => name === model.name || name === `${model.name}:latest`)?.context_length;
     if (!loaded) return;
-    this.learned.add(model.id);
+    this.learned.set(model.id, this.now());
     this.changeModel(model.id, { context: loaded });
   }
 }

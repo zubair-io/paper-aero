@@ -117,7 +117,11 @@ const MOST_HANDED_ON = 6_000;
 const MOST_UNREAD = 4;
 /** How often it tries again with half as much to read. */
 const MOST_SQUEEZES = 3;
+const MOST_CUTS = 3;
 const UNREAD = 'Your last tool call could not be read, so nothing happened. Make that one call again. If you have nothing left to do, write your answer without a tool.';
+const RAN_OUT = 'You ran out of room before that was finished, so nothing of it happened. Do it in smaller pieces: one short tool call at a time. For a long file, write a first part of it that is complete, and add to it with change_file.';
+const GO_ON = 'You ran out of room there. Go on from exactly where you stopped, without repeating anything or saying that you go on.';
+const CUT_SHORT = '(It ends here because the model ran out of room.)';
 const NOTHING_CAME = 'Nothing came from you. You have what you need: make the next tool call now, a different one from the last, or write the record of this step.';
 const RECORD = `Now write the record of this step for someone who wasn't there and wants to use it, in under 100 words: what there is, how to run it, what it did when you ran it, and what doesn't work or wasn't tried. Leave out how you got there, your own test mistakes and the code.`;
 const SHORT = `Write what the person reads first, in under 100 words and with no heading:
@@ -726,7 +730,7 @@ export class Workers {
           {
             role: 'user',
             content: this.handsOn(worker)
-              ? `Split this work into steps by calling plan. Use one step if it's small, and at most 5. Each step leaves something that runs, and the next one builds on it. Make the smallest thing that does the job first, and end with a step that tests the whole thing against what was asked, with something you didn't make yourself where there is any. Title each step in two to five words, by what it makes.`
+              ? `Split this work into steps by calling plan. Use one step if it changes one file or is small in another way, and at most 5. Each step leaves something that runs, and the next one builds on it. Make the smallest thing that does the job first, and end with a step that tests the whole thing against what was asked, with something you didn't make yourself where there is any. Title each step in two to five words, by what it makes.`
               : `Split this work into parts by calling plan. ${length ? `They want about ${length} words in all, so use at most ${most} ${most === 1 ? 'part' : 'parts'}.` : "Use one part if it's small, and at most 5."} Each part is a different question that the task needs answered, titled in two to five words. Don't add an introduction, a summary or a conclusion: those are written for you.`,
           },
         ],
@@ -1067,6 +1071,8 @@ export class Workers {
     };
     for (let round = 0; round < CHECK_ROUNDS; round++) {
       const last = round === CHECK_ROUNDS - 1;
+      // Without tools there is no call that can break.
+      const offered = inPlainWords ? [] : last ? [form] : [...this.leftOf(outside.flatMap(({ tools }) => tools), outside, worker), form];
       let raw = '';
       const request = (): Promise<Reply> => {
         raw = '';
@@ -1075,9 +1081,8 @@ export class Workers {
           priority: LATER,
           signal,
           effort: 'medium',
-          turns: fitted(turns, room),
-          // Without tools there is no call that can break.
-          tools: inPlainWords ? [] : last ? [form] : [...this.leftOf(outside.flatMap(({ tools }) => tools), outside, worker), form],
+          turns: fitted(turns, room - sizeOf(offered)),
+          tools: offered,
           onText: (words) => (raw += words),
         }).catch((error: unknown) => {
           // Making room for an answer is no reason to forget what was read, or to stop reading.
@@ -1206,6 +1211,8 @@ export class Workers {
     let acted = !!held || part.text !== '';
     let spoken = '';
     let squeezed = 0;
+    let cuts = 0;
+    let goingOn = false;
     let made = !!held || (part.text !== '' && !cameToNothing(part));
     let reminded = 0;
     let room = this.room(worker);
@@ -1219,17 +1226,18 @@ export class Workers {
         let raw = '';
         let begun = false;
         const before = text;
+        const offered = round < most && !recording ? this.leftOf(tools, web, worker) : [];
         const asking = this.desk.ask(this.choice(worker), {
           purpose: 'worker',
           priority: LATER,
           signal,
           effort: 'medium',
-          turns: fitted(turns, room),
-          tools: round < most && !recording ? this.leftOf(tools, web, worker) : [],
+          turns: fitted(turns, room - sizeOf(offered)),
+          tools: offered,
           onText: (words) => {
             raw += words;
             if (/^\s*D?o?n?e?\.?\s*$/.test(raw) && carryingOn) return;
-            write(begun ? words : `${text ? '\n\n' : ''}${raw.trimStart()}`);
+            write(begun || goingOn ? words : `${text ? '\n\n' : ''}${raw.trimStart()}`);
             begun = true;
           },
         });
@@ -1246,6 +1254,18 @@ export class Workers {
           text = before;
           this.live.set(key, text);
           continue;
+        }
+        goingOn = false;
+        if (reply.cut) {
+          const context = this.contextOf(worker);
+          if (!reply.tokensIn || reply.tokensIn + reply.tokensOut > context * 0.8) room /= 2;
+          if (++cuts <= MOST_CUTS && round < most) {
+            goingOn = !handsOn && raw.trim() !== '';
+            if (raw.trim()) turns.push({ role: 'assistant', content: raw });
+            turns.push({ role: 'user', content: goingOn ? GO_ON : recording ? `You ran out of room. Use fewer words. ${RECORD}` : RAN_OUT });
+            continue;
+          }
+          if (raw.trim()) write(`…\n\n${CUT_SHORT}`);
         }
         const question = reply.toolCalls.find(({ function: { name } }) => name === 'ask_person');
         const input = question ? readArguments(question) : {};
@@ -1418,8 +1438,8 @@ export class Workers {
     ];
     const write = async (): Promise<string> => {
       let summary = '';
-      await this.desk.ask(choice, { purpose: 'worker', priority: LATER, signal, effort: 'low', turns, onText: (text) => (summary += text) });
-      return summary;
+      const { cut } = await this.desk.ask(choice, { purpose: 'worker', priority: LATER, signal, effort: 'low', turns, onText: (text) => (summary += text) });
+      return cut ? '' : summary;
     };
     const first = await write();
     if (this.isCall(worker, first)) return '';
@@ -1523,7 +1543,11 @@ export class Workers {
 
   /** How many characters fit in this worker's model, leaving space for what it writes. */
   private room(worker: Worker): number {
-    return (this.desk.byId(worker.model)?.model.context ?? 32_000) * CHARS_PER_TOKEN * 0.65;
+    return this.contextOf(worker) * CHARS_PER_TOKEN * 0.65;
+  }
+
+  private contextOf(worker: Worker): number {
+    return this.desk.byId(worker.model)?.model.context ?? 32_000;
   }
 
   private background(worker: Worker, more: Capability[] = []): string {
@@ -1970,14 +1994,22 @@ const FORGOTTEN = '[Left out to save space. Look again if you need it.]';
 const WORTH_SHORTENING = 300;
 const WORTH_CLIPPING = 1_500;
 
+const sizeOf = (sent: Turn | Tool[]): number => JSON.stringify(sent).length;
+
 /** Shortens the oldest things it read and wrote until everything fits. The latest few only get clipped, and only when that wasn't enough. */
 export function fitted(turns: Turn[], room: number): Turn[] {
-  const size = (turn: Turn) => JSON.stringify(turn).length;
-  let over = turns.reduce((sum, turn) => sum + size(turn), 0) - room;
+  const lastSaid = turns.findLastIndex(({ role }) => role === 'assistant');
+  let over = turns.reduce((sum, turn) => sum + sizeOf(turn), 0) - room;
   const shorter = turns.map((turn, i) => {
     if (over <= 0 || i >= turns.length - 4) return turn;
     const short = shortened(turn);
-    over -= size(turn) - size(short);
+    over -= sizeOf(turn) - sizeOf(short);
+    return short;
+  }).map((turn, i) => {
+    // Long files it wrote a moment ago are in its folder. Only the very last has to stay whole.
+    if (over <= 0 || turn.role !== 'assistant' || i === lastSaid) return turn;
+    const short = shortened(turn);
+    over -= sizeOf(turn) - sizeOf(short);
     return short;
   });
   return shorter
