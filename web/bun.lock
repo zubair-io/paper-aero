@@ -15,6 +15,7 @@
         "@simplewebauthn/browser": "^14.2.0",
         "marked": "^18.4.4",
         "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
+        "phonon-tts": "0.10.1",
         "rxjs": "~7.8.0",
         "tslib": "^2.3.0",
         "turndown": "^7.2.5",
@@ -933,6 +934,8 @@
     "path-scurry": ["path-scurry@2.0.2", "", { "dependencies": { "lru-cache": "^11.0.0", "minipass": "^7.1.2" } }, "sha512-3O/iVVsJAPsOnpwWIeD+d6z/7PmqApyQePUtCndjatj/9I5LylHvt5qluFaBT3I5h3r1ejfR056c+FCv+NnNXg=="],
 
     "path-to-regexp": ["path-to-regexp@8.4.2", "", {}, "sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA=="],
+
+    "phonon-tts": ["phonon-tts@0.10.1", "", {}, "sha512-SkePbPkYTs7vjaQdwgn0wmQIu/klJAErmREOct7zzmx1fn3RR52Sl3U2JQFWLdlld9HYk2mQPgL0qNoRJ2s08w=="],
 
     "picocolors": ["picocolors@1.1.1", "", {}, "sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA=="],
 

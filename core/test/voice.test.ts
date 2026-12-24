@@ -72,4 +72,40 @@ describe('speech models', () => {
     expect(asked).toHaveLength(2);
     home.close();
   });
+
+  test('makes the voice model smaller while it arrives, and keeps that', async () => {
+    const numbers = Array.from({ length: 64 }, (_, i) => (i % 2 ? -1 : 1) * (i < 32 ? 1 : 0.5));
+    const bf16 = new Uint8Array(new Uint16Array(new Uint32Array(new Float32Array(numbers).buffer).map((n) => n >>> 16)).buffer);
+    const tensor = (at: number, shape: number[]) => ({ dtype: 'BF16', shape, data_offsets: [at, at + 128] });
+    const header = new TextEncoder().encode(
+      JSON.stringify({
+        'mimi.encoder.weight': tensor(0, [64]),
+        'flow_lm.transformer.layers.0.linear1.weight': tensor(128, [2, 32]),
+        'flow_lm.bos_emb': tensor(256, [64]),
+      }),
+    );
+    const size = new Uint8Array(BigUint64Array.of(BigInt(header.length)).buffer);
+    const { home, asked, get } = withDownloads(() => new Response(new Blob([size, header, bf16, bf16, bf16])));
+    const path = '/voice/models/kyutai/pocket-tts-without-voice-cloning/languages/english_2026-10/model.gguf';
+    const made = Buffer.from(await (await get(path)).arrayBuffer());
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toEndWith('/languages/english_2026-10/model.safetensors');
+    expect(made.toString('utf8', 0, 4)).toBe('GGUF');
+    expect(made.includes('mimi.encoder')).toBe(false);
+    // Two blocks of a scale and 32 steps, filled up to 96 bytes, then the numbers that stay as they were.
+    const [shrunk, kept] = [made.subarray(-224, -128), made.subarray(-128)];
+    expect([...shrunk.subarray(2, 6)]).toEqual([127, 129, 127, 129]);
+    expect(new DataView(shrunk.buffer, shrunk.byteOffset).getFloat16(34, true)).toBeCloseTo(0.5 / 127, 5);
+    expect([...kept]).toEqual([...bf16]);
+    home.close();
+  });
+
+  test('a voice model that stops arriving halfway is asked for again', async () => {
+    const { home, asked, get } = withDownloads(() => new Response(new Uint8Array(4)));
+    const path = '/voice/models/kyutai/pocket-tts-without-voice-cloning/languages/english_2026-10/model.gguf';
+    expect((await get(path)).status).toBe(502);
+    expect((await get(path)).status).toBe(502);
+    expect(asked).toHaveLength(2);
+    home.close();
+  });
 });

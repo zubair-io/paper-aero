@@ -91,11 +91,17 @@ h1 {
   background: var(--yours);
 }
 
-.quiet {
+.quiet,
+.credit {
   margin: 0;
   max-width: 40ch;
   color: var(--transit-ink-2);
   font: var(--transit-callout-font);
+}
+
+.credit a {
+  margin-inline-start: 0.4em;
+  color: inherit;
 }
 
 @keyframes breathe {
