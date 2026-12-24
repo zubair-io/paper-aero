@@ -138,6 +138,38 @@ describe.skipIf(!canShut)('building', () => {
     expect(home.workers.all()[0]!.parts[0]!.text).toContain('`sh hello.sh` worked');
   });
 
+  test('a model whose calls for files always come out broken still finishes the step, without starting it again', async () => {
+    let broken = 0;
+    const alone: string[] = [];
+    const sent: number[] = [];
+    const files = ['a', 'b', 'c', 'd'];
+    const model = scripted(async (turns: Turn[], write, _, tools) => {
+      if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Letters', task: 'Build letters', difficulty: 2, needs: ['build'] });
+      if (has(tools, 'plan')) return call('plan', { parts: ['One'] });
+      if (last(turns).startsWith('Now write the record')) return write('The letters are there.');
+      if (!JSON.stringify(turns).includes('Do step 1')) return write('Done.');
+      sent.push(turns.length);
+      const next = files.find((name) => !JSON.stringify(turns).includes(`Saved ${name}.txt`));
+      if (has(tools, 'run')) {
+        if (next) throw (broken++, new Unreadable());
+        return turns.at(-1)!.role === 'tool' ? write('It works.') : call('run', { command: 'cat *.txt' });
+      }
+      alone.push(last(turns));
+      // Once it says something else, and gets its tools back.
+      write(alone.length === 2 ? 'I will write the next one.' : `FILE: ${next}.txt\n${next}\nEND FILE\n`);
+    });
+    const home = openWith(model, folder(), { capabilities: [workshop({ folder: folder() })!] });
+    home.say('Build letters.');
+    await home.idle();
+    const [worker] = home.workers.all();
+    expect(worker!.parts[0]!.text).toStartWith('The letters are there.');
+    expect(worker!.parts[0]!.text).toContain('`cat *.txt` worked');
+    expect(broken).toBe(6);
+    expect(alone).toHaveLength(5);
+    expect(alone.every((said) => said.startsWith('Your tool calls keep coming out broken') && said.includes('END FILE'))).toBe(true);
+    expect(sent.filter((length) => length === 2)).toHaveLength(1);
+  });
+
   test('a call written out in words isn’t work, and a step where nothing was made says so', async () => {
     const said: string[] = [];
     let short = '';
@@ -247,6 +279,8 @@ test('old files and output are left out first when a model can take in little', 
   expect(JSON.stringify(latest).length).toBeLessThan(6_300);
   expect(latest.at(-2)).toEqual(turns.at(-2)!);
   expect(latest.at(-4)).toMatchObject({ tool_calls: [{ function: { arguments: '{"path":"a"}' } }] });
+  const inWords = turns.with(2, { role: 'assistant', content: `Here:\nFILE: a.ts\n${long}\nEND FILE\nThat is it.` });
+  expect(fitted(inWords, 10_000)[2]).toEqual({ role: 'assistant', content: 'Here:\n(a.ts is in the folder.)\nThat is it.' });
   const kept = [...turns];
   expect(inRoom(kept, 1_000_000)).toEqual(turns);
   inRoom(kept, 15_000);
