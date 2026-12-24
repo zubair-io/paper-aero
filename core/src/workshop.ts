@@ -86,6 +86,11 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
     return copy;
   };
 
+  /** Tidying up is never a reason for the work to fail. */
+  const clear = async (worker: Worker, copy: Copy, commit?: string) => {
+    if (await copy.clear(commit).catch(() => false)) copies.delete(worker.id);
+  };
+
   const act = async (name: string, input: Record<string, unknown>, worker: Worker, signal: AbortSignal): Promise<string> => {
     if (project) await copyFor(worker);
     const place = placeOf(worker);
@@ -170,7 +175,7 @@ A test you made with the same numbers and beliefs as the code proves nothing, be
         `<details>\n<summary>${lines.length ? `What it ran: ${count}` : 'It ran nothing in this part'}</summary>`,
         ...(shown.length < lines.length ? [`The last ${shown.length}:`] : []),
         ...(shown.length ? [shown.join('\n')] : []),
-        `${files} ${files === 1 ? 'file' : 'files'} in \`${placeOf(worker)}\`.`,
+        project ? `Its copy of ${project.name} is cleared away once the change is in.` : `${files} ${files === 1 ? 'file' : 'files'} in \`${placeOf(worker)}\`.`,
         '</details>',
       ].join('\n\n');
     },
@@ -178,12 +183,14 @@ A test you made with the same numbers and beliefs as the code proves nothing, be
       async whenDone(worker: Worker): Promise<Ask | null> {
         const copy = await copyFor(worker);
         const offer = await copy.offer(worker.title, worker.summary ?? '');
+        if (!offer) await clear(worker, copy);
         return offer && asking(project, offer);
       },
       async afterYes(input: Record<string, unknown>, { worker }: Use): Promise<After> {
         const copy = await copyFor(worker);
         const { commit, base, branch } = input as Pick<Offer, 'commit' | 'base' | 'branch'>;
         const merged = await copy.merge({ commit, base, branch });
+        if (merged.went === 'in') await clear(worker, copy, commit);
         if (merged.went === 'in') return { said: `It’s in ${project.name}${branch && `, on ${branch}`}, as ${commit.slice(0, 8)}.` };
         if (merged.went === 'blocked') return { said: `Nothing was changed. Git wouldn’t put it in: ${merged.why}`, blocked: true };
         const clashes = await copy.catchUp();
