@@ -684,6 +684,8 @@ export class Workers {
   }
 
   private async plan(worker: Worker, signal: AbortSignal): Promise<void> {
+    const length = this.handsOn(worker) ? null : lengthAsked(theirPart(worker.task));
+    const most = length ? Math.min(MOST_PARTS, Math.max(1, Math.round(length / 130))) : MOST_PARTS;
     if (!this.pending(worker.id).length && this.isLookup({ ...worker, words: theirPart(worker.task) })) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]);
     const seen = this.pending(worker.id);
     this.set(worker.id, { state: 'working', doing: 'Planning the work' });
@@ -707,7 +709,7 @@ export class Workers {
             role: 'user',
             content: this.handsOn(worker)
               ? `Split this work into steps by calling plan. Use one step if it's small, and at most 5. Each step leaves something that runs, and the next one builds on it. Make the smallest thing that does the job first, and end with a step that tests the whole thing against what was asked, with something you didn't make yourself where there is any. Title each step in two to five words, by what it makes.`
-              : `Split this work into parts by calling plan. Use one part if it's small, and at most 5. Each part is a different question that the task needs answered, titled in two to five words. Don't add an introduction, a summary or a conclusion: those are written for you.`,
+              : `Split this work into parts by calling plan. ${length ? `They want about ${length} words in all, so use at most ${most} ${most === 1 ? 'part' : 'parts'}.` : "Use one part if it's small, and at most 5."} Each part is a different question that the task needs answered, titled in two to five words. Don't add an introduction, a summary or a conclusion: those are written for you.`,
           },
         ],
       },
@@ -716,7 +718,7 @@ export class Workers {
       .map((part) => asText(part && typeof part === 'object' ? ((part as { title?: unknown }).title ?? '') : part))
       .map((title) => title.replace(/^(part\s*)?\d+[.:)]\s*/i, '').slice(0, 80))
       .filter(Boolean)
-      .slice(0, MOST_PARTS);
+      .slice(0, most);
     this.savePlan(worker.id, (titles.length ? titles : [worker.title]).map((title) => ({ title, text: '', state: 'waiting', fault: '' })));
     this.applied(seen);
   }
@@ -1129,6 +1131,7 @@ export class Workers {
     const web = this.having(worker);
     const acts = web.flatMap((each) => each.acts ?? []);
     const onlyReads = worker.task.startsWith(READ_FIRST);
+    const length = handsOn ? null : lengthAsked(theirPart(worker.task));
     const ordered = !handsOn && !onlyReads && acts.length > 0 && ORDERS.test(theirPart(worker.task)) && (worker.parts.length === 1 || ORDERS.test(part.title));
     const outside = web.some(({ readsOutside }) => readsOutside);
     const tools = [...(outside ? [] : privateTools), ...web.flatMap((capability) => capability.tools), ASK_PERSON].filter(({ function: { name } }) => !onlyReads || !acts.includes(name));
@@ -1137,10 +1140,10 @@ export class Workers {
       : ordered && worker.parts.length > 1
         ? `Do part ${position + 1} now, "${part.title}", with your tools. Then write in a sentence or two what you did and what came of it, without a title.`
       : worker.parts.length > 1
-        ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. About 80 to 250 words, and shorter if that says it. A table or code can come on top.`
+        ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. ${length ? `They want about ${length} words in all, so at most ${Math.round(length / worker.parts.length)} here, tables included.` : 'About 80 to 250 words, and shorter if that says it. A table or code can come on top.'}`
         : this.isLookup({ ...worker, words: theirPart(worker.task) })
           ? 'Look it up now, and stop looking as soon as you have it. If you find nothing, look once more across every kind of thing you can search, and leave out any dates you limited it to. Then write only the answer, to the person, as short as says it, with who it is from, when, and where you found it. If it isn’t there, name what you searched, and never say more is missing than that. If you can’t tell part of what they asked, such as what an unreadable message is about, say so.'
-          : 'Do the work now. Write only the finished piece.';
+          : `Do the work now. Write only the finished piece.${length ? ` They want about ${length} words at most.` : ''}`;
     const turns: Turn[] = held
       ? [{ role: 'system', content: this.background(worker) }, ...held.turns.slice(1), { role: 'tool', tool_call_id: held.call, content: this.answerFor(held, answers) }]
       : [
@@ -1594,6 +1597,17 @@ function shown({ id, question, mind, yes, no }: Pending): Approval {
 const sameCall = (tool: string, input: Record<string, unknown>): string => `${tool} ${fingerprint(input)}`;
 export const taskOf = (task: string, words: string): string => `${task}${THEIR_WORDS}${words}`;
 const theirPart = (task: string): string => task.split(THEIR_WORDS).at(-1)!;
+
+const PAGES: Record<string, number> = { half: 0.5, one: 1, single: 1, two: 2, three: 3 };
+const WORDS_ON_A_PAGE = 400;
+/** How many words they want at most, when they said how long it should be: "a one-page plan", "in 200 words". */
+export function lengthAsked(text: string): number | null {
+  const words = /\b(\d{2,4})[- ]words?\b/i.exec(text);
+  if (words) return Number(words[1]);
+  const pages = /\b(half|one|single|two|three|[1-3])(?: an?)?[- ]page(?:r|s)?\b(?! (?:web|site|app))/i.exec(text)?.[1]?.toLowerCase();
+  if (pages) return (PAGES[pages] ?? Number(pages)) * WORDS_ON_A_PAGE;
+  return /\b(one|single|short) paragraph\b/i.test(text) ? 100 : null;
+}
 
 /** Asks for one thing, in few words. */
 export function isOneQuestion(text: string): boolean {
