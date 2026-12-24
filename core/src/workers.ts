@@ -91,6 +91,11 @@ const ACTIVE = new Set<WorkerState>(['queued', 'working', 'needs_you']);
 const MOST_AT_ONCE = 10;
 const MOST_PARTS = 8;
 const TOOL_ROUNDS = 12;
+/** The hardest that still counts as looking something up. */
+const EASY = 2;
+/** Beyond this many characters, even one answer gets a short version. */
+const LONGEST_ANSWER = 1_200;
+const THEIR_WORDS = '\n\nTheir own words:\n';
 const MOST_UNREAD = 4;
 /** How often it tries again with half as much to read. */
 const MOST_SQUEEZES = 3;
@@ -597,7 +602,15 @@ export class Workers {
     return Boolean(question);
   }
 
+  /** One easy question about something private of theirs. Looking once answers it, so planning it would only repeat the looking. */
+  isLookup({ can, difficulty, words }: { can: string[]; difficulty: number; words: string }): boolean {
+    const given = this.capabilities.filter(({ name }) => can.includes(name));
+    const kept = given.length > 0 && given.every(({ isPrivate, readsOutside, handsOn }) => isPrivate && !readsOutside && !handsOn);
+    return kept && difficulty <= EASY && isOneQuestion(words);
+  }
+
   private async plan(worker: Worker, signal: AbortSignal): Promise<void> {
+    if (!this.pending(worker.id).length && this.isLookup({ ...worker, words: theirPart(worker.task) })) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]);
     const seen = this.pending(worker.id);
     this.set(worker.id, { state: 'working', doing: 'Planning the work' });
     const fields = await fillIn(
@@ -1041,7 +1054,9 @@ export class Workers {
       ? `Do step ${position + 1} now, "${part.title}", with your tools. ${(await Promise.all(web.map((each) => each.now?.(worker) ?? ''))).join('')}\n\nRun what you make. When the step really works, or you have tried hard and it doesn't, stop using tools.`
       : worker.parts.length > 1
         ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. About 80 to 250 words, and shorter if that says it. A table or code can come on top.`
-        : 'Do the work now. Write only the finished piece.';
+        : this.isLookup({ ...worker, words: theirPart(worker.task) })
+          ? 'Look it up now, and stop looking as soon as you have it. If you find nothing, look once more across every kind of thing you can search, and leave out any dates you limited it to. Then write only the answer, to the person, as short as says it, with who it is from, when, and where you found it. If it isn’t there, name what you searched, and never say more is missing than that.'
+          : 'Do the work now. Write only the finished piece.';
     const turns: Turn[] = held
       ? [{ role: 'system', content: this.background(worker) }, ...held.turns.slice(1), { role: 'tool', tool_call_id: held.call, content: this.answerFor(held, answers) }]
       : [
@@ -1211,8 +1226,40 @@ export class Workers {
 
   private async summarise({ id }: Worker, signal: AbortSignal): Promise<boolean> {
     this.renumber(id);
-    this.set(id, { state: 'working', doing: 'Writing the short version' });
     const worker = this.get(id)!;
+    const summary = this.isItsOwnSummary(worker) ? worker.parts[0]!.text : await this.shorten(worker, signal);
+    if (this.pending(worker.id).length) return false;
+    const text = this.onlyOpened(worker, summary.trim()) || inShort(worker);
+    if (!this.handsOn(worker)) this.set(worker.id, { basis: [describeBasis(this.get(worker.id)!, this.usesOf(worker)), this.timesChecked(worker) === UNCHECKED && NOT_CHECKED].filter(Boolean).join(' ') });
+    const finished = { ...this.get(worker.id)!, summary: text };
+    for (const capability of this.having(worker)) {
+      const ask = await capability.whenDone?.(finished);
+      signal.throwIfAborted();
+      if (!ask) continue;
+      this.set(worker.id, { summary: text });
+      this.askFor(worker, capability, null, ask);
+      this.post(worker, text);
+      return true;
+    }
+    this.finish(worker.id, 'done', null, text);
+    return true;
+  }
+
+  /** What answers one easy question is short and written for them, so a shorter version of it only adds a chance to go wrong. */
+  private isItsOwnSummary(worker: Worker): boolean {
+    const [part, another] = worker.parts;
+    if (!part || another || worker.summary || part.text.length > LONGEST_ANSWER || part.text.startsWith(UNFINISHED) || this.isCall(worker, part.text)) return false;
+    return this.isLookup({ ...worker, words: theirPart(worker.task) });
+  }
+
+  /** A model without tools sometimes writes the call it would have made. That is no report. */
+  private isCall(worker: Worker, text: string): boolean {
+    const names = [...this.having(worker).flatMap(({ tools }) => tools), ...privateTools, ASK_PERSON].map((tool) => tool.function.name);
+    return looksLikeCall(text, names);
+  }
+
+  private async shorten(worker: Worker, signal: AbortSignal): Promise<string> {
+    this.set(worker.id, { state: 'working', doing: 'Writing the short version' });
     let summary = '';
     const uses = this.usesOf(worker);
     const really = uses.length ? ` What was really used, from the record: ${uses.join(' and ')}. The record counts over anything else, so say the same. Your tools are put away now because only the short version is left, not because they were missing.` : '';
@@ -1232,21 +1279,7 @@ export class Workers {
       ],
       onText: (text) => (summary += text),
     });
-    if (this.pending(worker.id).length) return false;
-    const text = this.onlyOpened(worker, summary.trim()) || worker.parts[0]!.text.split('\n\n')[0]!;
-    if (!this.handsOn(worker)) this.set(worker.id, { basis: [describeBasis(this.get(worker.id)!, uses), this.timesChecked(worker) === UNCHECKED && NOT_CHECKED].filter(Boolean).join(' ') });
-    const finished = { ...this.get(worker.id)!, summary: text };
-    for (const capability of this.having(worker)) {
-      const ask = await capability.whenDone?.(finished);
-      signal.throwIfAborted();
-      if (!ask) continue;
-      this.set(worker.id, { summary: text });
-      this.askFor(worker, capability, null, ask);
-      this.post(worker, text);
-      return true;
-    }
-    this.finish(worker.id, 'done', null, text);
-    return true;
+    return this.isCall(worker, summary) ? '' : summary;
   }
 
   /** "Calendar (list_events; add_event, with your yes)", for everything of theirs it really used. */
@@ -1429,6 +1462,40 @@ export class Workers {
 
 function shown({ id, question, mind, yes, no }: Pending): Approval {
   return { id, question, mind, yes, no };
+}
+
+/** What a worker is told: the model's account of it, and what they really said. */
+export const taskOf = (task: string, words: string): string => `${task}${THEIR_WORDS}${words}`;
+const theirPart = (task: string): string => task.split(THEIR_WORDS).at(-1)!;
+
+/** Asks for one thing, in few words. */
+export function isOneQuestion(text: string): boolean {
+  const words = text.trim();
+  return words.length <= 160 && words.split(/[?!]\s+|\.\s+(?=[A-Z])|\n+/).length === 1 && !AND_ANOTHER.test(words.replace(SAME_THING, ''));
+}
+/** "…, and what is it about?": the end of the same question, since it only points back. */
+const SAME_THING =
+  /\b(and|also)\b[\s,]+(also )?(how|what|when|who|whom|whose|where|which|why|is|are|was|were|do|does|did|has|have)\b((?=[^,;]*\b(it|that|this|they|them|he|she|him|her)\b)(\s+[\w’']+){1,5}|(\s+(from|for|about|with|to))?)[\s?.!]*$/i;
+const AND_ANOTHER = /;|\b(and|then|also|plus)\b[\s,]+(also |then |please )?(how|what|when|who|whom|whose|where|which|why|is|are|was|were|do|does|did|has|have|can|could|will|would|tell|show|give|find|check|look|list|compare|write|add|send)\b/i;
+
+/** Some of the piece itself, for when there is no short version of it. */
+function inShort({ parts }: Worker): string {
+  const { text } = parts[0]!;
+  return parts.length === 1 && text.length <= LONGEST_ANSWER ? text : text.split('\n\n')[0]!;
+}
+
+export function looksLikeCall(text: string, names: string[]): boolean {
+  if (/<\/?(tool_call|function_call|function|invoke|parameter)s?\b[^>]*>|<\|[\w-]+\|>/i.test(text)) return true;
+  const bare = text.trim().replace(/^```\w*\s*|\s*```$/g, '');
+  if (/^[{[]/.test(bare)) {
+    try {
+      JSON.parse(bare);
+      return true;
+    } catch {
+      // Words that only begin that way.
+    }
+  }
+  return names.some((name) => new RegExp(String.raw`["']${name}["']\s*[,}]|\b${name}\s*(\(\s*)?\{|\b${name}\(\s*(["')]|\w+\s*[=:])`).test(text));
 }
 
 /** Their own plain yes or no, with nothing else in it. Anything more is something to work on, not an answer. */

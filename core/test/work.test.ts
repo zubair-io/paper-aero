@@ -4,7 +4,7 @@ import { mayNeedMore, nameOf } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
 import { Unreadable } from '../src/model.ts';
 import { lastQuestion } from '../src/chat.ts';
-import { apartIn, corrected, describeWorker, isOnPage, oneLinkEach, renumbered, shortReplies, titleNow, wholePiece, withoutUnread } from '../src/workers.ts';
+import { apartIn, corrected, describeWorker, isOnPage, isOneQuestion, looksLikeCall, oneLinkEach, renumbered, shortReplies, titleNow, wholePiece, withoutUnread } from '../src/workers.ts';
 import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
 
 afterEach(cleanUp);
@@ -1023,5 +1023,83 @@ describe('choosing a model', () => {
 
     home.desk.keepInStep([]);
     expect(home.desk.models()).toEqual([]);
+  });
+});
+
+describe('one easy question about something of theirs', () => {
+  const tool = { type: 'function' as const, function: { name: 'find_texts', description: '', parameters: {} } };
+  const texts = { name: 'texts', summary: 'read their texts', about: 'You can read texts.', tools: [tool], readsOutside: false, isPrivate: true, doing: () => '', use: async () => 'Ann, 14:02: running late' };
+
+  /** Which forms and rounds a message costs. */
+  const costs = async (text: string, difficulty: number, more: object = {}, given = texts) => {
+    const asked: string[] = [];
+    const home = openWith(
+      everything(async (turns, write, _, tools) => {
+        const form = ['before_start', 'plan', 'check'].find((name) => has(tools, name));
+        if (form) asked.push(form);
+        if (form === 'plan') return call('plan', { parts: ['Who', 'When', 'What'] });
+        if (form || has(tools, 'keep_notes') || has(tools, 'follow_up')) return;
+        if (has(tools, 'ask_person')) return turns.at(-1)!.role === 'tool' ? write('Ann wrote at 14:02 that she is running late.') : (asked.push('look'), call('find_texts', {}));
+        if (turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off') || JSON.stringify(turns).includes('The work is finished')) return write('Looking.');
+        return call('hand_off', { title: 'Latest text', task: 'Find the latest text', difficulty, needs: ['texts'], ...more });
+      }),
+      folder(),
+      { capabilities: [given] },
+    );
+    home.say(text);
+    await home.idle();
+    return { asked, worker: home.workers.all()[0]! };
+  };
+
+  test('is looked up once, without a plan or a question first', async () => {
+    const { asked, worker } = await costs('What was my latest text?', 1);
+    expect(asked).toEqual(['look']);
+    expect(worker.state).toBe('done');
+    expect(worker.parts.map(({ text }) => text).join()).toContain('running late');
+    expect(worker.summary).toBe('Ann wrote at 14:02 that she is running late.');
+  });
+
+  test('a report that is only a call nobody made is replaced by the piece', async () => {
+    for (const broken of ['<tool_call>find_texts</tool_call>', '{"query": "latest"}', 'find_texts({"query": "latest"})']) {
+      const home = openWith(
+        scripted(async (turns, write, _, tools) => {
+          if (has(tools, 'plan')) return call('plan', { parts: ['Texts'] });
+          if (JSON.stringify(turns).includes('The work is finished')) return write(broken);
+          if (has(tools, 'ask_person')) return write('Ann writes most, and Bo is second.');
+          if (turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off')) return write('Looking.');
+          return call('hand_off', { title: 'Texts', task: 'Who writes most', difficulty: 3, needs: ['texts'] });
+        }),
+        folder(),
+        { capabilities: [texts] },
+      );
+      home.say('Who writes to me most?');
+      await home.idle();
+      expect(home.workers.all()[0]!.summary).toBe('Ann writes most, and Bo is second.');
+      expect(home.store.latest(10).some(({ text }) => text.includes(broken))).toBe(false);
+    }
+    for (const fine of ['It used find_texts (twice) and found two.', 'Run `find_texts` first.', '{Draft} Hello Ann', '[Ann](https://a.example) wrote.']) expect([fine, looksLikeCall(fine, ['find_texts'])]).toEqual([fine, false]);
+  });
+
+  test('a question that ends by pointing back is still one question', () => {
+    const one = ['What is my latest text message, and what is it about?', 'What was my latest text and who sent it?', 'Find the last note I wrote, and when was that?', 'What did Ann write and when?', 'Who texted me last, and what did they say'];
+    const two = [
+      'What is on my calendar tomorrow and how many steps did I take yesterday?',
+      'What is my latest text, and show it to Ann',
+      'What is it about and what is on my calendar?',
+      'What is my latest text and what is it about, and how many steps did I take?',
+      'What did Ann write; when was that?',
+      'What was my latest text and did that many people come to the party I gave in May?',
+    ];
+    expect(one.filter((text) => !isOneQuestion(text))).toEqual([]);
+    expect(two.filter(isOneQuestion)).toEqual([]);
+  });
+
+  test('anything bigger keeps its plan', async () => {
+    const planned = (asked: string[]) => asked.includes('plan') && asked.includes('before_start');
+    expect(planned((await costs('What was my latest text?', 3)).asked)).toBe(true);
+    expect(planned((await costs('What was my latest text? And who writes to me most?', 1)).asked)).toBe(true);
+    expect(planned((await costs('What is on my calendar tomorrow and how many steps did I take yesterday?', 1)).asked)).toBe(true);
+    expect(planned((await costs('What was my latest text?', 1, {}, { ...texts, readsOutside: true })).asked)).toBe(true);
+    expect(planned((await costs('What was my latest text?', 1, {}, { ...texts, isPrivate: false })).asked)).toBe(true);
   });
 });

@@ -10,7 +10,7 @@ import { ModelError, Unreadable, type ToolCall, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
 import { cleaned } from './web.ts';
-import { plainAnswer, SHUT_IN, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
+import { plainAnswer, SHUT_IN, taskOf, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
 
 export type Update =
   | { type: 'message'; message: Message }
@@ -37,6 +37,7 @@ const ASKED_ALREADY =
 const sendsOut = (task: string, where: string): string => `“${task}” may have something from your own things in it. May I send it to ${where}?`;
 const SENT_OUT = /^“([^”]*)” may have something from your own things in it\. May I send it to ([^]+)\?$/;
 const MOST_SENT = 600;
+const difficultyOf = (input: Record<string, unknown>): number => Math.min(5, Math.max(1, Math.round(Number(input['difficulty'])) || 3));
 /** It says it can't tell. What someone looked at for them may still hold it. */
 const CANT_SAY = /\b(i (don['’]t|do not) (know|have|see|recall)|i (can['’]t|cannot|couldn['’]t) (see|find|tell)|(not|never|isn['’]t|wasn['’]t) (been )?(mentioned|included|given|stated)|no .{1,60} (was|were|is) (mentioned|included|given|stated))\b/i;
 const lookAgain = (places: Capability[]): string =>
@@ -311,7 +312,9 @@ export class Chat {
     if (!starting || this.questionsInARow(question) >= MOST_QUESTIONS) return null;
     // Someone who has the project's code here makes it.
     if (asList(readArguments(starting)['needs']).some((need) => asText(need).startsWith('project:'))) return null;
-    const title = asText(readArguments(starting)['title']);
+    const input = readArguments(starting);
+    if (!asText(input['ask_first']) && this.workers.isLookup({ can: this.known(asList(input['needs']).map(asText)), difficulty: difficultyOf(input), words })) return null;
+    const title = asText(input['title']);
     const notes = this.notes.forText(`${title} ${words}`).map((note) => describeNote(note));
     const before = this.store.before(question.ord, 80, question.place);
     const said = before.filter(({ author }) => author === 'me').slice(-10).map(({ text }) => text.slice(0, 400));
@@ -408,9 +411,9 @@ export class Chat {
         }
         const worker = this.workers.start({
           title: goes?.title ?? title,
-          task: goes?.task ?? `${task}\n\nTheir own words:\n${words}`,
+          task: goes?.task ?? taskOf(task, words),
           question,
-          difficulty: Math.min(5, Math.max(1, Math.round(Number(input['difficulty'])) || 3)),
+          difficulty: difficultyOf(input),
           // Nothing it was given reaches outside, so nothing it does on its own accord may either.
           can: !where && this.workers.carriesOut(can) ? [...can, SHUT_IN] : can,
           tz,
