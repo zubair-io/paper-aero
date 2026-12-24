@@ -1,11 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { Talk, type Heard, type Reply, type TalkState } from './talk';
+import { Talk, type Heard, type Pace, type Reply, type Talker, type TalkState } from './talk';
 import type { Voice, VoiceEvents } from './voice';
 
 class FakeVoice implements Voice {
   events!: VoiceEvents;
   queue: string[] = [];
   hushes = 0;
+  pauses = 0;
+  resumes = 0;
   ended = false;
 
   async begin(events: VoiceEvents): Promise<void> {
@@ -22,6 +24,12 @@ class FakeVoice implements Voice {
   end(): void {
     this.ended = true;
   }
+  pause(): void {
+    this.pauses++;
+  }
+  resume(): void {
+    this.resumes++;
+  }
   /** Plays the next sentence to the end. */
   finishOne(): void {
     const sentence = this.queue.shift();
@@ -30,7 +38,10 @@ class FakeVoice implements Voice {
   }
 }
 
-function setUp() {
+/** Long enough that a test which isn't about waiting never sees it. */
+const NEVER = 60_000;
+
+function setUp(pace: Partial<Pace> = {}, status?: Talker['status']) {
   const voice = new FakeVoice();
   const sent: string[] = [];
   const heards: (Heard | undefined)[] = [];
@@ -45,8 +56,10 @@ function setUp() {
         return `q${sent.length}`;
       },
       reply: (id) => replies.get(id) ?? null,
+      status,
     },
     (state) => states.push(state),
+    { acknowledge: NEVER, still: NEVER, gap: 0, ...pace },
   );
   const answer = (id: string, text: string, done = false) => {
     replies.set(id, { id: `a-${id}`, text, done, failed: false });
@@ -180,12 +193,149 @@ describe('Talk', () => {
   test('tells about a worker waiting for a yes, and goes back to listening', async () => {
     const { voice, talk, sent } = setUp();
     await talk.begin();
-    talk.tell('Worker 2 needs a yes. It’s on the screen.');
+    talk.tell(() => 'Worker 2 needs a yes. It’s on the screen.');
     expect(voice.queue).toEqual(['Worker 2 needs a yes. It’s on the screen.']);
     expect(talk.now.mood).toBe('speaking');
     voice.finishOne();
     expect(talk.now.mood).toBe('listening');
     expect(sent).toEqual([]);
+  });
+
+  test('says at once that it is looking, then once that it is still going, then the answer', async () => {
+    const { voice, talk, answer, say } = setUp({ acknowledge: 5, still: 10 });
+    await talk.begin();
+    await say('When is my dentist appointment?');
+    expect(voice.queue).toEqual([]);
+    await Bun.sleep(15);
+    expect(voice.queue.length).toBe(1);
+    voice.finishOne();
+    expect(talk.now.mood).toBe('thinking');
+    await Bun.sleep(25);
+    expect(voice.queue).toEqual(['Still thinking about it.']);
+    voice.finishOne();
+    await Bun.sleep(25);
+    expect(voice.queue).toEqual([]);
+    answer('q1', 'Tomorrow at two.', true);
+    expect(voice.queue).toEqual(['Tomorrow at two.']);
+  });
+
+  test('a quick answer comes without anything before it', async () => {
+    const { voice, talk, answer, say } = setUp({ acknowledge: 20, still: 20 });
+    await talk.begin();
+    await say('When is my dentist appointment?');
+    answer('q1', 'Tomorrow at two.', true);
+    await Bun.sleep(50);
+    expect(voice.queue).toEqual(['Tomorrow at two.']);
+  });
+
+  test('cutting in on "let me look" does not count as hearing part of an answer', async () => {
+    const { voice, heards, talk, say } = setUp({ acknowledge: 1 });
+    await talk.begin();
+    await say('When is my dentist appointment?');
+    await Bun.sleep(10);
+    voice.events.speechStarted();
+    voice.events.speechHeld();
+    voice.events.heard('I mean the one in March.');
+    await Bun.sleep(0);
+    expect(heards).toEqual([undefined, undefined]);
+  });
+
+  test('says how the work goes and leaves the answer coming', async () => {
+    const { voice, sent, talk, answer, say } = setUp({}, (text) =>
+      text.startsWith('How') ? 'Two parts are done.' : null,
+    );
+    await talk.begin();
+    await say('Find me a hotel in Paris.');
+    await say('How is it going?');
+    expect(sent).toEqual(['Find me a hotel in Paris.']);
+    expect(voice.queue).toEqual(['Two parts are done.']);
+    voice.finishOne();
+    expect(talk.now.mood).toBe('thinking');
+    answer('q1', 'I found three.', true);
+    expect(voice.queue).toEqual(['I found three.']);
+  });
+
+  test('says how the work goes in the middle of an answer, then goes on with it', async () => {
+    const { voice, sent, talk, answer, say } = setUp({}, () => null);
+    await talk.begin();
+    await say('Tell me about trains.');
+    answer('q1', 'Trains run on rails. They are fast.', true);
+    voice.finishOne();
+    (talk as unknown as { talker: Talker }).talker.status = () => 'Two parts are done.';
+    voice.events.speechStarted();
+    voice.events.speechHeld();
+    voice.events.heard('How is it going?');
+    expect(voice.queue).toEqual(['Two parts are done.', 'They are fast.']);
+    expect(sent).toEqual(['Tell me about trains.']);
+  });
+
+  test('news waits until nobody is speaking, and is dropped when it is no longer true', async () => {
+    const { voice, talk, answer, say } = setUp({ gap: 10 });
+    await talk.begin();
+    await say('Tell me about trains.');
+    let waiting: string | null = 'Photos is waiting for you.';
+    talk.tell(() => 'Paris is finished.');
+    talk.tell(() => waiting);
+    answer('q1', 'They are fast.', true);
+    expect(voice.queue).toEqual(['They are fast.']);
+    voice.finishOne();
+    voice.events.speechStarted();
+    await Bun.sleep(20);
+    expect(voice.queue).toEqual([]);
+    waiting = null;
+    voice.events.heard('');
+    await Bun.sleep(20);
+    expect(voice.queue).toEqual(['Paris is finished.']);
+  });
+
+  test('an answer that arrives while someone is speaking waits for them', async () => {
+    const { voice, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('Tell me about trains.');
+    voice.events.speechStarted();
+    answer('q1', 'They are fast.', true);
+    expect(voice.queue).toEqual([]);
+    voice.events.heard('Mm.');
+    expect(voice.queue).toEqual(['They are fast.']);
+  });
+
+  test('holds its breath at the first sound, and goes on when it was nothing', async () => {
+    const { voice, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('Tell me about trains.');
+    answer('q1', 'Trains run on rails. They are fast.', true);
+    voice.events.speechStarted();
+    expect([voice.pauses, voice.resumes]).toEqual([1, 0]);
+    voice.events.speechPassed();
+    expect([voice.pauses, voice.resumes]).toEqual([1, 1]);
+    voice.events.heard('');
+    expect([voice.pauses, voice.resumes]).toEqual([1, 1]);
+    expect(voice.queue.length).toBe(2);
+  });
+
+  test('stops holding its breath when it keeps hearing itself', async () => {
+    const { voice, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('Tell me about trains.');
+    answer('q1', 'Trains run on rails. They are fast.', true);
+    for (let i = 0; i < 4; i++) {
+      voice.events.speechStarted();
+      voice.events.heard('trains run on rails');
+    }
+    expect([voice.pauses, voice.resumes]).toEqual([2, 2]);
+  });
+
+  test('"yes" answers a question it just asked, and is only a nod otherwise', async () => {
+    const { voice, sent, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('Is the dentist tomorrow?');
+    answer('q1', 'Yes, at two. Shall I draft a reply?', true);
+    await say('Yeah.');
+    expect(sent.length).toBe(1);
+    voice.finishOne();
+    voice.finishOne();
+    await say('Yes.');
+    expect(sent).toEqual(['Is the dentist tomorrow?', 'Yes.']);
   });
 
   test('a problem opening the microphone ends it with the reason', async () => {

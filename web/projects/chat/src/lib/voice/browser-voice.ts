@@ -98,6 +98,17 @@ class BrowserVoice implements Voice {
     this.generation++;
     this.speaking = 0;
     speechSynthesis.cancel();
+    // What is cancelled while paused leaves the browser paused, and then nothing speaks again.
+    speechSynthesis.resume();
+  }
+
+  pause(): void {
+    // On Android pausing ends the sentence, as if it had been said.
+    if (!/android/i.test(navigator.userAgent)) speechSynthesis.pause();
+  }
+
+  resume(): void {
+    speechSynthesis.resume();
   }
 
   end(): void {
@@ -138,6 +149,8 @@ class BrowserVoice implements Voice {
         return events.speechStarted();
       case 'held':
         return events.speechHeld();
+      case 'passed':
+        return events.speechPassed();
       case 'heard':
         return events.heard(message.text);
       case 'problem':
