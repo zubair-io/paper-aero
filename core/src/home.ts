@@ -9,6 +9,7 @@ import { createHandler, type Handler } from './handler.ts';
 import { Lock } from './lock.ts';
 import { Notes } from './notes.ts';
 import { Plugins } from './plugins.ts';
+import type { ProgramOptions } from './program.ts';
 import { Store } from './store.ts';
 import { VoiceModels } from './voice-models.ts';
 import { Workers } from './workers.ts';
@@ -25,6 +26,8 @@ export interface HomeOptions {
   secret?: string;
   /** What workers can do beyond thinking. */
   capabilities?: Capability[];
+  /** Plug-ins that run as programs here. They can do whatever this app can, so only someone who looks after the computer should list them. */
+  programs?: ProgramOptions[];
   /** For tests. */
   connect?: Connect;
   /** For tests: how speech model files are downloaded. */
@@ -47,7 +50,7 @@ export interface Home extends Handler {
 }
 
 /** One person's Paper Aero: a conversation, what it knows, and the workers beside it. */
-export function openHome({ folder, connections, secret, capabilities = [], connect, download, retryAfter }: HomeOptions): Home {
+export function openHome({ folder, connections, secret, capabilities = [], programs, connect, download, retryAfter }: HomeOptions): Home {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const store = new Store(openDatabase(join(folder, 'paper-aero.sqlite')));
   const lock = new Lock(secret);
@@ -70,7 +73,7 @@ export function openHome({ folder, connections, secret, capabilities = [], conne
     },
     retryAfter?.[0],
   );
-  const plugins = new Plugins(store.db, lock);
+  const plugins = new Plugins(store.db, lock, programs);
   const able = () => [...capabilities, ...plugins.capabilities()];
   const workers = new Workers(store, desk, notes, able, announce, retryAfter);
   const chat = new Chat(store, files, desk, notes, workers, able, announce, retryAfter);
@@ -103,6 +106,7 @@ export function openHome({ folder, connections, secret, capabilities = [], conne
       notes.stop();
       workers.close();
       desk.close();
+      plugins.close();
       store.db.close();
     },
   };

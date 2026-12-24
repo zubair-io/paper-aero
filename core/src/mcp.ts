@@ -1,3 +1,5 @@
+import { Program, Stopped } from './program.ts';
+
 /** The version that needs no greeting first, and the ones that do. */
 const NOW = '2026-07-28';
 const BEFORE = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -5,8 +7,12 @@ const CLIENT = { name: 'Paper Aero', version: '1.0.0' };
 
 const LIST_MS = 15_000;
 const CALL_MS = 60_000;
+/** A program that needs a greeting may say nothing at all to a question before it. The first time, it may have to be downloaded. */
+const PROBE_MS = 5_000;
+const START_MS = 90_000;
 const MOST_BYTES = 4_000_000;
 const MOST_LISTS = 10;
+const LATE = 'It took too long to answer.';
 const UNSUPPORTED = -32022;
 const HEADER_NAME = /^[!#$%&'*+.^_`|~\w-]+$/;
 
@@ -60,17 +66,22 @@ interface Answer {
   error: { code: number; message: string; supported: string[] } | null;
 }
 
-/** Talks to one server over Streamable HTTP. Knows today's protocol, and the one with a greeting that most servers still speak. */
+/** Talks to one server, at an address or as a program on this computer. Knows today's protocol, and the one with a greeting that most servers still speak. */
 export class Mcp {
   private era: Promise<Era> | null = null;
   private count = 0;
   private readonly headersOf = new Map<string, Map<string, string[]>>();
 
   constructor(
-    private readonly url: string,
+    private readonly at: string | Program,
     private readonly key: string | Access | null,
     private readonly callMs = CALL_MS,
   ) {}
+
+  close(): void {
+    if (this.at instanceof Program) this.at.close();
+    this.era = null;
+  }
 
   /** Makes sure of the way in without asking for anything. */
   async signedIn(): Promise<void> {
@@ -139,13 +150,17 @@ export class Mcp {
   /** Finds out which protocol it speaks, by asking for something harmless. */
   private async meet(signal?: AbortSignal): Promise<Era> {
     const now: Era = { version: NOW, greeted: false, session: null };
-    const first = await this.send(now, 'tools/list', {}, LIST_MS, signal);
-    if (first.result) return now;
+    const isProgram = this.at instanceof Program;
+    const first = isProgram ? await this.discover(now, signal) : await this.send(now, 'tools/list', {}, LIST_MS, signal);
+    const known = first.result?.['supportedVersions'];
+    if (first.result && (!Array.isArray(known) || known.includes(NOW))) return now;
     if (first.error?.code === UNSUPPORTED && first.error.supported.length && !first.error.supported.some((version) => BEFORE.includes(version))) {
       throw new McpError('It speaks a version of the protocol that isn’t known here.');
     }
     const greeting = { protocolVersion: BEFORE[0], capabilities: {}, clientInfo: CLIENT };
-    const { status, session, result, error } = await this.send({ version: BEFORE[0]!, greeted: true, session: null }, 'initialize', greeting, LIST_MS, signal);
+    const { status, session, result, error } = await this.send({ version: BEFORE[0]!, greeted: true, session: null }, 'initialize', greeting, isProgram ? START_MS : LIST_MS, signal);
+    // It was still starting when it was asked the first time.
+    if (!result && isProgram && (await this.discover(now, signal)).result) return now;
     if (!result) {
       const said = error?.message ?? first.error?.message;
       throw new McpError(said ? `It said: ${said}` : `That address isn’t a plug-in, or it’s not working. It answered ${status}.`);
@@ -157,6 +172,14 @@ export class Mcp {
     return era;
   }
 
+  /** One that is silent speaks an older version, or is still starting. */
+  private async discover(now: Era, signal?: AbortSignal): Promise<Answer> {
+    return this.send(now, 'server/discover', {}, PROBE_MS, signal).catch((error: unknown) => {
+      if (!(error instanceof McpError) || error.message !== LATE) throw error;
+      return { status: 200, session: null, result: null, error: null };
+    });
+  }
+
   private async send(era: Era, method: string, params: Fields | null, ms: number, signal?: AbortSignal, more: Record<string, string> = {}, isAgain = false): Promise<Answer> {
     const id = params ? ++this.count : undefined;
     const meta = {
@@ -165,12 +188,14 @@ export class Mcp {
       'io.modelcontextprotocol/clientCapabilities': {},
     };
     const acts = method === 'tools/call';
+    const message = { jsonrpc: '2.0', ...(id === undefined ? {} : { id }), method, ...(params ? { params: era.greeted ? params : { ...params, _meta: meta } } : {}) };
+    if (this.at instanceof Program) return this.sendTo(this.at, era, id, message, ms, acts, signal);
     const access = typeof this.key === 'object' ? this.key : null;
     const key = access ? await access.token() : (this.key as string | null);
     signal?.throwIfAborted();
     const late = AbortSignal.timeout(ms);
     try {
-      const response = await fetch(this.url, {
+      const response = await fetch(this.at, {
         method: 'POST',
         // Following it would take the key somewhere they never agreed to.
         redirect: 'manual',
@@ -183,7 +208,7 @@ export class Mcp {
           ...(era.session ? { 'mcp-session-id': era.session } : {}),
           ...(key ? { authorization: `Bearer ${key}` } : {}),
         },
-        body: JSON.stringify({ jsonrpc: '2.0', ...(id === undefined ? {} : { id }), method, ...(params ? { params: era.greeted ? params : { ...params, _meta: meta } } : {}) }),
+        body: JSON.stringify(message),
       });
       const { status } = response;
       const session = response.headers.get('mcp-session-id');
@@ -212,7 +237,24 @@ export class Mcp {
       if (signal?.aborted) throw signal.reason;
       if (error instanceof McpError) throw error;
       const refused = ['ConnectionRefused', 'ECONNREFUSED', 'FailedToOpenSocket', 'ENOTFOUND'].includes(String((error as { code?: unknown }).code));
-      throw new McpError(late.aborted ? 'It took too long to answer.' : refused ? 'Nothing answers at that address.' : 'The connection broke.', acts && !refused);
+      throw new McpError(late.aborted ? LATE : refused ? 'Nothing answers at that address.' : 'The connection broke.', acts && !refused);
+    }
+  }
+
+  private async sendTo(program: Program, era: Era, id: number | undefined, message: object, ms: number, acts: boolean, signal?: AbortSignal): Promise<Answer> {
+    const late = AbortSignal.timeout(ms);
+    try {
+      const { session } = program;
+      const nothing = { status: 200, session, result: null, error: null };
+      // It was started again since it was greeted.
+      if (era.session && era.session !== session) return { ...nothing, status: 404 };
+      if (id === undefined) return (program.tell(message), nothing);
+      const line = await program.ask(id, message, signal ? AbortSignal.any([signal, late]) : late);
+      return { ...nothing, ...answerFrom(line, id) };
+    } catch (error) {
+      if (signal?.aborted) throw signal.reason;
+      if (error instanceof Stopped) throw new McpError(error.message, acts && error.mayHaveHappened);
+      throw new McpError(late.aborted ? LATE : 'The connection broke.', acts);
     }
   }
 }
