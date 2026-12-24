@@ -202,11 +202,11 @@ describe('in the conversation', () => {
     expect(worker.task + worker.title).not.toContain('Sam');
   });
 
-  test('the model sees what is set and can only cancel when something is', async () => {
-    const seen: [boolean, string][] = [];
+  test('the model sees what is set, and has the same tools whether anything is or not', async () => {
+    const seen: [string, string][] = [];
     const home = openWith(
       scripted(async (turns, write, _, tools) => {
-        seen.push([has(tools, 'cancel_later'), JSON.stringify(turns)]);
+        seen.push([JSON.stringify(tools), JSON.stringify(turns)]);
         if (turns.at(-1)!.role === 'tool') return write('Fine.');
         return seen.length === 1 ? call('set_later', { kind: 'timer', what: 'Tea', in_seconds: 600 }) : call('cancel_later', { number: 1 });
       }),
@@ -215,9 +215,9 @@ describe('in the conversation', () => {
     await home.idle();
     home.say('Cancel that');
     await home.idle();
-    expect(seen[0]![0]).toBe(false);
+    expect(seen[0]![0]).toContain('cancel_later');
     expect(seen[0]![1]).toContain('Nothing is set for later.');
-    expect(seen[2]![0]).toBe(true);
+    expect(seen[2]![0]).toBe(seen[0]![0]);
     expect(seen[2]![1]).toContain(JSON.stringify('1. timer "Tea"').slice(1, -1));
     expect(home.laters.all()).toEqual([]);
   });

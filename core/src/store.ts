@@ -83,6 +83,8 @@ const COMMON = new Set(
 );
 const FILE_COLUMNS = 'id, name, kind, mime, bytes, pages';
 
+const WAS_SAID = "(state != 'replaced' OR heard > 0)";
+
 /** Everything the conversation remembers. Each change takes the next `rev`, so a device that was away asks for what it missed. */
 export class Store {
   constructor(
@@ -121,12 +123,17 @@ export class Store {
     ).reverse();
   }
 
+  /** The same without answers that were replaced before any of them was heard. */
+  saidBefore(ord: number, limit: number, place: string): Message[] {
+    return this.withFiles(this.db.query(`SELECT * FROM messages WHERE place = ? AND ord < ? AND ${WAS_SAID} ORDER BY ord DESC LIMIT ?`).all(place, ord, limit) as MessageRow[]).reverse();
+  }
+
   /** How many messages came before this one, and how long they are together when none counts for more than `most`. */
   sizeBefore(ord: number, place: string, most: number): { count: number; size: number } {
     return this.db
       .query(
         `SELECT COUNT(*) AS count, COALESCE(SUM(MIN(LENGTH(text), ?)), 0) AS size
-         FROM messages WHERE place = ? AND ord < ? AND (state != 'replaced' OR heard > 0)`,
+         FROM messages WHERE place = ? AND ord < ? AND ${WAS_SAID}`,
       )
       .get(most, place, ord) as { count: number; size: number };
   }

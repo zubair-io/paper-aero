@@ -23,6 +23,7 @@ const CUT_OFF = '[This was being read out loud. They heard it up to here, then s
 const SAID = '[Said out loud and written down by speech recognition, so a word may be misheard.]';
 const READ_OUT = '[Said out loud and written down by speech recognition, so a word may be misheard. Your answer is read out loud as it is written.]';
 const AS_IT_STANDS = '[Added by Paper Aero, not written by them. This is how things stand now. Their newest message comes after it.]';
+const ENDS_HERE = '[This is the end of what Paper Aero added.]';
 const DOCUMENT_CHARS = 120_000;
 const READ_CHARS = 20_000;
 const SUBJECTS = 12;
@@ -65,7 +66,8 @@ export const privateTools: Tool[] = [
 
 const MODEL_RATINGS = '1 trivial, 2 easy, 3 normal, 4 hard, 5 needs the very best model';
 
-function laterTools(capabilities: Capability[], laters: Later[]): Tool[] {
+/** Always the same, also when nothing is set: a model has to read everything after its tools again when they change. */
+function laterTools(capabilities: Capability[]): Tool[] {
   const set: Tool = {
     type: 'function',
     function: {
@@ -81,7 +83,7 @@ function laterTools(capabilities: Capability[], laters: Later[]): Tool[] {
           repeat: { type: 'string', enum: ['no', ...REPEATS], description: 'For two days a week, set two weekly ones' },
           ...(capabilities.length ? { needs: { type: 'array', items: { type: 'string', enum: capabilities.map(({ name }) => name) }, description: 'For work: what it takes, as in hand_off' } } : {}),
           difficulty: { type: 'integer', minimum: 1, maximum: 5, description: `For work: ${MODEL_RATINGS}` },
-          ...(laters.length ? { instead_of: { type: 'integer', description: 'Only when they change one that is set: its number in the list. It is taken off' } } : {}),
+          instead_of: { type: 'integer', description: 'Only when they change one that is set: its number in the list. It is taken off' },
         },
         required: ['kind', 'what'],
       },
@@ -95,10 +97,10 @@ function laterTools(capabilities: Capability[], laters: Later[]): Tool[] {
       parameters: { type: 'object', properties: { number: { type: 'integer', description: 'Its number in the list' } }, required: ['number'] },
     },
   };
-  return laters.length ? [set, cancel] : [set];
+  return [set, cancel];
 }
 
-function mainTools(capabilities: Capability[], workers: Worker[], laters: Later[]): Tool[] {
+function mainTools(capabilities: Capability[], workers: Worker[]): Tool[] {
   const handOff: Tool = {
     type: 'function',
     function: {
@@ -166,7 +168,7 @@ function mainTools(capabilities: Capability[], workers: Worker[], laters: Later[
       },
     },
   ];
-  return [handOff, ...(workers.length ? aboutWorkers : []), ...laterTools(capabilities, laters), ...privateTools];
+  return [handOff, ...(workers.length ? aboutWorkers : []), ...laterTools(capabilities), ...privateTools];
 }
 
 const CHANGE_WORK: Tool = {
@@ -245,8 +247,8 @@ export interface Situation {
   context: number | null;
 }
 
-export function toolsFor({ worker, workers, laters, capabilities }: Situation): Tool[] {
-  return worker ? [CHANGE_WORK, ...privateTools] : mainTools(capabilities, workers, laters);
+export function toolsFor({ worker, workers, capabilities }: Situation): Tool[] {
+  return worker ? [CHANGE_WORK, ...privateTools] : mainTools(capabilities, workers);
 }
 
 /** How many characters a model can take in. */
@@ -257,9 +259,7 @@ export function buildTurns(situation: Situation): { turns: Turn[]; mind: Mind } 
   const { store, files, question, tz, now, notes, workers, unanswered, worker, laters, capabilities } = situation;
   const items: Item[] = [];
   const room = charsIn(situation.context) - JSON.stringify(toolsFor(situation)).length;
-  const earlier = store
-    .before(question.ord, RECENT_MESSAGES, question.place)
-    .filter(({ state, heard }) => state !== 'replaced' || (heard ?? 0) > 0);
+  const earlier = store.saidBefore(question.ord, RECENT_MESSAGES, question.place);
   const open = earlier.filter(({ state }) => state === 'answering');
   const subjects = [...new Set(earlier.toReversed().flatMap(({ subject }) => (subject ? [subject] : [])))];
   const can = capabilities.length
@@ -302,7 +302,7 @@ export function buildTurns(situation: Situation): { turns: Turn[]; mind: Mind } 
   const turns: Turn[] = [
     { role: 'system', content: worker ? `${WORKER_RULES}\n\nThe task:\n${worker.task}\n\nWhat you've written:\n"""\n${clip(wholePiece(worker), room * 0.4)}\n"""` : `${MAIN_RULES}\n\n${can}` },
     ...shown.map((message) => pastTurn(store, message)),
-    { role: 'user', content: [AS_IT_STANDS, ...facts, ...older].join('\n\n') },
+    { role: 'user', content: [AS_IT_STANDS, ...facts, ...older, ENDS_HERE].join('\n\n') },
     { role: 'user', content: questionContent(store, files, question, Math.min(DOCUMENT_CHARS, room * 0.5)) },
   ];
   return { turns, mind: { items, used: sizeOf(turns), room } };
@@ -342,7 +342,7 @@ function describeHit(store: Store, { at, author, file, message, snippet }: Hit):
   const who = author === 'me' ? 'They' : author === 'main' ? 'You, to a worker' : 'You';
   const id = file && store.message(message)?.files.find(({ name }) => name === file)?.id;
   const where = file ? ` in document ${JSON.stringify(file)}, id ${id}` : '';
-  return `${new Date(at).toISOString().slice(0, 16)} ${who}${where}: ${snippet.replace(/[\u0002\u0003]/g, '')}`;
+  return `${new Date(at).toISOString().slice(0, 16)} ${who}${where}: ${JSON.stringify(snippet.replace(/[\u0002\u0003]/g, ''))}`;
 }
 
 /**
@@ -353,12 +353,13 @@ function recent(store: Store, messages: Message[], chars: number): Message[] {
   const [first] = messages;
   if (!first) return [];
   const { count, size } = store.sizeBefore(first.ord, first.place, OLD_MESSAGE_CHARS);
-  const sizes = messages.map(({ text }) => Math.min(text.length, OLD_MESSAGE_CHARS));
+  const sizes = messages.map(({ text }) => Math.min([...text].length, OLD_MESSAGE_CHARS));
   const from = sizes.map((_, i) => sizes.slice(0, i).reduce((sum, each) => sum + each, size));
   const end = from.at(-1)! + sizes.at(-1)!;
   const start = nextJump(end - chars, chars * JUMP);
   const startCount = nextJump(count + messages.length - RECENT_MESSAGES, RECENT_MESSAGES * JUMP);
-  return messages.filter((_, i) => from[i]! >= start && count + i >= startCount);
+  // However little fits, the last exchange stays.
+  return messages.filter((_, i) => i >= messages.length - 2 || (from[i]! >= start && count + i >= startCount));
 }
 
 const nextJump = (least: number, step: number): number => Math.max(0, Math.ceil(least / step) * step);

@@ -210,7 +210,7 @@ describe('finding older things', () => {
     await chat.idle();
     say('Why did we drop the Airport name?');
     await chat.idle();
-    expect(system).toContain('They: Rename the Airport design system to Transit');
+    expect(system).toContain('They: "Rename the Airport design system to Transit');
   });
 
   test('saying it will look something up is gone once the answer is there', async () => {
