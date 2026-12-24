@@ -62,18 +62,14 @@ final class ConversationUITests: XCTestCase {
     XCTAssertTrue(app.webViews.staticTexts["I’m here."].waitForExistence(timeout: 10))
     keep("5-sent")
 
-    var found: [String] = []
-    for probe in ["plain", "wait", "norecognizer", "steady", "heading", "nolistener", "plain", "wait", "norecognizer", "steady", "heading", "nolistener", "plain", "wait", "norecognizer", "steady", "heading"] {
-      app.terminate()
-      app.launchEnvironment["PROBE"] = probe
-      app.launch()
-      let hello = app.webViews.staticTexts["Hello from the phone"]
-      XCTAssertTrue(hello.waitForExistence(timeout: 90))
-      if probe == "wait" { sleep(4) }
-      if probe == "heading" { hello.tap() } else { app.webViews.links["Switch"].tap() }
-      sleep(3)
-      found.append("\(probe)=\(app.state.rawValue)")
-    }
-    XCTFail(found.joined(separator: " "))
+    let probe = ProcessInfo.processInfo.environment["PROBE"] ?? ""
+    app.terminate()
+    app.launchEnvironment["PROBE"] = probe
+    app.launch()
+    XCTAssertTrue(app.webViews.staticTexts["Hello from the phone"].waitForExistence(timeout: 90))
+    if probe == "heading" { app.webViews.staticTexts["Hello from the phone"].tap() }
+    else { app.webViews.links[probe == "otherlink" ? "Models" : "Switch"].tap() }
+    sleep(4)
+    XCTFail("\(probe)=\(app.state.rawValue)")
   }
 }

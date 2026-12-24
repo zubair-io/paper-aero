@@ -43,7 +43,7 @@ final class Page: NSObject {
     web.scrollView.backgroundColor = .clear
     web.scrollView.contentInsetAdjustmentBehavior = .never
     web.scrollView.bounces = false
-    web.allowsLinkPreview = false
+    web.allowsLinkPreview = probe == "preview"
     #if DEBUG
       web.isInspectable = true
     #endif
