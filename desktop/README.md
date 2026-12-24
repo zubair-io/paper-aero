@@ -2,7 +2,7 @@
 
 The one conversation as a desktop app for Mac, Windows and Linux, drawn with [GPUI](https://gpui.rs), the UI framework Maple's desktop app uses. iPhone and iPad get a Swift app around the web screens instead.
 
-It is a client of a home, the same `core/` API the web app talks to. Nothing of the conversation lives in the app.
+It is a client of a home, the same `core/` API the web app talks to. Nothing of the conversation lives in the app. A home is a Paper Aero of its own, on this computer or another one, or the Paper Aero inside Just Maple.
 
 What it does today:
 
@@ -16,6 +16,7 @@ What it does today:
 - Stops or tries again what you asked.
 - Notes: what is kept from the conversation, which you can correct or forget.
 - Models: which ones answer, your ratings and limits, and connecting another. The one the conversation uses can be changed from the top of the window.
+- Home: opens another home, keeps the ones you know, and signs in to them (below).
 - Search with Cmd/Ctrl-F, which takes you to what it found.
 
 Plug-ins and talking out loud are only in the web app so far.
@@ -36,7 +37,19 @@ Start the standalone server without sign-in on this computer, then the app:
 (cd desktop && cargo run -- --home http://localhost:8787)
 ```
 
-`--home` (or `PAPER_AERO_HOME`) names the home; it defaults to `http://localhost:8787`. A home that asks for a passkey can't be opened from the desktop app yet.
+Without `--home` the app asks where your Paper Aero is, and remembers it.
+
+## Homes and signing in
+
+The app asks for an address the first time, and opens the home it last had after that. `--home <address>` or `PAPER_AERO_HOME` opens a home without asking or remembering anything, which only works for one that is open to this computer.
+
+| Home | How this computer gets in |
+| --- | --- |
+| Paper Aero on this computer, without sign-in | Nothing to do |
+| Paper Aero on another computer | Paste the link it gives a device that is signed in. The link works once and names the certificate to expect |
+| Just Maple | The app shows a number and opens the browser, where you pick the same number |
+
+The key for a home is kept in the system's keychain: Keychain, Credential Manager or the Secret Service. Without one it is only held until the app closes. Just Maple's key changes each time it is used, so only one copy of the app can be open. Addresses other than this computer have to be https. `src/access.rs` has the connection and the keys, `src/sign_in.rs` the two ways in.
 
 ## Work on it
 
@@ -58,5 +71,4 @@ Colours, type and fonts come from Transit in the Maple repo: `scripts/pull-trans
 Build with `cargo build --release` from this folder first; each script says what else it needs and writes to `target/packages/`. `smoke.sh` and `smoke.ps1` next to them start the result and check that its window opens and it stays up.
 
 - The Linux packages need glibc 2.39 (Ubuntu 24.04, Debian 13) or later, because they are built on Ubuntu 24.04, and a Vulkan driver.
-- Opened from a menu, the app goes to `http://localhost:8787`. Set `PAPER_AERO_HOME` for another home.
 - The icon is the web app's; `packaging/icon.sh` copies it again when that changes.

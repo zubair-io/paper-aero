@@ -1,11 +1,13 @@
 //! Paper Aero for the desktop: the one conversation, drawn with GPUI, talking to a home.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+mod access;
 mod chat;
 mod composer;
 mod conversation;
 mod editing;
 mod exchange;
 mod home;
+mod homes;
 mod markdown;
 mod model_picker;
 mod models;
@@ -13,10 +15,13 @@ mod pages;
 mod prose;
 mod rows;
 mod select;
+mod shell;
+mod sign_in;
 mod text_box;
 mod theme;
 #[allow(dead_code)]
 mod transit_tokens;
+mod welcome;
 mod when;
 
 use gpui::{
@@ -34,19 +39,13 @@ const FONTS: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
 ];
 
-const DEFAULT_HOME: &str = "http://localhost:8787";
-
-/// `--home <address>`, else `PAPER_AERO_HOME`, else the standalone server on this computer.
-fn home_address() -> String {
-    let mut arguments = std::env::args().skip(1);
-    while let Some(argument) = arguments.next() {
-        if argument == "--home"
-            && let Some(address) = arguments.next()
-        {
-            return address;
-        }
-    }
-    std::env::var("PAPER_AERO_HOME").unwrap_or_else(|_| DEFAULT_HOME.into())
+/// `--home <address>`, else `PAPER_AERO_HOME`. Without either, the app opens the home it last had.
+fn home_address() -> Option<String> {
+    let given = std::env::args()
+        .skip(1)
+        .skip_while(|argument| argument != "--home")
+        .nth(1);
+    given.or_else(|| std::env::var("PAPER_AERO_HOME").ok())
 }
 
 fn main() {
@@ -90,7 +89,7 @@ fn main() {
                 app_id: Some("aero.paper.app".into()),
                 ..Default::default()
             },
-            move |window, cx| cx.new(|cx| chat::Chat::new(address, window, cx)),
+            move |window, cx| cx.new(|cx| shell::Shell::new(address, window, cx)),
         )
         .detach_and_log_err(cx);
         cx.activate(true);

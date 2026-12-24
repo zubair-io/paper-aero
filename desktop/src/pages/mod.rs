@@ -156,40 +156,47 @@ pub fn scrolled_sheet<V: Render + EventEmitter<Go>>(
     div()
         .size_full()
         .relative()
-        .child(
-            div()
-                .id("sheet")
-                .size_full()
-                .overflow_y_scroll()
-                .when_some(scroll, |sheet, scroll| sheet.track_scroll(scroll))
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(
-                    div()
-                        .w_full()
-                        .max_w(px(COLUMN + 48.0))
-                        .px(px(24.0))
-                        .pt(px(72.0))
-                        .pb(px(80.0))
-                        .flex()
-                        .flex_col()
-                        .children(title.map(|title| {
-                            div()
-                                .id("page-title")
-                                .role(Role::Heading)
-                                .aria_level(1)
-                                .mb(px(28.0))
-                                .font_family(LIGHT)
-                                .text_size(px(40.0))
-                                .line_height(px(46.0))
-                                .child(title)
-                        }))
-                        .child(body),
-                ),
-        )
+        .child(column(title, body, scroll))
         .child(close_button(theme, cx))
         .into_any_element()
+}
+
+/// One scrolling column under a title.
+pub fn column(
+    title: Option<SharedString>,
+    body: impl IntoElement,
+    scroll: Option<&ScrollHandle>,
+) -> impl IntoElement {
+    div()
+        .id("sheet")
+        .size_full()
+        .overflow_y_scroll()
+        .when_some(scroll, |sheet, scroll| sheet.track_scroll(scroll))
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(
+            div()
+                .w_full()
+                .max_w(px(COLUMN + 48.0))
+                .px(px(24.0))
+                .pt(px(72.0))
+                .pb(px(80.0))
+                .flex()
+                .flex_col()
+                .children(title.map(|title| {
+                    div()
+                        .id("page-title")
+                        .role(Role::Heading)
+                        .aria_level(1)
+                        .mb(px(28.0))
+                        .font_family(LIGHT)
+                        .text_size(px(40.0))
+                        .line_height(px(46.0))
+                        .child(title)
+                }))
+                .child(body),
+        )
 }
 
 /// The × at a page's top right.
