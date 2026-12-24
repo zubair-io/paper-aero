@@ -65,6 +65,15 @@ i {
   border-width: 2px;
   border-color: var(--transit-ink-4);
 }
+.set i {
+  border: 2px dotted var(--transit-ink-3);
+}
+.set b {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .done i,
 .stopped i {
   background: var(--transit-ink-3);
@@ -107,8 +116,10 @@ i {
   font: 700 16px / 22px var(--transit-sans-family);
   text-decoration: none;
 }
-.columns {
+.columns,
+.stack {
   display: grid;
+  align-content: start;
   gap: 48px;
 }
 @container aero (min-width: 900px) {

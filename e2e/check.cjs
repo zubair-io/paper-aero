@@ -450,14 +450,23 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await say(mac, 'Remind me every day to water the tomatoes');
     await onPhone.getByText('Reminder, every day').waitFor();
     await mac.getByRole('link', { name: 'Tasks' }).click();
-    await mac.getByRole('link', { name: 'Set for later' }).click();
+    await mac.getByRole('link', { name: '1 set for later' }).waitFor();
+    await mac.getByRole('link', { name: 'See all' }).click();
+    await mac.locator('aero-tasks').getByRole('link', { name: /Water the tomatoes.*every day/ }).click();
     assert.equal(new URL(mac.url()).pathname, '/later');
     await mac.reload();
     await onMac.getByText('Water the tomatoes').waitFor();
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-18-later.png') });
     await phone.screenshot({ path: join(shots, 'phone-18-later.png') });
+    // An update isn't sent again to a device that was away, so it has to look once it's back.
+    await phone.route('**/api/updates*', (route) => route.abort());
+    await phone.reload();
+    await onPhone.getByText('Water the tomatoes').waitFor();
     await onMac.getByRole('button', { name: 'Cancel Water the tomatoes' }).click();
+    await onMac.getByText('Nothing is set.').waitFor();
+    assert.equal(await onPhone.getByText('Water the tomatoes').count(), 1);
+    await phone.unroute('**/api/updates*');
     await onPhone.getByText('Nothing is set.').waitFor();
     await mac.goBack();
     await box(mac).waitFor();

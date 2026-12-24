@@ -423,6 +423,8 @@ export class Conversation {
         this.rev = update.rev;
         this.failures = 0;
         this.connected.set(true);
+        // What was set, cancelled or due while the connection was gone isn’t told again.
+        this.latersChanged.update((n) => n + 1);
     }
   }
 
