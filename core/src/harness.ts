@@ -14,9 +14,10 @@ export const UNFINISHED = 'This step isn’t finished. The model stopped answeri
 
 /**
  * How many characters may be sent once a call came out broken. Some providers say only that when the room for the answer
- * ran out in the middle of one, and a file of 120 lines takes about 3,000 tokens.
+ * ran out in the middle of one, and a file of 120 lines takes about 3,000 tokens. Where that leaves 16,384 tokens for the
+ * answer, room wasn't the trouble.
  */
-export const withRoomToAnswer = (context: number): number => context * 3 * 0.4;
+export const withRoomToAnswer = (context: number): number => Math.max(context * 0.4, context - 16_384) * 3;
 
 /** Where a step stopped to ask the person, and all it takes to go on from there, also after a restart. */
 export interface Held {

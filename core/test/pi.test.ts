@@ -411,6 +411,15 @@ describe('the way to the model', () => {
     } finally {
       door.close();
     }
+
+    const big = openDoor({ context: 200_000, ask: async () => { throw new Unreadable(); } }, at, 20);
+    const tellsBig = async (length: number) => (await (await send(big.pass, { messages: [{ role: 'user', content: 'x'.repeat(length) }], tools })).text()).includes('context_length_exceeded');
+    try {
+      expect(await tellsBig(250_000)).toBe(false);
+      expect(await tellsBig(560_000)).toBe(true);
+    } finally {
+      big.close();
+    }
   });
 
   test('opens with its own key only, and passes on nothing but the conversation', async () => {
