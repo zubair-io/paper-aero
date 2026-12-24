@@ -50,8 +50,7 @@ if [ "$status" != 0 ]; then
   sleep 10
   # What the app wrote before it stopped, and how it ended.
   xcrun xcresulttool export diagnostics --path "$result" --output-path "$data/diagnostics" > /dev/null || true
-  find "$data/diagnostics" -type f | sed "s|$data/||" || true
-  find "$data/diagnostics" -type f \( -name 'StandardOutput*aero.paper.app*' -o -name '*.ips' -o -name '*.crash' \) -exec tail -c 12000 {} \; || true
+  find "$data/diagnostics" -type f -name 'StandardOutput*aero.paper.app*' -exec grep -avE '\[Default\]|XC_kAX|^ *[")(}]|CHHaptic|UIKBFeedback' {} \; | tail -c 20000 || true
   xcrun simctl spawn "$device" log show --last 5m --style compact --predicate 'process == "SpringBoard" AND eventMessage CONTAINS "app<aero.paper.app>" AND eventMessage CONTAINS "exited"' | cut -c1-400 || true
 fi
 exit "$status"

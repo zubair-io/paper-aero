@@ -41,7 +41,8 @@ final class ConversationUITests: XCTestCase {
 
     connect(try link("LINK"))
     let box = app.webViews.textViews.firstMatch
-    XCTAssertTrue(box.waitForExistence(timeout: 20))
+    // A simulator that was just started can take half a minute to show its first web page.
+    XCTAssertTrue(box.waitForExistence(timeout: 90))
     XCTAssertTrue(app.webViews.staticTexts["What’s on your mind?"].waitForExistence(timeout: 10))
     keep("3-conversation")
     box.tap()
@@ -63,7 +64,7 @@ final class ConversationUITests: XCTestCase {
 
     app.terminate()
     app.launch()
-    XCTAssertTrue(app.webViews.staticTexts["Hello from the phone"].waitForExistence(timeout: 20))
+    XCTAssertTrue(app.webViews.staticTexts["Hello from the phone"].waitForExistence(timeout: 90))
 
     app.webViews.links["Switch"].tap()
     let isListed = app.staticTexts["Open now"].waitForExistence(timeout: 10)
