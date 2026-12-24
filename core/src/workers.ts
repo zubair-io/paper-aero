@@ -1055,7 +1055,7 @@ export class Workers {
       : worker.parts.length > 1
         ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. About 80 to 250 words, and shorter if that says it. A table or code can come on top.`
         : this.isLookup({ ...worker, words: theirPart(worker.task) })
-          ? 'Look it up now, and stop looking as soon as you have it. If you find nothing, look once more across every kind of thing you can search. Then write only the answer, to the person, as short as says it, with where it comes from. If it isn’t there, name what you searched, and never say more is missing than that.'
+          ? 'Look it up now, and stop looking as soon as you have it. If you find nothing, look once more across every kind of thing you can search, and leave out any dates you limited it to. Then write only the answer, to the person, as short as says it, with who it is from, when, and where you found it. If it isn’t there, name what you searched, and never say more is missing than that.'
           : 'Do the work now. Write only the finished piece.';
     const turns: Turn[] = held
       ? [{ role: 'system', content: this.background(worker) }, ...held.turns.slice(1), { role: 'tool', tool_call_id: held.call, content: this.answerFor(held, answers) }]
@@ -1469,10 +1469,13 @@ export const taskOf = (task: string, words: string): string => `${task}${THEIR_W
 const theirPart = (task: string): string => task.split(THEIR_WORDS).at(-1)!;
 
 /** Asks for one thing, in few words. */
-function isOneQuestion(text: string): boolean {
+export function isOneQuestion(text: string): boolean {
   const words = text.trim();
-  return words.length <= 160 && words.split(/[?!]\s+|\.\s+(?=[A-Z])|\n+/).length === 1 && !AND_ANOTHER.test(words);
+  return words.length <= 160 && words.split(/[?!]\s+|\.\s+(?=[A-Z])|\n+/).length === 1 && !AND_ANOTHER.test(words.replace(SAME_THING, ''));
 }
+/** "…, and what is it about?": the end of the same question, since it only points back. */
+const SAME_THING =
+  /\b(and|also)\b[\s,]+(also )?(how|what|when|who|whom|whose|where|which|why|is|are|was|were|do|does|did|has|have)\b((?=[^,;]*\b(it|that|this|they|them|he|she|him|her)\b)(\s+[\w’']+){1,5}|(\s+(from|for|about|with|to))?)[\s?.!]*$/i;
 const AND_ANOTHER = /;|\b(and|then|also|plus)\b[\s,]+(also |then |please )?(how|what|when|who|whom|whose|where|which|why|is|are|was|were|do|does|did|has|have|can|could|will|would|tell|show|give|find|check|look|list|compare|write|add|send)\b/i;
 
 /** Some of the piece itself, for when there is no short version of it. */

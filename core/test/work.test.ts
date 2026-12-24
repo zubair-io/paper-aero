@@ -4,7 +4,7 @@ import { mayNeedMore, nameOf } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
 import { Unreadable } from '../src/model.ts';
 import { lastQuestion } from '../src/chat.ts';
-import { apartIn, corrected, describeWorker, isOnPage, looksLikeCall, oneLinkEach, renumbered, shortReplies, titleNow, wholePiece, withoutUnread } from '../src/workers.ts';
+import { apartIn, corrected, describeWorker, isOnPage, isOneQuestion, looksLikeCall, oneLinkEach, renumbered, shortReplies, titleNow, wholePiece, withoutUnread } from '../src/workers.ts';
 import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
 
 afterEach(cleanUp);
@@ -1078,6 +1078,20 @@ describe('one easy question about something of theirs', () => {
       expect(home.store.latest(10).some(({ text }) => text.includes(broken))).toBe(false);
     }
     for (const fine of ['It used find_texts (twice) and found two.', 'Run `find_texts` first.', '{Draft} Hello Ann', '[Ann](https://a.example) wrote.']) expect([fine, looksLikeCall(fine, ['find_texts'])]).toEqual([fine, false]);
+  });
+
+  test('a question that ends by pointing back is still one question', () => {
+    const one = ['What is my latest text message, and what is it about?', 'What was my latest text and who sent it?', 'Find the last note I wrote, and when was that?', 'What did Ann write and when?', 'Who texted me last, and what did they say'];
+    const two = [
+      'What is on my calendar tomorrow and how many steps did I take yesterday?',
+      'What is my latest text, and show it to Ann',
+      'What is it about and what is on my calendar?',
+      'What is my latest text and what is it about, and how many steps did I take?',
+      'What did Ann write; when was that?',
+      'What was my latest text and did that many people come to the party I gave in May?',
+    ];
+    expect(one.filter((text) => !isOneQuestion(text))).toEqual([]);
+    expect(two.filter(isOneQuestion)).toEqual([]);
   });
 
   test('anything bigger keeps its plan', async () => {
