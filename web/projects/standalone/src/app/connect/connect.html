@@ -1,0 +1,19 @@
+<main>
+  @if (!isKnown) {
+    <h1>That didn’t come from an app I know</h1>
+    <p>Go back to the app and connect again.</p>
+  } @else if (answered()) {
+    <h1>Back to the app</h1>
+    <p>You can close this page.</p>
+  } @else {
+    <h1>Let {{ name }} in?</h1>
+    <p>It can then read and answer here as you. Only say yes if you just asked for this in the app.</p>
+    <div>
+      <button type="button" (click)="letIn()">Let it in</button>
+      <button type="button" class="no" (click)="refuse()">No</button>
+    </div>
+    @if (problem(); as words) {
+      <p role="alert">{{ words }}</p>
+    }
+  }
+</main>

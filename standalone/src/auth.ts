@@ -25,17 +25,24 @@ const TABLES = `
     at INTEGER NOT NULL,
     seen INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS paired (device TEXT PRIMARY KEY);
 `;
 const CHALLENGE_MS = 5 * 60_000;
+const PAIRING_MS = 5 * 60_000;
+const PAIRING_TRIES = 10;
 const YEAR_S = 365 * 24 * 3600;
 const SETUP_TRIES = 10;
 
 export interface Device {
   id: string;
   name: string;
+  /** It came in with a code from another device, not with a passkey. */
+  paired: boolean;
 }
 
 export class Refused extends Error {}
+
+const USED_CODE = 'That code was used already or ran out. Get a new one on the computer.';
 
 /**
  * One person, signed in with a passkey. The first passkey needs the setup code the server prints. Kept
@@ -46,6 +53,7 @@ export class Auth {
   private readonly rpID: string;
   private readonly db: Database;
   private setupTries = 0;
+  private pairing: { hash: string; until: number; tries: number; challenge: string | null } | null = null;
 
   constructor(
     file: string,
@@ -126,23 +134,50 @@ export class Auth {
     return this.signIn(deviceName);
   }
 
-  device(request: Request): Device | null {
-    const token = /(?:^|;\s*)paper_aero=([^;]+)/.exec(request.headers.get('cookie') ?? '')?.[1];
-    if (!token) return null;
-    return this.db
-      .query('UPDATE devices SET seen = ? WHERE token_hash = ? AND at > ? RETURNING id, name')
-      .get(Date.now(), hash(token), Date.now() - YEAR_S * 1000) as Device | null;
+  /**
+   * Lets one device in, once. A new code replaces the one before it. With a challenge, only the app that
+   * asked can use the code: it has the words the challenge is the SHA-256 of.
+   */
+  newPairing(challenge: string | null = null): { code: string; until: number } {
+    const code = secret();
+    const until = Date.now() + PAIRING_MS;
+    this.pairing = { hash: hash(code), until, tries: 0, challenge };
+    return { code, until };
   }
 
-  devices(): (Device & { at: number; seen: number })[] {
-    return this.db.query('SELECT id, name, at, seen FROM devices ORDER BY seen DESC').all() as (Device & {
+  pair(code: string, proof: string, deviceName: string): string {
+    const { pairing } = this;
+    if (!pairing || pairing.until < Date.now() || pairing.tries >= PAIRING_TRIES) throw new Refused(USED_CODE);
+    const isProven = !pairing.challenge || pairing.challenge === new Bun.CryptoHasher('sha256').update(proof).digest('base64url');
+    if (!isProven || !timingSafeEqual(Buffer.from(hash(code)), Buffer.from(pairing.hash))) {
+      pairing.tries++;
+      throw new Refused(USED_CODE);
+    }
+    this.pairing = null;
+    return this.signIn(deviceName, true);
+  }
+
+  device(request: Request): Device | null {
+    const token = bearer(request) ?? /(?:^|;\s*)paper_aero=([^;]+)/.exec(request.headers.get('cookie') ?? '')?.[1];
+    if (!token) return null;
+    const device = this.db
+      .query('UPDATE devices SET seen = ? WHERE token_hash = ? AND at > ? RETURNING id, name')
+      .get(Date.now(), hash(token), Date.now() - YEAR_S * 1000) as Omit<Device, 'paired'> | null;
+    return device && { ...device, paired: this.db.query('SELECT 1 FROM paired WHERE device = ?').get(device.id) !== null };
+  }
+
+  devices(): { id: string; name: string; at: number; seen: number }[] {
+    return this.db.query('SELECT id, name, at, seen FROM devices ORDER BY seen DESC').all() as {
+      id: string;
+      name: string;
       at: number;
       seen: number;
-    })[];
+    }[];
   }
 
   remove(device: string): void {
     this.db.query('DELETE FROM devices WHERE id = ?').run(device);
+    this.db.query('DELETE FROM paired WHERE device = ?').run(device);
   }
 
   cookie(token: string | null): string {
@@ -150,11 +185,13 @@ export class Auth {
     return `paper_aero=${token ?? ''}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${token ? YEAR_S : 0}${secure}`;
   }
 
-  private signIn(name: string): string {
-    const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
+  private signIn(name: string, paired = false): string {
+    const token = secret();
+    const id = crypto.randomUUID();
+    if (paired) this.db.query('INSERT INTO paired VALUES (?)').run(id);
     this.db
       .query('INSERT INTO devices VALUES (?, ?, ?, ?, ?)')
-      .run(crypto.randomUUID(), hash(token), name.slice(0, 80) || 'A browser', Date.now(), Date.now());
+      .run(id, hash(token), name.slice(0, 80) || 'A browser', Date.now(), Date.now());
     return token;
   }
 
@@ -183,10 +220,19 @@ export class Auth {
   }
 }
 
+/** How an app without a browser in it signs its requests. A page elsewhere can't make a browser send this. */
+export function bearer(request: Request): string | null {
+  return /^Bearer ([\w-]+)$/.exec(request.headers.get('authorization') ?? '')?.[1] ?? null;
+}
+
 export function newSetupCode(): string {
   const letters = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
   const bytes = crypto.getRandomValues(new Uint8Array(12));
   return [...bytes].map((byte, i) => (i && i % 4 === 0 ? '-' : '') + letters[byte % letters.length]).join('');
+}
+
+function secret(): string {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
 }
 
 function hash(value: string): string {

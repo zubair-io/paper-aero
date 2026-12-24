@@ -44,6 +44,8 @@ export interface Message {
   spoken: boolean;
   /** How much of this answer, in characters, had been read out loud when they spoke over it. */
   heard: number | null;
+  /** The question this answers, when something else was said in between. */
+  answers: string | null;
 }
 
 export interface Draft {
@@ -154,15 +156,16 @@ export class Store {
     tz: string;
     spoken?: boolean;
     heard?: { message: string; upTo: number };
+    answers?: string;
   }): { message: Message; run: Run | null } {
     return this.db.transaction(() => {
       const existing = this.message(input.id);
       if (existing) return { message: existing, run: null };
       this.db
         .query(
-          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, spoken) VALUES (?, ?, ?, ?, ?, 'me', ?, 'answering', ?)`,
+          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, spoken, answers) VALUES (?, ?, ?, ?, ?, 'me', ?, 'answering', ?, ?)`,
         )
-        .run(input.id, this.next('ord'), this.next('rev'), this.now(), input.place ?? MAIN, input.text, input.spoken ? 1 : 0);
+        .run(input.id, this.next('ord'), this.next('rev'), this.now(), input.place ?? MAIN, input.text, input.spoken ? 1 : 0, input.answers ?? null);
       if (input.heard) {
         this.db
           .query("UPDATE messages SET heard = ?, rev = ? WHERE id = ? AND author = 'chat' AND place = ?")

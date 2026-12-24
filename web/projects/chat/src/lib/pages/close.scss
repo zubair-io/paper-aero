@@ -8,7 +8,7 @@
   width: 44px;
   height: 44px;
   border-radius: 50%;
-  background: var(--transit-base);
+  background: var(--under, var(--transit-base));
   color: var(--transit-ink-1);
 
   svg {

@@ -1,23 +1,27 @@
 <main>
   <h1>Paper Aero</h1>
-  <form (submit)="$event.preventDefault(); go(code?.value ?? '')">
-    @if (!session.setUp()) {
-      <label for="code">Setup code, from the server’s log</label>
-    }
-    <input
-      #code
-      id="code"
-      [hidden]="session.setUp()"
-      autocomplete="off"
-      autocapitalize="characters"
-      spellcheck="false"
-      placeholder="XXXX-XXXX-XXXX"
-    />
-    <button type="submit" [disabled]="busy()">
-      {{ session.setUp() ? 'Sign in with a passkey' : 'Make my passkey' }}
-    </button>
-    @if (problem(); as words) {
-      <p role="alert">{{ words }}</p>
-    }
-  </form>
+  @if (session.passkeys()) {
+    <form (submit)="$event.preventDefault(); go(code?.value ?? '')">
+      @if (!session.setUp()) {
+        <label for="code">Setup code, from the server’s log</label>
+      }
+      <input
+        #code
+        id="code"
+        [hidden]="session.setUp()"
+        autocomplete="off"
+        autocapitalize="characters"
+        spellcheck="false"
+        placeholder="XXXX-XXXX-XXXX"
+      />
+      <button type="submit" [disabled]="busy()">
+        {{ session.setUp() ? 'Sign in with a passkey' : 'Make my passkey' }}
+      </button>
+      @if (session.problem(); as words) {
+        <p role="alert">{{ words }}</p>
+      }
+    </form>
+  } @else {
+    <p>This device isn’t let in. On your computer, open Paper Aero, then Devices, and connect a device.</p>
+  }
 </main>

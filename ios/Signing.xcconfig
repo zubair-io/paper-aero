@@ -1,0 +1,3 @@
+// Your own team, which isn't in git:
+//   DEVELOPMENT_TEAM = ABCDE12345
+#include? "Signing.local.xcconfig"

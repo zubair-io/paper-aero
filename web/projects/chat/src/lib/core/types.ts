@@ -26,6 +26,8 @@ export interface Message {
   model: string | null;
   /** The worker whose result or question this is. */
   worker: string | null;
+  /** The question from Chat that this answers. */
+  answers: string | null;
   files: FileInfo[];
   noted: string[];
 }
@@ -71,6 +73,29 @@ export interface Worker {
   parts: Part[];
 }
 
+/** Something Chat asked before work could start. That work begins once you answer. */
+export interface Unanswered {
+  /** The message that asked it. */
+  id: string;
+  ord: number;
+  title: string;
+  asks: string;
+  at: number;
+}
+
+/** What the newest answer was built from. */
+export interface InMind {
+  about: string | null;
+  used: number;
+  /** Nothing has been answered yet when this is 0. */
+  room: number;
+  notes: Note[];
+  files: FileInfo[];
+  messages: { count: number; from: number; since: number } | null;
+  /** Known, but left out until you mention it. */
+  aside: Note[];
+}
+
 export interface Draft {
   place: string;
   text: string;
@@ -84,6 +109,8 @@ export type Update =
   | { type: 'worker'; worker: Worker }
   | { type: 'part'; worker: string; position: number; from: number; text: string }
   | { type: 'draft'; draft: Draft; device: string }
+  | { type: 'unanswered'; questions: Unanswered[] }
+  | { type: 'mind' }
   | { type: 'notes' }
   | { type: 'connected' }
   | { type: 'laters' }
@@ -120,6 +147,8 @@ export interface Note {
   ord: number | null;
   at: number;
   before: { text: string; at: number; until: number }[];
+  /** You let it go for now. */
+  aside: boolean;
 }
 
 export interface Connection {

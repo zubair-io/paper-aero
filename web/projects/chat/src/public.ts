@@ -1,4 +1,4 @@
-export { PAPER_AERO, type Host } from './lib/core/host';
+export { inPhoneApp, PAPER_AERO, type Host } from './lib/core/host';
 export { reason } from './lib/core/reason';
 export { describeTime } from './lib/chat/lines';
 export { Close } from './lib/pages/close';

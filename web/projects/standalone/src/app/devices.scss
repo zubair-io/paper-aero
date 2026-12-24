@@ -39,3 +39,22 @@ button {
   padding: 0 4px;
   font: var(--transit-label-font);
 }
+
+h2 {
+  margin: 40px 0 8px;
+  font: var(--transit-heading-font);
+}
+svg {
+  display: block;
+  width: min(280px, 100%);
+  margin: 20px 0 12px;
+  border-radius: 10px;
+  background: #fff;
+}
+.do {
+  margin-top: 12px;
+  padding: 0 20px;
+  background: var(--accent-fill);
+  color: #fff;
+  border-radius: 10px;
+}

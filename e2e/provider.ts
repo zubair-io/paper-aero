@@ -87,6 +87,10 @@ function act(tools: string[], words: string, all: string): Call | Words | null {
   if (tools.includes('hand_off') && /^Time how fast/.test(words)) {
     return { name: 'hand_off', input: { title: 'Speed test', task: 'Time how fast 20 photos open.', difficulty: 2 } };
   }
+  if (tools.includes('hand_off') && /^Compare bike racks|^\[This answers[\s\S]*The wall/.test(words)) {
+    const asks = words.startsWith('Compare') ? 'Is it for the car or the wall?' : '';
+    return { name: 'hand_off', input: { ask_first: asks, title: 'Bike racks', task: 'Compare bike racks for the wall.', difficulty: 2 } };
+  }
   if (tools.includes('tell_worker') && /target to 200 ms/.test(words)) {
     return { name: 'tell_worker', input: { worker: 1, message: 'The target is now 200 ms, not 250 ms.' } };
   }
