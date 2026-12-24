@@ -165,6 +165,7 @@ describe.skipIf(!canShut())('work on another computer', () => {
     expect(await shop!.now!(worker)).toContain('sum.sh');
     expect(await shop!.use('change_file', { path: 'sum.sh', old: '-', new: '+' }, context())).toContain('Changed');
     expect(await shop!.use('run', { command: 'sh sum.sh 2 2' }, context())).toBe('It worked.\n4');
+    expect(await shop!.use('run', {}, context())).toContain('the command is missing');
     expect(await shop!.receipt!(worker)).toContain('What it ran: 1 command');
     const ask = (await shop!.whenDone!(worker)) as Ask;
     expect(ask.detail).toContain('+echo $(($1 + $2))');

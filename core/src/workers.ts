@@ -2343,7 +2343,8 @@ function shortened(turn: Turn): Turn {
   return {
     ...turn,
     tool_calls: turn.tool_calls.map((call) => {
-      const kept = Object.entries(readArguments(call)).map(([name, value]) => [name, typeof value === 'string' && value.length > WORTH_SHORTENING ? FORGOTTEN : value]);
+      // No words stand in for what's gone: a model that sees them in its own calls sends them as a command.
+      const kept = Object.entries(readArguments(call)).filter(([, value]) => typeof value !== 'string' || value.length <= WORTH_SHORTENING);
       return { ...call, function: { ...call.function, arguments: JSON.stringify(Object.fromEntries(kept)) } };
     }),
   };
