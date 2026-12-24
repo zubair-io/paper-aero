@@ -17,8 +17,10 @@ const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Who is asking. The app around Paper Aero has already checked that they're the owner of this home. */
 export interface Device {
   id: string;
-  /** Whether this device may add or change connections to models, and plug-ins. */
+  /** Whether this device may add or change connections to models. */
   mayConnect: boolean;
+  /** Whether it may connect plug-ins, which can be anywhere the server can reach. Left out, it goes with mayConnect. */
+  mayPlugIn?: boolean;
 }
 
 export interface Parts {
@@ -145,13 +147,14 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
   }
 
   async function aboutPlugins(request: Request, key: string, device: Device): Promise<Response> {
+    const mayPlugIn = device.mayPlugIn ?? device.mayConnect;
     const answer = () =>
       Response.json({
-        plugins: plugins.all().map((plugin) => ({ ...plugin, url: device.mayConnect ? plugin.url : '' })),
-        mayConnect: device.mayConnect,
+        plugins: plugins.all().map((plugin) => ({ ...plugin, url: mayPlugIn ? plugin.url : '' })),
+        mayConnect: mayPlugIn,
       });
     if (key === 'GET /plugins') return answer();
-    if (!device.mayConnect) throw new Bad('Plug-ins are looked after in the settings of the app around this one.', 403);
+    if (!mayPlugIn) throw new Bad('Plug-ins are looked after in the settings of the app around this one.', 403);
     if (key === 'POST /plugins') {
       const body = await json(request);
       await plugins.add({ name: line(body['name']).slice(0, 40), about: about(body['about']), url: address(body['url']), key: words(body['key'] ?? '').trim() || null });

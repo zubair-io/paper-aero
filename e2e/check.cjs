@@ -382,7 +382,7 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await phone.screenshot({ path: join(shots, 'phone-18-plug-ins.png') });
     await phone.goto(origin);
     await say(phone, 'Put tea with Ann in my calendar on Friday.');
-    const asked = phone.getByRole('group', { name: 'Asked by Tea on Friday' });
+    const asked = phone.getByRole('group', { name: 'Asked by Put tea with Ann in my calendar' });
     await phone.getByText(/May I use Calendar to do “add event”/).first().waitFor({ timeout: 20000 });
     assert.equal((await events()).length, 1);
     await asked.getByRole('button', { name: 'Show the details' }).click();
@@ -393,7 +393,7 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.goto(origin);
     await mac.getByText('Tea with Ann is in your calendar, Friday at 15:00.').waitFor();
     assert.deepEqual((await events()).slice(1), ['Tea with Ann, Friday 15:00']);
-    await mac.locator('aero-fork').filter({ hasText: 'Tea on Friday' }).last().getByRole('link').first().click();
+    await mac.locator('aero-fork').filter({ hasText: 'Put tea with Ann in my calendar' }).last().getByRole('link').first().click();
     await mac.locator('aero-work').getByText(/Made with Calendar \(list_events; add_event, with your yes\)/).waitFor();
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-19-what-it-did.png') });
