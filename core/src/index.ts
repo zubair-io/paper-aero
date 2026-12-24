@@ -12,4 +12,6 @@ export { projectAt, type Project } from './project.ts';
 export type { ProjectsOptions } from './projects.ts';
 export { workshop, type WorkshopOptions } from './workshop.ts';
 export type { Later } from './later.ts';
+export type { Arrival, NewsOptions, Plan } from './news.ts';
+export type { Notice, NoticeSettings, Why } from './notices.ts';
 export type { Runner } from './workers.ts';

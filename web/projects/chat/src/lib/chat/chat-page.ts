@@ -19,6 +19,7 @@ import { Router, RouterLink } from '@angular/router';
 import { MAIN } from '../core/types';
 import { Conversation } from '../core/conversation';
 import { inPhoneApp, Places } from '../core/host';
+import { Looking } from '../core/looking';
 import { Answer } from './answer';
 import { Composer } from './composer';
 import { toLines } from './lines';
@@ -29,6 +30,7 @@ import { LaterPage } from '../pages/later';
 import { MindPanel } from '../pages/mind-panel';
 import { ModelsPage } from '../pages/models';
 import { Notes } from '../pages/notes';
+import { NotificationsPage } from '../pages/notifications';
 import { PhotoView } from '../pages/photo';
 import { PluginsPage } from '../pages/plugins';
 import { Search } from '../pages/search';
@@ -51,6 +53,7 @@ const PAGES: Readonly<Record<string, string>> = {
   mind: 'In mind',
   notes: 'Notes',
   later: 'Later',
+  notifications: 'Notifications',
   connections: 'Connections',
   models: 'Models',
   plugins: 'Plug-ins',
@@ -73,6 +76,7 @@ const PAGES: Readonly<Record<string, string>> = {
     MindPanel,
     ModelsPage,
     Notes,
+    NotificationsPage,
     PhotoView,
     PluginsPage,
     RouterLink,
@@ -156,6 +160,15 @@ export class PaperAero {
   protected readonly beside = computed(() => this.overlay() === 'work' && this.width() >= ROOM_FOR_TWO);
   /** The panel next to the conversation, which you can go on using. */
   protected readonly along = computed(() => this.overlay() === 'mind' && this.width() >= ROOM_FOR_TWO);
+  /** The conversations that can be read right now. */
+  private readonly inView = computed(
+    () => {
+      const page = this.overlay();
+      const worker = page === 'work' ? [this.places.here().id] : [];
+      return page === null || this.beside() || this.along() ? [MAIN, ...worker] : worker;
+    },
+    { equal: (a, b) => a.join() === b.join() },
+  );
   private readonly showing = computed(() => {
     const page = this.overlay();
     if (!page) return null;
@@ -167,6 +180,8 @@ export class PaperAero {
 
   constructor() {
     this.conversation.start();
+    const stopLooking = inject(Looking).start(this.inView);
+    inject(DestroyRef).onDestroy(stopLooking);
     const sizes = new ResizeObserver(([entry]) => this.width.set(entry!.contentRect.width));
     sizes.observe(inject<ElementRef<HTMLElement>>(ElementRef).nativeElement);
     inject(DestroyRef).onDestroy(() => sizes.disconnect());
