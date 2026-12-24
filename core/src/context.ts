@@ -1,12 +1,16 @@
 import type { Capability } from './capability.ts';
 import type { FileStore } from './files.ts';
 import { readArguments } from './form.ts';
+import { describeLater, REPEATS, type Later } from './later.ts';
 import type { Item, Mind } from './mind.ts';
 import type { Part, Tool, ToolCall, Turn } from './model.ts';
 import { describeNote, type Note } from './notes.ts';
 import { type FileInfo, type Hit, type Message, type Store } from './store.ts';
+import { describeTime } from './time.ts';
 import type { Unanswered } from './unanswered.ts';
 import { describeWorker, describeWorkers, wholePiece, type Worker } from './workers.ts';
+
+export { describeTime };
 
 const CONTEXT_TOKENS = 32_000;
 const CHARS_PER_TOKEN = 3;
@@ -61,7 +65,40 @@ export const privateTools: Tool[] = [
 
 const MODEL_RATINGS = '1 trivial, 2 easy, 3 normal, 4 hard, 5 needs the very best model';
 
-function mainTools(capabilities: Capability[], workers: Worker[]): Tool[] {
+function laterTools(capabilities: Capability[], laters: Later[]): Tool[] {
+  const set: Tool = {
+    type: 'function',
+    function: {
+      name: 'set_later',
+      description: 'Make something happen by itself later, once or repeating: a timer, a reminder, or work at a set time. Use it whenever they ask for that, once for each.',
+      parameters: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['timer', 'reminder', 'work'], description: 'work is done by a worker at that time, which then reports' },
+          what: { type: 'string', description: 'timer: what it is for, or empty. reminder: what to remind them of, like "call the dentist". work: everything the worker needs to know, without the time' },
+          in_seconds: { type: 'integer', description: 'When they said how long: 10 minutes is 600' },
+          at: { type: 'string', description: 'When they said a time or a day: the first time on their clock, like 2030-12-31T17:30' },
+          repeat: { type: 'string', enum: ['no', ...REPEATS], description: 'For two days a week, set two weekly ones' },
+          ...(capabilities.length ? { needs: { type: 'array', items: { type: 'string', enum: capabilities.map(({ name }) => name) }, description: 'For work: what it takes, as in hand_off' } } : {}),
+          difficulty: { type: 'integer', minimum: 1, maximum: 5, description: `For work: ${MODEL_RATINGS}` },
+          ...(laters.length ? { instead_of: { type: 'integer', description: 'Only when they change one that is set: its number in the list. It is taken off' } } : {}),
+        },
+        required: ['kind', 'what'],
+      },
+    },
+  };
+  const cancel: Tool = {
+    type: 'function',
+    function: {
+      name: 'cancel_later',
+      description: 'Take off something that is set for later. Call it when they no longer want it. To change one, call set_later with instead_of.',
+      parameters: { type: 'object', properties: { number: { type: 'integer', description: 'Its number in the list' } }, required: ['number'] },
+    },
+  };
+  return laters.length ? [set, cancel] : [set];
+}
+
+function mainTools(capabilities: Capability[], workers: Worker[], laters: Later[]): Tool[] {
   const handOff: Tool = {
     type: 'function',
     function: {
@@ -129,7 +166,7 @@ function mainTools(capabilities: Capability[], workers: Worker[]): Tool[] {
       },
     },
   ];
-  return [handOff, ...(workers.length ? aboutWorkers : []), ...privateTools];
+  return [handOff, ...(workers.length ? aboutWorkers : []), ...laterTools(capabilities, laters), ...privateTools];
 }
 
 const CHANGE_WORK: Tool = {
@@ -172,6 +209,9 @@ Workers:
 - For "where are we", answer only from the list of workers just before their newest message. It is always up to date. Say what is finished, what is being worked on and what is left. When they ask what is still going on, name every one that is, the ones waiting for them first. Never guess progress.
 - Talking, choosing a dinner, quick facts and short advice need no worker. Just answer.
 
+Later:
+- You can set timers, reminders and work for later, once or repeating, with set_later. Only what is in the list below is set, so never say that something is set, changed or cancelled without calling set_later or cancel_later first. Then say in one sentence when it will happen.
+
 Notes:
 - What they tell you is kept as notes by itself, and shown to them when it happens. Don't offer to remember, and don't claim that you saved something. "Got it" is enough.
 - Notes carry what was true before, but a note can have missed a step. For what they said first, originally or before, go through their own messages in this conversation from the oldest on, and believe those over a note.`;
@@ -198,13 +238,15 @@ export interface Situation {
   unanswered: Unanswered[];
   /** The worker they're talking to, when it isn't the main conversation. */
   worker: Worker | null;
+  /** What is set to happen by itself. */
+  laters: Later[];
   capabilities: Capability[];
   /** How much the model can take in, in tokens, when that's known. */
   context: number | null;
 }
 
-export function toolsFor({ worker, workers, capabilities }: Situation): Tool[] {
-  return worker ? [CHANGE_WORK, ...privateTools] : mainTools(capabilities, workers);
+export function toolsFor({ worker, workers, laters, capabilities }: Situation): Tool[] {
+  return worker ? [CHANGE_WORK, ...privateTools] : mainTools(capabilities, workers, laters);
 }
 
 /** How many characters a model can take in. */
@@ -212,7 +254,7 @@ export const charsIn = (context: number | null): number => Math.min(context ?? C
 
 /** What the model gets to see, and the list of what that is. */
 export function buildTurns(situation: Situation): { turns: Turn[]; mind: Mind } {
-  const { store, files, question, tz, now, notes, workers, unanswered, worker, capabilities } = situation;
+  const { store, files, question, tz, now, notes, workers, unanswered, worker, laters, capabilities } = situation;
   const items: Item[] = [];
   const room = charsIn(situation.context) - JSON.stringify(toolsFor(situation)).length;
   const earlier = store
@@ -241,6 +283,7 @@ export function buildTurns(situation: Situation): { turns: Turn[]; mind: Mind } 
     !worker && workers.length
       ? describeWorkers(workers, room * WORKERS_SHARE, now.getTime(), (each) => saidDirectly(store, each))
       : '',
+    worker ? '' : laters.length ? `Set for later, at this moment:\n${laters.map((each) => describeLater(each, now.getTime())).join('\n')}` : 'Nothing is set for later.',
     open.length
       ? [
           'These earlier messages are already being answered separately, right now:',
@@ -381,11 +424,6 @@ export function useTool(store: Store, call: ToolCall, question: Message | null):
 
 function clip(text: string, length: number): string {
   return text.length > length ? `${text.slice(0, Math.floor(length))}… [shortened]` : text;
-}
-
-export function describeTime(now: Date, tz: string): string {
-  const time = new Intl.DateTimeFormat('en-GB', { dateStyle: 'full', timeStyle: 'short', timeZone: tz }).format(now);
-  return `${time} (${tz})`;
 }
 
 export function safeTimeZone(value: unknown): string {

@@ -432,6 +432,35 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await projects.getByRole('button', { name: `Add ${at}` }).waitFor();
   });
 
+  await check('a reminder comes by itself on every device, and what is set can be seen and cancelled', async () => {
+    const say = async (page, words) => {
+      await box(page).fill(words);
+      await box(page).press('Enter');
+    };
+    const [onMac, onPhone] = [mac, phone].map((page) => page.locator('aero-later'));
+    await mac.goto(origin);
+    await phone.goto(`${origin}/later`);
+    await onPhone.getByText('Nothing is set.').waitFor();
+    await say(mac, 'Remind me to call the dentist');
+    await onPhone.getByText('Call the dentist').waitFor();
+    await mac.getByText('Reminder: Call the dentist.').waitFor();
+    await onPhone.getByText('Nothing is set.').waitFor();
+    await say(mac, 'Remind me every day to water the tomatoes');
+    await onPhone.getByText('Reminder, every day').waitFor();
+    await mac.getByRole('link', { name: 'Tasks' }).click();
+    await mac.getByRole('link', { name: 'Set for later' }).click();
+    assert.equal(new URL(mac.url()).pathname, '/later');
+    await mac.reload();
+    await onMac.getByText('Water the tomatoes').waitFor();
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-18-later.png') });
+    await phone.screenshot({ path: join(shots, 'phone-18-later.png') });
+    await onMac.getByRole('button', { name: 'Cancel Water the tomatoes' }).click();
+    await onPhone.getByText('Nothing is set.').waitFor();
+    await mac.goBack();
+    await box(mac).waitFor();
+  });
+
   await check('another computer asks to be used, and works on its own copy of the same project after a yes', async () => {
     const at = join(data, 'elsewhere/calculator');
     execFileSync('git', ['clone', '-q', project, at]);

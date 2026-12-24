@@ -1161,7 +1161,7 @@ describe('workers', () => {
   test('an app with its own runner decides when a worker starts, and asking twice does the work once', async () => {
     const asked: string[] = [];
     let parts = 0;
-    const home = openWith(worker({ part: async () => void parts++ }), folder(), { runner: { wake: (id) => void asked.push(id) } });
+    const home = openWith(worker({ part: async () => void parts++ }), folder(), { runner: { wake: (id) => void asked.push(id), wakeAt: () => {} } });
     home.say('Investigate fast opening');
     await home.idle();
     const { id } = home.workers.byNumber(1)!;
@@ -1178,7 +1178,7 @@ describe('workers', () => {
   test('a runner hears that a restart cut its work off, and is asked again', async () => {
     const at = folder();
     const asked: string[] = [];
-    const runner = { wake: (id: string) => void asked.push(id) };
+    const runner = { wake: (id: string) => void asked.push(id), wakeAt: () => {} };
     const before = openWith(worker({ part: (turns) => (last(turns).includes('Write part 2') ? new Promise(() => {}) : Promise.resolve()) }), at, { runner });
     before.say('Investigate fast opening');
     await before.idle();

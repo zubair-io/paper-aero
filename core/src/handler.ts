@@ -5,6 +5,7 @@ import type { Chat, Update } from './chat.ts';
 import { ModelError } from './model.ts';
 import { ComputerProblem, type Computers, type Order } from './computers.ts';
 import type { Connected } from './connected.ts';
+import type { Laters } from './later.ts';
 import { inMind } from './mind.ts';
 import type { Notes } from './notes.ts';
 import { isRule, PluginProblem, type Plugins } from './plugins.ts';
@@ -36,6 +37,7 @@ export interface Parts {
   desk: Desk;
   notes: Notes;
   workers: Workers;
+  laters: Laters;
   plugins: Plugins;
   projects: Projects;
   computers: Computers;
@@ -61,7 +63,7 @@ export interface Handler {
   disconnect(device: string): void;
 }
 
-export function createHandler({ store, chat, files, desk, notes, workers, plugins, projects, computers, connected, voiceModels, announce, listen }: Parts): Handler {
+export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, voiceModels, announce, listen }: Parts): Handler {
   const streams = new Map<string, Set<() => void>>();
   return {
     disconnect(device) {
@@ -168,9 +170,17 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
     if (/^\w+ \/workers/.test(key)) return aboutWorkers(request, key);
     if (/^\w+ \/(models|connections|defaults)/.test(key)) return aboutModels(request, key, device);
     if (/^\w+ \/plugins/.test(key)) return aboutPlugins(request, key, device);
+    if (/^\w+ \/laters/.test(key)) return aboutLaters(key);
     if (/^\w+ \/computers\/me\b/.test(key)) return thisComputer(request, url, key, device);
     if (/^\w+ \/(connected|projects|computers)/.test(key)) return aboutConnected(request, key, device);
     throw new Bad('There is nothing here.', 404);
+  }
+
+  function aboutLaters(key: string): Response {
+    const one = /^DELETE \/laters\/(\d+)$/.exec(key);
+    if (!one && key !== 'GET /laters') throw new Bad('There is nothing here.', 404);
+    if (one && laters.cancel(Number(one[1]))) announce({ type: 'laters' });
+    return Response.json({ laters: laters.all().map(({ number, kind, what, repeat, due }) => ({ number, kind, what, repeat, due })) });
   }
 
   async function aboutConnected(request: Request, key: string, device: Device): Promise<Response> {

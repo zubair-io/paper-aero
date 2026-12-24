@@ -1,0 +1,28 @@
+<aero-close />
+<section class="sheet">
+  <h1>Later</h1>
+  @if (problem(); as words) {
+    <p role="alert">{{ words }}</p>
+  }
+  <ul>
+    @for (later of laters(); track later.number) {
+      <li>
+        <p class="when">{{ when(later) }}</p>
+        <p class="what">{{ name(later) }}</p>
+        <p class="actions">
+          <span>{{ about(later) }}</span>
+          <button type="button" [attr.aria-label]="'Cancel ' + name(later)" (click)="cancel(later)">
+            Cancel
+          </button>
+        </p>
+      </li>
+    } @empty {
+      @if (laters()) {
+        <li class="quiet">
+          Nothing is set. Ask in the conversation for a timer, a reminder, or work at a set time, once or
+          every day, week or month.
+        </li>
+      }
+    }
+  </ul>
+</section>
