@@ -1,37 +1,48 @@
 import Foundation
 
-/// A Paper Aero this phone can open: one of the person's own, or the Chat in their Just Maple.
+/// A Paper Aero this phone was let in to. Where it is, and what it said about itself (see CONNECTING.md).
 struct Home: Codable, Hashable, Identifiable, Sendable {
-  enum Kind: String, Codable, Sendable { case paperAero, justMaple }
-
-  let kind: Kind
   /// `https://my-mac.local:8788`, with nothing after it.
   let origin: URL
   /// SHA-256 of the certificate, in hex, when the home made its own. No other certificate will do.
   let fingerprint: String?
+  let places: Places
 
   var id: String { origin.absoluteString }
   var name: String { origin.host() ?? id }
-  var start: URL { kind == .justMaple ? origin.appending(path: "chat") : origin }
+  var start: URL { origin.at(places.page) }
 
-  init?(kind: Kind, address: String, fingerprint: String? = nil) {
-    let typed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let given = URL(string: typed.contains("://") ? typed : "https://\(typed)"),
-      let origin = given.origin
-    else { return nil }
-    self.kind = kind
-    self.origin = origin
-    self.fingerprint = fingerprint
+  /// Whether this address is one of its Paper Aero's pages, and not of an app around it.
+  func isInside(_ url: URL) -> Bool {
+    let page = places.page.hasSuffix("/") ? String(places.page.dropLast()) : places.page
+    let path = url.path(percentEncoded: true)
+    return url.origin == origin && (path == page || path.hasPrefix(page + "/"))
   }
+}
 
-  /// Just Maple shows its own navigation around Chat, unless the page is in an app that says this.
-  var userAgent: String {
-    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1"
-    return (kind == .justMaple ? "JustMapleApp/\(version) " : "") + "PaperAero/\(version)"
+/// What a home answers at `/.well-known/paper-aero.json`: paths on its own address.
+struct Places: Codable, Hashable, Sendable {
+  let version: Int
+  let page: String
+  let pair: String
+  let leave: String
+  /// Where the person lets an app in from a browser. Without it, only a code will do.
+  let connect: String?
+
+  var isUsable: Bool {
+    version == 1 && [page, pair, leave, connect ?? "/"].allSatisfy { path in
+      path.wholeMatch(of: /\/(?:[\w~%.-][\w~%.\/-]*)?/) != nil
+    }
   }
 }
 
 extension URL {
+  /// What the person typed, as an address to look at.
+  static func typed(_ text: String) -> URL? {
+    let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    return URL(string: text.contains("://") ? text : "https://\(text)")?.origin
+  }
+
   /// Scheme, host and port of an https address. Nil for anything else.
   var origin: URL? {
     guard scheme?.lowercased() == "https", let host = host(), !host.isEmpty, user() == nil else { return nil }
@@ -40,5 +51,11 @@ extension URL {
     parts.host = host.lowercased()
     parts.port = port == 443 ? nil : port
     return parts.url
+  }
+
+  func at(_ path: String) -> URL {
+    var parts = URLComponents(url: self, resolvingAgainstBaseURL: false)!
+    parts.percentEncodedPath = path
+    return parts.url!
   }
 }

@@ -53,7 +53,7 @@ export class Auth {
   private readonly rpID: string;
   private readonly db: Database;
   private setupTries = 0;
-  private pairing: { hash: string; until: number; tries: number } | null = null;
+  private pairing: { hash: string; until: number; tries: number; challenge: string | null } | null = null;
 
   constructor(
     file: string,
@@ -134,18 +134,22 @@ export class Auth {
     return this.signIn(deviceName);
   }
 
-  /** Lets one phone in, once. A new code replaces the one before it. */
-  newPairing(): { code: string; until: number } {
+  /**
+   * Lets one device in, once. A new code replaces the one before it. With a challenge, only the app that
+   * asked can use the code: it has the words the challenge is the SHA-256 of.
+   */
+  newPairing(challenge: string | null = null): { code: string; until: number } {
     const code = secret();
     const until = Date.now() + PAIRING_MS;
-    this.pairing = { hash: hash(code), until, tries: 0 };
+    this.pairing = { hash: hash(code), until, tries: 0, challenge };
     return { code, until };
   }
 
-  pair(code: string, deviceName: string): string {
+  pair(code: string, proof: string, deviceName: string): string {
     const { pairing } = this;
     if (!pairing || pairing.until < Date.now() || pairing.tries >= PAIRING_TRIES) throw new Refused(USED_CODE);
-    if (!timingSafeEqual(Buffer.from(hash(code)), Buffer.from(pairing.hash))) {
+    const isProven = !pairing.challenge || pairing.challenge === new Bun.CryptoHasher('sha256').update(proof).digest('base64url');
+    if (!isProven || !timingSafeEqual(Buffer.from(hash(code)), Buffer.from(pairing.hash))) {
       pairing.tries++;
       throw new Refused(USED_CODE);
     }

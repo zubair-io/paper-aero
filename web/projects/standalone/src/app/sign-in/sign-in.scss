@@ -13,7 +13,8 @@ h1 {
   font: 300 52px / 60px var(--transit-sans-family);
   letter-spacing: -0.01em;
 }
-form {
+form,
+div {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -40,6 +41,10 @@ button {
 
   &:disabled {
     opacity: 0.6;
+  }
+  &.no {
+    background: none;
+    color: inherit;
   }
 }
 p {

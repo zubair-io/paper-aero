@@ -9,6 +9,9 @@ const SAFETY_HEADERS = {
   'referrer-policy': 'no-referrer',
 };
 const API = '/api/';
+/** Tells an app where everything is, as in CONNECTING.md. */
+const PLACES = { version: 1, page: '/', api: '/api', pair: '/api/pair', leave: '/api/leave' };
+const CHALLENGE = /^[\w-]{43}$/;
 
 export interface Parts {
   home: Home;
@@ -27,8 +30,14 @@ export interface Parts {
 
 /** Paper Aero as an app of its own: one owner, passkeys, and its own pages around the core. */
 export function createServer({ home, auth, entry, origin, phones, webFolder }: Parts) {
+  const remove = (id: string, current: string): Response => {
+    auth!.remove(id);
+    home.disconnect(id);
+    return new Response(null, { status: 204, headers: id === current ? { 'set-cookie': auth!.cookie(null) } : {} });
+  };
   return async (request: Request): Promise<Response> => {
     const { pathname } = new URL(request.url);
+    if (pathname === '/.well-known/paper-aero.json') return Response.json(entry === 'passkey' ? { ...PLACES, connect: '/connect' } : PLACES);
     if (!pathname.startsWith(API)) return page(webFolder, pathname);
     if (request.method !== 'GET' && request.headers.get('origin') !== origin && !isFromAnApp(request)) {
       return refusal("That request didn't come from Paper Aero.", 403);
@@ -50,13 +59,14 @@ export function createServer({ home, auth, entry, origin, phones, webFolder }: P
       const { code, until } = auth.newPairing();
       return Response.json({ link: pairingLink(phones, code), until }, { headers: { 'cache-control': 'no-store' } });
     }
-    const removal = auth && /^DELETE \/devices\/([0-9a-f-]{36})$/.exec(key);
-    if (removal) {
-      const id = removal[1]!;
-      auth.remove(id);
-      home.disconnect(id);
-      return new Response(null, { status: 204, headers: id === device.id ? { 'set-cookie': auth.cookie(null) } : {} });
+    if (auth && entry === 'passkey' && !device.paired && key === 'POST /connect') {
+      const { challenge } = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      if (typeof challenge !== 'string' || !CHALLENGE.test(challenge)) return refusal('That app didn’t ask in a way I know.', 400);
+      return Response.json(auth.newPairing(challenge), { headers: { 'cache-control': 'no-store' } });
     }
+    if (auth && key === 'POST /leave') return remove(device.id, device.id);
+    const removal = auth && /^DELETE \/devices\/([0-9a-f-]{36})$/.exec(key);
+    if (removal) return remove(removal[1]!, device.id);
     return home.handle(request, path, { id: device.id, mayConnect: !device.paired });
   };
 }
@@ -73,10 +83,10 @@ function isFromAnApp(request: Request): boolean {
 }
 
 async function pair(auth: Auth, request: Request): Promise<Response> {
-  const { code, name, token: asToken } = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  const { code, proof, name, token: asToken } = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const deviceName = typeof name === 'string' && name.trim() ? name.trim() : describeDevice(request.headers.get('user-agent') ?? '');
   try {
-    const token = auth.pair(typeof code === 'string' ? code : '', deviceName);
+    const token = auth.pair(typeof code === 'string' ? code : '', typeof proof === 'string' ? proof : '', deviceName);
     const headers = { 'cache-control': 'no-store' };
     return asToken === true ? Response.json({ token }, { headers }) : Response.json({ ok: true }, { headers: { ...headers, 'set-cookie': auth.cookie(token) } });
   } catch (error) {

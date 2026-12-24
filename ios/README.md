@@ -1,9 +1,11 @@
 # Paper Aero for iPhone and iPad
 
-The same screens as in the browser, in an app of its own. It opens either of these, and remembers both:
+The same screens as in the browser, in an app of its own. It opens any Paper Aero, and remembers the ones you came in to. There are two ways in:
 
-- **Just Maple.** The Chat on a Just Maple server, so it's the same conversation as there. You sign in with your passkey in the system's own browser sheet, then approve the phone.
-- **A computer of yours** that runs `standalone/`. Open Paper Aero there, then **Devices**, then **Show the code**, and point the phone's camera at it.
+- **By address.** The home's own page asks you to sign in and to let the phone in. This needs an `https://` home with a certificate everyone can check.
+- **With a code.** Open Paper Aero where you use it now, then **Devices**, then **Show the code**, and point the phone's camera at it.
+
+The app only knows [how any home answers](../CONNECTING.md), and nothing about an app that has Paper Aero inside it.
 
 To switch, press **Switch** at the top of the conversation, on a home that is new enough to show it.
 
@@ -17,7 +19,7 @@ Set `PHONES_AT` in `standalone/.env` to this computer's name on your network wit
 - A phone that came in with a code can't connect models or plug-ins, and can't let others in.
 - Signing it out under Devices works at once.
 
-It works while the phone can reach the computer: on the same network, or over a VPN to it. A home with an `https://` `ORIGIN` needs none of this, and shows a code for its own address.
+It works while the phone can reach the computer: on the same network, or over a VPN to it. A home with an `https://` `ORIGIN` needs none of this.
 
 ## Build it
 

@@ -1,12 +1,12 @@
 import SwiftUI
 import VisionKit
 
-/// Which Paper Aero to open: one the phone knows, the one in Just Maple, or one on a computer.
+/// Which Paper Aero to open: one the phone knows, or another by its address or a code.
 struct HomesView: View {
   @Environment(Homes.self) private var homes
   let ask: (Invitation) -> Void
   var close: (() -> Void)?
-  @State private var address = Bundle.main.object(forInfoDictionaryKey: "JustMapleAddress") as? String ?? ""
+  @State private var address = ""
   @State private var isScanning = false
   @State private var addressProblem: String?
   @State private var problem: String?
@@ -16,8 +16,8 @@ struct HomesView: View {
       VStack(alignment: .leading, spacing: 40) {
         Text("Paper Aero").font(Look.display).foregroundStyle(Look.ink)
         if !homes.known.isEmpty { list }
-        justMaple
-        computer
+        byAddress
+        byCode
       }
       .frame(maxWidth: 440, alignment: .leading)
       .padding(24)
@@ -52,8 +52,10 @@ struct HomesView: View {
             close?()
           } label: {
             VStack(alignment: .leading, spacing: 2) {
-              Text(home.kind == .justMaple ? "Just Maple" : home.name).font(Look.heading).foregroundStyle(Look.ink)
-              Text(home.id == homes.page?.home.id ? "Open now" : home.kind == .justMaple ? home.name : "A computer of yours").font(Look.callout).foregroundStyle(Look.quiet)
+              Text(home.name).font(Look.heading).foregroundStyle(Look.ink)
+              if home.id == homes.page?.home.id {
+                Text("Open now").font(Look.callout).foregroundStyle(Look.quiet)
+              }
             }
             .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
             .contentShape(.rect)
@@ -71,29 +73,29 @@ struct HomesView: View {
     }
   }
 
-  private var justMaple: some View {
+  private var byAddress: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Just Maple").font(Look.heading).foregroundStyle(Look.ink)
-      Text("The same chat as in Just Maple, with everything it knows.").font(Look.body).foregroundStyle(Look.quiet)
-      TextField("Address of your server", text: $address)
+      Text(homes.known.isEmpty ? "Where is your Paper Aero?" : "Another one").font(Look.heading).foregroundStyle(Look.ink)
+      TextField("aero.example.com", text: $address)
+        .accessibilityLabel("Address")
         .font(Look.body)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .keyboardType(.URL)
         .submitLabel(.go)
-        .onSubmit(openJustMaple)
+        .onSubmit(openAddress)
         .padding(.horizontal, 16)
         .frame(minHeight: 52)
         .background(Look.raised, in: .rect(cornerRadius: 10))
       if let addressProblem { Text(addressProblem).font(Look.body).foregroundStyle(Look.ink) }
-      Button("Open", action: openJustMaple).buttonStyle(MainButton()).disabled(address.isEmpty)
+      Button("Continue", action: openAddress).buttonStyle(MainButton()).disabled(address.isEmpty)
     }
   }
 
-  private var computer: some View {
+  private var byCode: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("A computer of yours").font(Look.heading).foregroundStyle(Look.ink)
-      Text("Open Paper Aero in its browser, then Devices, and show the code.")
+      Text("Or with a code").font(Look.heading).foregroundStyle(Look.ink)
+      Text("Open Paper Aero where you use it now, then Devices, and show the code.")
         .font(Look.body).foregroundStyle(Look.quiet)
       if let problem { Text(problem).font(Look.body).foregroundStyle(Look.ink) }
       if DataScannerViewController.isSupported {
@@ -111,13 +113,14 @@ struct HomesView: View {
     }
   }
 
-  private func openJustMaple() {
-    guard let home = Home(kind: .justMaple, address: address) else {
+  private func openAddress() {
+    guard let origin = URL.typed(address) else {
       addressProblem = "That isn’t an https address."
       return
     }
-    homes.open(home)
+    addressProblem = nil
     close?()
+    Task { await homes.connect(to: origin) }
   }
 
   private func read(_ text: String) {

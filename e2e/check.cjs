@@ -3,6 +3,7 @@ const { execFileSync, spawn } = require('node:child_process');
 const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
+const { createHash } = require('node:crypto');
 const assert = require('node:assert/strict');
 const { chromium, devices } = require('playwright');
 
@@ -490,17 +491,65 @@ Investigate how we could achieve this. While you're working, I want to continue 
     watch(app, 'app');
     await app.goto(phonesAt);
     await app.getByText('This device isn’t let in.').waitFor();
-    const opens = `${phonesAt}/pair#${link.searchParams.get('code')}`;
-    await app.goto(opens);
+    const pair = () =>
+      app.evaluate(async (code) => {
+        const places = await (await fetch('/.well-known/paper-aero.json')).json();
+        return (await fetch(places.pair, { method: 'POST', body: JSON.stringify({ code, name: 'Paper Aero on iPhone' }) })).status;
+      }, link.searchParams.get('code'));
+    assert.equal(await pair(), 200);
+    await app.goto(phonesAt);
     await app.getByText('line60').waitFor();
     assert.equal(app.url(), `${phonesAt}/`);
     await mac.getByRole('button', { name: 'Show the code' }).waitFor();
     await mac.getByRole('listitem').filter({ hasText: 'iPhone' }).waitFor();
     await app.context().clearCookies();
+    assert.equal(await pair(), 403);
     await app.goto(`${phonesAt}/devices`);
-    await app.goto(opens);
-    await app.getByText('That code was used already or ran out.').waitFor();
+    await app.getByText('This device isn’t let in.').waitFor();
     await app.screenshot({ path: join(shots, 'phone-20-not-let-in.png') });
+  });
+
+  await check('an app that asks in the browser is let in by the person, and only that app', async () => {
+    const proof = 'x'.repeat(43);
+    const asks = new URLSearchParams({
+      name: 'Paper Aero on Leto',
+      state: 'mine',
+      challenge: createHash('sha256').update(proof).digest('base64url'),
+      back: 'http://127.0.0.1:8792/pair',
+    });
+    const places = await (await mac.context().request.get(`${origin}/.well-known/paper-aero.json`)).json();
+    const page = await mac.context().newPage();
+    pages.push(page);
+    let answer;
+    await page.route('http://127.0.0.1:8792/**', (route) => {
+      answer = new URL(route.request().url()).searchParams;
+      return route.fulfill({ body: 'Back in the app' });
+    });
+    const ask = async (button) => {
+      await page.goto(`${origin}${places.connect}?${asks}`);
+      await page.getByRole('heading', { name: 'Let Paper Aero on Leto in?' }).waitFor();
+      await page.screenshot({ path: join(shots, 'mac-21-let-an-app-in.png') });
+      await page.getByRole('button', { name: button, exact: true }).click();
+      await page.getByText('Back in the app').waitFor();
+      assert.equal(answer.get('state'), 'mine');
+    };
+    await ask('No');
+    assert.equal(answer.get('error'), 'denied');
+    await ask('Let it in');
+    assert.equal(answer.get('home'), origin);
+    const send = (path, data, token) =>
+      fetch(`${origin}${path}`, { method: 'POST', headers: token ? { authorization: `Bearer ${token}` } : {}, body: JSON.stringify(data) });
+    const code = answer.get('code');
+    assert.equal((await send(places.pair, { code, token: true })).status, 403, 'a stolen code is no use');
+    const { token } = await (await send(places.pair, { code, proof, name: 'Paper Aero on Leto', token: true })).json();
+    const open = () => fetch(`${origin}${places.api}/open`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal((await open()).status, 200);
+    assert.equal((await send('/api/connect', { challenge: asks.get('challenge') }, token)).status, 404, 'it can’t let others in');
+    assert.equal((await send(places.leave, {}, token)).status, 204);
+    assert.equal((await open()).status, 401);
+    await page.goto(`${origin}${places.connect}?${new URLSearchParams({ ...Object.fromEntries(asks), back: 'https://evil.example/pair' })}`);
+    await page.getByText('That didn’t come from an app I know').waitFor();
+    await page.close();
   });
 
   await check('light follows the system', async () => {

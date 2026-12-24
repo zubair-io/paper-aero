@@ -4,6 +4,8 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect as connectPlainly } from 'node:net';
 import { connect } from 'node:tls';
+import { createHash } from 'node:crypto';
+import { Auth, Refused } from '../src/auth.ts';
 
 const folders: string[] = [];
 const servers: Bun.Subprocess[] = [];
@@ -150,6 +152,25 @@ describe('phones, beside a computer without sign-in', () => {
 test('with passkeys, only a device that is signed in can let a phone in', async () => {
   const { asMac } = await start();
   expect((await asMac('/phones/new', 'POST')).status).toBe(401);
+});
+
+test('a code an app asked for only works with that app’s proof', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'paper-aero-phones-'));
+  folders.push(folder);
+  const auth = new Auth(join(folder, 'sign-in.sqlite'), 'https://aero.example.com', 'CODE');
+  const { code } = auth.newPairing(createHash('sha256').update('mine').digest('base64url'));
+  expect(() => auth.pair(code, '', 'Mac')).toThrow(Refused);
+  expect(() => auth.pair(code, 'yours', 'Mac')).toThrow(Refused);
+  expect(auth.pair(code, 'mine', 'Mac')).toBeString();
+});
+
+test('it says where everything is, and leaving ends the sign-in', async () => {
+  const { asPhone, letIn, port } = await start({ WITHOUT_SIGN_IN: 'yes' });
+  const places = await fetch(`https://127.0.0.1:${port}/.well-known/paper-aero.json`, { tls: { rejectUnauthorized: false } });
+  expect(await places.json()).toEqual({ version: 1, page: '/', api: '/api', pair: '/api/pair', leave: '/api/leave' });
+  const cookie = await letIn();
+  expect((await asPhone('/leave', { method: 'POST', cookie })).status).toBe(204);
+  expect((await asPhone('/open', { cookie })).status).toBe(401);
 });
 
 function isReachable(host: string, port: number): Promise<boolean> {

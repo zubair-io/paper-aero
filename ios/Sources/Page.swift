@@ -1,4 +1,3 @@
-import CryptoKit
 import Observation
 import SwiftUI
 import UIKit
@@ -16,22 +15,19 @@ final class Page: NSObject {
   }
 
   private(set) var state = State.opening
-  /// Just Maple sent the page to its sign-in, which can't use a passkey in here.
-  private(set) var needsSignIn = false
-  /// Just Maple's settings opened in here, without a way back of their own.
+  /// The home said this phone's sign-in ended.
+  private(set) var isSignedOut = false
+  /// A page of an app around Paper Aero opened in here, which may have no way back of its own.
   private(set) var isElsewhere = false
   let home: Home
   @ObservationIgnored let web: WKWebView
   @ObservationIgnored var showHomes: () -> Void = {}
   @ObservationIgnored private var address: NSKeyValueObservation?
-  /// What to load next. An invitation's page works once, so after that it's the home itself.
-  @ObservationIgnored private var target: URL
 
-  init(_ home: Home, first: URL? = nil) {
+  init(_ home: Home) {
     self.home = home
-    target = first ?? home.start
     let configuration = WKWebViewConfiguration()
-    configuration.applicationNameForUserAgent = home.userAgent
+    configuration.applicationNameForUserAgent = Door.agent
     configuration.allowsInlineMediaPlayback = true
     // Talk reads answers aloud after a pause, long after the tap that started it.
     configuration.mediaTypesRequiringUserActionForPlayback = []
@@ -56,20 +52,13 @@ final class Page: NSObject {
 
   func load() {
     state = .opening
-    needsSignIn = false
-    web.load(URLRequest(url: target, timeoutInterval: 15))
-  }
-
-  func backToChat() {
-    target = home.start
-    load()
+    isSignedOut = false
+    web.load(URLRequest(url: home.start, timeoutInterval: 15))
   }
 
   private func moved() {
-    guard home.kind == .justMaple, let url = web.url, url.origin == home.origin else { return }
-    let path = url.path()
-    needsSignIn = path == "/sign-in" || path.hasPrefix("/sign-in/")
-    isElsewhere = !needsSignIn && path != "/" && path != "/chat" && !path.hasPrefix("/chat/")
+    guard let url = web.url, url.origin == home.origin else { return }
+    isElsewhere = !home.isInside(url)
   }
 
   private func failed(_ error: any Error) {
@@ -84,20 +73,16 @@ final class Page: NSObject {
     guard ["https", "http", "mailto"].contains(url.scheme?.lowercased()) else { return }
     UIApplication.shared.open(url)
   }
-
-  nonisolated static func fingerprint(of trust: SecTrust) -> String? {
-    guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate], let own = chain.first else {
-      return nil
-    }
-    return SHA256.hash(data: SecCertificateCopyData(own) as Data).map { String(format: "%02x", $0) }.joined()
-  }
 }
 
 extension Page: WKNavigationDelegate {
   func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
     guard let url = action.request.url else { return .cancel }
-    if AppLink.isHomes(url) {
-      showHomes()
+    if let link = AppLink(url) {
+      switch link {
+      case .homes: showHomes()
+      case .connect: isSignedOut = true
+      }
       return .cancel
     }
     if url.origin == home.origin { return .allow }
@@ -109,21 +94,17 @@ extension Page: WKNavigationDelegate {
   func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (
     URLSession.AuthChallengeDisposition, URLCredential?
   ) {
-    let space = challenge.protectionSpace
-    guard let expected = home.fingerprint, space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-      let trust = space.serverTrust
-    else { return (.performDefaultHandling, nil) }
-    guard space.host == home.name, space.port == home.origin.port ?? 443, Self.fingerprint(of: trust) == expected
-    else {
+    switch Door(origin: home.origin, fingerprint: home.fingerprint).trusts(challenge) {
+    case nil: return (.performDefaultHandling, nil)
+    case true?: return (.useCredential, challenge.protectionSpace.serverTrust.map { URLCredential(trust: $0) })
+    case false?:
       state = .notTheSame
       return (.cancelAuthenticationChallenge, nil)
     }
-    return (.useCredential, URLCredential(trust: trust))
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     state = .shown
-    target = home.start
   }
 
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {

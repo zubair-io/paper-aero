@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { inPhoneApp, reason } from 'paper-aero-chat';
+import { reason } from 'paper-aero-chat';
 import { Session } from '../session';
 
 @Component({
@@ -11,7 +11,6 @@ import { Session } from '../session';
 })
 export class SignIn {
   protected readonly session = inject(Session);
-  protected readonly inPhoneApp = inPhoneApp;
   protected readonly busy = signal(false);
 
   protected async go(code: string): Promise<void> {

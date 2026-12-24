@@ -14,7 +14,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "A9839C0B89C8C6D7709D119E"
+               BlueprintIdentifier = "1C8305B07869597D3B8D1B2C"
                BuildableName = "Paper Aero.app"
                BlueprintName = "Paper Aero"
                ReferencedContainer = "container:PaperAero.xcodeproj">
@@ -28,7 +28,7 @@
             buildForAnalyzing = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "C397FB3865C75AD5D0FF1003"
+               BlueprintIdentifier = "05E71D848B541FFCD0E0CBB4"
                BuildableName = "Tests.xctest"
                BlueprintName = "Tests"
                ReferencedContainer = "container:PaperAero.xcodeproj">
@@ -46,7 +46,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "C397FB3865C75AD5D0FF1003"
+               BlueprintIdentifier = "05E71D848B541FFCD0E0CBB4"
                BuildableName = "Tests.xctest"
                BlueprintName = "Tests"
                ReferencedContainer = "container:PaperAero.xcodeproj">
@@ -56,7 +56,7 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "25E3140ADC11697EA7F034CE"
+               BlueprintIdentifier = "C08A38F67EFBD9333E8167A8"
                BuildableName = "UITests.xctest"
                BlueprintName = "UITests"
                ReferencedContainer = "container:PaperAero.xcodeproj">

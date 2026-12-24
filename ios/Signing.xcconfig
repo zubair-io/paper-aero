@@ -1,5 +1,3 @@
-// Your own team, and the address Paper Aero offers for Just Maple. Neither is in git:
+// Your own team, which isn't in git:
 //   DEVELOPMENT_TEAM = ABCDE12345
-//   JUST_MAPLE_ADDRESS = maple.example.com
-JUST_MAPLE_ADDRESS =
 #include? "Signing.local.xcconfig"

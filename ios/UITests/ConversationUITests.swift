@@ -30,13 +30,14 @@ final class ConversationUITests: XCTestCase {
 
   func testACodeOpensTheConversationAndItStaysOpen() throws {
     app.launch()
-    XCTAssertTrue(app.buttons["Open"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 10))
     keep("1-first")
 
     // The right address with another certificate: nothing loads, and it says why.
     connect(try link("WRONG_LINK"))
     XCTAssertTrue(app.staticTexts["This isn’t the same computer"].waitForExistence(timeout: 20))
     keep("2-not-the-same")
+    app.alerts.buttons["OK"].tap()
 
     connect(try link("LINK"))
     let box = app.webViews.textViews.firstMatch

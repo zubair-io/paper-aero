@@ -23,11 +23,5 @@
     </form>
   } @else {
     <p>This device isn’t let in. On your computer, open Paper Aero, then Devices, and connect a device.</p>
-    @if (inPhoneApp) {
-      <a href="paperaero://homes">I have a code</a>
-    }
-    @if (session.problem(); as words) {
-      <p role="alert">{{ words }}</p>
-    }
   }
 </main>
