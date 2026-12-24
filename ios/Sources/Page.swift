@@ -150,6 +150,8 @@ private final class PageWebView: WKWebView, UIGestureRecognizerDelegate {
     super.init(frame: frame, configuration: configuration)
     let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
     tap.cancelsTouchesInView = false
+    // iOS 26 stops the app when it holds back the end of a touch whose view is gone by then.
+    tap.delaysTouchesEnded = false
     tap.delegate = self
     addGestureRecognizer(tap)
   }
