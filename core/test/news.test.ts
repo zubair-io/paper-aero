@@ -5,7 +5,12 @@ import { News, type Arrival, type Plan } from '../src/news.ts';
 import { Notices, type Notice } from '../src/notices.ts';
 import { call, cleanUp, everything, folder, has, openWith } from './help.ts';
 
-afterEach(cleanUp);
+/** They keep a clock of their own, which must not outlive the test. */
+const open: News[] = [];
+afterEach(() => {
+  open.splice(0).forEach((news) => news.close());
+  cleanUp();
+});
 
 const NEW_YORK = 'America/New_York';
 const MINUTE = 60_000;
@@ -37,6 +42,7 @@ function setup({ start = NOON, sorted = () => ({}), told = () => 'Practice moved
   const notices = new Notices(home.store, (notice) => sent.push(notice), undefined, () => clock.now);
   const said: string[] = [];
   const news = new News(home.store, home.desk, home.notes, notices, ({ text }) => said.push(text), plans ? { plans: async () => plans } : {}, () => clock.now);
+  open.push(news);
   const arrive = (...arrivals: Partial<Arrival>[]) => news.arrived(arrivals.map((arrival) => ({ id: 'one', source: 'Messages', from: 'Sam', text: 'Practice moved to 5', at: clock.now, ...arrival })));
   const after = async (ms: number) => {
     clock.now += ms;
