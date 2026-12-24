@@ -89,7 +89,13 @@ export type WorkerUpdate =
 type Row = Omit<Worker, 'can' | 'replies' | 'approval' | 'pages' | 'facts' | 'parts' | 'modelName'> & { can: string; replies: string; approval: string | null; held: string | null; pages: string; facts: string | null; checked: number };
 
 const ACTIVE = new Set<WorkerState>(['queued', 'working', 'needs_you']);
-const MOST_AT_ONCE = 10;
+const IS_OPEN = `state IN (${[...ACTIVE].map((state) => `'${state}'`).join(', ')})`;
+/** How many the main conversation hears about when little is going on. */
+const MOST_LATELY = 8;
+/** Finished ones it still hears about when a lot is. */
+const FEWEST_OVER = 3;
+/** Against a model that keeps handing off. How many reach a model together is up to its lane. */
+const MOST_AT_ONCE = 30;
 const MOST_PARTS = 8;
 const TOOL_ROUNDS = 12;
 /** The hardest that still counts as looking something up. */
@@ -347,10 +353,12 @@ export class Workers {
     return row && this.describe(row);
   }
 
+  /** The newest, and everything that is still going on, however long ago it started. */
   all(limit = 100): Worker[] {
-    return (this.db.query('SELECT * FROM workers ORDER BY number DESC LIMIT ?').all(limit) as Row[]).map((row) =>
-      this.describe(row),
-    );
+    const rows = this.db
+      .query(`SELECT * FROM workers WHERE ${IS_OPEN} OR number IN (SELECT number FROM workers ORDER BY number DESC LIMIT ?) ORDER BY number DESC`)
+      .all(limit) as Row[];
+    return rows.map((row) => this.describe(row));
   }
 
   changedSince(rev: number): Worker[] {
@@ -359,12 +367,16 @@ export class Workers {
     );
   }
 
-  /** What the main conversation should know about: whatever is going on, and what finished lately. */
+  /** What the main conversation should know about: everything that waits for them, then the rest that is going on, then what finished lately. */
   lately(now = Date.now()): Worker[] {
-    return this.all(30)
-      .filter(({ state, ended }) => ACTIVE.has(state) || (ended ?? 0) > now - 3 * 86_400_000)
-      .slice(0, 8)
-      .reverse();
+    const all = this.all(30);
+    const open = all.filter(({ state }) => ACTIVE.has(state)).reverse();
+    const over = all.filter(({ state, ended }) => !ACTIVE.has(state) && (ended ?? 0) > now - 3 * 86_400_000);
+    return [
+      ...open.filter(({ state }) => state === 'needs_you'),
+      ...open.filter(({ state }) => state !== 'needs_you'),
+      ...over.slice(0, Math.max(MOST_LATELY - open.length, FEWEST_OVER)).reverse(),
+    ];
   }
 
   /**
@@ -1760,6 +1772,44 @@ export function describeWorker(worker: Worker, now = Date.now()): string {
   ]
     .filter(Boolean)
     .join(' ');
+}
+
+/** Its state and what it needs from them, for when there are too many to say more. */
+function describeBriefly(worker: Worker, now: number): string {
+  const { number, title, state, doing, asks, approval, ended } = worker;
+  const name = `Worker ${number}, "${title}"`;
+  const short = (text: string) => JSON.stringify(text.length > 200 ? `${text.slice(0, 200)}…` : text);
+  if (state === 'needs_you' && approval) return `${name}: waiting for them to press "${approval.yes}" or "${approval.no}" for ${short(approval.question)}. Nothing has happened yet, and nobody can press it for them.`;
+  if (state === 'needs_you') return `${name}: waiting for their answer to ${short(asks ?? '')}`;
+  if (ACTIVE.has(state)) return `${name}: ${state === 'queued' ? 'waiting its turn' : `working. Right now: ${doing.slice(0, 80)}`}.`;
+  const what = state === 'done' ? 'finished' : state === 'failed' ? 'failed' : 'stopped by them';
+  return `${name}: ${what} ${Math.max(1, Math.round((now - (ended ?? now)) / 60_000))} min ago.${state === 'stopped' ? '' : ' What came of it isn’t shown here: read its work before you say.'}`;
+}
+
+/**
+ * Every worker given, in the order given, within so many characters. When they don't all fit in full, the ones that
+ * changed last keep their details. When they don't even fit in short, the last ones go, and it says how many.
+ */
+export function describeWorkers(workers: Worker[], room: number, now = Date.now(), more: (worker: Worker) => string = () => ''): string {
+  const full = workers.map((worker) => `- ${describeWorker(worker, now)}${more(worker)}`);
+  const brief = workers.map((worker) => `- ${describeBriefly(worker, now)}`);
+  const lengthOf = (lines: string[]) => lines.reduce((sum, line) => sum + line.length + 1, 0);
+  const open = workers.filter(({ state }) => ACTIVE.has(state));
+  const waiting = open.filter(({ state }) => state === 'needs_you').length;
+  const count = open.length > 1 ? `Still going on: ${open.length}${waiting ? `, of which ${waiting} wait${waiting === 1 ? 's' : ''} for them` : ''}.` : '';
+  const heading = [count, 'Workers, as they are at this moment:'].filter(Boolean).join('\n');
+  if (lengthOf(full) <= room) return [heading, ...full].join('\n');
+
+  const fitting = brief.findIndex((_, i) => lengthOf(brief.slice(0, i + 1)) > room);
+  const lines = fitting < 0 ? brief : brief.slice(0, Math.max(fitting, 1));
+  const changed = (i: number) => workers[i]!.ended ?? workers[i]!.at;
+  for (const i of lines.map((_, i) => i).toSorted((a, b) => changed(b) - changed(a))) {
+    if (lengthOf(lines) - lines[i]!.length + full[i]!.length <= room) lines[i] = full[i]!;
+  }
+  const left = workers.slice(lines.length);
+  const leftOpen = left.filter(({ state }) => ACTIVE.has(state)).length;
+  const missing = left.length ? [`${left.length} more are left out here for lack of room, ${leftOpen} of them still going on. Say so when they ask for all of them.`] : [];
+  return [heading, ...lines, ...missing].join('\n');
 }
 
 /** A part rewritten for a new number often opens with its title brought up to date. */
