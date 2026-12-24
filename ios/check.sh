@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 root=$(cd .. && pwd)
 data=$(mktemp -d)
+touch "$data/started"
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true; rm -rf "$data"' EXIT
 
@@ -25,5 +26,10 @@ TEST_RUNNER_LINK="$link" TEST_RUNNER_WRONG_LINK="${link%print=*}print=$(printf '
   -resultBundlePath "$result" CODE_SIGNING_ALLOWED=NO -quiet || status=$?
 mkdir -p "$root/shots/ios"
 xcrun xcresulttool export attachments --path "$result" --output-path "$root/shots/ios" >/dev/null || true
-[ "$status" = 0 ] || cat "$data"/*.log
+if [ "$status" != 0 ]; then
+  cat "$data"/*.log
+  xcrun xcresulttool get test-results summary --path "$result" --compact || true
+  # When the app itself stopped, the reason is only in the Mac's crash report.
+  find ~/Library/Logs/DiagnosticReports -name 'Paper Aero*.ips' -newer "$data/started" -exec head -c 20000 {} \; || true
+fi
 exit "$status"
