@@ -11,10 +11,11 @@ function setup(start = '2030-07-01T16:00Z') {
   store.say({ id: crypto.randomUUID(), text: 'Hi', files: [], tz: 'America/New_York' });
   const clock = { now: at(start) };
   const sent: Notice[] = [];
-  const open = () => new Notices(store, (notice) => sent.push(notice), () => clock.now);
+  const seen: string[][] = [];
+  const open = () => new Notices(store, (notice) => sent.push(notice), (places) => seen.push(places), () => clock.now);
   const notices = open();
   const tell = (why: Why, text = 'It’s **done**. See [the list](https://a.example).', subject = 'Trip to Rome') => notices.about(store.post({ place: 'main', author: 'chat', text, subject }), why);
-  return { notices, clock, sent, tell, open };
+  return { notices, clock, sent, seen, tell, open };
 }
 
 test('says what it is about in plain words, or keeps that to itself', () => {
@@ -39,12 +40,13 @@ test('sends what they asked for', () => {
 });
 
 test('is silent while any window is in front, and a window that vanished stops counting', () => {
-  const { notices, clock, sent, tell } = setup();
-  notices.looks('phone', true);
-  notices.looks('desk', true);
-  notices.looks('phone', false);
+  const { notices, clock, sent, seen, tell } = setup();
+  notices.looks('phone', ['main']);
+  notices.looks('desk', []);
+  notices.looks('phone', null);
   tell('finished');
   expect(sent).toHaveLength(0);
+  expect(seen).toEqual([['main']]);
   clock.now += 91_000;
   tell('finished');
   expect(sent).toHaveLength(1);
@@ -68,7 +70,7 @@ test('holds all but what they set for a time until the quiet hours are over, the
 test('forgets what it held once they have looked', () => {
   const { notices, clock, sent, tell } = setup('2030-07-02T03:00Z');
   tell('finished');
-  notices.looks('phone', true);
+  notices.looks('phone', ['main']);
   clock.now = at('2030-07-02T11:00Z');
   notices.resume();
   expect(sent).toHaveLength(0);
@@ -111,5 +113,7 @@ test('is changed over the wire, and only with something that makes sense', async
   expect((await ask('PUT', '/notices', { notify: 'needed', quiet: null })).body).toMatchObject({ notify: 'needed', quiet: null, details: true });
   expect((await ask('PUT', '/notices', { quiet: 'always' })).status).toBe(400);
   expect((await ask('PUT', '/looking', { window: crypto.randomUUID(), yes: true })).status).toBe(204);
+  expect((await ask('PUT', '/looking', { window: crypto.randomUUID(), yes: true, places: ['main'] })).status).toBe(204);
+  expect((await ask('PUT', '/looking', { window: crypto.randomUUID(), yes: true, places: ['nowhere'] })).status).toBeGreaterThanOrEqual(400);
   expect((await ask('PUT', '/looking', { window: 'x', yes: true })).status).toBe(400);
 });

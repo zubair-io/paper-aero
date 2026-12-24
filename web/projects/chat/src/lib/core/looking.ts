@@ -1,5 +1,5 @@
 import { HttpClient } from '@angular/common/http';
-import { inject, Injectable } from '@angular/core';
+import { effect, inject, Injectable, Injector, type Signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { Conversation } from './conversation';
 import { Places } from './host';
@@ -16,11 +16,15 @@ export class Looking {
   private readonly places = inject(Places);
   private readonly conversation = inject(Conversation);
   private touched = 0;
-  private said = false;
+  private readonly injector = inject(Injector);
+  private said = '';
   private saidAt = 0;
 
-  /** Returns what ends it. */
-  start(): () => void {
+  private inView: Signal<string[]> | null = null;
+
+  /** `inView` are the conversations on the screen. Returns what ends it. */
+  start(inView: Signal<string[]>): () => void {
+    this.inView = inView;
     const stop = new AbortController();
     const { signal } = stop;
     const here = () => {
@@ -33,8 +37,10 @@ export class Looking {
     ['blur', 'pagehide'].forEach((event) => addEventListener(event, look, { signal }));
     document.addEventListener('visibilitychange', () => (document.hidden ? look() : here()), { signal });
     const timer = setInterval(look, EVERY_MS);
-    here();
+    // Going from one conversation to another is said at once.
+    const watch = effect(() => (inView(), here()), { injector: this.injector });
     return () => {
+      watch.destroy();
       stop.abort();
       clearInterval(timer);
       this.say(false);
@@ -53,10 +59,12 @@ export class Looking {
 
   private say(yes: boolean): void {
     const again = yes && Date.now() - this.saidAt >= EVERY_MS - 1_000;
-    if ((yes === this.said && !again) || !this.places.host.signedIn()) return;
-    this.said = yes;
+    const places = yes ? (this.inView?.() ?? []) : [];
+    const saying = yes ? `yes ${places.join(' ')}` : '';
+    if ((saying === this.said && !again) || !this.places.host.signedIn()) return;
+    this.said = saying;
     this.saidAt = Date.now();
-    const body = { window: this.conversation.window, yes };
+    const body = { window: this.conversation.window, yes, places };
     // A lost one makes no difference: without news from here the server stops counting this window.
     void firstValueFrom(this.http.put(this.places.api('/looking'), body)).catch(() => {});
   }

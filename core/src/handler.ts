@@ -124,7 +124,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       const attached = identifiers(body['files']);
       if (!text.trim() && !attached.length) throw new Bad("There's nothing in that message.");
       // Whoever is writing here sees what comes, also from an app that doesn't say it's in front.
-      notices.looks(device.id, true, WRITING_MS);
+      notices.looks(device.id, [somewhere(body['place'])], WRITING_MS);
       const message = chat.say({
         id,
         place: somewhere(body['place']),
@@ -172,9 +172,9 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
 
   async function aboutNotices(request: Request, key: string, device: Device): Promise<Response> {
     if (key === 'PUT /looking') {
-      const { window, yes } = await json(request);
-      if (typeof yes !== 'boolean') throw new Bad("That request didn't make sense.");
-      notices.looks(`${device.id} ${identifier(window)}`, yes);
+      const { window, yes, places = [] } = await json(request);
+      if (typeof yes !== 'boolean' || !Array.isArray(places) || places.length > 2) throw new Bad("That request didn't make sense.");
+      notices.looks(`${device.id} ${identifier(window)}`, yes ? places.map(somewhere) : null);
       return nothing();
     }
     if (key === 'PUT /notices') {

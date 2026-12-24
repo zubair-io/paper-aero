@@ -78,7 +78,9 @@ async function check(name, act) {
   const phone = await phoneContext.newPage();
   pages.push(phone);
   const problems = [];
+  const looked = new Set();
   const watch = (page, name) => {
+    page.on('request', (r) => r.url().endsWith('/api/looking') && r.postDataJSON().yes && looked.add(r.postDataJSON().places.map((place) => (place === 'main' ? place : 'worker')).join()));
     page.on('pageerror', (e) => problems.push(`${name}: ${e.message}`));
     page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|ERR_/.test(m.text()) && problems.push(`${name}: ${m.text()}`));
   };
@@ -444,6 +446,8 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await phone.screenshot({ path: join(shots, 'phone-19-notifications.png') });
     await page.getByLabel('Quiet hours').uncheck();
     await page.getByLabel('From').waitFor({ state: 'detached' });
+    // The conversation, a worker over it or beside it, and pages that are neither.
+    assert.deepEqual([...looked].sort(), ['', 'main', 'main,worker', 'worker']);
     await mac.unroute('**/api/notices');
     await phone.unroute('**/api/notices');
     await phone.goto(`${origin}/notifications`);

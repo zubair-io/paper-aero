@@ -126,6 +126,15 @@ export class PaperAero {
   });
   private readonly width = signal(0);
   protected readonly beside = computed(() => this.overlay() === 'work' && this.width() >= ROOM_FOR_TWO);
+  /** The conversations that can be read right now. */
+  private readonly inView = computed(
+    () => {
+      const page = this.overlay();
+      const worker = page === 'work' ? [this.places.here().id] : [];
+      return page === null || this.beside() ? [MAIN, ...worker] : worker;
+    },
+    { equal: (a, b) => a.join() === b.join() },
+  );
   private readonly showing = computed(() => {
     const page = this.overlay();
     if (!page) return null;
@@ -137,7 +146,7 @@ export class PaperAero {
 
   constructor() {
     this.conversation.start();
-    const stopLooking = inject(Looking).start();
+    const stopLooking = inject(Looking).start(this.inView);
     inject(DestroyRef).onDestroy(stopLooking);
     const sizes = new ResizeObserver(([entry]) => this.width.set(entry!.contentRect.width));
     sizes.observe(inject<ElementRef<HTMLElement>>(ElementRef).nativeElement);

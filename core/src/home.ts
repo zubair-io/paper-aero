@@ -43,6 +43,8 @@ export interface HomeOptions {
   runner?: Runner;
   /** Shows the person a notification. Paper Aero decides what is worth one and when. Left out, there are none. */
   notify?: (notice: Notice) => void;
+  /** They have these conversations in front of them: `main`, or a worker's id. What was shown about them can go. */
+  seen?: (places: string[]) => void;
   /** What helps to tell whether something that came in matters. Hand what came in to `arrived`. */
   news?: NewsOptions;
   /** For tests. */
@@ -76,7 +78,7 @@ export interface Home extends Handler {
 }
 
 /** One person's Paper Aero: a conversation, what it knows, and the workers beside it. */
-export function openHome({ folder, connections, secret, capabilities = [], programs, projects: work, computer = nameHere(), connect, download, retryAfter, patienceMs, runner, notify, news: newsOptions }: HomeOptions): Home {
+export function openHome({ folder, connections, secret, capabilities = [], programs, projects: work, computer = nameHere(), connect, download, retryAfter, patienceMs, runner, notify, seen, news: newsOptions }: HomeOptions): Home {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const store = new Store(openDatabase(join(folder, 'paper-aero.sqlite')));
   const lock = new Lock(secret);
@@ -88,7 +90,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
     listeners.add(listener);
     return () => listeners.delete(listener);
   };
-  const notices = new Notices(store, notify);
+  const notices = new Notices(store, notify, seen);
   /** The same, and lets them know when something came by itself. */
   const telling = (why: (message: Message) => Why) => (update: Update) => {
     announce(update);

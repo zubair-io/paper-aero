@@ -34,7 +34,7 @@ function setup({ start = NOON, sorted = () => ({}), told = () => 'Practice moved
   home.store.next('ord');
   const clock = { now: at(start) };
   const sent: Notice[] = [];
-  const notices = new Notices(home.store, (notice) => sent.push(notice), () => clock.now);
+  const notices = new Notices(home.store, (notice) => sent.push(notice), undefined, () => clock.now);
   const said: string[] = [];
   const news = new News(home.store, home.desk, home.notes, notices, ({ text }) => said.push(text), plans ? { plans: async () => plans } : {}, () => clock.now);
   const arrive = (...arrivals: Partial<Arrival>[]) => news.arrived(arrivals.map((arrival) => ({ id: 'one', source: 'Messages', from: 'Sam', text: 'Practice moved to 5', at: clock.now, ...arrival })));

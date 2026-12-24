@@ -51,6 +51,7 @@ export class Notices {
   constructor(
     private readonly store: Store,
     private readonly notify?: (notice: Notice) => void,
+    private readonly seen?: (places: string[]) => void,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -91,12 +92,22 @@ export class Notices {
     return wall >= from ? instantOf(to + DAY, this.tz) : wall < to ? instantOf(to, this.tz) : at;
   }
 
-  /** A window that shows Paper Aero says so for as long as it's in front. What they see there needs no notification. */
-  looks(window: string, yes: boolean, ms = LOOKING_MS): void {
-    if (!yes) this.lookers.delete(window);
-    else {
-      this.lookers.set(window, this.now() + ms);
-      this.hold([]);
+  /**
+   * A window that shows Paper Aero says so for as long as it's in front. What they see there needs no
+   * notification. `places` are the conversations in view: `main`, a worker's id, both, or none on another page. Null when it stopped.
+   */
+  looks(window: string, places: string[] | null, ms = LOOKING_MS): void {
+    if (!places) {
+      this.lookers.delete(window);
+      return;
+    }
+    this.lookers.set(window, this.now() + ms);
+    this.hold([]);
+    if (!places.length) return;
+    try {
+      this.seen?.(places);
+    } catch (error) {
+      console.error('Saying what was seen failed:', error);
     }
   }
 
