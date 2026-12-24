@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Turn } from '../src/model.ts';
 import { describeFiles, findFiles, namesOf, NEW_FILE, pathIn, splitUp } from '../src/step-files.ts';
@@ -113,8 +113,8 @@ describe.skipIf(!canShut)('a step and its files', () => {
     expect(before![1]!.content).toContain('Leave `c.ts` for now');
     expect(before![1]!.content).not.toContain('const c7');
     expect(before![1]!.content).not.toContain('const u7');
-    const then = JSON.stringify(after);
-    expect(then.slice(then.lastIndexOf('FILE: b.ts'))).toContain('const b7 = 700;');
+    expect(after!.slice(0, before!.length)).toEqual(before!);
+    expect(JSON.stringify(after!.slice(before!.length))).toContain('const b7 = 700;');
     expect(Math.max(...seen.map(({ size }) => size))).toBeLessThan(8_192 * 3 * 0.65);
   });
 
@@ -126,25 +126,25 @@ describe.skipIf(!canShut)('a step and its files', () => {
     expect(told).not.toContain('const u7');
   });
 
-  test('what was sent stays as it was until it’s full, and its newest files are always there', async () => {
+  const startsLike = (turns: Turn[], before: Turn[]) => JSON.stringify(turns.slice(0, before.length)) === JSON.stringify(before);
+
+  test('what was sent stays as it was until it’s full, and then a lot goes at once', async () => {
     const edit = (n: number) => call('change_file', { path: 'a.ts', old: `const a7 = ${n === 1 ? 7 : n - 1 + 700};`, new: `const a7 = ${n + 700};` });
-    for (const [context, most] of [[32_768, 1], [8_192, 14]] as const) {
-      const { seen, worker } = await run(context, { change: ['a.ts'], make: [], read: ['b.ts'] }, (_, _turns, n) => (n <= 14 ? edit(n) : 'Done.'), three);
+    const looks = (n: number) => (n % 2 ? edit((n + 1) / 2) : call('run', { command: `seq 1 ${900 + n}` }));
+    for (const [context, most] of [[32_768, 1], [8_192, 16]] as const) {
+      const { seen, worker, home } = await run(context, { change: ['a.ts'], make: [], read: [] }, (_, _turns, n) => (n <= 28 ? looks(n) : 'Done.'), three);
       expect(worker.state).toBe('done');
-      expect(seen).toHaveLength(15);
-      const again = seen.slice(1).filter(({ turns }, i) => !JSON.stringify(turns).startsWith(JSON.stringify(seen[i]!.turns).slice(0, -1)));
-      expect(again.length).toBeLessThanOrEqual(most);
-      seen.slice(1).forEach(({ turns, size }, i) => {
-        const all = JSON.stringify(turns);
-        expect(all.slice(all.lastIndexOf('FILE: a.ts'))).toContain(`const a7 = ${i + 701};`);
-        expect(size).toBeLessThanOrEqual(context * 3 * 0.65 + 200);
-      });
+      expect(readFileSync(join(home.place, '1-photos', 'a.ts'), 'utf8')).toContain('const a7 = 714;');
+      expect(seen).toHaveLength(29);
+      expect(seen.slice(1).filter(({ turns }, i) => !startsLike(turns, seen[i]!.turns)).length).toBeLessThanOrEqual(most);
+      expect(Math.max(...seen.map(({ size }) => size))).toBeLessThanOrEqual(context * 3 * 0.65 + 200);
     }
   });
 
-  test('a file it wrote whole isn’t sent back to it', async () => {
-    const { seen } = await run(8_192, { change: [], make: ['new.ts'], read: [] }, (_, _turns, n) => (n === 1 ? call('write_file', { path: 'new.ts', text: 'const fresh = 1;\n', content: 'const fresh = 1;\n' }) : 'Done.'), three);
-    expect(seen.at(-1)!.turns.at(-1)!.content).not.toContain('fresh');
+  test('it hears which of its files a command changed, and never what it wrote itself', async () => {
+    const { seen } = await run(32_768, all, (_, _turns, n) => (n === 1 ? call('change_file', { path: 'a.ts', old: 'const a7 = 7;', new: 'const a7 = 1;' }) : n === 2 ? call('run', { command: 'echo "// end" >> b.ts' }) : 'Done.'), three);
+    expect(seen[1]!.turns.at(-1)!.content).toBe('Changed a.ts.');
+    expect(seen[2]!.turns.at(-1)!.content).toEndWith('That changed `b.ts`. Read it again before you change it.');
   });
 
   test('its files make way when what it does takes the room', async () => {
