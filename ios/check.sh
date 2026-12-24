@@ -50,6 +50,7 @@ if [ "$status" != 0 ]; then
   sleep 10
   # When the app itself stopped, the reason is only in the Mac's crash report.
   find ~/Library/Logs/DiagnosticReports -name 'Paper Aero*.ips' -newer "$data/started" -exec head -c 20000 {} \; || true
-  xcrun simctl spawn "$device" log show --last 3m --style compact --predicate 'process == "Paper Aero" AND messageType >= error OR eventMessage CONTAINS "aero.paper.app" AND eventMessage CONTAINS[c] "exit"' | tail -80 | cut -c1-600 || true
+  ls -lt ~/Library/Logs/DiagnosticReports | head || true
+  xcrun simctl spawn "$device" log show --last 5m --style compact --predicate '(process == "Paper Aero" AND messageType >= error) OR (eventMessage CONTAINS "aero.paper.app" AND eventMessage CONTAINS[c] "exited" AND NOT eventMessage CONTAINS "xctrunner")' | cut -c1-900 | tail -150 || true
 fi
 exit "$status"
