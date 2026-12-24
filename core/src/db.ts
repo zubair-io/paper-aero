@@ -217,6 +217,30 @@ const MIGRATIONS = [
     at INTEGER NOT NULL
   );
   `,
+  // A project can be in a folder on each of several computers.
+  `
+  CREATE TABLE computers (
+    id TEXT PRIMARY KEY,
+    device TEXT NOT NULL UNIQUE,
+    lent TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('asking', 'in', 'out')),
+    seen INTEGER NOT NULL
+  );
+  CREATE TABLE project_places (
+    computer TEXT NOT NULL,
+    folder TEXT NOT NULL,
+    project TEXT NOT NULL,
+    listed INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (computer, folder),
+    UNIQUE (project, computer)
+  );
+  INSERT INTO project_places (computer, folder, project, listed) SELECT 'home', folder, id, listed FROM projects;
+  CREATE TABLE known_projects (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, remote TEXT, at INTEGER NOT NULL);
+  INSERT INTO known_projects SELECT id, name, remote, at FROM projects;
+  DROP TABLE projects;
+  ALTER TABLE known_projects RENAME TO projects;
+  CREATE TABLE worker_places (worker TEXT PRIMARY KEY, computer TEXT NOT NULL, folder TEXT NOT NULL);
+  `,
 ];
 
 export function openDatabase(path: string): Database {

@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
 /** A git repository on this computer that workers may change, each in a copy of its own. */
@@ -19,9 +19,19 @@ export interface Offer {
   left: string[];
 }
 
+/** How a copy stands, for the same project on another computer. */
+export interface Pack {
+  commit: string;
+  /** What the other one lacks, in base64. Empty when it has it all. */
+  bundle: string;
+}
+
 export type Merged = { went: 'in'; commit: string } | { went: 'moved' } | { went: 'blocked'; why: string };
 
 const MOST_FILE = 10_000_000;
+const MOST_PACKED = 10_000_000;
+const MOST_KNOWN = 1_000;
+const PACKED = 'refs/heads/paper-aero-now';
 const GENERATED = new Set(['node_modules', '.build', 'dist', 'target']);
 const RUNS_BY_ITSELF = /(^|\/)(\.github\/|\.gitlab-ci|\.husky\/|\.vscode\/|\.idea\/|\.envrc$|\.gitattributes$|\.gitmodules$|package\.json$|Makefile$|Dockerfile|build\.rs$|\.npmrc$|bunfig\.toml$|conftest\.py$|setup\.py$|[^/]+\.(xcodeproj|xcscheme)(\/|$))/i;
 
@@ -45,12 +55,7 @@ export class Copy {
   /** Makes the copy the first time, from the last commit. Files that were never committed, such as keys, don't come along. */
   async open(): Promise<void> {
     if (existsSync(join(this.history, 'ready'))) return;
-    rmSync(this.history, { recursive: true, force: true });
-    mkdirSync(dirname(this.history), { recursive: true, mode: 0o700 });
-    await git(['clone', '--quiet', '--bare', '--shared', '--no-tags', this.project.path, this.history]);
-    // Files are kept byte for byte, whatever the project says about line endings and filters.
-    mkdirSync(join(this.history, 'info'), { recursive: true });
-    writeFileSync(join(this.history, 'info/attributes'), '* -text -eol -ident -filter -working-tree-encoding\n');
+    await startHistory(this.project, this.history);
     await this.startFrom(await this.head(), null);
     writeFileSync(join(this.history, 'ready'), '');
   }
@@ -106,6 +111,25 @@ export class Copy {
       return { went: 'blocked', why: error instanceof Error ? error.message : 'Git refused.' };
     }
     return { went: 'in', commit };
+  }
+
+  /** All of it as it is now, for a computer that has the commits in `known`. Null when it has none that this project has. */
+  async pack(known: string[]): Promise<Pack | null> {
+    const base = await this.base();
+    const { tree } = await this.tree(base);
+    // The same files make the same commit, so nothing is sent twice.
+    const commit = await this.git(['commit-tree', tree, '-p', base, '-m', 'As it is now'], { env: { ...NOBODY, GIT_AUTHOR_DATE: '@0 +0000', GIT_COMMITTER_DATE: '@0 +0000' } });
+    if (known.includes(commit)) return { commit, bundle: '' };
+    const shas = known.filter((each) => SHA.test(each)).slice(0, MOST_KNOWN + 1);
+    const shared = shas.length ? (await this.git(['rev-list', '--ignore-missing', '--no-walk', ...shas])).split('\n').filter(Boolean) : [];
+    if (!shared.length) return null;
+    await this.git(['update-ref', PACKED, commit]);
+    const file = join(this.history, 'pack');
+    await this.git(['bundle', 'create', '--quiet', file, PACKED, ...shared.map((each) => `^${each}`)]);
+    const bytes = readFileSync(file);
+    rmSync(file, { force: true });
+    if (bytes.length > MOST_PACKED) throw new Error('What changed is over 10 MB, too much to send to another computer.');
+    return { commit, bundle: bytes.toString('base64') };
   }
 
   /** Brings the copy up to date with the project. The files that both changed differently hold both versions. */
@@ -186,6 +210,53 @@ export class Copy {
   }
 }
 
+/** A folder that is made the same as a worker's copy on another computer, to run things in. Nothing ever goes from here into the project. */
+export class Mirror {
+  constructor(
+    private readonly project: Project,
+    private readonly history: string,
+    readonly place: string,
+  ) {}
+
+  /** The commits there are here, so only the rest has to be sent. */
+  async known(): Promise<string[]> {
+    if (!existsSync(join(this.history, 'ready'))) {
+      await startHistory(this.project, this.history);
+      writeFileSync(join(this.history, 'ready'), '');
+    }
+    await this.git(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', this.project.path, '+HEAD:refs/heads/theirs']);
+    const last = await this.git(['rev-parse', '--verify', '--quiet', PACKED]).catch(() => '');
+    const theirs = await this.git(['rev-list', `--max-count=${MOST_KNOWN}`, 'refs/heads/theirs']);
+    return [last, ...theirs.split('\n')].filter(Boolean);
+  }
+
+  /** Changes only the files that differ, and leaves what a build made, so the next build is a short one. */
+  async become({ commit, bundle }: Pack): Promise<void> {
+    if (bundle) {
+      const file = join(this.history, 'pack');
+      writeFileSync(file, Buffer.from(bundle, 'base64'));
+      await this.git(['-c', 'fetch.fsckObjects=true', 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', file, `+${PACKED}:${PACKED}`]);
+      rmSync(file, { force: true });
+    }
+    if ((await this.git(['rev-parse', '--verify', PACKED])) !== commit) throw new Error('What came isn’t what was sent.');
+    await this.git(['--work-tree', this.place, 'read-tree', '--reset', '-u', commit], { env: { GIT_INDEX_FILE: join(this.history, 'mirrored') } });
+  }
+
+  private git(args: string[], options: Options = {}): Promise<string> {
+    return git(['--git-dir', this.history, ...args], options);
+  }
+}
+
+/** A history beside the project's own, that reads the project's objects and never writes there. */
+async function startHistory(project: Project, history: string): Promise<void> {
+  rmSync(history, { recursive: true, force: true });
+  mkdirSync(dirname(history), { recursive: true, mode: 0o700 });
+  await git(['clone', '--quiet', '--bare', '--shared', '--no-tags', project.path, history]);
+  // Files are kept byte for byte, whatever the project says about line endings and filters.
+  mkdirSync(join(history, 'info'), { recursive: true });
+  writeFileSync(join(history, 'info/attributes'), '* -text -eol -ident -filter -working-tree-encoding\n');
+}
+
 /** Null when the folder isn't the top of a git repository with something in it. */
 export function projectAt(folder: string): Project | null {
   if (!existsSync(folder)) return null;
@@ -203,6 +274,7 @@ export function remoteOf(path: string): string | null {
   return host && rest ? `${host.toLowerCase()}/${rest.replace(/[?#].*$/, '').replace(/^\/+|\/+$/g, '').replace(/\.git$/, '')}` : null;
 }
 
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const NOBODY = { GIT_AUTHOR_NAME: 'Paper Aero', GIT_AUTHOR_EMAIL: 'paper-aero@localhost', GIT_COMMITTER_NAME: 'Paper Aero', GIT_COMMITTER_EMAIL: 'paper-aero@localhost' };
 
 function readEntry(line: string): Entry {
