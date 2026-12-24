@@ -5,6 +5,7 @@ import VisionKit
 struct HomesView: View {
   @Environment(Homes.self) private var homes
   let ask: (Invitation) -> Void
+  let connect: (URL) -> Void
   var close: (() -> Void)?
   @State private var address = ""
   @State private var isScanning = false
@@ -119,8 +120,7 @@ struct HomesView: View {
       return
     }
     addressProblem = nil
-    close?()
-    Task { await homes.connect(to: origin) }
+    connect(origin)
   }
 
   private func read(_ text: String) {

@@ -7,6 +7,8 @@ enum Problem: LocalizedError, Equatable {
   case tooNew(String)
   case unreachable(String)
   case notTheSame(String)
+  /// Its certificate is one nobody else vouches for, and no code said which one to expect.
+  case unproven(String)
   case needsCode(String)
   case refused(String)
 
@@ -16,6 +18,7 @@ enum Problem: LocalizedError, Equatable {
     case .tooNew: "This app needs an update"
     case .unreachable(let name): "I can’t reach \(name)"
     case .notTheSame: "This isn’t the same computer"
+    case .unproven(let name): "I can’t tell if this is \(name)"
     case .needsCode(let name): "\(name) wants a code"
     case .refused: "That didn’t work"
     }
@@ -28,6 +31,7 @@ enum Problem: LocalizedError, Equatable {
     case .unreachable:
       "Is it on, and is this phone on the same network? iOS also has to allow Paper Aero to use your local network, under Settings, Apps, Paper Aero."
     case .notTheSame(let name): "Something else answers at \(name). If you set Paper Aero up again there, connect with a new code."
+    case .unproven: "If it’s your own computer, open Paper Aero on it, then Devices, and connect with the code."
     case .needsCode: "Open Paper Aero on it, then Devices, and show the code."
     case .refused(let words): words
     }
@@ -93,6 +97,8 @@ struct Door: Sendable {
       return (data, response, session.configuration.httpCookieStorage?.cookies(for: origin) ?? [])
     } catch let error as URLError where error.code == .cancelled && !Task.isCancelled {
       throw Problem.notTheSame(name)
+    } catch let error as URLError where [.serverCertificateUntrusted, .serverCertificateHasUnknownRoot].contains(error.code) {
+      throw Problem.unproven(name)
     } catch is URLError {
       throw Problem.unreachable(name)
     }

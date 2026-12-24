@@ -15,25 +15,37 @@ struct RootView: View {
   @Environment(Homes.self) private var homes
   @State private var isChoosing = false
   @State private var asked: Invitation?
+  /// The address to connect to as soon as the list is gone.
+  @State private var next: URL?
   @State private var isUnknown = false
 
   var body: some View {
     ZStack {
       Look.base.ignoresSafeArea()
-      if let page = homes.page {
-        HomeView(page: page) { isChoosing = true }.id(ObjectIdentifier(page))
-      } else {
-        HomesView(ask: { asked = $0 })
+      Group {
+        if let page = homes.page {
+          HomeView(page: page) { isChoosing = true }.id(ObjectIdentifier(page))
+        } else {
+          HomesView(ask: { asked = $0 }, connect: connect)
+        }
       }
+      .accessibilityHidden(homes.connecting != nil)
       if let name = homes.connecting {
         Look.base.ignoresSafeArea()
         ProgressView("Connecting to \(name)").font(Look.body).foregroundStyle(Look.quiet)
       }
     }
-    .sheet(isPresented: $isChoosing) {
+    // The home's page to let this phone in would close together with the list, so it waits for that.
+    .sheet(isPresented: $isChoosing, onDismiss: {
+      if let next { connect(next) }
+      next = nil
+    }) {
       HomesView(ask: { invitation in
         isChoosing = false
         asked = invitation
+      }, connect: { origin in
+        next = origin
+        isChoosing = false
       }, close: { isChoosing = false })
     }
     .onOpenURL { url in
@@ -63,6 +75,10 @@ struct RootView: View {
     } message: { problem in
       Text(problem.localizedDescription)
     }
+  }
+
+  private func connect(_ origin: URL) {
+    Task { await homes.connect(to: origin) }
   }
 
   private func isPresent<Value>(_ value: Binding<Value?>) -> Binding<Bool> {
