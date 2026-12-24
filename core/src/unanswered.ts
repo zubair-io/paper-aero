@@ -15,7 +15,7 @@ export interface Unanswered {
 export class UnansweredQuestions {
   constructor(
     private readonly store: Store,
-    private readonly changed: () => void,
+    readonly changed: () => void,
   ) {}
 
   /** The ones that wait, oldest first. */
@@ -32,9 +32,9 @@ export class UnansweredQuestions {
     return this.store.db.query("SELECT 1 FROM unanswered WHERE answer = ? AND state = 'open'").get(id) !== null;
   }
 
+  /** Its words may still be on their way, so whoever adds it says when it can be shown. */
   add(answer: string, title: string): void {
     this.store.db.query("INSERT INTO unanswered (answer, title, state) VALUES (?, ?, 'open') ON CONFLICT (answer) DO NOTHING").run(answer, title);
-    this.changed();
   }
 
   settle(id: string, how: 'answered' | 'dropped'): boolean {

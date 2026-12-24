@@ -295,6 +295,7 @@ export class Chat {
     if (!worker) this.settle(question);
     if (asks && working.answer) this.unanswered.add(working.answer, holdsBack);
     this.end(run, 'done', used);
+    if (asks) this.unanswered.changed();
     if (working.answer) {
       saveMind(this.store, working.answer, { ...mind, used: sizeOf(turns) });
       this.announce({ type: 'mind' });

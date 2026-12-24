@@ -47,6 +47,21 @@ describe('a question that holds work back', () => {
     expect(system(seen.at(-1)!)).toContain(`and they haven't answered. Nothing has started on it. If their newest message answers one, hand that work off now:\n- "Birch speed": "Is it for the Mac or the iPhone?"`);
   });
 
+  test('is shown with all of its words, as soon as it shows', async () => {
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (!has(tools, 'hand_off')) return;
+        if (turns.at(-1)!.role === 'tool') return write('A worker is on it.');
+        return call('hand_off', { ask_first: 'Is it for the Mac or the iPhone?', title: 'Birch speed', task: 'Why is Birch slow', difficulty: 3 });
+      }),
+    );
+    const shown: string[] = [];
+    home.listen((update) => update.type === 'unanswered' && shown.push(...update.questions.map(({ asks }) => asks)));
+    home.say('Investigate why Birch is slow');
+    await home.idle();
+    expect(shown).toEqual(['Is it for the Mac or the iPhone?']);
+  });
+
   test('is settled by the answer that comes next', async () => {
     const home = await asked();
     home.say('The Mac');

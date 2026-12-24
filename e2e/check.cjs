@@ -279,6 +279,18 @@ Investigate how we could achieve this. While you're working, I want to continue 
 
   await check('every task is on one page, which has its own address', async () => {
     await mac.getByRole('link', { name: 'Tasks' }).click();
+    const panel = mac.locator('aero-mind-panel');
+    await panel.getByRole('heading', { name: 'One task' }).waitFor();
+    await mac.reload();
+    const note = 'All their applications use the Transit design system.';
+    await panel.getByRole('button', { name: `Let go: ${note}` }).click();
+    await panel.getByRole('button', { name: `Bring back: ${note}` }).waitFor();
+    await mac.screenshot({ path: join(shots, 'mac-6-mind.png') });
+    await phone.goto(mac.url());
+    await phone.locator('aero-mind-panel').getByRole('button', { name: `Bring back: ${note}` }).click();
+    await panel.getByRole('button', { name: `Bring back: ${note}` }).waitFor({ state: 'detached' });
+    await phone.screenshot({ path: join(shots, 'phone-6-mind.png') });
+    await panel.getByRole('link', { name: 'See all tasks' }).click();
     await mac.locator('aero-tasks').getByRole('heading', { name: 'One task going' }).waitFor();
     await mac.reload();
     await mac.locator('aero-tasks').getByRole('link', { name: /Fast RAW opening/ }).waitFor();
@@ -345,6 +357,19 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await until('the worker carries on', () => mac.locator('aero-work').getByText('The budget is').first().isVisible());
     await mac.goto(origin);
     await mac.locator('aero-fork').filter({ hasText: 'Done' }).last().waitFor({ timeout: 60000 });
+  });
+
+  await check('a question that was passed over stays with the tasks, and can be answered there', async () => {
+    await say(mac, 'Compare bike racks');
+    await mac.getByText('Is it for the car or the wall?').first().waitFor();
+    await say(mac, 'What can I cook in twenty minutes?');
+    await going(mac).getByRole('link', { name: /Bike racks/ }).click();
+    await mac.screenshot({ path: join(shots, 'mac-8-asked.png') });
+    await mac.getByRole('textbox', { name: 'Is it for the car or the wall?' }).fill('The wall');
+    await mac.getByRole('button', { name: 'Send' }).last().click();
+    await mac.getByRole('textbox', { name: 'Is it for the car or the wall?' }).waitFor({ state: 'detached' });
+    await mac.locator('aero-tasks').getByRole('link', { name: /Bike racks/ }).waitFor();
+    await mac.getByRole('link', { name: 'Close' }).click();
   });
 
   await check('a worker changes a project in a copy, and only a yes to those changes puts them in', async () => {

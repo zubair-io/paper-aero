@@ -73,7 +73,7 @@ export class Memory {
 }
 
 function describeFullness(share: number): string {
-  if (share < 0.15) return 'Nearly empty';
+  if (share < 0.15) return 'Lots of room left';
   if (share < 0.45) return 'Less than half full';
   if (share < 0.55) return 'About half full';
   if (share < 0.7) return 'A little over half full';
