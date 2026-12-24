@@ -25,12 +25,12 @@ struct Places: Codable, Hashable, Sendable {
   let version: Int
   let page: String
   let pair: String
-  let leave: String
+  let leave: String?
   /// Where the person lets an app in from a browser. Without it, only a code will do.
   let connect: String?
 
   var isUsable: Bool {
-    version == 1 && [page, pair, leave, connect ?? "/"].allSatisfy { path in
+    [page, pair, leave ?? "/", connect ?? "/"].allSatisfy { path in
       path.wholeMatch(of: /\/(?:[\w~%.-][\w~%.\/-]*)?/) != nil
     }
   }

@@ -4,6 +4,7 @@ import UIKit
 
 enum Problem: LocalizedError, Equatable {
   case nothingThere(String)
+  case tooNew(String)
   case unreachable(String)
   case notTheSame(String)
   case needsCode(String)
@@ -12,6 +13,7 @@ enum Problem: LocalizedError, Equatable {
   var title: String {
     switch self {
     case .nothingThere(let name): "There’s no Paper Aero at \(name)"
+    case .tooNew: "This app needs an update"
     case .unreachable(let name): "I can’t reach \(name)"
     case .notTheSame: "This isn’t the same computer"
     case .needsCode(let name): "\(name) wants a code"
@@ -22,6 +24,7 @@ enum Problem: LocalizedError, Equatable {
   var errorDescription: String? {
     switch self {
     case .nothingThere: "Check the address. It may also need an update."
+    case .tooNew(let name): "The Paper Aero at \(name) is newer than this app."
     case .unreachable:
       "Is it on, and is this phone on the same network? iOS also has to allow Paper Aero to use your local network, under Settings, Apps, Paper Aero."
     case .notTheSame(let name): "Something else answers at \(name). If you set Paper Aero up again there, connect with a new code."
@@ -44,7 +47,11 @@ struct Door: Sendable {
 
   func places() async throws -> Places {
     let (data, response, _) = try await send(URLRequest(url: origin.at("/.well-known/paper-aero.json")))
-    guard response.statusCode == 200, let places = try? JSONDecoder().decode(Places.self, from: data), places.isUsable
+    struct Version: Decodable { let version: Int }
+    guard response.statusCode == 200, let said = try? JSONDecoder().decode(Version.self, from: data)
+    else { throw Problem.nothingThere(name) }
+    guard said.version == 1 else { throw Problem.tooNew(name) }
+    guard let places = try? JSONDecoder().decode(Places.self, from: data), places.isUsable
     else { throw Problem.nothingThere(name) }
     return places
   }
@@ -65,7 +72,8 @@ struct Door: Sendable {
   }
 
   func leave(at places: Places, with cookies: [HTTPCookie]) async {
-    var request = URLRequest(url: origin.at(places.leave))
+    guard let leave = places.leave else { return }
+    var request = URLRequest(url: origin.at(leave))
     request.httpMethod = "POST"
     request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin")
     for (field, value) in HTTPCookie.requestHeaderFields(with: cookies) { request.setValue(value, forHTTPHeaderField: field) }
