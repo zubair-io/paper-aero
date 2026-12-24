@@ -7,7 +7,9 @@ import { ComputerProblem, type Computers, type Order } from './computers.ts';
 import type { Connected } from './connected.ts';
 import type { Laters } from './later.ts';
 import { inMind } from './mind.ts';
+import type { News } from './news.ts';
 import type { Notes } from './notes.ts';
+import type { Notices } from './notices.ts';
 import { isRule, PluginProblem, type Plugins } from './plugins.ts';
 import { ProjectProblem, type Projects } from './projects.ts';
 import { MAIN, MissingFile, type Store } from './store.ts';
@@ -18,6 +20,7 @@ const PAGE = 100;
 const MAX_TEXT = 200_000;
 /** A change to a project is shown in full. */
 const MOST_ANSWER = 20_000_000;
+const WRITING_MS = 60_000;
 const HEARTBEAT_MS = 15_000;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -43,6 +46,8 @@ export interface Parts {
   computers: Computers;
   connected: Connected;
   voiceModels: VoiceModels;
+  notices: Notices;
+  news: News;
   announce: (update: Update) => void;
   listen: (listener: (update: Update) => void) => () => void;
 }
@@ -63,7 +68,7 @@ export interface Handler {
   disconnect(device: string): void;
 }
 
-export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, voiceModels, announce, listen }: Parts): Handler {
+export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, voiceModels, notices, news, announce, listen }: Parts): Handler {
   const streams = new Map<string, Set<() => void>>();
   return {
     disconnect(device) {
@@ -125,6 +130,8 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       if (answers && !store.message(id) && (somewhere(body['place']) !== MAIN || !chat.unanswered.isOpen(answers))) {
         throw new Bad('That question was answered already.', 409);
       }
+      // Whoever is writing here sees what comes, also from an app that doesn't say it's in front.
+      notices.looks(device.id, [somewhere(body['place'])], WRITING_MS);
       const message = chat.say({
         id,
         place: somewhere(body['place']),
@@ -170,10 +177,28 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
     if (/^\w+ \/workers/.test(key)) return aboutWorkers(request, key);
     if (/^\w+ \/(models|connections|defaults)/.test(key)) return aboutModels(request, key, device);
     if (/^\w+ \/plugins/.test(key)) return aboutPlugins(request, key, device);
+    if (/^\w+ \/(notices|looking)$/.test(key)) return aboutNotices(request, key, device);
     if (/^\w+ \/laters/.test(key)) return aboutLaters(key);
     if (/^\w+ \/computers\/me\b/.test(key)) return thisComputer(request, url, key, device);
     if (/^\w+ \/(connected|projects|computers)/.test(key)) return aboutConnected(request, key, device);
     throw new Bad('There is nothing here.', 404);
+  }
+
+  async function aboutNotices(request: Request, key: string, device: Device): Promise<Response> {
+    if (key === 'PUT /looking') {
+      const { window, yes, places = [] } = await json(request);
+      if (typeof yes !== 'boolean' || !Array.isArray(places) || places.length > 2) throw new Bad("That request didn't make sense.");
+      notices.looks(`${device.id} ${identifier(window)}`, yes ? places.map(somewhere) : null);
+      return nothing();
+    }
+    if (key === 'PUT /notices') {
+      const { speaksUp, notify, details, quiet } = { ...notices.settings(), ...(await json(request)) };
+      const changed = notices.change({ speaksUp, notify, details, quiet });
+      if (!changed) throw new Bad("That request didn't make sense.");
+      if (!changed.speaksUp) news.forget();
+      else news.resume();
+    } else if (key !== 'GET /notices') throw new Bad('There is nothing here.', 404);
+    return Response.json({ ...notices.settings(), canNotify: notices.canNotify, hasNews: news.hasSome });
   }
 
   function aboutLaters(key: string): Response {

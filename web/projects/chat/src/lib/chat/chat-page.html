@@ -141,6 +141,11 @@
       <aero-later />
     }
   }
+  @case ('notifications') {
+    @defer (on immediate) {
+      <aero-notifications />
+    }
+  }
   @case ('connections') {
     @defer (on immediate) {
       <aero-connections />

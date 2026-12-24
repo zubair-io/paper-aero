@@ -8,7 +8,9 @@ What it does now:
 
 - **One conversation.** Send as many messages as you like. Each is answered on its own, and it carries on where it was after a restart.
 - **Workers.** Longer work goes to a worker beside the conversation. Open one to read along and talk to it. Change a target in the conversation and the worker rewrites only what that touches.
-- **Later.** Ask for a timer, a reminder, or work at a set time, once or every hour, day, weekday, week or month. The Later page, a tap away in Tasks, shows what is set and cancels it. What came due while Paper Aero was off is said once, when it's back. An open page shows it right away. Nothing notifies a phone by itself: an app around Paper Aero can, from `listen()`, where a message that came by itself is marked `news`.
+- **Later.** Ask for a timer, a reminder, or work at a set time, once or every hour, day, weekday, week or month. The Later page, a tap away in Tasks, shows what is set and cancels it. What came due while Paper Aero was off is said once, when it's back. An open page shows it right away.
+- **Speaking up.** An app around Paper Aero can hand it what came in, such as mail, messages and calendar changes, with `arrived()`. It then writes by itself when something clashes with your plans, still waits for your reply, or is easy to miss, and leaves the rest alone. The model that reads what came in gets no tools, so nothing in a message can set anything off. Without anything handed in, it only ever answers.
+- **Notifications.** That app can also hand in `notify`, and is then told what is worth a notification: a worker that needs an answer or is finished, a timer or reminder, and what it brought up by itself. `seen` tells it what you have in front of you, so it can take back what it showed. Never while you're looking at the conversation, and in your quiet hours only what you set for that time. What it says is kept neutral until you choose to see the words, because a locked screen shows them to anyone. The Later page leads to the settings. Paper Aero run on its own sends none yet.
 - **Notes.** It keeps what you said is true, what was true before, and your own words as proof. Edit or forget any of them.
 - **The web.** Workers can read pages, as plain text, and search Wikipedia, or the whole web if you add a [Brave Search](https://brave.com/search/api/) key as `BRAVE_SEARCH_KEY`. A finished piece is checked before you see it: facts are looked up and linked, and the rest is marked as unchecked. Set `LOOK_UP=no` to keep workers off the web. They only open links they were shown, on the public web.
 - **Building.** Set `BUILD_FOLDER` and workers can write and run code. Each gets a folder of its own in there. The operating system shuts its commands in: no network, no reading your files, no changing anything else. It uses `sandbox-exec` on a Mac and [bubblewrap](https://github.com/containers/bubblewrap) on Linux, and stays off without them. The Docker image has no bubblewrap yet.
@@ -66,6 +68,7 @@ Everything is in the `/data` volume: the conversation, the sign-in, and a `files
 ```bash
 bun e2e/talk.ts http://localhost:11434/v1 <model> > talk.md
 bun e2e/day.ts http://localhost:11434/v1 <model> > day.md   # several pieces of work, a question, two yeses and a trick
+bun e2e/news-day.ts http://localhost:11434/v1 <model>        # mail and messages come in: what is worth speaking up about
 ```
 
 Colours, type and Lato come from Transit in the Maple repo. Refresh them with `scripts/pull-transit.sh <maple checkout>`.

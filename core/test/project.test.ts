@@ -282,6 +282,15 @@ describe.skipIf(!probe)('saying yes', () => {
     expect(two.waiting().basis).toContain('nothing went in');
   });
 
+  test('a yes after news came in between doesn’t count for the question before it', async () => {
+    const { at, home, waiting } = await start();
+    home.store.post({ place: 'main', author: 'chat', text: 'Sam moved practice to 5. Is that all right?', subject: 'Practice', model: 'scripted' });
+    home.say('Yes');
+    await home.idle();
+    expect(added(at)).toBe(false);
+    expect(waiting().state).toBe('needs_you');
+  });
+
   test('a yes that was given just before the server stopped is carried out after it starts', async () => {
     const { at, home, openAgain, waiting } = await start();
     home.workers.decide(waiting().id, waiting().approval!.id, true);

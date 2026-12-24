@@ -1,10 +1,11 @@
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, effect, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { firstValueFrom, type Observable } from 'rxjs';
 import { Conversation } from '../core/conversation';
 import { Places } from '../core/host';
 import { reason } from '../core/reason';
-import type { Later } from '../core/types';
+import type { Later, NoticeSettings } from '../core/types';
 import { Close } from './close';
 import { describeDue, describeRepeat } from './due';
 
@@ -13,19 +14,25 @@ const KINDS: Record<Later['kind'], string> = { timer: 'Timer', reminder: 'Remind
 /** Everything that is set to happen by itself, soonest first. */
 @Component({
   selector: 'aero-later',
-  imports: [Close],
+  imports: [Close, RouterLink],
   templateUrl: './later.html',
   styleUrl: './later.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LaterPage {
   private readonly http = inject(HttpClient);
-  private readonly places = inject(Places);
+  protected readonly places = inject(Places);
   private readonly conversation = inject(Conversation);
   protected readonly laters = signal<Later[] | null>(null);
+  /** Whether there is anything to set about it. */
+  protected readonly speaks = signal(false);
   protected readonly problem = signal<string | null>(null);
 
   constructor() {
+    void firstValueFrom(this.http.get<NoticeSettings>(this.places.api('/notices'))).then(
+      ({ canNotify, hasNews }) => this.speaks.set(canNotify || hasNews),
+      () => {},
+    );
     effect(() => {
       this.conversation.latersChanged();
       void this.take(
