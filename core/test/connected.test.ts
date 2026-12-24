@@ -1,0 +1,168 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import type { Computer, DataSource } from '../src/connected.ts';
+import type { Device } from '../src/handler.ts';
+import { openHome } from '../src/home.ts';
+import { remoteOf } from '../src/project.ts';
+import type { KnownProject, ProjectsOptions } from '../src/projects.ts';
+import { canShut } from '../src/workshop.ts';
+import { call, cleanUp, folder, has, openWith, scripted, until } from './help.ts';
+
+afterEach(cleanUp);
+
+const owner: Device = { id: 'mac', mayConnect: true };
+const guest: Device = { id: 'phone', mayConnect: false };
+
+function repository(at: string, remote?: string): string {
+  mkdirSync(at, { recursive: true });
+  writeFileSync(join(at, 'read.me'), 'Hello\n');
+  const git = (...args: string[]) => Bun.spawnSync(['git', '-C', at, '-c', 'user.name=Ada', '-c', 'user.email=ada@example.com', ...args]);
+  git('init', '-q', '-b', 'main');
+  git('add', '-A');
+  git('commit', '-qm', 'Start');
+  if (remote) git('remote', 'add', 'origin', remote);
+  return at;
+}
+
+interface Answer {
+  mayAdd: boolean;
+  computers: Computer[];
+  projects: KnownProject[];
+  data: DataSource[];
+}
+
+function open(projects?: Omit<ProjectsOptions, 'copies'>, at = folder(), capabilities = {}) {
+  const home = openHome({ folder: at, computer: 'Study', ...(projects ? { projects: { copies: join(at, 'copies'), ...projects } } : {}), ...capabilities });
+  const ask = (method: string, path: string, body?: object, device = owner) => home.handle(new Request(`http://home${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }), path, device);
+  const all = async (device = owner) => (await (await ask('GET', '/connected', undefined, device)).json()) as Answer;
+  return { home, at, ask, all };
+}
+
+describe('what is connected', () => {
+  test('without projects, it shows this computer and why nothing can be changed on it', async () => {
+    const { all, ask, home } = open();
+    expect(await all()).toMatchObject({ mayAdd: true, computers: [{ id: 'home', name: 'Study', isHome: true, on: true, works: false, why: 'Projects aren’t switched on here.' }], projects: [], data: [] });
+    expect(await (await ask('GET', '/projects/found')).json()).toEqual({ within: false, found: [] });
+    expect((await ask('POST', '/projects', { folder: repository(join(folder(), 'a')) })).status).toBe(422);
+    home.close();
+  });
+
+  test('a project in a folder that may be looked in is found, added, and taken away again', async () => {
+    const within = realpathSync(folder());
+    const calculator = repository(join(within, 'work/calculator'), 'https://ada:fake-token@github.com/ada/calculator.git');
+    mkdirSync(join(within, 'photos'));
+    const { all, ask, home } = open({ within: [within] });
+    const updates: string[] = [];
+    home.listen(({ type }) => updates.push(type));
+    expect(await (await ask('GET', '/projects/found')).json()).toEqual({ within: true, found: [{ folder: calculator, name: 'calculator' }] });
+    expect((await ask('POST', '/projects', { folder: calculator })).status).toBe(200);
+    const text = JSON.stringify(await all());
+    expect(text).not.toContain('fake-token');
+    const { projects } = JSON.parse(text) as Answer;
+    expect(projects).toMatchObject([{ name: 'calculator', remote: 'github.com/ada/calculator', places: [{ computer: 'home', folder: calculator, works: canShut(), fromSettings: false }] }]);
+    expect(home.projects.capabilities().map(({ name }) => name)).toEqual(canShut() ? ['project:calculator'] : []);
+    expect(await (await ask('GET', '/projects/found')).json()).toMatchObject({ found: [] });
+    expect((await ask('DELETE', `/projects/${projects[0]!.id}/places/home`)).status).toBe(200);
+    expect((await all()).projects).toEqual([]);
+    expect(home.projects.capabilities()).toEqual([]);
+    expect(updates).toEqual(['connected', 'connected']);
+    home.close();
+  });
+
+  test('nothing outside those folders gets in, not by a link or a step up either', async () => {
+    const within = realpathSync(folder());
+    const secret = repository(join(realpathSync(folder()), 'secret'));
+    symlinkSync(secret, join(within, 'link'));
+    const beside = repository(`${within}-beside`);
+    const { ask, all, home } = open({ within: [within] });
+    for (const at of [secret, join(within, 'link'), `${within}/../${basename(beside)}`, beside, '/', '', 'nowhere']) {
+      expect((await ask('POST', '/projects', { folder: at })).status).toBe(422);
+    }
+    expect(await (await ask('GET', '/projects/found')).json()).toMatchObject({ found: [] });
+    expect((await all()).projects).toEqual([]);
+    Bun.spawnSync(['rm', '-rf', beside]);
+    home.close();
+  });
+
+  test('a folder in a repository, or one without a commit, can’t be added', async () => {
+    const within = realpathSync(folder());
+    const at = repository(join(within, 'app'));
+    mkdirSync(join(at, 'src'));
+    mkdirSync(join(within, 'empty'));
+    Bun.spawnSync(['git', '-C', join(within, 'empty'), 'init', '-q']);
+    const { ask, home } = open({ within: [within] });
+    for (const folder of [join(at, 'src'), join(within, 'empty')]) expect((await ask('POST', '/projects', { folder })).status).toBe(422);
+    home.close();
+  });
+
+  test('a device that may not connect things sees them, without folders, and changes nothing', async () => {
+    const within = realpathSync(folder());
+    const at = repository(join(within, 'app'));
+    const { ask, all, home } = open({ within: [within], listed: [at] });
+    const seen = await all(guest);
+    expect(seen).toMatchObject({ mayAdd: false, projects: [{ name: 'app', places: [{ folder: '' }] }] });
+    expect(JSON.stringify(seen)).not.toContain(within);
+    expect((await ask('GET', '/projects/found', undefined, guest)).status).toBe(403);
+    expect((await ask('POST', '/projects', { folder: at }, guest)).status).toBe(403);
+    expect((await ask('DELETE', `/projects/${seen.projects[0]!.id}/places/home`, undefined, guest)).status).toBe(403);
+    home.close();
+  });
+
+  test('projects from the settings come and go with the settings, and can’t be taken away here', async () => {
+    const [one, two] = [repository(join(realpathSync(folder()), 'app')), repository(join(realpathSync(folder()), 'app'))];
+    const first = open({ listed: [one, two] });
+    const { projects } = await first.all();
+    expect(projects).toHaveLength(2);
+    expect(new Set(projects.map(({ name }) => name)).size).toBe(2);
+    expect((await first.ask('DELETE', `/projects/${projects[0]!.id}/places/home`)).status).toBe(422);
+    first.home.close();
+    const later = open({ listed: [one] }, first.at);
+    expect((await later.all()).projects).toMatchObject([{ places: [{ folder: one, fromSettings: true }] }]);
+    later.home.close();
+  });
+
+  test('a project says why it can’t be used, and works again when its folder is back', async () => {
+    const within = realpathSync(folder());
+    const at = repository(join(within, 'app'));
+    const { ask, all, home, at: data } = open({ within: [within] });
+    await ask('POST', '/projects', { folder: at });
+    renameSync(at, `${at}-away`);
+    if (canShut()) expect((await all()).projects[0]!.places[0]).toMatchObject({ works: false, why: 'Its folder isn’t there now.' });
+    expect(home.projects.capabilities()).toEqual([]);
+    renameSync(`${at}-away`, at);
+    expect((await all()).projects[0]!.places[0]!.works).toBe(canShut());
+    home.close();
+    const narrower = open({ within: [] }, data);
+    expect((await narrower.all()).projects[0]!.places[0]!.works).toBe(false);
+    expect(narrower.home.projects.capabilities()).toEqual([]);
+    narrower.home.close();
+  });
+
+  test('a remote is shown without its sign-in', () => {
+    const remote = (address: string) => remoteOf(repository(join(folder(), 'a'), address));
+    expect(remote('git@GitHub.com:ada/app.git')).toBe('github.com/ada/app');
+    expect(remote('ssh://git@git.example.com:2222/ada/app.git')).toBe('git.example.com/ada/app');
+    expect(remote('https://token@git.example.com/ada/app/?key=1')).toBe('git.example.com/ada/app');
+    expect(remote('/somewhere/app.git')).toBeNull();
+    expect(remoteOf(repository(join(folder(), 'a')))).toBeNull();
+  });
+});
+
+describe.skipIf(!canShut())('giving projects to workers', () => {
+  test('one worker never gets two projects', async () => {
+    const said: string[] = [];
+    let times = 0;
+    const model = scripted(async (turns, say, _signal, tools) => {
+      if (!has(tools, 'hand_off')) return say('Nothing to do.');
+      said.push(JSON.stringify(turns.at(-1)));
+      if (times++ === 0) return call('hand_off', { title: 'Fix both', task: 'Fix both of them.', difficulty: 2, needs: ['project:one', 'project:two'], ask_first: '' });
+      say('I’ll do them one at a time.');
+    });
+    const { shop } = { shop: (name: string) => ({ name: `project:${name}`, summary: `change ${name}`, about: '', tools: [], readsOutside: false, isPrivate: true, handsOn: true, doing: () => '', use: async () => '' }) };
+    const home = openWith(model, folder(), { capabilities: [shop('one'), shop('two')] });
+    home.say('Please fix the readme in one and in two.');
+    await until('it was told', () => said.some((each) => each.includes('A worker changes one project')));
+    expect(home.workers.all().filter(({ can }) => can.length > 1)).toEqual([]);
+  });
+});

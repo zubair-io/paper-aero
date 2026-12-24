@@ -23,6 +23,7 @@ import { Answer } from './answer';
 import { Composer } from './composer';
 import { toLines } from './lines';
 import { ModelPicker } from './model-picker';
+import { ConnectionsPage } from '../pages/connections';
 import { DocumentView } from '../pages/document';
 import { ModelsPage } from '../pages/models';
 import { Notes } from '../pages/notes';
@@ -42,6 +43,7 @@ const ROOM_FOR_TWO = 1100;
 const PAGES: Readonly<Record<string, string>> = {
   work: 'Work',
   notes: 'Notes',
+  connections: 'Connections',
   models: 'Models',
   plugins: 'Plug-ins',
   search: 'Search',
@@ -58,6 +60,7 @@ const PAGES: Readonly<Record<string, string>> = {
     Composer,
     DocumentView,
     ModelPicker,
+    ConnectionsPage,
     ModelsPage,
     Notes,
     PhotoView,

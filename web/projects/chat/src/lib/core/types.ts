@@ -85,6 +85,7 @@ export type Update =
   | { type: 'part'; worker: string; position: number; from: number; text: string }
   | { type: 'draft'; draft: Draft; device: string }
   | { type: 'notes' }
+  | { type: 'connected' }
   | { type: 'now'; rev: number };
 
 export interface Hit {
@@ -165,4 +166,46 @@ export interface Plugin {
   tools: PluginTool[];
   used: number;
   lastUsed: number | null;
+}
+
+export interface Computer {
+  id: string;
+  name: string;
+  system: 'mac' | 'linux' | 'windows' | 'other';
+  isHome: boolean;
+  on: boolean;
+  seen: number | null;
+  works: boolean;
+  /** Why workers can't change projects there, as a sentence. */
+  why: string | null;
+  /** Set while it waits for your yes: the projects picked on it. */
+  asks: { name: string; folder: string; remote: string | null }[] | null;
+}
+
+export interface KnownProject {
+  id: string;
+  name: string;
+  remote: string | null;
+  places: { computer: string; folder: string; works: boolean; why: string | null; fromSettings: boolean }[];
+}
+
+export interface FoundProject {
+  folder: string;
+  name: string;
+}
+
+export interface DataSource {
+  id: string;
+  name: string;
+  about: string;
+  where: string;
+  problem: string | null;
+  page: 'plugins' | null;
+}
+
+export interface Connected {
+  mayAdd: boolean;
+  computers: Computer[];
+  projects: KnownProject[];
+  data: DataSource[];
 }

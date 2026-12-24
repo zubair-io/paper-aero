@@ -1,0 +1,193 @@
+<aero-close />
+<section class="sheet">
+  <h1>Connections</h1>
+  @if (problem(); as words) {
+    <p role="alert">{{ words }}</p>
+  }
+  @if (all(); as all) {
+    <section aria-label="Computers">
+      <h2>Computers</h2>
+      <ul>
+        @for (computer of all.computers; track computer.id) {
+          <li>
+            <div>
+              <b>{{ computer.name }}</b>
+              <span>{{ about(computer) }}{{ computer.isHome ? '. Paper Aero runs here.' : '' }}</span>
+              @if (computer.why) {
+                <span class="wrong">{{ computer.why }}</span>
+              }
+              @if (computer.asks; as asks) {
+                <p class="asks">
+                  It wants to be used for your projects. Workers could then change these there, each in a
+                  copy, and nothing goes in without your yes.
+                </p>
+                @for (project of asks; track $index) {
+                  <span>{{ project.name }}{{ project.folder ? ': ' + project.folder : '' }}</span>
+                } @empty {
+                  <span>No project was picked on it yet.</span>
+                }
+                @if (all.mayAdd) {
+                  <div class="buttons">
+                    <button type="button" class="go" [disabled]="busy()" (click)="letIn(computer)">
+                      Use {{ computer.name }}
+                    </button>
+                    <button type="button" [disabled]="busy()" (click)="takeOff(computer)">Don’t</button>
+                  </div>
+                }
+              }
+            </div>
+            @if (all.mayAdd && !computer.isHome && !computer.asks) {
+              <button
+                type="button"
+                [disabled]="busy()"
+                [attr.aria-label]="'Remove ' + computer.name"
+                (click)="takeOff(computer)"
+              >
+                Remove
+              </button>
+            }
+          </li>
+        }
+      </ul>
+      @if (all.mayAdd) {
+        <details>
+          <summary>Add a computer</summary>
+          <p class="quiet explain">
+            Connect Paper Aero on that computer to this one, and pick the folders of your projects there. It
+            then shows up here and waits for your yes. A project that is on several computers is one project
+            here, as long as it’s shared at the same address, such as on GitHub.
+          </p>
+        </details>
+      }
+    </section>
+
+    <section aria-label="Projects">
+      <h2>Projects</h2>
+      <ul>
+        @for (project of all.projects; track project.id) {
+          <li>
+            <div>
+              <b>{{ project.name }}</b>
+              @if (project.remote) {
+                <span>{{ project.remote }}</span>
+              }
+              @for (place of project.places; track place.computer) {
+                <span>{{ nameOf(place.computer) }}{{ place.folder ? ': ' + place.folder : '' }}</span>
+                @if (place.why) {
+                  <span class="wrong">{{ place.why }}</span>
+                }
+              }
+            </div>
+            @for (place of project.places; track place.computer) {
+              @if (all.mayAdd && !place.fromSettings && place.computer === home()?.id) {
+                <button
+                  type="button"
+                  [disabled]="busy()"
+                  [attr.aria-label]="'Remove ' + project.name + ' from ' + nameOf(place.computer)"
+                  (click)="remove(project, place.computer)"
+                >
+                  Remove
+                </button>
+              }
+            }
+          </li>
+        }
+      </ul>
+      @if (!all.projects.length) {
+        <p class="quiet explain">
+          A project is a folder with a git repository. Workers change it in a copy of their own, and nothing
+          goes in until you’ve seen the change and said yes.
+        </p>
+      }
+      @if (all.mayAdd && home()?.works) {
+        @if (toAdd(); as toAdd) {
+          <h3>On {{ home()?.name }}</h3>
+          @if (!toAdd.within) {
+            <p class="quiet explain">
+              First name the folders your projects are in, in the settings of the app on {{ home()?.name }}.
+              It’s called PROJECTS_IN there. What’s in them then shows up here.
+            </p>
+          } @else if (!toAdd.found.length) {
+            <p class="quiet explain">There are no more projects in the folders I may look in.</p>
+          } @else {
+            @if (needsSearch()) {
+              <input
+                #box
+                type="search"
+                autocomplete="off"
+                aria-label="Find a project"
+                placeholder="Find a project"
+                [value]="search()"
+                (input)="search.set(box.value)"
+              />
+            }
+            <ul>
+              @for (found of shown(); track found.folder) {
+                <li>
+                  <div>
+                    <b>{{ found.name }}</b>
+                    <span>{{ found.folder }}</span>
+                  </div>
+                  <button
+                    type="button"
+                    class="go"
+                    [disabled]="busy()"
+                    [attr.aria-label]="'Add ' + found.folder"
+                    (click)="add(found)"
+                  >
+                    Add
+                  </button>
+                </li>
+              } @empty {
+                <li class="quiet">Nothing has that in its name.</li>
+              }
+            </ul>
+          }
+        } @else {
+          <button type="button" class="go wide" [disabled]="busy()" (click)="look()">Add a project</button>
+        }
+      }
+    </section>
+
+    <section aria-label="Data">
+      <h2>Data</h2>
+      <ul>
+        @for (source of all.data; track source.id) {
+          <li>
+            <div>
+              <b>{{ source.name }}</b>
+              @if (source.about) {
+                <span>{{ source.about }}</span>
+              }
+              @if (source.where) {
+                <span class="where">{{ source.where }}</span>
+              }
+              @if (source.problem) {
+                <span class="wrong">{{ source.problem }}</span>
+              }
+            </div>
+            @if (source.page) {
+              <a [routerLink]="places.to(source.page)" [attr.aria-label]="'Change ' + source.name">Change</a>
+            }
+          </li>
+        }
+      </ul>
+      @if (all.mayAdd) {
+        <a class="next" [routerLink]="places.to('plugins')">Connect more with a plug-in</a>
+      }
+    </section>
+
+    <section aria-label="Models">
+      <h2>Models</h2>
+      <ul>
+        <li>
+          <div>
+            <b>{{ modelsInWords() }}</b>
+            <span>What answers you, and what workers think with.</span>
+          </div>
+          <a [routerLink]="places.to('models')" aria-label="Change models">Change</a>
+        </li>
+      </ul>
+    </section>
+  }
+</section>

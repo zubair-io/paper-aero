@@ -53,6 +53,33 @@ const TOOLS = [
   tool('run', 'Run a shell command in your folder and see what it prints. It has no network and is stopped after two minutes.', { command: text('One command line') }, ['command']),
 ];
 
+/** Whether this computer has a way to shut commands in. */
+export const canShut = (): boolean => findShut() !== null;
+
+/** What a worker is told of a folder to work in. It's the same for one on another computer, with the tools that are there. */
+export function describeShop(project: string | undefined, tools: string[]): Omit<Capability, 'use'> {
+  return {
+    name: project ? `project:${project}` : 'build',
+    summary: project
+      ? `change the code of ${project}. Hand over the change just as they asked for it: they are shown it, and it only goes in with their yes, without anyone asking for that`
+      : 'write and run code in a folder of its own, to build and test an app, a tool or a script',
+    about: `${project ? `You work on ${project}. Your folder holds a copy of it, made from its last commit. When your work is done, the person is shown every change you made to it and decides whether it goes in, so change its files where they are, never in a second copy beside them, and leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${tools.join(', ') || 'a plain shell'}).
+Build small, then run it, then build on it. Look at what a command printed before you decide it worked. Measure when a number is asked for.
+A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.`,
+    tools: TOOLS,
+    readsOutside: false,
+    handsOn: true,
+    isPrivate: project !== undefined,
+    doing: (input) => {
+      if (typeof input['command'] === 'string') return `Running ${input['command'].replace(/\s+/g, ' ').slice(0, 60)}`;
+      if (typeof input['path'] !== 'string' || input['path'] === '.') return 'Looking at its files';
+      return `${'text' in input || 'new' in input ? 'Writing' : 'Reading'} ${input['path'].slice(0, 60)}`;
+    },
+    inWords: FILE_IN_WORDS,
+    fromWords: filesIn,
+  };
+}
+
 /**
  * Lets a worker write and run code. Commands are shut in by the operating system: they can change only
  * the worker's folder, can't read the person's files, and have no network. Null where there's no way to do that.
@@ -132,24 +159,7 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
   };
 
   return {
-    name: project ? `project:${project.name}` : 'build',
-    summary: project
-      ? `change the code of ${project.name}. Hand over the change just as they asked for it: they are shown it, and it only goes in with their yes, without anyone asking for that`
-      : 'write and run code in a folder of its own, to build and test an app, a tool or a script',
-    about: `${project ? `You work on ${project.name}. Your folder holds a copy of it, made from its last commit. When your work is done, the person is shown every change you made to it and decides whether it goes in, so change its files where they are, never in a second copy beside them, and leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${toolsHere().join(', ') || 'a plain shell'}).
-Build small, then run it, then build on it. Look at what a command printed before you decide it worked. Measure when a number is asked for.
-A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.`,
-    tools: TOOLS,
-    readsOutside: false,
-    handsOn: true,
-    isPrivate: project !== undefined,
-    doing: (input) => {
-      if (typeof input['command'] === 'string') return `Running ${input['command'].replace(/\s+/g, ' ').slice(0, 60)}`;
-      if (typeof input['path'] !== 'string' || input['path'] === '.') return 'Looking at its files';
-      return `${'text' in input || 'new' in input ? 'Writing' : 'Reading'} ${input['path'].slice(0, 60)}`;
-    },
-    inWords: FILE_IN_WORDS,
-    fromWords: filesIn,
+    ...describeShop(project?.name, toolsHere()),
     async use(name, input, { worker, signal }) {
       try {
         return await act(name, input, worker, signal);
@@ -346,12 +356,17 @@ function surroundings(place: string): Record<string, string> {
   return { PATH: ON_PATH.join(':'), HOME: place, TMPDIR: join(place, '.tmp'), LANG: 'en_US.UTF-8', CI: '1' };
 }
 
-function toolsHere(): string[] {
+export function toolsHere(): string[] {
   const names = ['bun', 'node', 'python3', 'swiftc', 'clang', 'gcc', 'cargo', 'go'];
   return names.filter((name) => Bun.which(name, { PATH: ON_PATH.join(':') }));
 }
 
-function findShut(): Shut | null {
+let known: Shut | null = null;
+
+/** Looked for again until there is one, so it's enough to install it. */
+const findShut = (): Shut | null => (known ??= tryShut());
+
+function tryShut(): Shut | null {
   const works = (shut: Shut, probe: string) => {
     try {
       return Bun.spawnSync(shut(probe, 'exit 0'), { cwd: probe, env: surroundings(probe), stdout: 'ignore', stderr: 'ignore' }).success;

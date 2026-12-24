@@ -3,14 +3,19 @@ import type { Desk, Period } from './desk.ts';
 import { MAX_FILE_BYTES, UnreadableFile, type FileStore } from './files.ts';
 import type { Chat, Update } from './chat.ts';
 import { ModelError } from './model.ts';
+import { ComputerProblem, type Computers, type Order } from './computers.ts';
+import type { Connected } from './connected.ts';
 import type { Notes } from './notes.ts';
 import { isRule, PluginProblem, type Plugins } from './plugins.ts';
+import { ProjectProblem, type Projects } from './projects.ts';
 import { MAIN, MissingFile, type Store } from './store.ts';
 import type { VoiceModels } from './voice-models.ts';
 import type { Workers } from './workers.ts';
 
 const PAGE = 100;
 const MAX_TEXT = 200_000;
+/** A change to a project is shown in full. */
+const MOST_ANSWER = 20_000_000;
 const HEARTBEAT_MS = 15_000;
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -31,6 +36,9 @@ export interface Parts {
   notes: Notes;
   workers: Workers;
   plugins: Plugins;
+  projects: Projects;
+  computers: Computers;
+  connected: Connected;
   voiceModels: VoiceModels;
   announce: (update: Update) => void;
   listen: (listener: (update: Update) => void) => () => void;
@@ -52,7 +60,7 @@ export interface Handler {
   disconnect(device: string): void;
 }
 
-export function createHandler({ store, chat, files, desk, notes, workers, plugins, voiceModels, announce, listen }: Parts): Handler {
+export function createHandler({ store, chat, files, desk, notes, workers, plugins, projects, computers, connected, voiceModels, announce, listen }: Parts): Handler {
   const streams = new Map<string, Set<() => void>>();
   return {
     disconnect: (device) => streams.get(device)?.forEach((close) => close()),
@@ -67,7 +75,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
         if (error instanceof Bad) return Response.json({ error: error.message }, { status: error.status });
         if (error instanceof MissingFile) return Response.json({ error: error.message, file: error.file }, { status: 409 });
         if (error instanceof UnreadableFile) return Response.json({ error: error.message }, { status: 415 });
-        if (error instanceof PluginProblem) return Response.json({ error: error.message }, { status: 422 });
+        if (error instanceof PluginProblem || error instanceof ProjectProblem || error instanceof ComputerProblem) return Response.json({ error: error.message }, { status: 422 });
         if (error instanceof ModelError) return Response.json({ error: error.message }, { status: 502 });
         console.error(`${key} failed:`, error);
         return Response.json({ error: 'Something went wrong on the server.' }, { status: 500 });
@@ -143,7 +151,42 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
     if (/^\w+ \/workers/.test(key)) return aboutWorkers(request, key);
     if (/^\w+ \/(models|connections|defaults)/.test(key)) return aboutModels(request, key, device);
     if (/^\w+ \/plugins/.test(key)) return aboutPlugins(request, key, device);
+    if (/^\w+ \/computers\/me\b/.test(key)) return thisComputer(request, url, key, device);
+    if (/^\w+ \/(connected|projects|computers)/.test(key)) return aboutConnected(request, key, device);
     throw new Bad('There is nothing here.', 404);
+  }
+
+  async function aboutConnected(request: Request, key: string, device: Device): Promise<Response> {
+    const mayAdd = device.mayPlugIn ?? device.mayConnect;
+    if (key === 'GET /connected') return Response.json(connected.all(mayAdd));
+    if (!mayAdd) throw new Bad('Connections are looked after in the settings of the app around this one.', 403);
+    if (key === 'GET /projects/found') return Response.json({ within: projects.mayLook, found: projects.found() });
+    const removal = /^DELETE \/projects\/([^/]+)\/places\/([^/]+)$/.exec(key);
+    const computer = /^(POST|DELETE) \/computers\/([^/]+)(\/let-in)?$/.exec(key);
+    if (key === 'POST /projects') projects.add(words((await json(request))['folder']));
+    else if (removal) projects.remove(identifier(removal[1]), removal[2]!);
+    else if (computer) {
+      const id = identifier(computer[2]);
+      if (computer[1] === 'POST' && computer[3]) computers.letIn(id);
+      else if (computer[1] === 'DELETE' && !computer[3]) computers.takeOff(id);
+      else throw new Bad('There is nothing here.', 404);
+      return Response.json(connected.all(mayAdd));
+    } else throw new Bad('There is nothing here.', 404);
+    announce({ type: 'connected' });
+    return Response.json(connected.all(mayAdd));
+  }
+
+  /** For the program on another computer that lends its folders to this home. */
+  async function thisComputer(request: Request, url: URL, key: string, device: Device): Promise<Response> {
+    if (key === 'PUT /computers/me') return Response.json(computers.offer(device.id, await json(request)));
+    if (key === 'GET /computers/me/work') {
+      const doing = (url.searchParams.get('doing') ?? '').split(',').filter(Boolean);
+      return stream<Order>(request, device, (send) => computers.connect(device.id, doing, send));
+    }
+    const done = /^PUT \/computers\/me\/work\/([^/]+)$/.exec(key);
+    if (!done) throw new Bad('There is nothing here.', 404);
+    if (!computers.answer(device.id, identifier(done[1]), await json(request, MOST_ANSWER))) throw new Bad('Nobody is waiting for that.', 404);
+    return nothing();
   }
 
   async function aboutPlugins(request: Request, key: string, device: Device): Promise<Response> {
@@ -371,16 +414,30 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
   }
 
   function updates(request: Request, after: number, device: Device): Response {
+    return stream<Update | { type: 'now'; rev: number }>(request, device, (send) => {
+      const stop = listen(send);
+      const rev = store.rev;
+      chat.live(store.changedSince(after)).forEach((message) => send({ type: 'message', message }));
+      workers.changedSince(after).forEach((worker) => send({ type: 'worker', worker: workers.withLive(worker) }));
+      store
+        .drafts()
+        .filter((draft) => draft.rev > after)
+        .forEach((draft) => send({ type: 'draft', draft, device: '' }));
+      send({ type: 'now', rev });
+      return stop;
+    });
+  }
+
+  /** `begin` says what is sent, and gives back how to stop. */
+  function stream<T>(request: Request, device: Device, begin: (send: (data: T) => void) => () => void): Response {
     const encoder = new TextEncoder();
     let close = () => {};
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
-        const send = (data: Update | { type: 'now'; rev: number }) =>
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`));
-        const stopListening = listen(send);
+        const stop = begin((data) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(data)}\n\n`)));
         const heartbeat = setInterval(() => controller.enqueue(encoder.encode(': still here\n\n')), HEARTBEAT_MS);
         close = () => {
-          stopListening();
+          stop();
           clearInterval(heartbeat);
           streams.get(device.id)?.delete(close);
           try {
@@ -391,14 +448,6 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
         };
         streams.set(device.id, (streams.get(device.id) ?? new Set()).add(close));
         request.signal.addEventListener('abort', close);
-        const rev = store.rev;
-        chat.live(store.changedSince(after)).forEach((message) => send({ type: 'message', message }));
-        workers.changedSince(after).forEach((worker) => send({ type: 'worker', worker: workers.withLive(worker) }));
-        store
-          .drafts()
-          .filter((draft) => draft.rev > after)
-          .forEach((draft) => send({ type: 'draft', draft, device: '' }));
-        send({ type: 'now', rev });
       },
       cancel: () => close(),
     });
@@ -435,9 +484,9 @@ function wayBack(value: unknown, request: Request): string {
   return `${text.origin}${text.pathname}`;
 }
 
-async function json(request: Request): Promise<Record<string, unknown>> {
+async function json(request: Request, most = MAX_TEXT * 2): Promise<Record<string, unknown>> {
   const text = await request.text();
-  if (text.length > MAX_TEXT * 2) throw new Bad('That is too long to send as a message.', 413);
+  if (text.length > most) throw new Bad('That is too long to send as a message.', 413);
   try {
     const value: unknown = JSON.parse(text || '{}');
     if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
