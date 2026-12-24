@@ -73,6 +73,7 @@ function laterTools(capabilities: Capability[], laters: Later[]): Tool[] {
           repeat: { type: 'string', enum: ['no', ...REPEATS], description: 'For two days a week, set two weekly ones' },
           ...(capabilities.length ? { needs: { type: 'array', items: { type: 'string', enum: capabilities.map(({ name }) => name) }, description: 'For work: what it takes, as in hand_off' } } : {}),
           difficulty: { type: 'integer', minimum: 1, maximum: 5, description: `For work: ${MODEL_RATINGS}` },
+          ...(laters.length ? { instead_of: { type: 'integer', description: 'Only when they change one that is set: its number in the list. It is taken off' } } : {}),
         },
         required: ['kind', 'what'],
       },
@@ -82,7 +83,7 @@ function laterTools(capabilities: Capability[], laters: Later[]): Tool[] {
     type: 'function',
     function: {
       name: 'cancel_later',
-      description: 'Take off something that is set for later. To change one, cancel it and set it again.',
+      description: 'Take off something that is set for later. Call it when they no longer want it. To change one, call set_later with instead_of.',
       parameters: { type: 'object', properties: { number: { type: 'integer', description: 'Its number in the list' } }, required: ['number'] },
     },
   };
@@ -200,7 +201,7 @@ Workers:
 - Talking, choosing a dinner, quick facts and short advice need no worker. Just answer.
 
 Later:
-- You can set timers, reminders and work for later, once or repeating, with set_later. Only what is in the list below is set, so never say that something is set without calling it first. Then say in one sentence when it will happen.
+- You can set timers, reminders and work for later, once or repeating, with set_later. Only what is in the list below is set, so never say that something is set, changed or cancelled without calling set_later or cancel_later first. Then say in one sentence when it will happen.
 
 Notes:
 - What they tell you is kept as notes by itself, and shown to them when it happens. Don't offer to remember, and don't claim that you saved something. "Got it" is enough.

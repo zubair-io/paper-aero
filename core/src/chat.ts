@@ -49,6 +49,10 @@ const CANT_SAY = /\b(i (don['’]t|do not) (know|have|see|recall)|i (can['’]t|
 const lookAgain = (places: Capability[]): string =>
   `You said you can't tell. A worker's report leaves things out, so what they want may still be where a worker can look: ${places.map(({ name, summary }) => `${name} (${summary})`).join('; ')}. If it could be there, call hand_off now with that in needs and say in one sentence that you're having it looked up. If it couldn't, answer again.`;
 const SET_EARLIER = 'They set this up earlier, for this moment. Do it once, now. Setting the time and any repeating is already done.';
+const ASKS_WHAT_IS_SET = /^\W*(what|which|when|how|do|does|did|is|are)\b[^?]*\?\W*$/i;
+const SAYS_IT_IS_SET =
+  /\b(set|sets|setting|start\w*|schedul\w*|cancel\w*|remov\w*|clear\w*|mov(e|ed|ing)|chang\w*|turn\w* off)\b[^.?!\n]{0,80}\b(timer|reminder|alarm)s?\b|\b(timer|reminder|alarm)s?\b[^.?!\n]{0,80}\b(set|started|scheduled|cancell?ed|gone|removed|cleared|moved|changed)\b|\bI(['’]ll| will) remind you\b/i;
+const NOT_SET = 'You called neither set_later nor cancel_later, so nothing was set, changed or cancelled. If they want that, call it now. If they don’t, answer again without saying that it is.';
 const RETRY_AFTER_MS = [1_000, 4_000];
 /** A short message that only tells it to do something. Once that is said and done, more words only repeat it. */
 const isOneAsk = (text: string) => !text.includes('?') && text.length < 160 && text.trim().split(/[.!]\s+|\n+/).length <= 2;
@@ -233,10 +237,11 @@ export class Chat {
         const places = situation.capabilities.filter(({ isPrivate, handsOn }) => isPrivate && !handsOn);
         const unseen = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && CANT_SAY.test(working.text);
         const again = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !question.text.includes('?') && this.wasAsked(question, lastQuestion(working.text));
-        if (!again && !unseen) break;
+        const unset = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !ASKS_WHAT_IS_SET.test(question.text) && SAYS_IT_IS_SET.test(working.text);
+        if (!again && !unseen && !unset) break;
         repeated = true;
         lookingUp = working.text;
-        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `(Not from them: ${unseen ? lookAgain(places) : ASKED_ALREADY})` });
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `(Not from them: ${unseen ? lookAgain(places) : unset ? NOT_SET : ASKED_ALREADY})` });
         continue;
       }
       const calls = this.withProject(reply.toolCalls, question);
@@ -502,12 +507,16 @@ export class Chat {
       case 'set_later': {
         const later = this.laters.set({ ...input, needs: this.known(asList(input['needs']).map(asText)) }, { question: question.id, words, own: this.onlyTheirWords(question), tz });
         if (typeof later === 'string') return { content: later };
+        const instead = Number(input['instead_of']);
+        const old = this.laters.replace(instead, later);
         this.announce({ type: 'laters' });
-        return { content: `Set. ${describeLater(later)}. Tell them in one sentence, with the time.`, said: `It’s set for ${describeTime(new Date(later.due), later.tz)}.`, title: later.what ? nameOf(later.what) : 'Timer' };
+        const other = this.laters.all().find(({ number, id }) => number === instead && id !== later.id);
+        const about = old ? ` Taken off: ${describeLater(old)}.` : other ? ` This is still set too: ${describeLater(other)}. If they don’t want it any more, call cancel_later.` : '';
+        return { content: `Set. ${describeLater(later)}.${about} Tell them in one sentence, with the time.`, said: `It’s set for ${describeTime(new Date(later.due), later.tz)}.`, title: later.what ? nameOf(later.what) : 'Timer' };
       }
       case 'cancel_later': {
         const gone = this.laters.cancel(Number(input['number']));
-        if (!gone) return { content: 'Nothing with that number is set.' };
+        if (!gone) return { content: `Nothing with that number is set. This is:\n${this.laters.all().map((each) => describeLater(each)).join('\n') || 'nothing'}` };
         this.announce({ type: 'laters' });
         return { content: `Cancelled: ${describeLater(gone)}. Tell them in one sentence.`, said: 'That’s cancelled.', title: gone.what ? nameOf(gone.what) : 'Timer' };
       }

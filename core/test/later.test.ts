@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { Capability } from '../src/capability.ts';
 import type { Update } from '../src/chat.ts';
 import { Laters, MOST_SET, type Later } from '../src/later.ts';
-import type { Turn } from '../src/model.ts';
+import type { Reply, Turn } from '../src/model.ts';
 import { instantOf, wallOf } from '../src/time.ts';
 import { call, cleanUp, folder, has, openWith, scripted, until } from './help.ts';
 
@@ -220,6 +220,47 @@ describe('in the conversation', () => {
     expect(seen[2]![0]).toBe(true);
     expect(seen[2]![1]).toContain(JSON.stringify('1. timer "Tea"').slice(1, -1));
     expect(home.laters.all()).toEqual([]);
+  });
+
+  /** Has a daily reminder for the bins, then answers what comes next with `then`, one reply after another. */
+  const withBins = async (then: (() => Partial<Reply> | string)[]) => {
+    const replies = [() => call('set_later', { kind: 'reminder', what: 'Put the bins out', in_seconds: 600, repeat: 'daily' }), () => 'Set.', ...then];
+    const seen: string[] = [];
+    const home = openWith(
+      scripted(async (turns, write) => {
+        seen.push(last(turns));
+        const reply = replies.shift()!();
+        return typeof reply === 'string' ? write(reply) : reply;
+      }),
+    );
+    home.say('Every day, the bins');
+    await home.idle();
+    return { home, seen };
+  };
+
+  test('a change takes the old one off, unless the number is plainly another one', async () => {
+    const { home, seen } = await withBins([
+      () => call('set_later', { kind: 'reminder', what: 'put out the bins', in_seconds: 1_200, instead_of: 1 }),
+      () => 'Moved.',
+      () => call('set_later', { kind: 'reminder', what: 'Call Sam', in_seconds: 1_200, instead_of: 2 }),
+      () => 'Set.',
+    ]);
+    home.say('Make that twenty minutes');
+    await home.idle();
+    expect(home.laters.all().map(({ number }) => number)).toEqual([2]);
+    home.say('Remind me to call Sam');
+    await home.idle();
+    expect(home.laters.all().map(({ number }) => number)).toEqual([2, 3]);
+    expect(seen.at(-1)).toContain('This is still set too: 2. reminder "put out the bins"');
+  });
+
+  test('an answer that says it cancelled one, and didn’t, is held to it', async () => {
+    const { home, seen } = await withBins([() => 'Cancelling the bins reminder.', () => call('cancel_later', { number: 1 }), () => 'The bins reminder is cancelled.']);
+    home.say('Forget about the bins');
+    await home.idle();
+    expect(seen[3]).toContain('nothing was set, changed or cancelled');
+    expect(home.laters.all()).toEqual([]);
+    expect(home.store.latest(1)[0]!.text).toBe('Cancelling the bins reminder.');
   });
 
   test('a list over HTTP, and taking one off', async () => {

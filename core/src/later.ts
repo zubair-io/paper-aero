@@ -105,6 +105,13 @@ export class Laters {
     return this.get(id)!;
   }
 
+  /** Takes off the one that `later` was set instead of, if that is plainly what it was. A model can name the wrong one. */
+  replace(number: number, later: Later): Later | null {
+    const old = this.all().find((each) => each.number === number);
+    const alike = old && old.id !== later.id && old.kind === later.kind && (!old.what || !later.what || sharesWord(old.what, later.what));
+    return alike ? this.cancel(number) : null;
+  }
+
   cancel(number: number): Later | null {
     const row = this.db.query('DELETE FROM laters WHERE number = ? RETURNING *').get(number) as Row | null;
     if (!row) return null;
@@ -185,6 +192,12 @@ export class Laters {
     if (first > now + FARTHEST) return 'Not set. That is more than five years away.';
     return first;
   }
+}
+
+function sharesWord(one: string, other: string): boolean {
+  const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+  const known = new Set(words(one));
+  return words(other).some((word) => known.has(word));
 }
 
 /** One line for the list of what is set. */

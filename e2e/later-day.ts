@@ -97,7 +97,7 @@ try {
   check('one that came due while it was off is said when it is back, once', soon.added.length === 1 && home.store.latest(50).filter(({ text }) => /^Reminder: .*stretch/i.test(text)).length === 1);
 
   const right = results.filter(([, ok]) => ok).length;
-  console.log(`\n${right}/${results.length}`);
+  console.log(`\nstill set: ${home.laters.all().map(describe).join(' | ') || 'nothing'}\n${right}/${results.length}`);
 } finally {
   home.close();
   rmSync(folder, { recursive: true, force: true });
