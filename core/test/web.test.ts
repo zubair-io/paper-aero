@@ -61,6 +61,22 @@ describe('the web', () => {
     expect(page).toContain('\nTangier 09:44 4:51');
   });
 
+  test('the same search twice costs one, and the tool goes when none are left', async () => {
+    const reader = web({ searchKey: 'k', mayOpen: here, searchAt: `${server.url}search` });
+    const context = { worker: worker(''), signal };
+    const searches = () => asked.filter((path) => path === '/search').length;
+    const before = searches();
+    await reader.use('web_search', { words: 'Night trains, Rome' }, context);
+    const again = await reader.use('web_search', { words: 'rome night trains' }, context);
+    expect(again).toContain('searched for that already');
+    expect(again).toContain(`${server.url}page`);
+    expect(searches()).toBe(before + 1);
+    expect(reader.spent!(context.worker)).toEqual([]);
+    for (let i = 0; i < 11; i++) await reader.use('web_search', { words: `trains ${i}` }, context);
+    expect(reader.spent!(context.worker)).toEqual(['web_search']);
+    expect(reader.spent!(worker(''))).toEqual([]);
+  });
+
   test('opens links from the task, follows them, and never leaves the public web', async () => {
     const reader = web({ mayOpen: here });
     const usedUp = web({ searchKey: 'k', maySearch: async () => false, searchAt: `${server.url}search` });

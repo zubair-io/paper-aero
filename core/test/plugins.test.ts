@@ -228,6 +228,31 @@ describe('a worker with one', () => {
     expect(home.workers.get(id)!.basis).toStartWith('Made with Calendar (add_event, with your yes).');
   });
 
+  test('a plain order that a worker talks itself out of is put to it once more, and a question isn’t', async () => {
+    const server = calendar();
+    const heard: string[] = [];
+    const home = withCalendar((turns, _, write) => {
+      const last = turns.at(-1)!;
+      if (last.role === 'tool') return write('Added.');
+      if (!String(last.content).includes('decided, so make the call')) return write('Better not, the day looks full.');
+      heard.push(String(last.content));
+      return call('calendar__add_event', { title: 'Tea' });
+    });
+    await connect(home, server.url);
+    home.say('Put tea in my calendar');
+    await until('it asks', () => home.workers.all()[0]?.approval);
+    await home.idle();
+    const { id, approval, parts } = home.workers.all()[0]!;
+    expect(parts[0]!.text).not.toContain('Better not');
+    expect(server.events).toEqual([]);
+    home.workers.decide(id, approval!.id, true);
+    await home.idle();
+    expect(server.events).toHaveLength(1);
+    home.say('What is planned for Friday?');
+    await home.idle();
+    expect(heard).toHaveLength(1);
+  });
+
   test('does the same thing a second time only when it insists, and says so when it asks', async () => {
     const server = calendar();
     const heard: string[] = [];

@@ -19,6 +19,17 @@ export const standsAlone = (text: string): boolean => text.trim().split(/\s+/).l
 const NAMED_BEFORE = /^((?:\S+\s+){0,12}?(?:\S*\d\S*|“…”|(?:my|an?)\s+\S+)[^?]*?\b(?:and|then)\s(?:then\s)?\w+\s)(?:it|them)\b/i;
 const TELLS_IT_TO = /^\W*((can|could|will|would) you |i want you to )?(search|find|look up|check|show|pin|send|post|book|order|buy|remind|remove|move|create|make|start|tell me|give me|read|open|close|comment|reply|mark|update|fix)\b/i;
 const POINTS_BACK = /\b(it|that|this|them|those|these|they|their|he|him|his|she|her|there|mentioned|same|other one|second one|first one)\b/i;
+const CHANGES = /\b(add|build|change|create|fix|implement|make|move|put|refactor|remove|rename|replace|update|write)\b/i;
+/** The projects set up here that they want changed, by the name they gave them: "fix it in my greeter project". */
+export function namedProjects(text: string, capabilities: Capability[]): string[] {
+  if (!CHANGES.test(text) || /\b(don['’]?t|do not|without) (\w+ )?(chang|touch)/i.test(text)) return [];
+  const words = ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+  return capabilities.flatMap(({ name, handsOn, isPrivate }) => {
+    const called = name.slice(name.indexOf(':') + 1).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const isNamed = ['project', 'repo', 'repository', 'code', 'app'].some((kind) => words.includes(` ${called} ${kind} `)) || ['project', 'repo', 'repository'].some((kind) => words.includes(` ${kind} ${called} `));
+    return handsOn && isPrivate && called && isNamed ? [name] : [];
+  });
+}
 /** A correction reaches the only worker even when the model sees nothing to do: it's cheap to hear and costly to miss. */
 const CORRECTS = /^\W*(actually|instead|correction|change|make (it|that)|no,|wait|i meant)\b/i;
 const PROMISES =
@@ -125,8 +136,8 @@ export async function findUnsaid(desk: Desk, work: { title: string; words: strin
         thing: { type: 'string', description: 'The name of the app, device, place or other thing the work is about' },
         kind: {
           type: 'string',
-          enum: ['own_product', 'well_known', 'not_a_product'],
-          description: '"own_product": an app, site, device or tool they call theirs, or that you have never heard of. "well_known": a product anyone can read about. "not_a_product": a subject, an event, a place, a choice, or something still to be made',
+          enum: ['own_product', 'well_known', 'company', 'not_a_product'],
+          description: '"own_product": an app, site, device or tool they call theirs, or that you have never heard of. "well_known": a product anyone can read about. "company": a company, shop, service or person, known or not. "not_a_product": a subject, an event, a place, a choice, or something still to be made',
         },
         role: { type: 'string', enum: ['makes_it', 'uses_it', 'not_said'], description: 'What they said. "My app" doesn’t say: it can be one they make or one they use' },
       },
@@ -147,6 +158,8 @@ export async function findUnsaid(desk: Desk, work: { title: string; words: strin
   );
   const thing = asText(fields?.['thing']);
   if (fields?.['kind'] !== 'own_product' || fields['role'] !== 'not_said' || !thing || thing.length > 60) return null;
+  // Someone who only came across a name didn't say it.
+  if (![work.words, ...work.said].some((text) => text.toLowerCase().includes(thing.toLowerCase()))) return null;
   return `Do you make ${thing} yourself, or only use it?`;
 }
 

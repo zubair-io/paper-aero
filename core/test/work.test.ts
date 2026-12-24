@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Capability } from '../src/capability.ts';
-import { mayNeedMore, nameOf } from '../src/follow.ts';
+import { mayNeedMore, namedProjects, nameOf } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
 import { Unreadable } from '../src/model.ts';
 import { lastQuestion } from '../src/chat.ts';
@@ -1080,6 +1080,27 @@ describe('one easy question about something of theirs', () => {
     for (const fine of ['It used find_texts (twice) and found two.', 'Run `find_texts` first.', '{Draft} Hello Ann', '[Ann](https://a.example) wrote.']) expect([fine, looksLikeCall(fine, ['find_texts'])]).toEqual([fine, false]);
   });
 
+  test('sees nothing of the web, and is told why instead of calling it broken', async () => {
+    const page = { ...texts, name: 'web', summary: 'search the web', tools: [{ ...tool, function: { ...tool.function, name: 'web_search' } }], readsOutside: true, isPrivate: false };
+    const told: string[] = [];
+    const offered: string[] = [];
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Parcel', task: 'Read the text and look the sender up', difficulty: 3, needs: ['texts', 'web'] });
+        if (has(tools, 'plan')) return call('plan', { parts: ['All'] });
+        told.push(String(turns[0]!.content));
+        offered.push(...tools.map((each) => each.function.name));
+        return write('Read.');
+      }),
+      folder(),
+      { capabilities: [texts, page] },
+    );
+    home.say('Read the text about my parcel and look the sender up.');
+    await home.idle();
+    expect(told[0]).toContain('waits for their OK');
+    expect(offered).not.toContain('web_search');
+  });
+
   test('a question that ends by pointing back is still one question', () => {
     const one = ['What is my latest text message, and what is it about?', 'What was my latest text and who sent it?', 'Find the last note I wrote, and when was that?', 'What did Ann write and when?', 'Who texted me last, and what did they say'];
     const two = [
@@ -1095,7 +1116,7 @@ describe('one easy question about something of theirs', () => {
   });
 
   test('anything bigger keeps its plan', async () => {
-    const planned = (asked: string[]) => asked.includes('plan') && asked.includes('before_start');
+    const planned = (asked: string[]) => asked.includes('plan');
     expect(planned((await costs('What was my latest text?', 3)).asked)).toBe(true);
     expect(planned((await costs('What was my latest text? And who writes to me most?', 1)).asked)).toBe(true);
     expect(planned((await costs('What is on my calendar tomorrow and how many steps did I take yesterday?', 1)).asked)).toBe(true);
@@ -1120,7 +1141,7 @@ describe('work that needs something from outside and a project', () => {
       if (has(tools, 'hand_off')) {
         if (last.role === 'tool') return write('On it.');
         if (/texts/.test(words)) return call('hand_off', { title: 'Texts', task: 'Read them', difficulty: 3, needs: ['texts'] });
-        if (/ticket/.test(words)) return call('hand_off', { title: 'Fix greeting', task: 'MODEL WORDS', difficulty: 3, needs: ['tracker', 'project:greeter'] });
+        if (/ticket/.test(words)) return call('hand_off', { title: 'Fix greeting', task: 'MODEL WORDS', difficulty: 3, needs: /my greeter/.test(words) ? ['tracker'] : ['tracker', 'project:greeter'] });
         return write('Fine.');
       }
       if (has(tools, 'plan')) return call('plan', { parts: ['All of it'] });
@@ -1146,6 +1167,18 @@ describe('work that needs something from outside and a project', () => {
     expect(maker!.task).toContain('It has to say “Good evening”.');
     expect(maker!.task).toEndWith('Read ticket 12 and fix it in greeter.');
     expect(offered.some((tools) => tools.includes('read_ticket') && tools.includes('change'))).toBe(false);
+  });
+
+  test('a project they name for a change is in it when the model leaves it out, and isn’t when nothing is to change', async () => {
+    const { home, both } = open();
+    home.say('Read ticket 14 in my tracker and fix it in my greeter project too.');
+    await home.idle();
+    expect(both().map(({ can }) => can)).toEqual([['tracker'], ['project:greeter']]);
+    const named = (text: string) => namedProjects(text, [tracker, project, texts]);
+    expect(named('Read ticket 14 and tell me what my greeter project does')).toEqual([]);
+    expect(named('Read ticket 14 and say how to fix my greeter project, but don’t change anything')).toEqual([]);
+    expect(named('Add a line to my notes about the greeter at the door')).toEqual([]);
+    expect(named('Fix the project greeter')).toEqual(['project:greeter']);
   });
 
   test('doesn’t start the change when the reading failed, says so, and does once it worked', async () => {

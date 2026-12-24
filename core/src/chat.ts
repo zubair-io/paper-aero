@@ -2,7 +2,7 @@ import type { Capability } from './capability.ts';
 import { buildTurns, toolsFor, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
-import { asksForMore, findFollowUp, findUnsaid, mayNeedMore, nameOf, standsAlone } from './follow.ts';
+import { asksForMore, findFollowUp, findUnsaid, mayNeedMore, namedProjects, nameOf, standsAlone } from './follow.ts';
 import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
@@ -229,10 +229,11 @@ export class Chat {
         turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `(Not from them: ${unseen ? lookAgain(places) : ASKED_ALREADY})` });
         continue;
       }
+      const calls = this.withProject(reply.toolCalls, question);
       let failed = false;
-      const unsaid = asks ? null : await this.unsaid(reply.toolCalls, question, words, abort.signal);
+      const unsaid = asks ? null : await this.unsaid(calls, question, words, abort.signal);
       if (!this.working.has(run.id)) return;
-      const results = reply.toolCalls.map((call): Turn => {
+      const results = calls.map((call): Turn => {
         const { said, content, title, asked } = this.act(call, question, run.tz, words, asks, unsaid);
         asks ||= asked ?? '';
         about ??= title;
@@ -243,7 +244,7 @@ export class Chat {
       });
       if ((failed && !acted) || asks) lookingUp = working.text;
       settled = !failed && !asks && isOneAsk(question.text);
-      turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...afterSaying(readHeader(raw, true)!.body, results));
+      turns.push({ role: 'assistant', content: raw, tool_calls: calls }, ...afterSaying(readHeader(raw, true)!.body, results));
     }
     if (!working.text.trim() && fallback) {
       const message = working.answer ?? this.store.beginAnswer(run, null, choice.model.name).id;
@@ -289,7 +290,7 @@ export class Chat {
       if (abort.signal.aborted || !next) return;
       if (next.does === 'work') {
         const { difficulty } = next;
-        const can = this.known(next.needs);
+        const can = this.known([...next.needs, ...namedProjects(this.onlyTheirWords(question), this.capabilities)]);
         const turns = this.workers.inTurns(can);
         const alone = this.workers.carriesOut(turns.now);
         const title = alone ? nameOf(this.onlyTheirWords(question)) : next.title;
@@ -317,6 +318,8 @@ export class Chat {
     // Someone who has the project's code here makes it.
     if (asList(readArguments(starting)['needs']).some((need) => asText(need).startsWith('project:'))) return null;
     const input = readArguments(starting);
+    // What their mail or messages name isn't something they make.
+    if (this.capabilities.some(({ name, isPrivate }) => isPrivate && asList(input['needs']).includes(name))) return null;
     if (!asText(input['ask_first']) && this.workers.isLookup({ can: this.known(asList(input['needs']).map(asText)), difficulty: difficultyOf(input), words })) return null;
     const title = asText(input['title']);
     const notes = this.notes.forText(`${title} ${words}`).map((note) => describeNote(note));
@@ -374,6 +377,19 @@ export class Chat {
     const asked = this.exchange(question).at(-1)?.[0] ?? question;
     const clear = [asked, question].find(({ text }) => standsAlone(text));
     return clear ? { title: nameOf(clear.text), task: this.onlyTheirWords(question) } : null;
+  }
+
+  /** A project they name for a change is needed for it, also when the model only saw what has to be read first. */
+  private withProject(calls: ToolCall[], question: Message): ToolCall[] {
+    const starting = calls.filter((call) => call.function.name === 'hand_off');
+    const last = starting.at(-1);
+    if (!last) return calls;
+    const needed = starting.flatMap((call) => asList(readArguments(call)['needs']).map(asText));
+    const missing = namedProjects(this.onlyTheirWords(question), this.capabilities).filter((name) => !needed.includes(name) && !this.workers.isOn(question.id, name));
+    if (!missing.length) return calls;
+    const input = readArguments(last);
+    const full = { ...last, function: { ...last.function, arguments: JSON.stringify({ ...input, needs: [...asList(input['needs']), ...missing] }) } };
+    return calls.map((call) => (call === last ? full : call));
   }
 
   private known(needs: string[]): string[] {
