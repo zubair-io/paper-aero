@@ -157,8 +157,6 @@ export function namesOf(title: string, steps: StepFiles[]): string[] {
 
 const inList = (paths: string[]): string => paths.map((path) => `\`${path}\``).join(', ');
 
-export const asFile = ({ path, text }: FileNow): string => `FILE: ${path}\n${text}${text!.endsWith('\n') ? '' : '\n'}END FILE`;
-
 /** What a step is told of its files. Those that fit in `room` are there in full, the ones it changes first. */
 export function describeFiles({ change, make, read, apart }: StepFiles, now: FileNow[], room: number): string {
   const files = new Map(now.map((file) => [file.path, file]));
@@ -171,7 +169,7 @@ export function describeFiles({ change, make, read, apart }: StepFiles, now: Fil
     if (file?.size == null) continue;
     const fits = file.text !== null && file.size <= left;
     if (fits) left -= file.size;
-    if (fits) whole.push(asFile(file));
+    if (fits) whole.push(`FILE: ${path}\n${file.text}${file.text!.endsWith('\n') ? '' : '\n'}END FILE`);
     else named.push(`\`${path}\` (${file.size.toLocaleString('en-US')} characters)`);
   }
   const toMake = make.filter((path) => !isThere(path));
@@ -182,7 +180,7 @@ export function describeFiles({ change, make, read, apart }: StepFiles, now: Fil
       change.length ? `Change ${inList(change)}.` : '',
       others.length ? `Leave ${inList(others)} for now: a later step is for ${others.length > 1 ? 'those' : 'that'}, because it doesn’t all fit in your memory at once.` : '',
     ].filter(Boolean).join(' '),
-    whole.length ? `The files for this step, as they are now. When you change one, you get it back as it is then, so don’t read them again:\n\n${whole.join('\n\n')}` : '',
+    whole.length ? `The files for this step, so don’t read them again. What you do to them follows below, and some of it may be in here already:\n\n${whole.join('\n\n')}` : '',
     named.length ? `These are for this step too, and too long to show here. Find the place with search_files and read only that: ${named.join(', ')}.` : '',
   ].filter(Boolean).join('\n\n');
 }

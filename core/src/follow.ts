@@ -1,9 +1,10 @@
 import type { Capability } from './capability.ts';
+import { charsIn, WORKERS_SHARE } from './context.ts';
 import type { Desk } from './desk.ts';
 import { asList, asText, fillIn } from './form.ts';
 import { NOW } from './lane.ts';
 import type { Message } from './store.ts';
-import { describeWorker, type Worker } from './workers.ts';
+import { describeWorkers, type Worker } from './workers.ts';
 
 export type FollowUp =
   | { does: 'work'; title: string; difficulty: number; needs: string[] }
@@ -80,9 +81,10 @@ export async function findFollowUp(
   capabilities: Capability[],
   signal: AbortSignal,
 ): Promise<FollowUp | null> {
+  const choice = desk.forChat();
   const fields = await fillIn(
     desk,
-    desk.forChat(),
+    choice,
     {
       name: 'follow_up',
       description: 'What has to happen now that the assistant has answered.',
@@ -114,7 +116,7 @@ export async function findFollowUp(
         {
           role: 'user',
           content: [
-            `Workers:\n${workers.map((worker) => `- ${describeWorker(worker)}`).join('\n') || 'None.'}`,
+            workers.length ? describeWorkers(workers, charsIn(choice.model.context) * WORKERS_SHARE) : 'Workers: none.',
             `The person wrote:\n"""\n${question.text.slice(0, 6_000)}\n"""`,
             `The assistant answered:\n"""\n${answer.slice(0, 1_500)}\n"""`,
             'Call follow_up.',
