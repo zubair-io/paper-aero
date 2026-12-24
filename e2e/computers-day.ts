@@ -159,8 +159,9 @@ async function home(url: string, model: string): Promise<void> {
         asked.push(
           `${waiting.approval.question}\n${it.workers.detailOf(waiting.id, waiting.approval.id) ?? ''}`,
         );
-        note(`I press yes to: ${asked.at(-1)}`);
-        it.workers.decide(waiting.id, waiting.approval.id, true);
+        const isWhole = !waiting.approval.unfinished;
+        note(`I press ${isWhole ? 'yes' : 'no, since it isn’t finished,'} to: ${asked.at(-1)}`);
+        it.workers.decide(waiting.id, waiting.approval.id, isWhole);
       } else if (question) {
         surprises.push(question.asks ?? '');
         await say('Up to you.', question.id);
