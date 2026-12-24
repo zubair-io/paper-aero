@@ -163,6 +163,24 @@ describe.skipIf(!canShut())('checking work', () => {
     expect(worker.parts[0]!.text).toContain('and it failed');
   });
 
+  test('a file is known in what the check says, also when it’s written with other capitals', async () => {
+    const files = { ...FILES, 'tests/run.ts': FILES['tests/run.ts'].replace('add.ts: twice', 'ADD.ts: twice') };
+    const { steps } = await run(['add.ts', 'twice.ts'], (step, turns, n) => {
+      if (turns.at(-1)!.role === 'tool') return 'Changed.';
+      return n === 1 ? swap('add.ts', 'a + b', 'a - b') : n === 3 ? swap('add.ts', 'a - b', 'a + b') : swap(step, 'export', 'export ');
+    }, files);
+    expect(steps.slice(0, 4).map(({ step }) => step)).toEqual(['add.ts', 'add.ts', 'add.ts', 'add.ts']);
+  });
+
+  test('when a step was never finished, the question itself says so', async () => {
+    const { worker } = await run(['add.ts', 'twice.ts'], (step, turns) => {
+      if (step === 'add.ts') return '';
+      return turns.at(-1)!.role === 'tool' ? 'Changed.' : swap('twice.ts', 'export', 'export ');
+    });
+    expect(worker.approval!.question).toStartWith('This isn’t finished. Put this change to 1 file in ');
+    expect(worker.approval!.mind[0]).toContain('it wasn’t finished, in: add.ts');
+  });
+
   test('what a later step still has to change doesn’t send an earlier one back', async () => {
     const files = { ...FILES, 'tests/run.ts': FILES['tests/run.ts'].replace('add.ts: twice', 'twice.ts: twice') };
     const { steps, worker } = await run(['add.ts', 'twice.ts'], (step, turns) => {

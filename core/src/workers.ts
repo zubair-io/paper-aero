@@ -1758,7 +1758,9 @@ export class Workers {
     const own = [...(files?.change ?? []), ...(files?.make ?? [])];
     // While there are steps to come, what is broken in the files of another step is for that step.
     const isLast = worker.parts.every(({ state }, i) => i === position || state === 'done');
-    const isIts = isLast || !own.length || own.some((path) => checked.said.includes(path));
+    // Swift names a file after its module, so Tests/main.swift is tests/main.swift there.
+    const said = checked.said.toLowerCase();
+    const isIts = isLast || !own.length || own.some((path) => said.includes(path.toLowerCase()));
     const tries = JSON.parse(this.store.setting(REPAIRS + worker.id) ?? '{}') as Record<string, number>;
     const again = checked.how === 'failed' && isIts && (tries[title] ?? 0) < MOST_REPAIRS;
     this.store.saveSetting(REPAIRS + worker.id, JSON.stringify({ ...tries, [title]: again ? (tries[title] ?? 0) + 1 : 0 }));
@@ -1779,7 +1781,8 @@ export class Workers {
       if (!ask) continue;
       this.set(worker.id, { summary: text });
       const unmade = this.unmade(finished);
-      this.askFor(worker, capability, null, unmade.length ? { ...ask, mind: [`Not every step came to something. Nothing was made, or it wasn’t finished, in: ${unmade.join(', ')}`, ...ask.mind] } : ask);
+      const question = finished.parts.some(({ text }) => text.startsWith(UNFINISHED)) ? `This isn’t finished. ${ask.question}` : ask.question;
+      this.askFor(worker, capability, null, unmade.length ? { ...ask, question, mind: [`Not every step came to something. Nothing was made, or it wasn’t finished, in: ${unmade.join(', ')}`, ...ask.mind] } : ask);
       this.post(worker, text);
       return true;
     }
