@@ -10,5 +10,6 @@ export type FromListener =
   | { type: 'ready' }
   | { type: 'started' }
   | { type: 'held' }
+  | { type: 'passed' }
   | { type: 'heard'; text: string }
   | { type: 'problem'; text: string };

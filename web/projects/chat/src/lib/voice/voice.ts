@@ -9,6 +9,13 @@ export interface Voice {
   say(sentence: string): void;
   /** Stops speaking at once and drops whatever was waiting. */
   hush(): void;
+  /**
+   * Holds the sentence it's in, for as long as it takes to know whether someone is really cutting in.
+   * Left out, it speaks on until that is known.
+   */
+  pause?(): void;
+  /** Goes on where `pause` held it. */
+  resume?(): void;
   /** Closes the microphone and stops speaking. */
   end(): void;
 }
@@ -22,6 +29,8 @@ export interface VoiceEvents {
   speechStarted(): void;
   /** They've kept speaking long enough to mean it, not a cough or an "mm". */
   speechHeld(): void;
+  /** It was too short to mean it, and they've gone quiet, but may not be done. */
+  speechPassed(): void;
   /** They stopped, and this is what they said. Empty when it wasn't words. */
   heard(text: string): void;
   /** A sentence has been spoken in full. */

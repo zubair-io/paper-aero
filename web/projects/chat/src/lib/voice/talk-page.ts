@@ -12,6 +12,7 @@ import { Places } from '../core/host';
 import { MAIN, type Message } from '../core/types';
 import { Close } from '../pages/close';
 import { Talk, type Reply, type TalkState } from './talk';
+import { WorkAloud } from './work-aloud';
 
 const STILL_WRITING: ReadonlySet<Message['state']> = new Set(['sending', 'answering', 'writing']);
 
@@ -54,13 +55,13 @@ export class TalkPage implements OnDestroy {
         {
           send: (text, heard) => this.conversation.say(text, [], MAIN, { spoken: true, heard }),
           reply: (question) => this.replyTo(question),
+          status: (text) => this.work.status(text),
         },
         (state) => this.state.set(state),
       )
     : null;
 
-  /** Workers already told about, by the version of them that was told. */
-  private readonly told = new Map<string, number>();
+  private readonly work = new WorkAloud(this.conversation, (line) => this.talk?.tell(line));
 
   constructor() {
     effect(() => {
@@ -68,17 +69,8 @@ export class TalkPage implements OnDestroy {
       this.talk?.refresh();
     });
     effect(() => {
-      const waiting = this.conversation.workers().filter(({ state }) => state === 'needs_you');
-      if (this.state().mood === 'off' || this.state().mood === 'waking') return;
-      waiting
-        .filter(({ id, rev }) => this.told.get(id) !== rev)
-        .forEach((worker) => {
-          this.told.set(worker.id, worker.rev);
-          // A spoken yes never answers it: what someone says only ever goes into the chat as words.
-          this.talk?.tell(
-            `${worker.title} is waiting for you: ${worker.asks ?? 'it has a question'}. Answer it on the screen.`,
-          );
-        });
+      const { mood } = this.state();
+      this.work.notice(mood !== 'off' && mood !== 'waking');
     });
   }
 

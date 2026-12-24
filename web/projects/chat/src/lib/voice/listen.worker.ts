@@ -10,6 +10,8 @@ import type { FromListener, ToListener } from './listener-messages';
 
 const RATE = 16_000;
 const FRAME = 512;
+/** Silero wants the end of the frame before along with each one. Without it, it hears late and is less sure. */
+const CONTEXT = 64;
 const FRAME_MS = (FRAME / RATE) * 1000;
 const SPEECH = 0.5;
 const SILENCE = 0.35;
@@ -46,6 +48,7 @@ function fetchThroughPage(url: string): Promise<Response> {
 
 let vad: InferenceSession | null = null;
 let vadState = new Tensor('float32', new Float32Array(2 * 128), [2, 1, 128]);
+let vadContext = new Float32Array(CONTEXT);
 const vadRate = new Tensor('int64', BigInt64Array.from([BigInt(RATE)]), []);
 let transcribe: AutomaticSpeechRecognitionPipeline | null = null;
 let turnModel: InferenceSession | null = null;
@@ -109,8 +112,12 @@ function normalised(audio: Float32Array): Float32Array {
 }
 
 async function speechChance(frame: Float32Array): Promise<number> {
+  const input = new Float32Array(CONTEXT + FRAME);
+  input.set(vadContext);
+  input.set(frame, CONTEXT);
+  vadContext = frame.slice(-CONTEXT);
   const out = await vad!.run({
-    input: new Tensor('float32', frame, [1, FRAME]),
+    input: new Tensor('float32', input, [1, CONTEXT + FRAME]),
     state: vadState,
     sr: vadRate,
   });
@@ -153,7 +160,9 @@ async function hear(frame: Float32Array): Promise<void> {
 async function soundsFinished(): Promise<boolean> {
   if (quietFrames < ASK_AFTER || askedThisPause) return false;
   askedThisPause = true;
-  return (await finishedChance(join(turn))) >= DONE;
+  const finished = (await finishedChance(join(turn))) >= DONE;
+  if (!finished && !heldSent) post({ type: 'passed' });
+  return finished;
 }
 
 async function toText(audio: Float32Array): Promise<string> {
