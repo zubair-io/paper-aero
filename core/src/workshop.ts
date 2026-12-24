@@ -137,9 +137,11 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
   const failed = new Map<string, string>();
 
   const noteRun = (worker: Worker, command: string, how: string) => {
-    if (how === 'worked') failed.delete(worker.id);
+    const before = failed.get(worker.id);
+    if (how === 'worked' && !isSeveral(command)) failed.delete(worker.id);
+    else if (how === 'worked') before && failed.set(worker.id, before.replace(/^The last command/, 'One of the last commands'));
     else failed.set(worker.id, `The last command it ran ${how}: ${command.replace(/\s+/g, ' ').slice(0, 120)}`);
-    ran.set(worker.id, [...(ran.get(worker.id) ?? []), `- ${asCode(command)} ${how}`]);
+    ran.set(worker.id, [...(ran.get(worker.id) ?? []), `- ${asRun(command, how)}`]);
   };
 
   const placeOf = (worker: Worker) => {
@@ -360,7 +362,7 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
       const changes = whatChanged(before.get(worker.id), versions(placeOf(worker)));
       before.delete(worker.id);
       const shown = lines.slice(-8);
-      const failed = lines.filter((line) => !line.endsWith(' worked')).length;
+      const failed = lines.filter((line) => !SAYS_IT_WORKED.test(line)).length;
       const count = `${lines.length} ${lines.length === 1 ? 'command' : 'commands'}${failed ? `, ${failed} failed` : ''}`;
       return [
         `<details>\n<summary>${lines.length ? `What it ran: ${count}` : 'It ran nothing in this part'}</summary>`,
@@ -443,6 +445,22 @@ export async function carryOut(shop: Shop, task: Task, worker: Worker, signal: A
 }
 
 export const asCode = (command: string): string => `\`${command.replace(/\s+/g, ' ').replaceAll('`', "'").slice(0, 120)}\``;
+
+const BY_ITS_END = 'worked, going by its last command';
+const SAYS_IT_WORKED = new RegExp(` (?:worked|${BY_ITS_END})$`);
+const HEREDOC = /<<-?\s*(['"]?)(\w+)\1(.*)\n[^]*?\n\s*\2(?=\n|$)/g;
+const NO_COMMANDS = /\\['"]|(?<=^|\s)#[^\n]*|'[^']*'|"(?:\\.|[^"\\])*"/g;
+/** Commands inside a command, which it hides, or one turned round. */
+const HIDES = /\$\(|`|(?:^|[\s/])(?:ba|z|da)?sh\s+(?:-\w*c\b|<<)|^\s*!/;
+/**
+ * Whether it may be more than one command, so that an earlier one can fail without the whole of it failing. It doesn't
+ * read all that a shell can, so where it isn't sure it says yes.
+ */
+export const isSeveral = (command: string): boolean =>
+  HIDES.test(command) || /[;|\n]|(?<![&>])&(?![&>])/.test(command.trim().replace(HEREDOC, '$3').replace(NO_COMMANDS, '""').trim());
+
+/** A command and what came of it, for the person. */
+export const asRun = (command: string, how: string): string => `${asCode(command)} ${how === 'worked' && isSeveral(command) ? BY_ITS_END : how}`;
 
 function asking(project: Project, { commit, base, branch, files, diff, runs, left, tests }: Offer): Ask {
   return {

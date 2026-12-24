@@ -8,7 +8,7 @@ import { systemHere } from './here.ts';
 import { ModelError, type Tool } from './model.ts';
 import { projectAt, remoteOf } from './project.ts';
 import type { Worker } from './workers.ts';
-import { asCode, canShut, carryOut, describeShop, SWIFT_SHUT_IN, toolsHere, TOO_OLD, workshop, type Shop } from './workshop.ts';
+import { asRun, canShut, carryOut, describeShop, isSeveral, SWIFT_SHUT_IN, toolsHere, TOO_OLD, workshop, type Shop } from './workshop.ts';
 
 export interface ProjectsOptions {
   /** Where workers' copies are kept. */
@@ -270,12 +270,12 @@ export class Projects {
       receipt: async (worker) => {
         const own = await this.have(at(worker), worker, { do: 'receipt' });
         const tried = this.tried.get(worker.id)?.splice(0) ?? [];
-        return tried.length ? `${own}\n\n<details>\n<summary>What it ran on other computers</summary>\n\n${tried.map(({ on, command, how }) => `- ${on}: ${asCode(command)} ${how}`).join('\n')}\n\n</details>` : own;
+        return tried.length ? `${own.replace('It ran nothing in this part', 'It ran nothing else in this part')}\n\n<details>\n<summary>What it ran on other computers</summary>\n\n${tried.map(({ on, command, how }) => `- ${on}: ${asRun(command, how)}`).join('\n')}\n\n</details>` : own;
       },
       whenDone: async (worker, signal) => {
         const ask = await this.have(at(worker), worker, { do: 'whenDone' }, signal);
         const failed = [...(this.last.get(worker.id)?.values() ?? [])].filter(({ how }) => how !== 'worked');
-        return ask && { ...ask, mind: [...ask.mind, ...failed.map(({ on, command, how }) => `The last thing it ran on ${on} ${how}: ${command.replace(/\s+/g, ' ').slice(0, 120)}`)] };
+        return ask && { ...ask, mind: [...ask.mind, ...failed.map(({ on, command, how, isOlder }) => `${isOlder ? 'One of the last things' : 'The last thing'} it ran on ${on} ${how}: ${command.replace(/\s+/g, ' ').slice(0, 120)}`)] };
       },
       afterYes: async (input, { worker, signal }) => {
         const place = at(worker);
@@ -318,7 +318,9 @@ export class Projects {
       const how = /^It (.+)\.$/m.exec(said)?.[1] ?? 'ended';
       const run = { on, command, how };
       this.tried.set(worker.id, [...(this.tried.get(worker.id) ?? []), run]);
-      this.last.set(worker.id, new Map(this.last.get(worker.id)).set(there.computer, run));
+      const before = this.last.get(worker.id)?.get(there.computer);
+      const stillFailed = how === 'worked' && isSeveral(command) && before && before.how !== 'worked';
+      this.last.set(worker.id, new Map(this.last.get(worker.id)).set(there.computer, stillFailed ? { ...before, isOlder: true } : run));
       return `On ${on}: ${said}`;
     } catch (error) {
       if (signal.aborted) throw error;
@@ -413,6 +415,8 @@ interface Tried {
   on: string;
   command: string;
   how: string;
+  /** Others came after it, but none showed that things work now. */
+  isOlder?: true;
 }
 
 const RUN_ON = 'run_on';

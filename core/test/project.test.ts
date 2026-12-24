@@ -70,6 +70,8 @@ describe.skipIf(!probe)('working on a project', () => {
     await use('write_file', { path: 'new.ts', text: 'x' });
     await use('run', { command: 'bun check.ts' });
     expect((await ask())!.mind).toContain('The last command it ran failed with 1: bun check.ts');
+    await use('run', { command: 'bun check.ts | tail -5' });
+    expect((await ask())!.mind).toContain('One of the last commands it ran failed with 1: bun check.ts');
     await use('run', { command: 'true' });
     expect((await ask())!.mind.join()).not.toContain('last command');
   });
