@@ -13,6 +13,7 @@ import { Memory } from './memory';
 
 const LATELY_MS = 3 * 86_400_000;
 const MOST_OVER = 8;
+const ACROSS = 3;
 
 /** Every task at once: what needs you first, then what is going on, then what finished lately. */
 @Component({
@@ -29,9 +30,10 @@ export class Tasks {
     this.conversation.busyWorkers().filter(({ state }) => state === 'needs_you'),
   );
   protected readonly working = computed(() =>
-    ['working', 'queued'].flatMap((now) =>
-      this.conversation.busyWorkers().filter(({ state }) => state === now),
-    ),
+    this.conversation.busyWorkers().filter(({ state }) => state === 'working'),
+  );
+  protected readonly waiting = computed(() =>
+    this.conversation.busyWorkers().filter(({ state }) => state === 'queued'),
   );
   protected readonly over = computed(() =>
     this.conversation
@@ -43,12 +45,17 @@ export class Tasks {
   protected readonly headline = computed(() => {
     const [needing, working] = [
       this.needing().length + this.conversation.unanswered().length,
-      this.working().length,
+      this.working().length + this.waiting().length,
     ];
     if (needing) return countNeeding(needing);
     if (working) return working === 1 ? 'One task going' : `${working} tasks going`;
     return 'Nothing going on';
   });
+
+  /** Cards for as many as fit next to each other. More than that read faster as a list. */
+  protected readonly asList = computed(
+    () => this.needing().length + this.conversation.unanswered().length > ACROSS,
+  );
 
   protected ended({ state, ended }: Worker): string {
     const how = state === 'done' ? 'Done' : state === 'failed' ? 'Failed' : 'Stopped';

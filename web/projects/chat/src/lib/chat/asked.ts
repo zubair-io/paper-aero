@@ -29,7 +29,7 @@ import type { Unanswered } from '../core/types';
       display: flex;
       align-items: center;
       gap: 16px;
-      margin-top: 8px;
+      margin-top: 0;
     }
     input {
       flex: 1;

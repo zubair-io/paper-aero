@@ -8,7 +8,7 @@ import { reason } from '../core/reason';
 import type { InMind, Note } from '../core/types';
 
 const MOST_NOTES = 5;
-const MOST_ASIDE = 3;
+const MOST_ASIDE = 2;
 
 /** What the newest answer was built from: your notes, the open files, and how full it is. */
 @Component({

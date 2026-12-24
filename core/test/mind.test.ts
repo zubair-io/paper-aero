@@ -185,6 +185,41 @@ describe('what an answer was built from', () => {
     expect(home.notes.current().find((note) => note.id === id)!.aside).toBe(false);
   });
 
+  for (const [kind, isPrivate] of [['an ordinary worker', false], ['a worker that only gets their own words', true]] as const) {
+    test(`a note they let go doesn't reach ${kind} either`, async () => {
+      const prompts: string[] = [];
+      const capability = (name: string, readsOutside: boolean, isPrivate: boolean): Capability => ({
+        name, summary: name, about: `You can use ${name}.`, readsOutside, isPrivate, doing: () => '', use: async () => '',
+        tools: [{ type: 'function', function: { name: `use_${name}`, description: '', parameters: { type: 'object', properties: {} } } }],
+      });
+      const home = openWith(
+        everything(async (turns, write, _, tools) => {
+          if (has(tools, 'keep_notes')) {
+            const quote = ['I like green tea', 'The kitchen gets white tiles'].find((words) => last(turns).split('newest message')[1]?.includes(words));
+            return call('keep_notes', { notes: quote ? [{ do: 'add', about: quote.includes('tea') ? 'Tea' : 'Kitchen', says: `${quote}.`, quote }] : [] });
+          }
+          if (/^The task, "Shelves"/m.test(system(turns))) prompts.push(system(turns));
+          if (has(tools, 'plan')) return call('plan', { parts: ['Look'] });
+          write('All right.');
+        }),
+        undefined,
+        { capabilities: [capability('web', true, false), capability('mail', false, true)] },
+      );
+      home.say('I like green tea.');
+      await home.idle();
+      const question = home.say('The kitchen gets white tiles.');
+      await home.idle();
+      if (isPrivate) home.workers.start({ title: 'Letters', task: 'Read my mail', question, difficulty: 1, can: ['mail'], tz: 'UTC' });
+      await home.idle();
+      await ask(home, 'PUT', `/notes/${home.notes.current().find(({ about }) => about === 'Tea')!.id}/aside`, { aside: true });
+      home.workers.start({ title: 'Shelves', task: 'Find shelves', question, difficulty: 1, can: ['web'], tz: 'UTC' });
+      await home.idle();
+      expect(prompts.length).toBeGreaterThan(0);
+      expect(prompts.every((prompt) => prompt.includes('white tiles') && !prompt.includes('green tea'))).toBe(true);
+      expect(home.workers.carriesOut(['web'])).toBe(isPrivate);
+    });
+  }
+
   test('a note they forget is gone from it', async () => {
     const home = await open();
     const { id } = (await mind(home)).notes[0]!;

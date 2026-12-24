@@ -64,8 +64,13 @@ i {
   border-color: transparent;
   background-clip: border-box;
 }
-.needs_you i,
 .failed i {
+  --cross: transparent 42%, var(--transit-ink-1) 42% 58%, transparent 58%;
+  border: 0;
+  border-radius: 0;
+  background: linear-gradient(45deg, var(--cross)), linear-gradient(-45deg, var(--cross));
+}
+.needs_you i {
   border-color: var(--accent-fill);
   background: var(--accent-fill);
 }
@@ -108,11 +113,38 @@ i {
   .needing {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     margin-bottom: 72px;
+
+    /* Questions and answers line up, however long each question is. */
+    li {
+      display: grid;
+      grid-row: span 3;
+      grid-template-rows: subgrid;
+      row-gap: 0;
+    }
+  }
+  .list {
+    display: block;
+    margin-bottom: 56px;
+
+    li {
+      grid-template: auto / minmax(0, 5fr) minmax(0, 8fr) minmax(0, 8fr);
+      align-items: start;
+      gap: 0 24px;
+      padding: 6px 0;
+    }
+    p {
+      margin: 0;
+      padding: 9px 0;
+      font: var(--transit-body-font);
+    }
+    b {
+      color: var(--transit-ink-1);
+    }
   }
   .columns {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .working {
+  .wide {
     grid-column: span 2;
 
     ul {

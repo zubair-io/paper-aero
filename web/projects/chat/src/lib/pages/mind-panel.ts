@@ -7,6 +7,8 @@ import { Close } from './close';
 import { Memory } from './memory';
 
 const MOST_SHOWN = 3;
+/** All that need you show, up to here. */
+const MOST_NEEDING = 6;
 
 /** Next to the conversation: what Chat has in mind, and your tasks in short. */
 @Component({
@@ -40,7 +42,9 @@ export class MindPanel {
     const inOrder = ['needs_you', 'working', 'queued'];
     return [...asked, ...working].sort((a, b) => inOrder.indexOf(a.state) - inOrder.indexOf(b.state));
   });
-  protected readonly shown = computed(() => this.tasks().slice(0, MOST_SHOWN));
+  protected readonly shown = computed(() =>
+    this.tasks().slice(0, Math.max(MOST_SHOWN, Math.min(this.needing(), MOST_NEEDING))),
+  );
   protected readonly needing = computed(
     () => this.tasks().filter(({ state }) => state === 'needs_you').length,
   );

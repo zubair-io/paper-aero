@@ -1781,7 +1781,7 @@ export class Workers {
     const said = this.store.before(Number.MAX_SAFE_INTEGER, 40, worker.id).filter(({ author }) => author !== 'chat').slice(1);
     const topic = `${worker.title} ${worker.task}`;
     const alone = this.carriesOut(worker.can);
-    const notes = alone ? this.notes.inTheirWords(topic) : this.notes.forText(topic).map((note) => describeNote(note));
+    const notes = alone ? this.notes.inTheirWords(topic) : this.notes.inMind(topic).map((note) => describeNote(note));
     const web = [...new Set([...this.having(worker), ...more])];
     return [
       RULES,

@@ -108,7 +108,7 @@ export class Notes {
 
   /** The same for work that may not see a word the model wrote: only what they typed, and nothing they merely agreed to. */
   inTheirWords(text: string): string[] {
-    return this.forText(text).flatMap(({ id, about, quote, text: says, at }) => {
+    return this.inMind(text).flatMap(({ id, about, quote, text: says, at }) => {
       const [row] = this.rows('WHERE notes.id = ?', id);
       if (!row || row.confirms) return [];
       const { text: message } = (this.db.query('SELECT text FROM messages WHERE id = ?').get(row.message) as { text: string } | null) ?? { text: '' };

@@ -369,7 +369,7 @@ export class Chat {
     if (this.capabilities.some(({ name, isPrivate }) => isPrivate && asList(input['needs']).includes(name))) return null;
     if (!asText(input['ask_first']) && this.workers.isLookup({ can: this.known(asList(input['needs']).map(asText)), difficulty: difficultyOf(input), words })) return null;
     const title = asText(input['title']);
-    const notes = this.notes.forText(`${title} ${words}`).map((note) => describeNote(note));
+    const notes = this.notes.inMind(`${title} ${words}`).map((note) => describeNote(note));
     const before = this.store.before(question.ord, 80, question.place);
     const said = before.filter(({ author }) => author === 'me').slice(-10).map(({ text }) => text.slice(0, 400));
     const ask = await findUnsaid(this.desk, { title, words, notes, said }, signal).catch((error: unknown) => {

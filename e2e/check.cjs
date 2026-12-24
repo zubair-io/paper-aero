@@ -381,13 +381,13 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-15-may-it-go-in.png') });
     assert.equal(git('rev-parse', 'HEAD'), before);
-    await asked.getByRole('button', { name: 'Show the details' }).click();
+    await asked.getByRole('button', { name: 'Details' }).click();
     await asked.getByText('+echo $(($1 + $2))').waitFor();
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-16-the-changes.png') });
     await phone.goto(origin);
     const onPhone = phone.getByRole('group', { name: 'Asked by Fix adding' });
-    await onPhone.getByRole('button', { name: 'Show the details' }).click();
+    await onPhone.getByRole('button', { name: 'Details' }).click();
     await onPhone.getByText('+echo $(($1 + $2))').waitFor();
     await phone.waitForTimeout(800);
     await phone.screenshot({ path: join(shots, 'phone-16-the-changes.png') });
@@ -511,7 +511,7 @@ Investigate how we could achieve this. While you're working, I want to continue 
     const asked = phone.getByRole('group', { name: 'Asked by Put tea with Ann in my calendar' });
     await phone.getByText(/May I use Calendar to do “add event”/).first().waitFor({ timeout: 20000 });
     assert.equal((await events()).length, 1);
-    await asked.getByRole('button', { name: 'Show the details' }).click();
+    await asked.getByRole('button', { name: 'Details' }).click();
     await asked.getByText('"title": "Tea with Ann"').waitFor();
     await phone.waitForTimeout(800);
     await phone.screenshot({ path: join(shots, 'phone-19-may-it-add.png') });
