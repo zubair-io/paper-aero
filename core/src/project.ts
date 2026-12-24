@@ -34,6 +34,8 @@ const MOST_FILE = 10_000_000;
 const MOST_PACKED = 10_000_000;
 const MOST_KNOWN = 1_000;
 const PACKED = 'refs/heads/paper-aero-now';
+/** Beside the copy: which installed packages were put in it. They go when the folder is filled anew. */
+export const PACKAGES = 'packages';
 const GENERATED = new Set(['node_modules', '.build', 'dist', 'target']);
 const RUNS_BY_ITSELF = /(^|\/)(\.github\/|\.gitlab-ci|\.husky\/|\.vscode\/|\.idea\/|\.envrc$|\.gitattributes$|\.gitmodules$|package\.json$|Makefile$|Dockerfile|build\.rs$|\.npmrc$|bunfig\.toml$|conftest\.py$|setup\.py$|[^/]+\.(xcodeproj|xcscheme)(\/|$))/i;
 
@@ -52,7 +54,7 @@ interface Entry {
 export class Copy {
   constructor(
     private readonly project: Project,
-    private readonly history: string,
+    readonly history: string,
     readonly place: string,
   ) {}
 
@@ -157,6 +159,7 @@ export class Copy {
   /** Fills the folder from a commit, or from a tree that is on its way to one. */
   private async startFrom(base: string, tree: string | null): Promise<void> {
     for (const name of readdirSync(this.place)) if (name !== '.tmp') rmSync(join(this.place, name), { recursive: true, force: true });
+    rmSync(join(this.history, PACKAGES), { force: true });
     const index = join(this.history, 'fill');
     const env = { GIT_INDEX_FILE: index };
     await this.git(['read-tree', tree ?? base], { env });
@@ -225,7 +228,7 @@ export class Copy {
 export class Mirror {
   constructor(
     private readonly project: Project,
-    private readonly history: string,
+    readonly history: string,
     readonly place: string,
   ) {}
 
@@ -337,7 +340,7 @@ interface Options {
   own?: boolean;
 }
 
-function quietly(): Record<string, string> {
+export function quietly(): Record<string, string> {
   return { PATH: process.env['PATH'] ?? '/usr/bin:/bin', HOME: process.env['HOME'] ?? '/', LANG: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1' };
 }
 
