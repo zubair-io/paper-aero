@@ -128,6 +128,7 @@ const SHORT_BUILT = `Write what the person reads first, in under 100 words and w
 2. A line starting "**Doesn’t yet:**" with each thing they asked for that isn't there, failed or was never tried.
 3. A line starting "**Do first:**" with the one next step you suggest.
 Leave out a line that has nothing to say.`;
+const SHORT_CHANGE = `The app shows them the change and asks for their yes itself, right under this, so don't write that it waits for them or that they should approve it.`;
 const SHORT_READ = `Write what the person reads first, in under 60 words and with no heading: what you found that the work needs, and anything left for them to decide. The other worker starts by itself with your report, so don't give them anything to do or say that the work isn't done.`;
 const TURNED_DOWN =
   'They said no to something you asked for in this work. That is their decision, and it is settled: say in a few words that it wasn’t done because they said no. Don’t ask for it again or suggest it as the next step.';
@@ -603,7 +604,7 @@ export class Workers {
       if (answer === 'doing') result = 'They said yes, but this was cut off while it was being done. It may have happened or not. Look before you ask for it again.';
       if (answer === 'yes') {
         this.saveApproval(id, { ...approval, answer: 'doing' });
-        result = capability ? `They said yes. This came back: ${await capability.use(tool, input, { worker, signal, approved: true, linked: this.linking(id) })}` : 'They said yes, but this can’t be done here any more.';
+        result = capability ? `They said yes, just now and to exactly this. This came back: ${await capability.use(tool, input, { worker, signal, approved: true, linked: this.linking(id) })}` : 'They said yes, but this can’t be done here any more.';
         signal.throwIfAborted();
       }
       this.set(id, { held: JSON.stringify({ ...held, result }), approval: null });
@@ -1316,7 +1317,7 @@ export class Workers {
       }
       if (!text.trim()) throw new ModelError('The model stopped answering.', true);
       const title = titleNow(text, part.title);
-      this.savePart(worker.id, position, { title, text: [oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), ...web.flatMap((each) => each.receipt?.(worker) ?? [])].join('\n\n'), state: 'done', fault: '' });
+      this.savePart(worker.id, position, { title, text: [notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), ...web.flatMap((each) => each.receipt?.(worker) ?? [])].join('\n\n'), state: 'done', fault: '' });
       if (held) {
         // An answer they picked from the list was for this part. Anything else may matter to the parts before it.
         const alone = !worker.parts.some(({ state }, i) => i !== position && state === 'done');
@@ -1374,11 +1375,12 @@ export class Workers {
     const refused = this.refusals(worker.id).length ? ` ${TURNED_DOWN}` : '';
     const form = worker.task.startsWith(READ_FIRST) ? SHORT_READ : this.handsOn(worker) ? SHORT_BUILT : SHORT;
     const choice = this.choice(worker);
+    const change = this.having(worker).some(({ whenDone }) => whenDone) ? ` ${SHORT_CHANGE}` : '';
     const turns: Turn[] = [
       { role: 'system', content: this.background(worker) },
       {
         role: 'user',
-        content: `${this.written(worker, -1)}\n\nThe work is finished. ${form}${really}${refused}${unfinished}${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
+        content: `${this.written(worker, -1)}\n\nThe work is finished. ${form}${change}${really}${refused}${unfinished}${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
       },
     ];
     const write = async (): Promise<string> => {
@@ -1898,6 +1900,21 @@ function wholeParagraphs(text: string): string {
   const kept = end === -1 ? '' : text.slice(0, end);
   const insideCode = (kept.match(/^```/gm) ?? []).length % 2 === 1;
   return insideCode ? kept.slice(0, kept.lastIndexOf('```')).trimEnd() : kept;
+}
+
+/** A part that copies whole paragraphs out of the parts before it only makes the piece longer. Code may well be the same twice. */
+export function notAgain(text: string, before: Pick<Part, 'text'>[]): string {
+  const split = (piece: string) => piece.split(/(^```[\s\S]*?^```$)|\n{2,}/m).filter((each) => each?.trim());
+  const same = (paragraph: string) => paragraph.trim().replace(/\s+/g, ' ');
+  const isHeading = (paragraph: string | undefined) => paragraph !== undefined && /^#+ [^\n]*$/.test(paragraph.trim());
+  const known = new Set(before.flatMap((part) => split(part.text)).map(same));
+  const all = split(text);
+  const isNew = all.map((paragraph) => paragraph.startsWith('```') || isHeading(paragraph) || paragraph.trim().length < 40 || !known.has(same(paragraph)));
+  if (!isNew.includes(false)) return text;
+  // A heading goes with what was under it.
+  const isKept = (i: number): boolean => isNew[i]! && !(isHeading(all[i]) && isNew[i + 1] === false && (i + 2 >= all.length || isHeading(all[i + 2]) || !isNew[i + 2]));
+  const kept = all.filter((_, i) => isKept(i));
+  return kept.some((paragraph) => !isHeading(paragraph)) ? kept.map((paragraph) => paragraph.replace(/^\n+/, '').trimEnd()).join('\n\n') : text;
 }
 
 function withoutTitle(text: string, title: string): string {
