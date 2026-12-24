@@ -249,6 +249,7 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
       }
       case 'run': {
         const command = asText(input['command']);
+        if (!command.trim()) throw new Refused('Nothing was run: the command is missing. Send all of it.');
         const { how, said } = await runIn(place, command, signal);
         if (how === 'worked') failed.delete(worker.id);
         else failed.set(worker.id, `The last command it ran ${how}: ${command.replace(/\s+/g, ' ').slice(0, 120)}`);
@@ -403,8 +404,13 @@ function asking(project: Project, { commit, base, branch, files, diff, runs, lef
   };
 }
 
+const FILE_WRITTEN = /^[*#` \t]*FILE:[ \t]*[*`]*([^\n*`]+?)[*` \t]*\n([\s\S]*?)^[*#` \t]*END[ _]FILE\b.*$/gm;
+
+/** All it said besides the files it wrote. Nothing like the start and end of one is left, because copying that would save an empty file. */
+export const withoutFiles = (said: string): string => said.replace(FILE_WRITTEN, (_, path: string) => `(${path} is in the folder.)`);
+
 export function filesIn(said: string): { tool: string; input: { path: string; text: string } }[] {
-  return [...said.matchAll(/^[*#` \t]*FILE:[ \t]*[*`]*([^\n*`]+?)[*` \t]*\n([\s\S]*?)^[*#` \t]*END[ _]FILE\b.*$/gm)].map(([, path, body]) => {
+  return [...said.matchAll(FILE_WRITTEN)].map(([, path, body]) => {
     const fenced = /^\s*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n?\1\s*$/.exec(body!);
     return { tool: 'write_file', input: { path: path!, text: (fenced ? fenced[2]! : body!).replace(/\n*$/, '\n') } };
   });

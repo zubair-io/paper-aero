@@ -4,7 +4,8 @@
 #   packaging/computer.sh <output file>
 set -euo pipefail
 
-output=$(realpath -m "$1")
+mkdir -p "$(dirname "$1")"
+output=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 cd "$(dirname "$0")/../.."
 (cd core && bun install --frozen-lockfile)
 cd standalone

@@ -29,8 +29,8 @@ test('keeps the database as it was before it steps up, and a new one leaves noth
   const now = new Database(path, { readonly: true });
   expect(now.query('SELECT computer, folder, project, listed FROM project_places').all()).toEqual([{ computer: 'home', folder: '/app', project: 'p', listed: 1 }]);
   now.close();
-  const before = `${path}.before-${newest - 3}`;
-  expect([versionOf(path), versionOf(before)]).toEqual([newest, newest - 3]);
+  const before = `${path}.before-${newest - 4}`;
+  expect([versionOf(path), versionOf(before)]).toEqual([newest, newest - 4]);
   expect(statSync(before).mode & 0o777).toBe(0o600);
   const copy = new Database(before, { readonly: true });
   expect(copy.query("SELECT value FROM settings WHERE name = 'kept'").get()).toEqual({ value: 'yes' });

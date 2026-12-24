@@ -462,10 +462,20 @@ mod tests {
                 .unwrap();
             let mut stream = TcpStream::connect(there).unwrap();
             write!(stream, "GET /pair?{query} HTTP/1.1\r\nhost: x\r\n\r\n").unwrap();
-            let standing = approval.check();
-            let mut page = String::new();
-            stream.read_to_string(&mut page).unwrap();
-            (standing, page)
+            let page = thread::spawn(move || {
+                let mut page = String::new();
+                stream.read_to_string(&mut page).unwrap();
+                page
+            });
+            // The visit may not have arrived yet at the first look.
+            let standing = loop {
+                let standing = approval.check();
+                if standing != Standing::Waiting || page.is_finished() {
+                    break standing;
+                }
+                thread::sleep(Duration::from_millis(5));
+            };
+            (standing, page.join().unwrap())
         };
         assert_eq!(approval.check(), Standing::Waiting);
         let (standing, _) = visit("code=a%20b&state=other".into());
