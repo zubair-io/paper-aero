@@ -66,7 +66,8 @@ final class ConversationUITests: XCTestCase {
     XCTAssertTrue(app.webViews.staticTexts["Hello from the phone"].waitForExistence(timeout: 20))
 
     app.webViews.links["Switch"].tap()
-    XCTAssertTrue(app.staticTexts["Open now"].waitForExistence(timeout: 10))
+    let isListed = app.staticTexts["Open now"].waitForExistence(timeout: 10)
     keep("6-homes")
+    XCTAssertTrue(isListed, "The app is in state \(app.state.rawValue)")
   }
 }
