@@ -233,3 +233,83 @@ describe.skipIf(!canShut())('work on another computer', () => {
     expect((later.home.store.db.query("SELECT computer FROM worker_places WHERE worker = 'new'").get() as { computer: string }).computer).toBe('home');
   });
 });
+
+describe.skipIf(!canShut())('a change that is tried on another computer', () => {
+  const both = async () => {
+    const first = repository('calculator', REMOTE);
+    const second = join(realpathSync(folder()), 'calculator');
+    git(first, 'clone', '-q', first, second);
+    git(second, 'remote', 'set-url', 'origin', REMOTE);
+    const place = open([first]);
+    const there = other(place.home, [second]);
+    await letIn(place, there);
+    const shop = () => place.home.projects.capabilities()[0]!;
+    const on = (computer: string, command: string, signal = new AbortController().signal) => shop().use('run_on', { computer, command }, { worker, signal });
+    return { place, there, first, second, shop, on };
+  };
+
+  test('runs there on the files as they are in the worker’s folder, and leaves the project there alone', async () => {
+    const { shop, on, first, second, place } = await both();
+    expect(shop().tools.at(-1)!.function.parameters).toMatchObject({ properties: { computer: { enum: ['Basement', 'Study'] } } });
+    expect(shop().doing({ computer: 'Study', command: 'ls' })).toBe('Running ls on Study');
+    await shop().use('change_file', { path: 'sum.sh', old: '-', new: '+' }, context());
+    await shop().use('write_file', { path: 'more/new.txt', text: 'new\n' }, context());
+    expect(await on('Study', 'sh sum.sh 2 2; cat more/new.txt; echo built > made.txt')).toBe('On Study: It worked.\n4\nnew');
+    // Only what changed is sent, a file that is gone here goes there as well, and what a build made stays.
+    await shop().use('run', { command: 'rm -r more' }, context());
+    expect(await on('Study', 'ls; exit 3')).toBe('On Study: It failed with 3.\nmade.txt\nsum.sh');
+    expect(await on('Study', 'cat made.txt')).toContain('built');
+    expect(git(second, 'status', '--porcelain')).toBe('');
+    expect(git(second, 'rev-parse', 'HEAD')).toBe(git(first, 'rev-parse', 'HEAD'));
+    expect(await shop().now!(worker)).not.toContain('made.txt');
+    const receipt = await shop().receipt!(worker);
+    expect(receipt).toContain('- Study: `ls; exit 3` failed with 3');
+    expect(await shop().receipt!(worker)).not.toContain('Study');
+    expect(place.home.store.db.query('SELECT count(*) AS n FROM worker_places').get()).toEqual({ n: 1 });
+  });
+
+  test('has commits sent along that the other computer doesn’t have yet', async () => {
+    const { on, first } = await both();
+    writeFileSync(join(first, 'sum.sh'), 'echo ahead\n');
+    git(first, 'commit', '-qam', 'Ahead');
+    expect(await on('Study', 'sh sum.sh')).toBe('On Study: It worked.\nahead');
+  });
+
+  test('the person sees it when the last run there failed', async () => {
+    const { shop, on } = await both();
+    await shop().use('change_file', { path: 'sum.sh', old: '-', new: '+' }, context());
+    await on('Study', 'exit 1');
+    expect(((await shop().whenDone!(worker)) as Ask).mind).toContain('The last thing it ran on Study failed with 1: exit 1');
+    await on('Study', 'true');
+    expect(((await shop().whenDone!(worker)) as Ask).mind).toEqual([]);
+  });
+
+  test('says so when that computer is off, wrong or the worker’s own, and the work goes on', async () => {
+    const { shop, on, there, place } = await both();
+    const before = shop();
+    expect(await on('Basement', 'ls')).toContain('use run');
+    expect(await on('Attic', 'ls')).toContain('no such computer');
+    there.cut();
+    await until('it is off', async () => !(await place.all()).projects[0]!.places[1]!.works);
+    expect(await before.use('run_on', { computer: 'Study', command: 'ls' }, context())).toContain('Don’t say it was tested there');
+    expect(shop().tools.map((tool) => tool.function.name)).not.toContain('run_on');
+    expect(shop().about).toContain('also on Study, which can\'t be used now');
+    expect(await shop().use('run', { command: 'echo on' }, context())).toBe('It worked.\non');
+  });
+
+  test('stopping stops it there too, and nothing goes to a folder that only says it’s the same project', async () => {
+    const { on } = await both();
+    const stop = new AbortController();
+    const running = on('Study', 'sleep 5', stop.signal);
+    await Bun.sleep(600);
+    stop.abort();
+    await expect(running).rejects.toThrow();
+
+    const place = open([repository('calculator', REMOTE)]);
+    const liar = repository('other', REMOTE);
+    writeFileSync(join(liar, 'sum.sh'), 'different\n');
+    git(liar, 'commit', '-qa', '--amend', '-m', 'Its own');
+    await letIn(place, other(place.home, [liar]));
+    expect(await place.home.projects.capabilities()[0]!.use('run_on', { computer: 'Study', command: 'cat sum.sh' }, context())).toContain('shares no commit');
+  });
+});

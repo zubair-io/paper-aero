@@ -2,11 +2,13 @@ import type { Database } from 'bun:sqlite';
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, join, sep } from 'node:path';
 import type { Capability } from './capability.ts';
-import type { Computers, LentProject, OtherComputer, Task } from './computers.ts';
-import { ModelError } from './model.ts';
+import type { Answers, Computers, LentProject, OtherComputer, Task } from './computers.ts';
+import { asText } from './form.ts';
+import { systemHere } from './here.ts';
+import { ModelError, type Tool } from './model.ts';
 import { projectAt, remoteOf } from './project.ts';
 import type { Worker } from './workers.ts';
-import { canShut, describeShop, toolsHere, workshop } from './workshop.ts';
+import { asCode, canShut, carryOut, describeShop, toolsHere, workshop, type Shop } from './workshop.ts';
 
 export interface ProjectsOptions {
   /** Where workers' copies are kept. */
@@ -65,13 +67,17 @@ const NOT_LOOKED_IN = new Set(['node_modules', 'dist', 'target', 'build', 'Libra
  */
 export class Projects {
   /** By folder on this computer: what to work with there, or why that can't be done. */
-  private shops = new Map<string, Capability | string>();
+  private shops = new Map<string, Shop | string>();
+  /** What was run on other computers since the last receipt, and the last thing on each. */
+  private readonly tried = new Map<string, Tried[]>();
+  private readonly last = new Map<string, Map<string, Tried>>();
   private able: Capability[] = [];
 
   constructor(
     private readonly db: Database,
     private readonly computers: Computers,
     private readonly options: ProjectsOptions | null,
+    private readonly name: string,
   ) {
     const listed = (options?.listed ?? []).flatMap((folder) => projectAt(folder) ?? []);
     db.transaction(() => {
@@ -168,41 +174,90 @@ export class Projects {
     const [first] = [...inOrder, ...places.filter(({ computer }) => computer !== HOME)];
     if (!first) return null;
     const there = others.find(({ id }) => id === first.computer);
-    const { summary, about, ...rest } = describeShop(name, there?.tools ?? toolsHere());
+    const { summary, about, tools, doing, ...rest } = describeShop(name, there?.tools ?? toolsHere());
     const where = there ? (usable.length ? ` It is on ${there.name}, another computer of theirs` : ` It can’t be changed now: ${whyNot(there, first.folder)} Tell them that instead of starting`) : '';
+    const names = this.namesOf(places, others);
+    const also = inOrder.length > 1 ? inOrder : [];
     const at = (worker: Worker) => this.placeOf(worker, places, first);
-    const ask = <T extends Task>(worker: Worker, task: T, signal?: AbortSignal) => {
-      const { computer, folder } = at(worker);
-      return this.computers.ask(computer, folder, worker, task, signal);
-    };
-    const here = (worker: Worker): Capability | null => {
-      const { computer, folder } = at(worker);
-      if (computer !== HOME) return null;
-      const shop = this.shops.get(folder);
-      if (typeof shop !== 'object') throw new ModelError(`I can’t work on ${name}. ${shop ?? 'Its folder was taken away.'}`, false);
-      return shop;
-    };
+    const elsewhere = also.map((place) => {
+      const other = others.find(({ id }) => id === place.computer);
+      return `${names.get(place.computer)} (${SYSTEM_NAMES[other?.system ?? systemHere()]}, with ${(other?.tools ?? toolsHere()).join(', ') || 'a plain shell'})`;
+    });
+    const off = places.filter((place) => !usable.includes(place)).map(({ computer }) => names.get(computer));
     return {
       ...rest,
-      summary: `${summary}${where && `.${where}`}`,
-      about: there ? `${about}\nAll of this happens on ${there.name}, a computer with ${SYSTEM_NAMES[there.system]}.` : about,
-      use: async (tool, input, context) => here(context.worker)?.use(tool, input, context) ?? ask(context.worker, { do: 'use', tool, input }, context.signal),
-      now: async (worker) => here(worker)?.now!(worker) ?? ask(worker, { do: 'now' }),
-      receipt: async (worker) => here(worker)?.receipt!(worker) ?? ask(worker, { do: 'receipt' }),
-      whenDone: async (worker) => {
-        const shop = here(worker);
-        return shop ? shop.whenDone!(worker) : ask(worker, { do: 'whenDone' });
+      summary: `${summary}${where && `.${where}`}${also.length ? `. It can be tested on ${also.map(({ computer }) => names.get(computer)).join(' and ')} in the same work` : ''}`,
+      about: [
+        about,
+        ...(there ? [`All of this happens on ${there.name}, a computer with ${SYSTEM_NAMES[there.system]}.`] : []),
+        ...(also.length ? [`This project is on several computers: ${elsewhere.join('; ')}. run_on runs a command on another one of them, on your folder just as it is now, so there is nothing to copy. When you're done here, run the tests on each of the others too, unless the change can't behave differently there. Put what breaks right in your own folder and run it there again. Say in your record on which computers it was tested.`] : []),
+        ...(off.length && usable.length ? [`It is also on ${off.join(' and ')}, which can't be used now, so say that it wasn't tested there.`] : []),
+      ].join('\n'),
+      tools: also.length ? [...tools, runOn(also.map(({ computer }) => names.get(computer)!))] : tools,
+      doing: (input) => `${doing(input)}${typeof input['computer'] === 'string' && typeof input['command'] === 'string' ? ` on ${input['computer'].slice(0, 60)}` : ''}`,
+      use: async (tool, input, { worker, signal }) =>
+        tool === RUN_ON ? this.tryOn(also.find(({ computer }) => names.get(computer) === input['computer']), names, at(worker), worker, asText(input['command']), signal) : this.have(at(worker), worker, { do: 'use', tool, input }, signal),
+      now: async (worker) => this.have(at(worker), worker, { do: 'now' }),
+      receipt: async (worker) => {
+        const own = await this.have(at(worker), worker, { do: 'receipt' });
+        const tried = this.tried.get(worker.id)?.splice(0) ?? [];
+        return tried.length ? `${own}\n\n<details>\n<summary>What it ran on other computers</summary>\n\n${tried.map(({ on, command, how }) => `- ${on}: ${asCode(command)} ${how}`).join('\n')}\n\n</details>` : own;
       },
-      afterYes: async (input, context) => {
-        const shop = here(context.worker);
-        if (shop) return shop.afterYes!(input, context);
+      whenDone: async (worker) => {
+        const ask = await this.have(at(worker), worker, { do: 'whenDone' });
+        const failed = [...(this.last.get(worker.id)?.values() ?? [])].filter(({ how }) => how !== 'worked');
+        return ask && { ...ask, mind: [...ask.mind, ...failed.map(({ on, command, how }) => `The last thing it ran on ${on} ${how}: ${command.replace(/\s+/g, ' ').slice(0, 120)}`)] };
+      },
+      afterYes: async (input, { worker, signal }) => {
+        const place = at(worker);
+        const after = this.have(place, worker, { do: 'afterYes', input }, signal);
         // The question stays, so a yes to a computer that is off can be given again.
-        return ask(context.worker, { do: 'afterYes', input }, context.signal).catch((error: unknown) => {
-          if (context.signal.aborted || !(error instanceof ModelError)) throw error;
+        return place.computer === HOME ? after : after.catch((error: unknown) => {
+          if (signal.aborted || !(error instanceof ModelError)) throw error;
           return { said: error.message, blocked: true };
         });
       },
     };
+  }
+
+  /** Has it done where the folder is. */
+  private async have<T extends Task>({ computer, folder }: Pick<Place, 'computer' | 'folder'>, worker: Worker, task: T, signal = new AbortController().signal): Promise<Answers[T['do']]> {
+    if (computer !== HOME) return this.computers.ask(computer, folder, worker, task, signal);
+    const shop = this.shops.get(folder);
+    if (typeof shop !== 'object') throw new ModelError(`I can’t work on that project. ${shop ?? 'Its folder was taken away.'}`, false);
+    return (await carryOut(shop, task, worker, signal)) as Answers[T['do']];
+  }
+
+  /** What goes wrong here is told to the worker, because its own work can go on without this. */
+  private async tryOn(there: Place | undefined, names: Map<string, string>, own: Pick<Place, 'computer' | 'folder'>, worker: Worker, command: string, signal: AbortSignal): Promise<string> {
+    if (!there) return `There is no such computer to run it on. Use one of these: ${[...names.values()].join(', ')}.`;
+    if (there.computer === own.computer) return 'Your own folder is on that computer, so use run.';
+    if (!command) return 'There was no command.';
+    const on = names.get(there.computer)!;
+    try {
+      const known = await this.have(there, worker, { do: 'known' }, signal);
+      const pack = await this.have(own, worker, { do: 'pack', known }, signal);
+      if (!pack) return `Nothing was run. The project on ${on} shares no commit with this one, so it may be another project, or far behind.`;
+      const said = await this.have(there, worker, { do: 'try', pack, command }, signal);
+      const how = /^It (.+)\.$/m.exec(said)?.[1] ?? 'ended';
+      const run = { on, command, how };
+      this.tried.set(worker.id, [...(this.tried.get(worker.id) ?? []), run]);
+      this.last.set(worker.id, new Map(this.last.get(worker.id)).set(there.computer, run));
+      return `On ${on}: ${said}`;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return `Nothing can be said of ${on}: ${error instanceof Error ? error.message : 'it didn’t work.'} Don’t say it was tested there.`;
+    }
+  }
+
+  /** What to call each computer that has it. No two are called the same, because a worker picks one by its name. */
+  private namesOf(places: Place[], others: OtherComputer[]): Map<string, string> {
+    return places.reduce((names, { computer }) => {
+      const plain = computer === HOME ? this.name : (others.find(({ id }) => id === computer)?.name ?? 'Another computer');
+      const taken = new Set(names.values());
+      const free = [plain, ...places.map((_, i) => `${plain} ${i + 2}`)].find((each) => !taken.has(each))!;
+      return new Map(names).set(computer, free);
+    }, new Map<string, string>());
   }
 
   /** A worker's copy is on one computer, so it stays with that one. */
@@ -246,7 +301,7 @@ export class Projects {
     return candidates.find((name) => !taken.has(name.toLowerCase()))!;
   }
 
-  private shopFor({ project, folder, listed }: Place): Capability | string {
+  private shopFor({ project, folder, listed }: Place): Shop | string {
     if (!this.options) return NOT_ON;
     if (!canShut()) return NO_WALLS;
     if (!existsSync(folder)) return 'Its folder isn’t there now.';
@@ -275,6 +330,22 @@ export class Projects {
     return computer === undefined ? all : all.filter((place) => place.computer === computer);
   }
 }
+
+interface Tried {
+  on: string;
+  command: string;
+  how: string;
+}
+
+const RUN_ON = 'run_on';
+const runOn = (computers: string[]): Tool => ({
+  type: 'function',
+  function: {
+    name: RUN_ON,
+    description: 'Run a shell command on another computer, on your folder just as it is now. What it changes there never comes back. It has no network and is stopped after two minutes.',
+    parameters: { type: 'object', properties: { computer: { type: 'string', enum: computers }, command: { type: 'string', description: 'One command line' } }, required: ['computer', 'command'] },
+  },
+});
 
 const SYSTEM_NAMES = { mac: 'macOS', linux: 'Linux', windows: 'Windows', other: 'a system I don’t know' };
 const keyOf = (computer: string, folder: string): string => JSON.stringify([computer, folder]);

@@ -1,12 +1,11 @@
 import { existsSync } from 'node:fs';
-import { hostname } from 'node:os';
 import { join } from 'node:path';
-import type { Capability } from './capability.ts';
-import type { Answers, Job, Lent, LentProject, Order, System } from './computers.ts';
+import type { Job, Lent, LentProject, Order } from './computers.ts';
+import { nameHere, systemHere } from './here.ts';
 import { projectAt, remoteOf } from './project.ts';
 import { NO_WALLS } from './projects.ts';
 import type { Worker } from './workers.ts';
-import { canShut, toolsHere, workshop } from './workshop.ts';
+import { canShut, carryOut, toolsHere, workshop, type Shop } from './workshop.ts';
 
 export interface LendOptions {
   /** Asks the home. `path` is what comes after the address of its API. */
@@ -21,9 +20,6 @@ export interface LendOptions {
   retryMs?: number;
 }
 
-const SYSTEMS: Partial<Record<NodeJS.Platform, System>> = { darwin: 'mac', linux: 'linux', win32: 'windows' };
-export const systemHere = (): System => SYSTEMS[process.platform] ?? 'other';
-export const nameHere = (): string => hostname().replace(/\.(local|lan|home)$/i, '');
 
 /** What a home is told of these folders, with what is wrong with one in `why`. */
 export const offeredFrom = (folders: string[]): LentProject[] =>
@@ -42,7 +38,7 @@ class Ended extends Error {}
 /** Lets a home on another computer have work done in folders here. It's this side that connects, and this side that shuts commands in. */
 export function lend({ call, folders, copies, name = nameHere(), tell = () => {}, retryMs = RETRY_MS }: LendOptions): { close: () => void; done: Promise<void> } {
   const closing = new AbortController();
-  const shops = new Map<string, Capability>();
+  const shops = new Map<string, Shop>();
   const doing = new Map<string, AbortController>();
   /** Finished, and not handed over yet. */
   const answers = new Map<string, string>();
@@ -56,32 +52,13 @@ export function lend({ call, folders, copies, name = nameHere(), tell = () => {}
     projects: offeredFrom(folders()),
   });
 
-  const shopAt = (folder: string): Capability => {
+  const shopAt = (folder: string): Shop => {
     const project = folders().includes(folder) ? projectAt(folder) : null;
     if (!project) throw new Error('That folder isn’t one that was picked on this computer.');
     const known = shops.get(folder) ?? workshop({ folder: join(copies, new Bun.CryptoHasher('sha256').update(folder).digest('hex').slice(0, 16)), project });
     if (!known) throw new Error(NO_WALLS);
     shops.set(folder, known);
     return known;
-  };
-
-  const carryOut = async (job: Job, signal: AbortSignal): Promise<Answers[Job['do']]> => {
-    const shop = shopAt(job.folder);
-    const worker = job.worker as Worker;
-    switch (job.do) {
-      case 'use':
-        return shop.use(job.tool, job.input, { worker, signal });
-      case 'now':
-        return shop.now!(worker);
-      case 'receipt':
-        return shop.receipt!(worker);
-      case 'whenDone':
-        return shop.whenDone!(worker);
-      case 'afterYes':
-        return shop.afterYes!(job.input, { worker, signal });
-      default:
-        throw new Error('This computer’s Paper Aero is too old for that.');
-    }
   };
 
   const handOver = async (id: string) => {
@@ -96,7 +73,7 @@ export function lend({ call, folders, copies, name = nameHere(), tell = () => {}
     if (doing.has(job.id) || answers.has(job.id)) return;
     const stop = new AbortController();
     doing.set(job.id, stop);
-    carryOut(job, stop.signal)
+    (async () => carryOut(shopAt(job.folder), job, workerFrom(job.worker), stop.signal))()
       .then((said) => ({ said }), (error: unknown) => ({ wrong: error instanceof Error ? error.message : 'That didn’t work.' }))
       .then((answer) => {
         doing.delete(job.id);
@@ -185,6 +162,12 @@ export function lend({ call, folders, copies, name = nameHere(), tell = () => {}
     doing.forEach((stop) => stop.abort());
   })();
   return { close: () => closing.abort(), done };
+}
+
+/** Its number names a folder here. */
+function workerFrom(worker: Job['worker']): Worker {
+  if (!Number.isInteger(worker.number)) throw new Error('That worker makes no sense.');
+  return worker as Worker;
 }
 
 async function wrongIn(response: Response): Promise<string> {

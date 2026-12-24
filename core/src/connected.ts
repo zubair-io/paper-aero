@@ -1,6 +1,6 @@
-import { hostname } from 'node:os';
 import type { Capability } from './capability.ts';
 import type { Computers, LentProject, System } from './computers.ts';
+import { systemHere } from './here.ts';
 import type { Plugin, Plugins } from './plugins.ts';
 import { HOME, NO_WALLS, NOT_ON, type KnownProject, type Projects } from './projects.ts';
 import { canShut } from './workshop.ts';
@@ -29,7 +29,6 @@ export interface DataSource {
   page: 'plugins' | null;
 }
 
-const SYSTEMS: Partial<Record<NodeJS.Platform, Computer['system']>> = { darwin: 'mac', linux: 'linux', win32: 'windows' };
 
 /** Everything this home reaches, in one answer: computers, the projects on them, and data. */
 export class Connected {
@@ -38,13 +37,13 @@ export class Connected {
     private readonly projects: Projects,
     private readonly others: Computers,
     private readonly capabilities: Capability[],
-    private readonly name = hostname().replace(/\.(local|lan|home)$/i, ''),
+    private readonly name: string,
   ) {}
 
   /** Folders and addresses only go to someone who may change them. */
   all(mayAdd: boolean): { mayAdd: boolean; computers: Computer[]; projects: KnownProject[]; data: DataSource[] } {
     const why = !this.projects.isOn ? NOT_ON : canShut() ? null : NO_WALLS;
-    const home: Computer = { id: HOME, name: this.name, system: SYSTEMS[process.platform] ?? 'other', isHome: true, on: true, seen: null, works: why === null, why, asks: null };
+    const home: Computer = { id: HOME, name: this.name, system: systemHere(), isHome: true, on: true, seen: null, works: why === null, why, asks: null };
     const others = this.others.all().map(({ id, name, system, on, seen, works, why, isIn, projects }): Computer => ({
       id, name, system, isHome: false, on, seen, works, why,
       asks: isIn ? null : projects.map(({ name, folder, remote }) => ({ name, folder: mayAdd ? folder : '', remote })),
