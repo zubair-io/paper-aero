@@ -101,6 +101,10 @@ const THEIR_WORDS = '\n\nTheir own words:\n';
 const THEN = 'then ';
 const READ_FIRST =
   'Read up on what the request below needs, for another worker who does it after you and can’t look there. Change nothing. Give every detail that work needs, and quote exact names, values and wording. Where something isn’t said or is left to the person, say so.';
+/** Something to be done, and not only read or written about. */
+const ORDERS = /\b(add|assign|book|cancel|change|close|comment|create|delete|edit|invite|mark|move|pin|post|put|remove|rename|reopen|reply|schedule|send|set|update)\b/i;
+const NOT_DONE_YET =
+  '(Not from them: you haven’t changed anything in this part. If they asked for it, that is decided, so make the call now. Where it needs their yes, they are shown it first. If it is done already, or something is missing that only they can say, write that instead.)';
 export const readingFor = (title: string): string => `Read up: ${title}`.slice(0, 80);
 const KEPT_IN =
   'You see something private, so you can’t use the web in this work. That is on purpose, and nothing is broken. If the task has something to look up on the web, do the rest, and say in one sentence that the web part is separate and waits for their OK. Never say that the web is missing or not available.';
@@ -1115,10 +1119,15 @@ export class Workers {
     // Whoever builds from a page needs all of it.
     const opened: Use['opened'] = async (link, page, more) => (handsOn ? (this.opened(worker.id, link), page) : this.takeNotes(worker, link, page, more, signal));
     const web = this.having(worker);
+    const acts = web.flatMap((each) => each.acts ?? []);
+    const onlyReads = worker.task.startsWith(READ_FIRST);
+    const ordered = !handsOn && !onlyReads && acts.length > 0 && ORDERS.test(theirPart(worker.task)) && (worker.parts.length === 1 || ORDERS.test(part.title));
     const outside = web.some(({ readsOutside }) => readsOutside);
-    const tools = [...(outside ? [] : privateTools), ...web.flatMap((capability) => capability.tools), ASK_PERSON];
+    const tools = [...(outside ? [] : privateTools), ...web.flatMap((capability) => capability.tools), ASK_PERSON].filter(({ function: { name } }) => !onlyReads || !acts.includes(name));
     const task = handsOn
       ? `Do step ${position + 1} now, "${part.title}", with your tools. ${(await Promise.all(web.map((each) => each.now?.(worker) ?? ''))).join('')}\n\nRun what you make. When the step really works, or you have tried hard and it doesn't, stop using tools.`
+      : ordered && worker.parts.length > 1
+        ? `Do part ${position + 1} now, "${part.title}", with your tools. Then write in a sentence or two what you did and what came of it, without a title.`
       : worker.parts.length > 1
         ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. About 80 to 250 words, and shorter if that says it. A table or code can come on top.`
         : this.isLookup({ ...worker, words: theirPart(worker.task) })
@@ -1165,6 +1174,7 @@ export class Workers {
     const most = handsOn ? HANDS_ON_ROUNDS : TOOL_ROUNDS;
     let unread = 0;
     let recording = false;
+    let acted = !!held || part.text !== '';
     let spoken = '';
     let squeezed = 0;
     let room = this.room(worker);
@@ -1244,7 +1254,15 @@ export class Workers {
           turns.push({ role: 'assistant', content: raw }, { role: 'user', content: RECORD });
           continue;
         }
+        if (!reply.toolCalls.length && ordered && !acted && round < most) {
+          acted = true;
+          text = already;
+          this.live.set(key, text);
+          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: NOT_DONE_YET });
+          continue;
+        }
         if (!reply.toolCalls.length) break;
+        acted ||= reply.toolCalls.some((call) => acts.includes(call.function.name));
         if (!handsOn && raw.trim().length < ASIDE_CHARS) {
           text = before;
           this.live.set(key, text);
@@ -1375,6 +1393,15 @@ export class Workers {
     else if (state === 'done' && basis === undefined) this.post(worker, worker.summary!);
     if (state === 'failed') this.post(worker, [`I had to stop. ${error}`, whatIsKept(worker), this.whatWaits(worker)].filter(Boolean).join(' '));
     if (state === 'done') this.handOn(worker);
+  }
+
+  /** Whether this message already has someone on work that uses this, now or once the reading is done. */
+  isOn(question: string, name: string): boolean {
+    return this.all().some((worker) => {
+      if (worker.question !== question) return false;
+      const waiting = this.store.setting(THEN + worker.id);
+      return worker.can.includes(name) || (waiting !== null && (JSON.parse(waiting) as Next).can.includes(name));
+    });
   }
 
   private whatWaits({ id }: Worker): string {

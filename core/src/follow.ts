@@ -19,6 +19,17 @@ export const standsAlone = (text: string): boolean => text.trim().split(/\s+/).l
 const NAMED_BEFORE = /^((?:\S+\s+){0,12}?(?:\S*\d\S*|“…”|(?:my|an?)\s+\S+)[^?]*?\b(?:and|then)\s(?:then\s)?\w+\s)(?:it|them)\b/i;
 const TELLS_IT_TO = /^\W*((can|could|will|would) you |i want you to )?(search|find|look up|check|show|pin|send|post|book|order|buy|remind|remove|move|create|make|start|tell me|give me|read|open|close|comment|reply|mark|update|fix)\b/i;
 const POINTS_BACK = /\b(it|that|this|them|those|these|they|their|he|him|his|she|her|there|mentioned|same|other one|second one|first one)\b/i;
+const CHANGES = /\b(add|build|change|create|fix|implement|make|move|put|refactor|remove|rename|replace|update|write)\b/i;
+/** The projects set up here that they want changed, by the name they gave them: "fix it in my greeter project". */
+export function namedProjects(text: string, capabilities: Capability[]): string[] {
+  if (!CHANGES.test(text) || /\b(don['’]?t|do not|without) (\w+ )?(chang|touch)/i.test(text)) return [];
+  const words = ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ')} `;
+  return capabilities.flatMap(({ name, handsOn, isPrivate }) => {
+    const called = name.slice(name.indexOf(':') + 1).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    const isNamed = ['project', 'repo', 'repository', 'code', 'app'].some((kind) => words.includes(` ${called} ${kind} `)) || ['project', 'repo', 'repository'].some((kind) => words.includes(` ${kind} ${called} `));
+    return handsOn && isPrivate && called && isNamed ? [name] : [];
+  });
+}
 /** A correction reaches the only worker even when the model sees nothing to do: it's cheap to hear and costly to miss. */
 const CORRECTS = /^\W*(actually|instead|correction|change|make (it|that)|no,|wait|i meant)\b/i;
 const PROMISES =

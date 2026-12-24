@@ -14,6 +14,8 @@ export interface Capability {
   tools: Tool[];
   /** True when it brings in text from outside. A worker that has one can't also look through private things. */
   readsOutside: boolean;
+  /** The tools that change something instead of only looking. */
+  acts?: string[];
   /** The tools that have nothing left to give this worker, so it isn't offered them any more. */
   spent?(worker: Worker): string[];
   /** What it's doing with this input, for the status line: `Reading example.com`. */
