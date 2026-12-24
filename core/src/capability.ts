@@ -88,6 +88,8 @@ export interface House {
   };
   /** Puts a command it ran in the record. */
   ran(command: string, how: string): void;
+  /** How long a command may run. */
+  longestMs: number;
 }
 
 /** Something only the person can allow. What they see and what then happens are the same thing. */

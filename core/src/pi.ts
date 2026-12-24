@@ -5,13 +5,13 @@ import type { House } from './capability.ts';
 import { openDoor } from './door.ts';
 import { PUT_AWAY, RECORD, UNFINISHED, type OtherHarness, type Outcome, type Step } from './harness.ts';
 import { ModelError, Unreadable } from './model.ts';
+import { inMinutes } from './workshop.ts';
 
 const PACKAGE = join('node_modules', '@earendil-works', 'pi-coding-agent');
 const COMMAND = join('dist', 'bundle', 'cli.js');
 /** Nothing of its own that isn't needed, nothing from the project that could change how it works, and nothing online. */
 const FLAGS = ['--provider', 'home', '--model', 'model', '--mode', 'rpc', '--no-session', '--no-extensions', '--no-mcp', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-approve', '--offline'];
 const ONLY_LOOK = new Set(['read', 'grep', 'find', 'ls']);
-const COMMAND_MS = 120_000;
 const GUIDE_CHARS = 3_000;
 const MOST_STOPPED = 3;
 const MOST_UNREAD = 4;
@@ -128,7 +128,7 @@ async function work(step: Step, house: House, command: string): Promise<Outcome>
         door.putToolsAway();
         next = [PUT_AWAY, ...given.flatMap(({ inWords }) => inWords ?? [])].join('\n\n');
       } else if (door.trouble) throw door.trouble;
-      else if (talk.late && ++stopped <= MOST_STOPPED) next = `This command took more than two minutes, so it was stopped: ${talk.late}\nGo on with the step without it, or in a way that ends by itself.`;
+      else if (talk.late && ++stopped <= MOST_STOPPED) next = `This command took more than ${inMinutes(house.longestMs)}, so it was stopped: ${talk.late}\nGo on with the step without it, or in a way that ends by itself.`;
       else if (talk.cut && ++cuts <= MOST_CUTS) next = 'You ran out of room before that was finished, so nothing of it happened. Do it in smaller pieces: one short tool call at a time. For a long file, write a first part of it that is complete, and add to it after that.';
       else if (hadNoTools) {
         const saved = await saveFrom(talk.said, step);
@@ -230,7 +230,7 @@ function follow(child: ReturnType<House['start']>, { given, doing, now, most, si
         const timer = setTimeout(() => {
           talk.late = command.slice(0, 300);
           halt();
-        }, COMMAND_MS);
+        }, house.longestMs);
         running.set(event.toolCallId!, { command, timer });
         return;
       }
