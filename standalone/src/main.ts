@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
-import { MAX_FILE_BYTES, openHome, projectAt, web, workshop } from '../../core/src/index.ts';
+import { MAX_FILE_BYTES, openHome, pi, projectAt, web, workshop } from '../../core/src/index.ts';
 import { Auth, newSetupCode } from './auth.ts';
 import { certificateFor } from './certificate.ts';
 import { programsIn } from './programs.ts';
@@ -35,6 +35,7 @@ const home = openHome({
   ...(env['SECRET'] ? { secret: env['SECRET'] } : {}),
   capabilities: [...(env['LOOK_UP'] === 'no' ? [] : [web({ searchKey: env['BRAVE_SEARCH_KEY'] })]), ...(build ? [build] : [])],
   projects: { copies: resolve(env['BUILD_FOLDER'] ?? join(folder, 'copies')), listed, within: folders(env['PROJECTS_IN']) },
+  harnesses: env['PI'] ? [pi(resolve(env['PI']))] : [],
   ...(env['COMPUTER_NAME'] ? { computer: env['COMPUTER_NAME'] } : {}),
   programs: env['PROGRAMS'] ? programsIn(resolve(env['PROGRAMS'])) : [],
   connections: url && model ? [{ id: 'env', name: env['MODEL_FROM'] ?? providerAt(url), url, key: key || null, slots: Number(env['MODEL_SLOTS']) || undefined, models: [model] }] : [],

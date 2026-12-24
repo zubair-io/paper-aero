@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { changeOf, commandOf, firstError, noteOf, type Checked } from './check.ts';
-import type { After, Ask, Capability, Use } from './capability.ts';
+import type { After, Ask, Capability, Guest, House, Use } from './capability.ts';
 import type { System, Task } from './computers.ts';
 import { findFiles, sentSize, type FileNow } from './step-files.ts';
 import { asText } from './form.ts';
@@ -27,7 +27,7 @@ export interface Shop extends Capability {
 }
 
 /** The command line that runs `command` shut in to one folder. */
-type Shut = (inside: string, command: string) => string[];
+type Shut = (inside: string, command: string, guest?: Guest) => string[];
 
 const TIMEOUT_MS = 120_000;
 const CHECK_TIMEOUT_MS = 600_000;
@@ -121,6 +121,12 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
   const before = new Map<string, Map<string, string>>();
   /** The last command of each, when it didn’t work. */
   const failed = new Map<string, string>();
+
+  const noteRun = (worker: Worker, command: string, how: string) => {
+    if (how === 'worked') failed.delete(worker.id);
+    else failed.set(worker.id, `The last command it ran ${how}: ${command.replace(/\s+/g, ' ').slice(0, 120)}`);
+    ran.set(worker.id, [...(ran.get(worker.id) ?? []), `- ${asCode(command)} ${how}`]);
+  };
 
   const placeOf = (worker: Worker) => {
     const place = join(root, `${worker.number}-${slug(worker.title)}`);
@@ -251,9 +257,7 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
         const command = asText(input['command']);
         if (!command.trim()) throw new Refused('Nothing was run: the command is missing. Send all of it.');
         const { how, said } = await runIn(place, command, signal);
-        if (how === 'worked') failed.delete(worker.id);
-        else failed.set(worker.id, `The last command it ran ${how}: ${command.replace(/\s+/g, ' ').slice(0, 120)}`);
-        ran.set(worker.id, [...(ran.get(worker.id) ?? []), `- ${asCode(command)} ${how}`]);
+        noteRun(worker, command, how);
         return said;
       }
       default:
@@ -298,6 +302,11 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
           return { path, size: sizeIn(place, path), text: null };
         }
       });
+    },
+    async house(worker) {
+      if (project) await copyFor(worker);
+      const place = placeOf(worker);
+      return { start: (guest) => host(shut, place, guest), ran: (command, how) => noteRun(worker, command, how) };
     },
     receipt(worker) {
       const lines = ran.get(worker.id) ?? [];
@@ -582,6 +591,37 @@ async function run(line: string[], place: string, timeoutMs: number, signal: Abo
   }
 }
 
+/** Starts a program that stays, to be talked to line by line. */
+function host(shut: Shut, place: string, guest: Guest): ReturnType<House['start']> {
+  const child = Bun.spawn(shut(place, `exec ${guest.line.map(quoted).join(' ')}`, guest), { cwd: place, env: { ...surroundings(place), ...guest.env }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', detached: true });
+  const end = () => {
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      // It had already ended.
+    }
+  };
+  return {
+    tell(message) {
+      child.stdin.write(`${JSON.stringify(message)}\n`);
+      child.stdin.flush();
+    },
+    async listen(hear) {
+      const wrong = tail(child.stderr);
+      const decoder = new TextDecoder();
+      let rest = '';
+      for await (const bytes of child.stdout) {
+        const lines = (rest + decoder.decode(bytes, { stream: true })).split('\n');
+        rest = lines.pop()!;
+        lines.forEach(hear);
+      }
+      end();
+      return (await wrong).trim().split('\n').at(-1)!.slice(0, 300);
+    },
+    end,
+  };
+}
+
 /** Keeps the start and the end of what was printed. Errors are usually at one of them. */
 async function tail(stream: ReadableStream<Uint8Array>): Promise<string> {
   const decoder = new TextDecoder();
@@ -651,7 +691,7 @@ function tryShut(): Shut | null {
   return shut && works(shut, realpathSync('/tmp')) ? shut : null;
 }
 
-const onLinux: Shut = (inside, command) => {
+const onLinux: Shut = (inside, command, guest) => {
   const runtime = realpathSync(process.execPath);
   const system = ['/bin', '/sbin', '/lib', '/lib64'].flatMap((path) => {
     if (!existsSync(path)) return [];
@@ -664,18 +704,18 @@ const onLinux: Shut = (inside, command) => {
     '--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache',
     '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp',
     '--ro-bind', runtime, join(dirname(process.execPath), basename(runtime)),
+    ...(guest ? [...guest.reads.flatMap((path) => ['--ro-bind', path, path]), '--bind', guest.own, guest.own] : []),
     '--bind', inside, inside, '--chdir', inside,
     '/bin/sh', '-c', command,
   ];
 };
 
-const onMac: Shut = (inside, command) => ['/usr/bin/sandbox-exec', '-p', macRules(inside), '/bin/sh', '-c', command];
+const onMac: Shut = (inside, command, guest) => ['/usr/bin/sandbox-exec', '-p', macRules(inside, guest), '/bin/sh', '-c', command];
 
 /** The last rule that fits is the one that counts. */
-function macRules(inside: string): string {
+function macRules(inside: string, guest?: Guest): string {
   const quoted = (path: string) => JSON.stringify(path);
-  const above: string[] = [];
-  for (let path = dirname(inside); path !== '/'; path = dirname(path)) above.push(path);
+  const above = [inside, ...(guest ? [guest.own, ...guest.reads] : [])].flatMap(foldersAbove);
   return `(version 1)
 (allow default)
 (deny network*)
@@ -692,5 +732,13 @@ function macRules(inside: string): string {
 (allow file-read* (literal ${quoted(realpathSync(process.execPath))}) (literal ${quoted(process.execPath)}))
 (allow file-read-metadata ${above.concat(dirname(process.execPath)).map((path) => `(literal ${quoted(path)})`).join(' ')})
 (allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))
-(allow file-read* file-write* (subpath ${quoted(inside)}))`;
+(allow file-read* file-write* (subpath ${quoted(inside)}))${guest ? `
+(allow file-read* ${guest.reads.map((path) => `(subpath ${quoted(path)})`).join(' ')})
+(allow file-read* file-write* (subpath ${quoted(guest.own)}))${guest.port === null ? '' : `
+(allow network-outbound (remote ip "localhost:${guest.port}"))`}` : ''}`;
+}
+
+function foldersAbove(path: string): string[] {
+  const above = dirname(path);
+  return above === '/' || above === path ? [] : [above, ...foldersAbove(above)];
 }

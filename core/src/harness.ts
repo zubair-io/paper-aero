@@ -1,8 +1,16 @@
 import type { Ask, Capability } from './capability.ts';
+import type { ToModel } from './door.ts';
 import type { Turn } from './model.ts';
 import type { StepFiles } from './step-files.ts';
 import type { Message } from './store.ts';
 import type { Worker } from './workers.ts';
+
+/** The last thing asked of a harness in a step that made something. */
+export const RECORD = `Now write the record of this step for someone who wasn't there and wants to use it, in under 100 words: what there is, how to run it, what it did when you ran it, and what doesn't work or wasn't tried. Leave out how you got there, your own test mistakes and the code.`;
+/** Comes before how to do in words what the calls were for. */
+export const PUT_AWAY = 'Your tool calls keep coming out broken, so nothing of them happened. Your tools are put away for this one answer. If you were writing a file, do this. If not, say in one line what you want to do next.';
+/** Stands in for the record of a step that never came to its end. */
+export const UNFINISHED = 'This step isn’t finished. The model stopped answering part-way through it.';
 
 /** Where a step stopped to ask the person, and all it takes to go on from there, also after a restart. */
 export interface Held {
@@ -35,6 +43,13 @@ export interface Step {
   held: Held | null;
   answers: Message[];
   words: Words;
+  /** Changes what the person reads that it's on. */
+  now(doing: string): void;
+  /** For a harness that starts with nothing in mind: the whole task, what was said, the steps before, and what was wrong with this one. */
+  brief(): string;
+  model: ToModel;
+  /** How often it may go back to the model. */
+  most: number;
   signal: AbortSignal;
 }
 
@@ -50,4 +65,14 @@ export type Outcome =
  */
 export interface Harness {
   take(step: Step): Promise<Outcome>;
+}
+
+/** One that isn't part of Paper Aero. The person picks it for a project. */
+export interface OtherHarness extends Harness {
+  id: string;
+  label: string;
+  /** What is different with it, for the person who picks it. */
+  about: string;
+  /** Why it can't be used now, as a sentence. */
+  why: string | null;
 }

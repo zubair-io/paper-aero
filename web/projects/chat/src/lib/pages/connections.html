@@ -77,6 +77,31 @@
                   <span class="wrong">{{ place.why }}</span>
                 }
               }
+              @if (all.mayAdd && isHere(project) && (all.harnesses.length || project.harness)) {
+                <label class="harness">
+                  Coding is done by
+                  <select #harness [disabled]="busy()" (change)="pick(project, harness.value)">
+                    <option value="" [selected]="!project.harness">Paper Aero</option>
+                    @for (each of all.harnesses; track each.id) {
+                      <option
+                        [value]="each.id"
+                        [disabled]="!!each.why"
+                        [selected]="each.id === project.harness"
+                      >
+                        {{ each.label }}
+                      </option>
+                    }
+                  </select>
+                </label>
+                @for (each of all.harnesses; track each.id) {
+                  @if (each.id === project.harness) {
+                    <span>{{ each.about }}</span>
+                  }
+                  @if (each.why) {
+                    <span class="wrong">{{ each.why }}</span>
+                  }
+                }
+              }
             </div>
             @for (place of project.places; track place.computer) {
               @if (all.mayAdd && !place.fromSettings && place.computer === home()?.id) {

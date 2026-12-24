@@ -8,6 +8,7 @@ import { openDatabase } from './db.ts';
 import { Desk, type Connect, type HostConnection } from './desk.ts';
 import { FileStore } from './files.ts';
 import { createHandler, type Handler } from './handler.ts';
+import type { OtherHarness } from './harness.ts';
 import { nameHere } from './here.ts';
 import { Laters } from './later.ts';
 import { Lock } from './lock.ts';
@@ -37,6 +38,8 @@ export interface HomeOptions {
   programs?: ProgramOptions[];
   /** Projects on this computer that workers may change. Left out, there are none and none can be added. */
   projects?: ProjectsOptions;
+  /** Other harnesses that can do the steps of work on a project, for the person to pick from. */
+  harnesses?: OtherHarness[];
   /** What to call this computer. */
   computer?: string;
   /** Decides when workers run and keeps the time for what is set for later. Only for an app that already has something that does. */
@@ -78,7 +81,7 @@ export interface Home extends Handler {
 }
 
 /** One person's Paper Aero: a conversation, what it knows, and the workers beside it. */
-export function openHome({ folder, connections, secret, capabilities = [], programs, projects: work, computer = nameHere(), connect, download, retryAfter, patienceMs, runner, notify, seen, news: newsOptions }: HomeOptions): Home {
+export function openHome({ folder, connections, secret, capabilities = [], programs, projects: work, harnesses = [], computer = nameHere(), connect, download, retryAfter, patienceMs, runner, notify, seen, news: newsOptions }: HomeOptions): Home {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const store = new Store(openDatabase(join(folder, 'paper-aero.sqlite')));
   const lock = new Lock(secret);
@@ -114,15 +117,15 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
   }, patienceMs);
   const projects: Projects = new Projects(store.db, computers, work ?? null, computer);
   const able = () => [...capabilities, ...projects.capabilities(), ...plugins.capabilities()];
-  const connected = new Connected(plugins, projects, computers, capabilities, computer);
-  const workers = new Workers(store, desk, notes, able, (update) => announceWork(update), retryAfter, runner);
+  const connected = new Connected(plugins, projects, computers, capabilities, computer, harnesses);
+  const workers = new Workers(store, desk, notes, able, (update) => announceWork(update), retryAfter, runner, harnesses);
   const announceWork = telling(({ worker }) => (worker && workers.get(worker)?.state === 'needs_you' ? 'needs_you' : 'finished'));
   const laters: Laters = new Laters(store.db, (later, late) => chat.happen(later, late), runner);
   const chat: Chat = new Chat(store, files, desk, notes, workers, laters, able, telling(() => 'set'), retryAfter);
   const announceNews = telling(() => 'news');
   const news = new News(store, desk, notes, notices, (message) => announceNews({ type: 'message', message, news: true }), newsOptions);
   const voiceModels = new VoiceModels(folder, download, download ? 0 : 1);
-  const handler = createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, voiceModels, notices, news, announce, listen });
+  const handler = createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, voiceModels, notices, news, announce, listen });
 
   chat.resume();
   notes.resume();

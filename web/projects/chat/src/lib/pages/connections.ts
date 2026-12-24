@@ -92,6 +92,14 @@ export class ConnectionsPage {
     if (removed && this.toAdd()) await this.look();
   }
 
+  protected pick({ id }: KnownProject, harness: string): void {
+    void this.take(this.http.put<Connected>(this.places.api(`/projects/${id}/harness`), { harness }));
+  }
+
+  protected isHere({ places }: KnownProject): boolean {
+    return places.some(({ computer }) => computer === this.home()?.id);
+  }
+
   protected letIn({ id }: Computer): void {
     void this.take(this.http.post<Connected>(this.places.api(`/computers/${id}/let-in`), {}));
   }

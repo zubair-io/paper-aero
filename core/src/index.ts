@@ -1,6 +1,8 @@
 export type { Capability } from './capability.ts';
 export type { HostConnection } from './desk.ts';
 export type { Update } from './chat.ts';
+export type { Harness, OtherHarness, Outcome, Step } from './harness.ts';
+export { pi } from './pi.ts';
 export { MAX_FILE_BYTES } from './files.ts';
 export type { Device } from './handler.ts';
 export { fenced, web, type WebOptions } from './web.ts';

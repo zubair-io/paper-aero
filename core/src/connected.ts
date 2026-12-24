@@ -2,6 +2,7 @@ import type { Capability } from './capability.ts';
 import type { Computers, LentProject, System } from './computers.ts';
 import { systemHere } from './here.ts';
 import type { Plugin, Plugins } from './plugins.ts';
+import type { OtherHarness } from './harness.ts';
 import { HOME, NO_WALLS, NOT_ON, type KnownProject, type Projects } from './projects.ts';
 import { canShut } from './workshop.ts';
 
@@ -38,10 +39,11 @@ export class Connected {
     private readonly others: Computers,
     private readonly capabilities: Capability[],
     private readonly name: string,
+    private readonly harnesses: OtherHarness[] = [],
   ) {}
 
   /** Folders and addresses only go to someone who may change them. */
-  all(mayAdd: boolean): { mayAdd: boolean; computers: Computer[]; projects: KnownProject[]; data: DataSource[] } {
+  all(mayAdd: boolean): { mayAdd: boolean; computers: Computer[]; projects: KnownProject[]; harnesses: Pick<OtherHarness, 'id' | 'label' | 'about' | 'why'>[]; data: DataSource[] } {
     const why = !this.projects.isOn ? NOT_ON : canShut() ? null : NO_WALLS;
     const home: Computer = { id: HOME, name: this.name, system: systemHere(), isHome: true, on: true, seen: null, works: why === null, why, asks: null };
     const others = this.others.all().map(({ id, name, system, on, seen, works, why, isIn, projects }): Computer => ({
@@ -53,6 +55,7 @@ export class Connected {
       mayAdd,
       computers: [home, ...others],
       projects: mayAdd ? projects : projects.map((project) => ({ ...project, places: project.places.map((place) => ({ ...place, folder: '' })) })),
+      harnesses: this.harnesses.map(({ id, label, about, why }) => ({ id, label, about, why: mayAdd ? why : null })),
       data: [...this.capabilities.filter(({ handsOn }) => !handsOn).map(fromHost), ...this.plugins.all().map((plugin) => fromPlugin(plugin, mayAdd))],
     };
   }
