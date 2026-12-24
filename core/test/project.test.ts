@@ -45,6 +45,35 @@ describe.skipIf(!probe)('working on a project', () => {
     return { at, shop, worker, use, copies, place: join(realpathSync(copies), '1-fix-adding'), ask: () => shop.whenDone!(worker), yes: (input: Record<string, unknown>) => shop.afterYes!(input, context) };
   };
 
+  test('a big project is found by folder and by words, and what it says about itself is read', async () => {
+    const at = project();
+    writeFileSync(join(at, 'AGENTS.md'), `Use tabs.\n${'Another rule.\n'.repeat(400)}`);
+    mkdirSync(join(at, 'assets'));
+    for (let i = 0; i < 300; i++) writeFileSync(join(at, `assets/${i}.txt`), 'picture');
+    git(at, 'add', '-A');
+    git(at, 'commit', '-qm', 'Grow');
+    const { shop, worker, use, ask } = open(at);
+    const now = await shop.now!(worker);
+    expect(now).toContain('assets/ (300 files)');
+    expect(now).toContain('src/ (1 file)');
+    expect(now).toContain('There are 305 files, so this is only the first level');
+    expect(now).toContain('"""\nUse tabs.\n');
+    expect(now).toContain('[It goes on.');
+    expect(now.length).toBeLessThan(4_500);
+    expect(await use('list_files', { path: 'src' })).toMatch(/^src\/add\.ts \(\d+ bytes\)$/);
+    expect(await use('search_files', { words: 'A - B' })).toStartWith('src/add.ts:1:');
+    expect(await use('search_files', { words: "'right'", path: 'check.ts' })).toContain('check.ts:3:');
+    expect(await use('search_files', { words: "$(touch x) '; touch y" })).toBe('Those words aren’t in there.');
+    expect(await use('search_files', { words: 'picture', path: 'assets' })).toContain('There is more');
+    expect(await use('search_files', { words: 'x', path: '../..' })).toContain('Paths are inside your folder');
+    expect(await shop.receipt!(worker)).toContain('No file changed in this part.');
+    await use('write_file', { path: 'new.ts', text: 'x' });
+    await use('run', { command: 'bun check.ts' });
+    expect((await ask())!.mind).toContain('The last command it ran failed with 1: bun check.ts');
+    await use('run', { command: 'true' });
+    expect((await ask())!.mind.join()).not.toContain('last command');
+  });
+
   test('changes are made in a copy, shown whole, and only those go in', async () => {
     const { at, use, ask, yes } = open();
     expect(await ask()).toBeNull();

@@ -198,7 +198,7 @@ export function toolsFor({ worker, workers, capabilities }: Situation): Tool[] {
 
 export function buildTurns(situation: Situation): Turn[] {
   const { store, files, question, tz, now, notes, workers, worker, capabilities } = situation;
-  const room = Math.min(situation.context ?? CONTEXT_TOKENS, 200_000) * CHARS_PER_TOKEN;
+  const room = Math.min(situation.context ?? CONTEXT_TOKENS, 200_000) * CHARS_PER_TOKEN - JSON.stringify(toolsFor(situation)).length;
   const earlier = store
     .before(question.ord, RECENT_MESSAGES, question.place)
     .filter(({ state, heard }) => state !== 'replaced' || (heard ?? 0) > 0);

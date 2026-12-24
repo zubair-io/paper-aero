@@ -394,6 +394,36 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await projects.getByRole('button', { name: `Add ${at}` }).waitFor();
   });
 
+  await check('another computer asks to be used, and works on its own copy of the same project after a yes', async () => {
+    const at = join(data, 'elsewhere/calculator');
+    execFileSync('git', ['clone', '-q', project, at]);
+    for (const folder of [project, at]) execFileSync('git', ['-C', folder, 'config', 'remote.origin.url', 'https://github.com/ada/calculator.git']);
+    const cookie = (await phoneContext.cookies()).map(({ name, value }) => `${name}=${value}`).join('; ');
+    const other = run(__dirname, ['computer.ts'], { HOME_AT: origin, COOKIE: cookie, FOLDER: at, COPIES: join(data, 'elsewhere/copies') });
+    await mac.goto(`${origin}/connections`);
+    const page = mac.locator('aero-connections');
+    const computers = page.getByRole('region', { name: 'Computers' });
+    await computers.getByText('It wants to be used for your projects.').waitFor();
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-17-computer-asks.png') });
+    await phone.goto(`${origin}/connections`);
+    await phone.getByRole('button', { name: 'Use Study' }).waitFor();
+    await phone.waitForTimeout(300);
+    await phone.screenshot({ path: join(shots, 'phone-17-computer-asks.png') });
+    await computers.getByRole('button', { name: 'Use Study' }).click();
+    const projects = page.getByRole('region', { name: 'Projects' });
+    await projects.getByText(`Study: ${at}`).waitFor();
+    assert.equal(await projects.getByText('calculator', { exact: true }).count(), 1);
+    assert.equal(await projects.getByText(/elsewhere-calculator/).count(), 0);
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-17-two-computers.png') });
+    await stop(other);
+    await page.getByText('Study is off.').waitFor();
+    await computers.getByRole('button', { name: 'Remove Study' }).click();
+    await computers.getByText('Study').waitFor({ state: 'detached' });
+    await phone.goto(origin);
+  });
+
   await check('a plug-in can be connected, reads by itself, and asks before it changes anything', async () => {
     const events = () => fetch('http://127.0.0.1:8798').then((r) => r.json());
     await mac.goto(origin);

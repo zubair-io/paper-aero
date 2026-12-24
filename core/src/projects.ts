@@ -1,9 +1,14 @@
 import type { Database } from 'bun:sqlite';
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import type { Capability } from './capability.ts';
+import type { Answers, Computers, LentProject, OtherComputer, Task } from './computers.ts';
+import { asText } from './form.ts';
+import { systemHere } from './here.ts';
+import { ModelError, type Tool } from './model.ts';
 import { projectAt, remoteOf } from './project.ts';
-import { canShut, workshop } from './workshop.ts';
+import type { Worker } from './workers.ts';
+import { asCode, canShut, carryOut, describeShop, SWIFT_SHUT_IN, toolsHere, workshop, type Shop } from './workshop.ts';
 
 export interface ProjectsOptions {
   /** Where workers' copies are kept. */
@@ -35,6 +40,11 @@ interface Row {
   id: string;
   name: string;
   remote: string | null;
+}
+
+interface Place {
+  project: string;
+  computer: string;
   folder: string;
   listed: number;
 }
@@ -43,6 +53,7 @@ export class ProjectProblem extends Error {}
 
 /** The computer this home runs on. */
 export const HOME = 'home';
+export const NOT_ON = 'Projects aren’t switched on here.';
 export const NO_WALLS = 'Commands can’t be shut in on this computer, so workers can’t change projects here. Linux needs bubblewrap for that.';
 
 const DEEPEST = 3;
@@ -50,20 +61,29 @@ const MOST_LOOKED_AT = 3_000;
 const MOST_FOUND = 300;
 const NOT_LOOKED_IN = new Set(['node_modules', 'dist', 'target', 'build', 'Library']);
 
-/** Which projects there are and which folder each one is in. Workers can change those, each in a copy of its own. */
+/**
+ * Which projects there are, and which folder each one is in on each computer. Workers can change those, each in a copy
+ * of its own on the computer it began on.
+ */
 export class Projects {
-  private shops = new Map<string, Capability | string>();
+  /** By folder on this computer: what to work with there, or why that can't be done. */
+  private shops = new Map<string, Shop | string>();
+  /** What was run on other computers since the last receipt, and the last thing on each. */
+  private readonly tried = new Map<string, Tried[]>();
+  private readonly last = new Map<string, Map<string, Tried>>();
+  private able: Capability[] = [];
 
   constructor(
     private readonly db: Database,
+    private readonly computers: Computers,
     private readonly options: ProjectsOptions | null,
+    private readonly name: string,
   ) {
-    if (!options) return;
-    const listed = (options.listed ?? []).flatMap((folder) => projectAt(folder) ?? []);
+    const listed = (options?.listed ?? []).flatMap((folder) => projectAt(folder) ?? []);
     db.transaction(() => {
       const kept = new Set(listed.map(({ path }) => path));
-      this.rows().filter(({ listed, folder }) => listed && !kept.has(folder)).forEach(({ id }) => this.forget(id));
-      listed.forEach(({ path }) => this.enter(path, true));
+      this.places(HOME).filter(({ listed, folder }) => listed && !kept.has(folder)).forEach((place) => this.forget(place));
+      listed.forEach(({ path }) => this.enterHere(path, true));
     })();
     this.refresh();
   }
@@ -77,22 +97,21 @@ export class Projects {
     return Boolean(this.options?.within?.length);
   }
 
-  /** What a worker can be given: one for each project that can be used now. */
+  /** What a worker can be given: one for each project there is a computer for. */
   capabilities(): Capability[] {
-    return [...this.shops.values()].filter((shop) => typeof shop !== 'string');
+    return this.able;
   }
 
   all(): KnownProject[] {
     this.refresh();
-    return this.rows().map(({ id, name, remote, folder, listed }) => {
-      const shop = this.shops.get(id);
-      return { id, name, remote, places: [{ computer: HOME, folder, works: typeof shop === 'object', why: typeof shop === 'string' ? shop : null, fromSettings: listed === 1 }] };
-    });
+    const others = this.computers.all();
+    const places = this.places();
+    return this.rows().map((row) => ({ ...row, places: places.filter(({ project }) => project === row.id).map((place) => this.about(place, others)) }));
   }
 
   /** Projects in the folders that may be looked in, that aren't there yet. */
   found(): { folder: string; name: string }[] {
-    const known = new Set(this.rows().map(({ folder }) => folder));
+    const known = new Set(this.places(HOME).map(({ folder }) => folder));
     const found: string[] = [];
     let level = this.parents();
     let looked = 0;
@@ -114,54 +133,192 @@ export class Projects {
     const path = existsSync(folder) ? realpathSync(folder) : null;
     if (!path || !this.isAllowed(path)) throw new ProjectProblem('That folder isn’t in a place Paper Aero may look for projects. Name the folder it’s in under PROJECTS_IN in the app’s settings, start the app again, and then add it.');
     if (projectAt(path)?.path !== path) throw new ProjectProblem('That isn’t the top folder of a git repository with a commit in it, so workers can’t change it.');
-    this.enter(path, false);
+    this.enterHere(path, false);
     this.refresh();
   }
 
   /** The folder itself is left as it is. */
-  remove(id: string): void {
-    const row = this.rows().find((each) => each.id === id);
-    if (!row) throw new ProjectProblem('That project isn’t there any more.');
-    if (row.listed) throw new ProjectProblem('That project is in the settings of the app, so it has to be taken out there.');
-    this.forget(id);
+  remove(id: string, computer: string): void {
+    const place = this.places(computer).find(({ project }) => project === id);
+    if (!place) throw new ProjectProblem('That project isn’t there any more.');
+    if (computer !== HOME) throw new ProjectProblem('That folder was picked on the other computer, so it has to be taken away there.');
+    if (place.listed) throw new ProjectProblem('That project is in the settings of the app, so it has to be taken out there.');
+    this.db.transaction(() => this.forget(place))();
     this.refresh();
   }
 
-  private enter(path: string, listed: boolean): void {
-    const known = this.rows().find(({ folder }) => folder === path);
-    if (known) {
-      if (listed) this.db.query('UPDATE projects SET listed = 1 WHERE id = ?').run(known.id);
-      return;
-    }
-    this.db
-      .query('INSERT INTO projects (id, name, remote, folder, listed, at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(crypto.randomUUID(), this.freeName(path), remoteOf(path), path, listed ? 1 : 0, Date.now());
+  /** Looks again at what every computer has, and what can be used. */
+  refresh(): void {
+    const others = this.computers.all().filter(({ isIn }) => isIn);
+    this.db.transaction(() => {
+      // Someone may have shared it since it was added, and it's that address another computer is matched by.
+      this.places(HOME).filter(({ folder }) => existsSync(folder)).forEach(({ folder, project }) => this.db.query('UPDATE projects SET remote = ? WHERE id = ?').run(remoteOf(folder), project));
+      const lent = new Set(others.flatMap(({ id, projects }) => projects.map(({ folder }) => keyOf(id, folder))));
+      this.places().filter(({ computer, folder }) => computer !== HOME && !lent.has(keyOf(computer, folder))).forEach((place) => this.forget(place));
+      others.forEach(({ id, projects }) => projects.forEach((each) => this.enter(id, each)));
+    })();
+    const places = this.places();
+    this.shops = new Map(places.filter(({ computer }) => computer === HOME).map((place) => [place.folder, this.shopFor(place)]));
+    this.able = this.rows().flatMap((row) => this.capability(row, places.filter(({ project }) => project === row.id), others) ?? []);
   }
 
-  private forget(id: string): void {
-    this.db.query('DELETE FROM projects WHERE id = ?').run(id);
+  private about({ computer, folder, listed }: Place, others: OtherComputer[]): ProjectPlace {
+    const why = computer === HOME ? this.shops.get(folder) : whyNot(others.find(({ id }) => id === computer), folder);
+    return { computer, folder, works: typeof why !== 'string', why: typeof why === 'string' ? why : null, fromSettings: listed === 1 };
+  }
+
+  private capability({ name }: Row, places: Place[], others: OtherComputer[]): Capability | null {
+    const usable = places.filter((place) => this.about(place, others).works);
+    const inOrder = [...usable.filter(({ computer }) => computer === HOME), ...usable.filter(({ computer }) => computer !== HOME)];
+    // One on a computer that is off stays, so that work on it can say so and go on later.
+    const [first] = [...inOrder, ...places.filter(({ computer }) => computer !== HOME)];
+    if (!first) return null;
+    const there = others.find(({ id }) => id === first.computer);
+    const { summary, about, tools, doing, ...rest } = describeShop(name, there?.tools ?? toolsHere(), there?.system ?? systemHere());
+    const where = there ? (usable.length ? ` It is on ${there.name}, another computer of theirs` : ` It can’t be changed now: ${whyNot(there, first.folder)} Tell them that instead of starting`) : '';
+    const names = this.namesOf(places, others);
+    const also = inOrder.length > 1 ? inOrder : [];
+    const at = (worker: Worker) => this.placeOf(worker, places, first);
+    const elsewhere = also.map((place) => {
+      const other = others.find(({ id }) => id === place.computer);
+      return `${names.get(place.computer)} (${SYSTEM_NAMES[other?.system ?? systemHere()]}, with ${(other?.tools ?? toolsHere()).join(', ') || 'a plain shell'})`;
+    });
+    const off = places.filter((place) => !usable.includes(place)).map(({ computer }) => names.get(computer));
+    return {
+      ...rest,
+      summary: `${summary}${where && `.${where}`}${also.length ? `. It can be tested on ${also.map(({ computer }) => names.get(computer)).join(' and ')} in the same work` : ''}`,
+      about: [
+        about,
+        ...(there ? [`All of this happens on ${there.name}, a computer with ${SYSTEM_NAMES[there.system]}.`] : []),
+        ...(also.length ? [`This project is on several computers: ${elsewhere.join('; ')}. run_on runs a command on another one of them, on your folder just as it is now, so there is nothing to copy. When you're done here, run the tests on each of the others too, unless the change can't behave differently there. Put what breaks right in your own folder and run it there again. Say in your record on which computers it was tested.`] : []),
+        ...(this.hasSwiftElsewhere(also, first, others) ? [SWIFT_SHUT_IN] : []),
+        ...(off.length && usable.length ? [`It is also on ${off.join(' and ')}, which can't be used now, so say that it wasn't tested there.`] : []),
+      ].join('\n'),
+      tools: also.length ? [...tools, runOn(also.map(({ computer }) => names.get(computer)!))] : tools,
+      doing: (input) => `${doing(input)}${typeof input['computer'] === 'string' && typeof input['command'] === 'string' ? ` on ${input['computer'].slice(0, 60)}` : ''}`,
+      use: async (tool, input, { worker, signal }) =>
+        tool === RUN_ON ? this.tryOn(also.find(({ computer }) => names.get(computer) === input['computer']), names, at(worker), worker, asText(input['command']), signal) : this.have(at(worker), worker, { do: 'use', tool, input }, signal),
+      now: async (worker) => this.have(at(worker), worker, { do: 'now' }),
+      receipt: async (worker) => {
+        const own = await this.have(at(worker), worker, { do: 'receipt' });
+        const tried = this.tried.get(worker.id)?.splice(0) ?? [];
+        return tried.length ? `${own}\n\n<details>\n<summary>What it ran on other computers</summary>\n\n${tried.map(({ on, command, how }) => `- ${on}: ${asCode(command)} ${how}`).join('\n')}\n\n</details>` : own;
+      },
+      whenDone: async (worker) => {
+        const ask = await this.have(at(worker), worker, { do: 'whenDone' });
+        const failed = [...(this.last.get(worker.id)?.values() ?? [])].filter(({ how }) => how !== 'worked');
+        return ask && { ...ask, mind: [...ask.mind, ...failed.map(({ on, command, how }) => `The last thing it ran on ${on} ${how}: ${command.replace(/\s+/g, ' ').slice(0, 120)}`)] };
+      },
+      afterYes: async (input, { worker, signal }) => {
+        const place = at(worker);
+        const after = this.have(place, worker, { do: 'afterYes', input }, signal);
+        // The question stays, so a yes to a computer that is off can be given again.
+        return place.computer === HOME ? after : after.catch((error: unknown) => {
+          if (signal.aborted || !(error instanceof ModelError)) throw error;
+          return { said: error.message, blocked: true };
+        });
+      },
+    };
+  }
+
+  private hasSwiftElsewhere(places: Place[], first: Place, others: OtherComputer[]): boolean {
+    return places.some(({ computer }) => {
+      const { system, tools } = others.find(({ id }) => id === computer) ?? { system: systemHere(), tools: toolsHere() };
+      return computer !== first.computer && system === 'mac' && tools.includes('swiftc');
+    });
+  }
+
+  /** Has it done where the folder is. */
+  private async have<T extends Task>({ computer, folder }: Pick<Place, 'computer' | 'folder'>, worker: Worker, task: T, signal = new AbortController().signal): Promise<Answers[T['do']]> {
+    if (computer !== HOME) return this.computers.ask(computer, folder, worker, task, signal);
+    const shop = this.shops.get(folder);
+    if (typeof shop !== 'object') throw new ModelError(`I can’t work on that project. ${shop ?? 'Its folder was taken away.'}`, false);
+    return (await carryOut(shop, task, worker, signal)) as Answers[T['do']];
+  }
+
+  /** What goes wrong here is told to the worker, because its own work can go on without this. */
+  private async tryOn(there: Place | undefined, names: Map<string, string>, own: Pick<Place, 'computer' | 'folder'>, worker: Worker, command: string, signal: AbortSignal): Promise<string> {
+    if (!there) return `There is no such computer to run it on. Use one of these: ${[...names.values()].join(', ')}.`;
+    if (there.computer === own.computer) return 'Your own folder is on that computer, so use run.';
+    if (!command) return 'There was no command.';
+    const on = names.get(there.computer)!;
+    try {
+      const known = await this.have(there, worker, { do: 'known' }, signal);
+      const pack = await this.have(own, worker, { do: 'pack', known }, signal);
+      if (!pack) return `Nothing was run. The project on ${on} shares no commit with this one, so it may be another project, or far behind.`;
+      const said = await this.have(there, worker, { do: 'try', pack, command }, signal);
+      const how = /^It (.+)\.$/m.exec(said)?.[1] ?? 'ended';
+      const run = { on, command, how };
+      this.tried.set(worker.id, [...(this.tried.get(worker.id) ?? []), run]);
+      this.last.set(worker.id, new Map(this.last.get(worker.id)).set(there.computer, run));
+      return `On ${on}: ${said}`;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return `Nothing can be said of ${on}: ${error instanceof Error ? error.message : 'it didn’t work.'} Don’t say it was tested there.`;
+    }
+  }
+
+  /** What to call each computer that has it. No two are called the same, because a worker picks one by its name. */
+  private namesOf(places: Place[], others: OtherComputer[]): Map<string, string> {
+    return places.reduce((names, { computer }) => {
+      const plain = computer === HOME ? this.name : (others.find(({ id }) => id === computer)?.name ?? 'Another computer');
+      const taken = new Set(names.values());
+      const free = [plain, ...places.map((_, i) => `${plain} ${i + 2}`)].find((each) => !taken.has(each))!;
+      return new Map(names).set(computer, free);
+    }, new Map<string, string>());
+  }
+
+  /** A worker's copy is on one computer, so it stays with that one. */
+  private placeOf({ id }: Worker, places: Place[], first: Place): Pick<Place, 'computer' | 'folder'> {
+    const began = this.db.query('SELECT computer, folder FROM worker_places WHERE worker = ?').get(id) as Pick<Place, 'computer' | 'folder'> | null;
+    if (began && places.some(({ computer, folder }) => computer === began.computer && folder === began.folder)) return began;
+    if (began) throw new ModelError('The folder this work began in was taken away, so it can’t go on.', false);
+    this.db.query('INSERT INTO worker_places (worker, computer, folder) VALUES (?, ?, ?)').run(id, first.computer, first.folder);
+    return first;
+  }
+
+  private enterHere(path: string, listed: boolean): void {
+    this.enter(HOME, { folder: path, name: basename(path), remote: remoteOf(path) }, listed);
+  }
+
+  /** The same remote on another computer is the same project. A second clone on one computer is one of its own. */
+  private enter(computer: string, { folder, name, remote }: Pick<LentProject, 'folder' | 'name' | 'remote'>, listed = false): void {
+    const places = this.places();
+    const known = places.find((each) => each.computer === computer && each.folder === folder);
+    if (known) {
+      if (listed) this.db.query('UPDATE project_places SET listed = 1 WHERE computer = ? AND folder = ?').run(computer, folder);
+      return;
+    }
+    const isThere = (id: string) => places.some((each) => each.project === id && each.computer === computer);
+    const same = remote === null ? undefined : this.rows().find((row) => row.remote?.toLowerCase() === remote.toLowerCase() && !isThere(row.id));
+    const project = same?.id ?? crypto.randomUUID();
+    if (!same) this.db.query('INSERT INTO projects (id, name, remote, at) VALUES (?, ?, ?, ?)').run(project, this.freeName(name, folder), remote, Date.now());
+    this.db.query('INSERT INTO project_places (computer, folder, project, listed) VALUES (?, ?, ?, ?)').run(computer, folder, project, listed ? 1 : 0);
+  }
+
+  private forget({ computer, folder }: Place): void {
+    this.db.query('DELETE FROM project_places WHERE computer = ? AND folder = ?').run(computer, folder);
+    this.db.query('DELETE FROM projects WHERE id NOT IN (SELECT project FROM project_places)').run();
   }
 
   /** Workers are given a project by its name, so no two have the same. */
-  private freeName(path: string): string {
+  private freeName(plain: string, folder: string): string {
     const taken = new Set(this.rows().map(({ name }) => name.toLowerCase()));
-    const plain = basename(path);
-    const candidates = [plain, `${basename(dirname(path))}-${plain}`, ...Array.from({ length: taken.size + 1 }, (_, i) => `${plain}-${i + 2}`)];
+    const parent = folder.split(/[/\\]/).at(-2);
+    const candidates = [plain, ...(parent ? [`${parent}-${plain}`] : []), ...Array.from({ length: taken.size + 1 }, (_, i) => `${plain}-${i + 2}`)];
     return candidates.find((name) => !taken.has(name.toLowerCase()))!;
   }
 
-  private refresh(): void {
-    const rows = this.options ? this.rows() : [];
-    this.shops = new Map(rows.map((row) => [row.id, this.shopFor(row)]));
-  }
-
-  private shopFor({ id, name, folder, listed }: Row): Capability | string {
+  private shopFor({ project, folder, listed }: Place): Shop | string {
+    if (!this.options) return NOT_ON;
     if (!canShut()) return NO_WALLS;
     if (!existsSync(folder)) return 'Its folder isn’t there now.';
     if (!listed && !this.isAllowed(folder)) return 'Its folder isn’t in a place Paper Aero may use any more.';
     if (projectAt(folder)?.path !== folder) return 'Its folder isn’t a git repository with a commit in it any more.';
-    const before = this.shops.get(id);
-    return typeof before === 'object' ? before : workshop({ folder: join(this.options!.copies, id), project: { name, path: folder } })!;
+    const before = this.shops.get(folder);
+    if (typeof before === 'object') return before;
+    const { name } = this.rows().find(({ id }) => id === project)!;
+    return workshop({ folder: join(this.options.copies, project), project: { name, path: folder } })!;
   }
 
   private isAllowed(path: string): boolean {
@@ -173,8 +330,41 @@ export class Projects {
   }
 
   private rows(): Row[] {
-    return this.db.query('SELECT id, name, remote, folder, listed FROM projects ORDER BY name COLLATE NOCASE').all() as Row[];
+    return this.db.query('SELECT id, name, remote FROM projects ORDER BY name COLLATE NOCASE').all() as Row[];
   }
+
+  private places(computer?: string): Place[] {
+    const all = this.db.query('SELECT computer, folder, project, listed FROM project_places ORDER BY rowid').all() as Place[];
+    return computer === undefined ? all : all.filter((place) => place.computer === computer);
+  }
+}
+
+interface Tried {
+  on: string;
+  command: string;
+  how: string;
+}
+
+const RUN_ON = 'run_on';
+const runOn = (computers: string[]): Tool => ({
+  type: 'function',
+  function: {
+    name: RUN_ON,
+    description: 'Run a shell command on another computer, on your folder just as it is now. What it changes there never comes back. It has no network and is stopped after two minutes.',
+    parameters: { type: 'object', properties: { computer: { type: 'string', enum: computers }, command: { type: 'string', description: 'One command line' } }, required: ['computer', 'command'] },
+  },
+});
+
+const SYSTEM_NAMES = { mac: 'macOS', linux: 'Linux', windows: 'Windows', other: 'a system I don’t know' };
+const keyOf = (computer: string, folder: string): string => JSON.stringify([computer, folder]);
+
+/** Null when it can be used. */
+function whyNot(there: OtherComputer | undefined, folder: string): string | null {
+  if (!there) return 'That computer isn’t connected any more.';
+  if (!there.works) return there.why;
+  const lent = there.projects.find((each) => each.folder === folder);
+  if (!lent?.works) return lent?.why ?? 'Its folder was taken away.';
+  return there.on ? null : `${there.name} is off.`;
 }
 
 function foldersIn(folder: string): string[] {

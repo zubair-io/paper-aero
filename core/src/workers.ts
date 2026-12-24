@@ -117,7 +117,11 @@ const MOST_HANDED_ON = 6_000;
 const MOST_UNREAD = 4;
 /** How often it tries again with half as much to read. */
 const MOST_SQUEEZES = 3;
+const MOST_CUTS = 3;
 const UNREAD = 'Your last tool call could not be read, so nothing happened. Make that one call again. If you have nothing left to do, write your answer without a tool.';
+const RAN_OUT = 'You ran out of room before that was finished, so nothing of it happened. Do it in smaller pieces: one short tool call at a time. For a long file, write a first part of it that is complete, and add to it with change_file.';
+const GO_ON = 'You ran out of room there. Go on from exactly where you stopped, without repeating anything or saying that you go on.';
+const CUT_SHORT = '(It ends here because the model ran out of room.)';
 const NOTHING_CAME = 'Nothing came from you. You have what you need: make the next tool call now, a different one from the last, or write the record of this step.';
 const RECORD = `Now write the record of this step for someone who wasn't there and wants to use it, in under 100 words: what there is, how to run it, what it did when you ran it, and what doesn't work or wasn't tried. Leave out how you got there, your own test mistakes and the code.`;
 const SHORT = `Write what the person reads first, in under 100 words and with no heading:
@@ -134,7 +138,14 @@ const SHORT_CHANGE = `The app shows them the change and asks for their yes itsel
 const SHORT_READ = `Write what the person reads first, in under 60 words and with no heading: what you found that the work needs, and anything left for them to decide. The other worker starts by itself with your report, so don't give them anything to do or say that the work isn't done.`;
 const TURNED_DOWN =
   'They said no to something you asked for in this work. That is their decision, and it is settled: say in a few words that it wasn’t done because they said no. Don’t ask for it again or suggest it as the next step.';
-const NOT_ALL = 'Some steps were never finished, so say so.';
+const NOT_ALL = 'Some steps were never finished, or changed and ran nothing, so say so.';
+const NOTHING_MADE = 'Nothing was changed or run in this step.';
+const NOTHING_YET =
+  '(Not from them: you haven’t changed or run anything in this step, only written about it. Words alone do nothing. Do it now with your tools, one call at a time. If it really was done before, run it to show that.)';
+/** As this program saw it, whatever the words after it say. */
+const cameToNothing = ({ text }: { text: string }): boolean => text.startsWith(UNFINISHED) || text.startsWith(NOTHING_MADE);
+/** How often it is told that words do nothing. */
+const MOST_REMINDED = 2;
 const UNFINISHED = 'This step isn’t finished. The model stopped answering part-way through it.';
 /** Building something takes many small steps. */
 const HANDS_ON_ROUNDS = 40;
@@ -719,7 +730,7 @@ export class Workers {
           {
             role: 'user',
             content: this.handsOn(worker)
-              ? `Split this work into steps by calling plan. Use one step if it's small, and at most 5. Each step leaves something that runs, and the next one builds on it. Make the smallest thing that does the job first, and end with a step that tests the whole thing against what was asked, with something you didn't make yourself where there is any. Title each step in two to five words, by what it makes.`
+              ? `Split this work into steps by calling plan. Use one step if it changes one file or is small in another way, and at most 5. Each step leaves something that runs, and the next one builds on it. Make the smallest thing that does the job first, and end with a step that tests the whole thing against what was asked, with something you didn't make yourself where there is any. Title each step in two to five words, by what it makes.`
               : `Split this work into parts by calling plan. ${length ? `They want about ${length} words in all, so use at most ${most} ${most === 1 ? 'part' : 'parts'}.` : "Use one part if it's small, and at most 5."} Each part is a different question that the task needs answered, titled in two to five words. Don't add an introduction, a summary or a conclusion: those are written for you.`,
           },
         ],
@@ -1060,6 +1071,8 @@ export class Workers {
     };
     for (let round = 0; round < CHECK_ROUNDS; round++) {
       const last = round === CHECK_ROUNDS - 1;
+      // Without tools there is no call that can break.
+      const offered = inPlainWords ? [] : last ? [form] : [...this.leftOf(outside.flatMap(({ tools }) => tools), outside, worker), form];
       let raw = '';
       const request = (): Promise<Reply> => {
         raw = '';
@@ -1068,9 +1081,8 @@ export class Workers {
           priority: LATER,
           signal,
           effort: 'medium',
-          turns: fitted(turns, room),
-          // Without tools there is no call that can break.
-          tools: inPlainWords ? [] : last ? [form] : [...this.leftOf(outside.flatMap(({ tools }) => tools), outside, worker), form],
+          turns: fitted(turns, room - sizeOf(offered)),
+          tools: offered,
           onText: (words) => (raw += words),
         }).catch((error: unknown) => {
           // Making room for an answer is no reason to forget what was read, or to stop reading.
@@ -1199,6 +1211,10 @@ export class Workers {
     let acted = !!held || part.text !== '';
     let spoken = '';
     let squeezed = 0;
+    let cuts = 0;
+    let goingOn = false;
+    let made = !!held || (part.text !== '' && !cameToNothing(part));
+    let reminded = 0;
     let room = this.room(worker);
     try {
       for (let round = 0; ; round++) {
@@ -1210,17 +1226,18 @@ export class Workers {
         let raw = '';
         let begun = false;
         const before = text;
+        const offered = round < most && !recording ? this.leftOf(tools, web, worker) : [];
         const asking = this.desk.ask(this.choice(worker), {
           purpose: 'worker',
           priority: LATER,
           signal,
           effort: 'medium',
-          turns: fitted(turns, room),
-          tools: round < most && !recording ? this.leftOf(tools, web, worker) : [],
+          turns: fitted(turns, room - sizeOf(offered)),
+          tools: offered,
           onText: (words) => {
             raw += words;
             if (/^\s*D?o?n?e?\.?\s*$/.test(raw) && carryingOn) return;
-            write(begun ? words : `${text ? '\n\n' : ''}${raw.trimStart()}`);
+            write(begun || goingOn ? words : `${text ? '\n\n' : ''}${raw.trimStart()}`);
             begun = true;
           },
         });
@@ -1238,6 +1255,18 @@ export class Workers {
           this.live.set(key, text);
           continue;
         }
+        goingOn = false;
+        if (reply.cut) {
+          const context = this.contextOf(worker);
+          if (!reply.tokensIn || reply.tokensIn + reply.tokensOut > context * 0.8) room /= 2;
+          if (++cuts <= MOST_CUTS && round < most) {
+            goingOn = !handsOn && raw.trim() !== '';
+            if (raw.trim()) turns.push({ role: 'assistant', content: raw });
+            turns.push({ role: 'user', content: goingOn ? GO_ON : recording ? `You ran out of room. Use fewer words. ${RECORD}` : RAN_OUT });
+            continue;
+          }
+          if (raw.trim()) write(`…\n\n${CUT_SHORT}`);
+        }
         const question = reply.toolCalls.find(({ function: { name } }) => name === 'ask_person');
         const input = question ? readArguments(question) : {};
         const asked = asText(input['question']);
@@ -1252,7 +1281,7 @@ export class Workers {
         if (handsOn && !reply.toolCalls.length && !raw.trim()) {
           // Often there was too much to read. It's also how some models get stuck on one thing.
           if (++unread > MOST_UNREAD || round >= most) {
-            write(recording ? spoken : UNFINISHED);
+            write((recording && spoken) || UNFINISHED);
             break;
           }
           room /= 2;
@@ -1262,6 +1291,7 @@ export class Workers {
         const inWords = recording ? [] : web.flatMap((capability) => (capability.fromWords?.(raw) ?? []).map((step) => ({ capability, ...step })));
         if (inWords.length && !reply.toolCalls.length) {
           const did: string[] = [];
+          made = true;
           for (const { capability, tool, input } of inWords) {
             this.set(worker.id, { doing: `${doing}. ${capability.doing(input)}` });
             did.push(await capability.use(tool, input, { worker, signal, opened, linked: this.linking(worker.id) }));
@@ -1270,9 +1300,21 @@ export class Workers {
           this.set(worker.id, { doing });
           continue;
         }
+        if (recording && this.isCall(worker, raw) && reminded < MOST_REMINDED && round < most) {
+          reminded++;
+          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `Your tools are put away, so that call did nothing. Only words now. ${RECORD}` });
+          continue;
+        }
         if (!reply.toolCalls.length && handsOn && !recording) {
+          const isCall = this.isCall(worker, raw);
+          if ((isCall || !made) && reminded < MOST_REMINDED && round < most) {
+            reminded++;
+            turns.push({ role: 'assistant', content: raw }, { role: 'user', content: isCall ? [UNREAD, ...web.flatMap(({ inWords }) => inWords ?? [])].join('\n\n') : NOTHING_YET });
+            continue;
+          }
           recording = true;
-          spoken = raw;
+          reminded = 0;
+          spoken = isCall ? '' : raw;
           turns.push({ role: 'assistant', content: raw }, { role: 'user', content: RECORD });
           continue;
         }
@@ -1284,6 +1326,7 @@ export class Workers {
           continue;
         }
         if (!reply.toolCalls.length) break;
+        made ||= reply.toolCalls.some(({ function: { name } }) => web.some(({ tools, looks }) => tools.some((tool) => tool.function.name === name) && !looks?.includes(name)));
         acted ||= reply.toolCalls.some((call) => acts.includes(call.function.name));
         if (!handsOn && raw.trim().length < ASIDE_CHARS) {
           text = before;
@@ -1318,8 +1361,10 @@ export class Workers {
         this.set(worker.id, { doing });
       }
       if (!text.trim()) throw new ModelError('The model stopped answering.', true);
+      if (handsOn && this.isCall(worker, text)) text = UNFINISHED;
+      const nothing = handsOn && !made && !text.startsWith(UNFINISHED);
       const title = titleNow(text, part.title);
-      this.savePart(worker.id, position, { title, text: [notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), ...web.flatMap((each) => each.receipt?.(worker) ?? [])].join('\n\n'), state: 'done', fault: '' });
+      this.savePart(worker.id, position, { title, text: [...(nothing ? [NOTHING_MADE] : []), notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), ...(await Promise.all(web.map((each) => each.receipt?.(worker) ?? ''))).filter(Boolean)].join('\n\n'), state: 'done', fault: '' });
       if (held) {
         // An answer they picked from the list was for this part. Anything else may matter to the parts before it.
         const alone = !worker.parts.some(({ state }, i) => i !== position && state === 'done');
@@ -1348,7 +1393,8 @@ export class Workers {
       signal.throwIfAborted();
       if (!ask) continue;
       this.set(worker.id, { summary: text });
-      this.askFor(worker, capability, null, ask);
+      const unmade = this.unmade(finished);
+      this.askFor(worker, capability, null, unmade.length ? { ...ask, mind: [`Not every step came to something. Nothing was made, or it wasn’t finished, in: ${unmade.join(', ')}`, ...ask.mind] } : ask);
       this.post(worker, text);
       return true;
     }
@@ -1359,8 +1405,13 @@ export class Workers {
   /** What answers one easy question is short and written for them, so a shorter version of it only adds a chance to go wrong. */
   private isItsOwnSummary(worker: Worker): boolean {
     const [part, another] = worker.parts;
-    if (!part || another || worker.summary || part.text.length > LONGEST_ANSWER || part.text.startsWith(UNFINISHED) || this.isCall(worker, part.text)) return false;
+    if (!part || another || worker.summary || part.text.length > LONGEST_ANSWER || this.unmade(worker).length > 0 || this.isCall(worker, part.text)) return false;
     return this.isLookup({ ...worker, words: theirPart(worker.task) });
+  }
+
+  /** The steps that came to nothing, as this program saw it. */
+  private unmade({ parts }: Worker): string[] {
+    return parts.filter(cameToNothing).map(({ title }) => title);
   }
 
   /** A model without tools sometimes writes the call it would have made. That is no report. */
@@ -1373,7 +1424,7 @@ export class Workers {
     this.set(worker.id, { state: 'working', doing: 'Writing the short version' });
     const uses = this.usesOf(worker);
     const really = uses.length ? ` What was really used, from the record: ${uses.join(' and ')}. The record counts over anything else, so say the same. Your tools are put away now because only the short version is left, not because they were missing.` : '';
-    const unfinished = worker.parts.some(({ text }) => text.startsWith(UNFINISHED)) ? ` ${NOT_ALL}` : '';
+    const unfinished = this.unmade(worker).length ? ` ${NOT_ALL}` : '';
     const refused = this.refusals(worker.id).length ? ` ${TURNED_DOWN}` : '';
     const form = worker.task.startsWith(READ_FIRST) ? SHORT_READ : this.handsOn(worker) ? SHORT_BUILT : SHORT;
     const choice = this.choice(worker);
@@ -1387,8 +1438,8 @@ export class Workers {
     ];
     const write = async (): Promise<string> => {
       let summary = '';
-      await this.desk.ask(choice, { purpose: 'worker', priority: LATER, signal, effort: 'low', turns, onText: (text) => (summary += text) });
-      return summary;
+      const { cut } = await this.desk.ask(choice, { purpose: 'worker', priority: LATER, signal, effort: 'low', turns, onText: (text) => (summary += text) });
+      return cut ? '' : summary;
     };
     const first = await write();
     if (this.isCall(worker, first)) return '';
@@ -1492,7 +1543,11 @@ export class Workers {
 
   /** How many characters fit in this worker's model, leaving space for what it writes. */
   private room(worker: Worker): number {
-    return (this.desk.byId(worker.model)?.model.context ?? 32_000) * CHARS_PER_TOKEN * 0.65;
+    return this.contextOf(worker) * CHARS_PER_TOKEN * 0.65;
+  }
+
+  private contextOf(worker: Worker): number {
+    return this.desk.byId(worker.model)?.model.context ?? 32_000;
   }
 
   private background(worker: Worker, more: Capability[] = []): string {
@@ -1648,7 +1703,7 @@ function inShort({ parts }: Worker): string {
 }
 
 export function looksLikeCall(text: string, names: string[]): boolean {
-  if (/<\/?(tool_call|function_call|function|invoke|parameter)s?\b[^>]*>|<\|[\w-]+\|>/i.test(text)) return true;
+  if (/<\/?(?:\w+:)?(tool_call|function_call|function|invoke|parameter)s?\b[^>]*>|<\|[\w-]+\|>/i.test(text)) return true;
   const bare = text.trim().replace(/^```\w*\s*|\s*```$/g, '');
   if (/^[{[]/.test(bare)) {
     try {
@@ -1939,14 +1994,22 @@ const FORGOTTEN = '[Left out to save space. Look again if you need it.]';
 const WORTH_SHORTENING = 300;
 const WORTH_CLIPPING = 1_500;
 
+const sizeOf = (sent: Turn | Tool[]): number => JSON.stringify(sent).length;
+
 /** Shortens the oldest things it read and wrote until everything fits. The latest few only get clipped, and only when that wasn't enough. */
 export function fitted(turns: Turn[], room: number): Turn[] {
-  const size = (turn: Turn) => JSON.stringify(turn).length;
-  let over = turns.reduce((sum, turn) => sum + size(turn), 0) - room;
+  const lastSaid = turns.findLastIndex(({ role }) => role === 'assistant');
+  let over = turns.reduce((sum, turn) => sum + sizeOf(turn), 0) - room;
   const shorter = turns.map((turn, i) => {
     if (over <= 0 || i >= turns.length - 4) return turn;
     const short = shortened(turn);
-    over -= size(turn) - size(short);
+    over -= sizeOf(turn) - sizeOf(short);
+    return short;
+  }).map((turn, i) => {
+    // Long files it wrote a moment ago are in its folder. Only the very last has to stay whole.
+    if (over <= 0 || turn.role !== 'assistant' || i === lastSaid) return turn;
+    const short = shortened(turn);
+    over -= sizeOf(turn) - sizeOf(short);
     return short;
   });
   return shorter

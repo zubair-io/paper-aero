@@ -85,3 +85,41 @@ describe('a tool call the model wrote wrongly', () => {
     expect(wholePiece(home.workers.byNumber(1)!)).toStartWith('# Lenses\n\nThe 35 is sharper.\n\n---');
   });
 });
+
+describe('an answer that ran out of room', () => {
+  test('is known, and half a tool call in it is dropped', async () => {
+    const lines = [
+      { choices: [{ delta: { content: 'Now the file.', tool_calls: [{ index: 0, id: '1', function: { name: 'run', arguments: '{"command": "ec' } }] } }] },
+      { choices: [{ delta: {}, finish_reason: 'length' }] },
+    ];
+    const server = Bun.serve({ port: 0, fetch: () => new Response(lines.map((line) => `data: ${JSON.stringify(line)}\n\n`).join('')) });
+    const model = new CompatibleModel(`http://localhost:${server.port}/v1`, undefined, 'test');
+    expect(await model.reply([], [RUN], new AbortController().signal, () => {})).toEqual({ toolCalls: [], tokensIn: 0, tokensOut: 0, cut: true });
+    await server.stop(true);
+  });
+
+  test('is gone on with in a worker’s part, and said in Chat', async () => {
+    const parts = ['The 35 is sharp', 'er at the edges.'];
+    let heard = '';
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'hand_off')) {
+          if (String(turns.at(-1)!.content).startsWith('Tell')) return (write('Once upon a'), { cut: true });
+          return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Lenses', task: 'Compare lenses', difficulty: 2 });
+        }
+        if (has(tools, 'plan')) return call('plan', { parts: ['Lenses'] });
+        if (!has(tools, 'ask_person') || !parts.length) return write('Take the 35.');
+        if (parts.length === 1) heard = String(turns.at(-1)!.content);
+        write(parts.shift()!);
+        return parts.length ? { cut: true } : {};
+      }),
+    );
+    home.say('Compare my lenses.');
+    await home.idle();
+    expect(wholePiece(home.workers.all()[0]!)).toContain('The 35 is sharper at the edges.');
+    expect(heard).toContain('exactly where you stopped');
+    const { id } = home.say('Tell me a story.');
+    await home.idle();
+    expect(home.store.answerTo(id)!.text).toContain('Once upon a…\n\n(The model ran out of room');
+  });
+});

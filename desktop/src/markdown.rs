@@ -214,20 +214,20 @@ mod tests {
 
     #[test]
     fn reads_paragraphs_marks_and_links() {
-        let blocks = parse("Say **hi** to [Maple](https://maple.lawrence.io) and `cargo`.");
+        let blocks = parse("Say **hi** to [Home](https://example.com) and `cargo`.");
         let [Block::Paragraph(text)] = &blocks[..] else {
             panic!("{blocks:?}")
         };
-        assert_eq!(text.text, "Say hi to Maple and cargo.");
+        assert_eq!(text.text, "Say hi to Home and cargo.");
         assert_eq!(
             text.marks,
             vec![
                 (4..6, Mark::Strong),
-                (10..15, Mark::Link(0)),
-                (20..25, Mark::Code)
+                (10..14, Mark::Link(0)),
+                (19..24, Mark::Code)
             ]
         );
-        assert_eq!(text.links, ["https://maple.lawrence.io"]);
+        assert_eq!(text.links, ["https://example.com"]);
     }
 
     #[test]

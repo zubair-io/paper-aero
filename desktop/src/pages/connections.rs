@@ -1,0 +1,734 @@
+//! Everything the home is connected to: computers, the projects on them, and data.
+use super::{Go, Page, sheet};
+use crate::conversation::{Conversation, News};
+use crate::home::Client;
+use crate::lending::{Lending, State};
+use crate::select::ring;
+use crate::sign_in::{self, Place as Typed};
+use crate::theme::{LIGHT, Theme};
+use crate::when::describe_time;
+use gpui::{
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    PathPromptOptions, Role, SharedString, Stateful, Subscription, Window, div, prelude::*, px,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+const NOT_READ: &str = "This home couldn’t say what it’s connected to.";
+const NOT_CHANGED: &str = "That didn’t work. Try once more.";
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Connected {
+    /// Whether this device may add projects and take them off.
+    may_add: bool,
+    computers: Vec<Computer>,
+    projects: Vec<Project>,
+    data: Vec<Data>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Computer {
+    id: String,
+    name: String,
+    is_home: bool,
+    on: bool,
+    /// When it was last on, in milliseconds since 1970.
+    seen: Option<i64>,
+    /// Why it can't do work, when it can't.
+    why: Option<String>,
+    /// The projects it offers, while it waits for a yes.
+    asks: Option<Vec<Offer>>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Offer {
+    name: String,
+    #[serde(default)]
+    folder: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Project {
+    id: String,
+    name: String,
+    places: Vec<Place>,
+}
+
+/// A project's folder on one computer.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Place {
+    computer: String,
+    #[serde(default)]
+    folder: String,
+    why: Option<String>,
+    /// It is listed in the home's settings, so it can only be taken off there.
+    from_settings: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+struct Data {
+    id: String,
+    name: String,
+    #[serde(default)]
+    about: String,
+    #[serde(rename = "where", default)]
+    place: String,
+    problem: Option<String>,
+    /// The page to change it on.
+    page: Option<String>,
+}
+
+/// Projects on the home that could be added.
+#[derive(Debug, Deserialize)]
+struct Around {
+    /// Whether the home's settings name folders to look in.
+    within: bool,
+    found: Vec<Found>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct Found {
+    folder: String,
+    name: String,
+}
+
+impl Connected {
+    fn computer(&self, id: &str) -> &str {
+        self.computers
+            .iter()
+            .find(|computer| computer.id == id)
+            .map_or("Another computer", |computer| &computer.name)
+    }
+
+    /// Another computer decides itself which folders it offers.
+    fn is_home(&self, id: &str) -> bool {
+        self.computers
+            .iter()
+            .any(|computer| computer.id == id && computer.is_home)
+    }
+}
+
+impl Computer {
+    fn standing(&self) -> String {
+        let on = match (self.on, self.seen) {
+            (true, _) => "On now".into(),
+            (false, Some(seen)) => format!("Off. Last seen {}", describe_time(seen)),
+            (false, None) => "Off".to_string(),
+        };
+        match self.is_home {
+            true => format!("{on}. Paper Aero runs here"),
+            false => on,
+        }
+    }
+}
+
+pub struct ConnectionsPage {
+    theme: Theme,
+    focus: FocusHandle,
+    client: Client,
+    /// The home is this computer, so a folder picked here is a folder there.
+    home_is_here: bool,
+    lending: Entity<Lending>,
+    connected: Option<Connected>,
+    around: Option<Around>,
+    /// How often the home was asked. An older answer that comes in later is dropped.
+    asked: usize,
+    problem: Option<String>,
+    _watching: [Subscription; 2],
+}
+
+impl EventEmitter<Go> for ConnectionsPage {}
+
+impl Focusable for ConnectionsPage {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl ConnectionsPage {
+    pub fn new(
+        client: Client,
+        conversation: Entity<Conversation>,
+        lending: Entity<Lending>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let news = cx.subscribe(&conversation, |page, _, news, cx| {
+            if matches!(news, News::ConnectionsChanged) {
+                page.read(cx);
+            }
+        });
+        let lent = cx.observe(&lending, |_, _, cx| cx.notify());
+        let mut page = Self {
+            theme: Theme::dark(),
+            focus,
+            home_is_here: client.home().is_here(),
+            lending,
+            client,
+            connected: None,
+            around: None,
+            asked: 0,
+            problem: None,
+            _watching: [news, lent],
+        };
+        page.read(cx);
+        page
+    }
+
+    fn read(&mut self, cx: &mut Context<Self>) {
+        self.ask("GET", "/connected".into(), None, NOT_READ, cx);
+    }
+
+    /// Each of these answers with how things stand after it.
+    fn ask(
+        &mut self,
+        method: &'static str,
+        path: String,
+        body: Option<serde_json::Value>,
+        otherwise: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.asked += 1;
+        let asked = self.asked;
+        let answer = self.answer(method, path, body, otherwise, cx);
+        cx.spawn(async move |page, cx| {
+            let answer = answer.await;
+            let _ = page.update(cx, |page, cx| {
+                if asked != page.asked {
+                    return;
+                }
+                match answer {
+                    Ok(connected) => page.take(connected, cx),
+                    Err(problem) => page.problem = Some(problem),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn answer<T: serde::de::DeserializeOwned + Send + 'static>(
+        &self,
+        method: &'static str,
+        path: String,
+        body: Option<impl Serialize + Send + 'static>,
+        otherwise: &'static str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Task<Result<T, String>> {
+        let client = self.client.clone();
+        cx.background_spawn(async move { client.ask(method, &path, body.as_ref(), otherwise) })
+    }
+
+    fn take(&mut self, connected: Connected, cx: &mut Context<Self>) {
+        let look = connected.may_add && !self.home_is_here;
+        self.connected = Some(connected);
+        self.problem = None;
+        if !look {
+            return;
+        }
+        let around =
+            self.answer::<Around>("GET", "/projects/found".into(), None::<()>, NOT_READ, cx);
+        cx.spawn(async move |page, cx| {
+            let around = around.await.ok();
+            let _ = page.update(cx, |page, cx| {
+                page.around = around;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Lets someone pick a folder on this computer.
+    fn pick(
+        &mut self,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &str, &mut Context<Self>) + 'static,
+    ) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add".into()),
+        });
+        cx.spawn(async move |page, cx| {
+            let Ok(Ok(Some(folders))) = picked.await else {
+                return;
+            };
+            let Some(folder) = folders.into_iter().next() else {
+                return;
+            };
+            let _ = page.update(cx, |page, cx| match folder.to_str() {
+                Some(folder) => then(page, folder, cx),
+                None => {
+                    page.problem = Some("That folder’s name can’t be used.".into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn add(&mut self, folder: &str, cx: &mut Context<Self>) {
+        let body = json!({ "folder": folder });
+        self.ask("POST", "/projects".into(), Some(body), NOT_CHANGED, cx);
+    }
+
+    fn take_off(&mut self, project: &str, computer: &str, cx: &mut Context<Self>) {
+        let path = format!("/projects/{project}/places/{computer}");
+        self.ask("DELETE", path, None, NOT_CHANGED, cx);
+    }
+}
+
+/// This computer, and the others.
+impl ConnectionsPage {
+    fn let_in(&mut self, computer: &str, cx: &mut Context<Self>) {
+        let path = format!("/computers/{computer}/let-in");
+        self.ask("POST", path, None, NOT_CHANGED, cx);
+    }
+
+    fn remove(&mut self, computer: &str, cx: &mut Context<Self>) {
+        let path = format!("/computers/{computer}");
+        self.ask("DELETE", path, None, NOT_CHANGED, cx);
+    }
+
+    /// Lets the home use this computer. A home without a page to say yes on makes a link instead,
+    /// which someone copies.
+    fn lend(&mut self, cx: &mut Context<Self>) {
+        let home = self.client.home().clone();
+        if home.paths.connect.is_some() {
+            return self
+                .lending
+                .update(cx, |lending, cx| lending.approve(&home, cx));
+        }
+        let copied = cx.read_from_clipboard().and_then(|copied| copied.text());
+        let link = copied.filter(|copied| matches!(sign_in::place(copied), Ok(Typed::Link { .. })));
+        match link {
+            Some(link) => self
+                .lending
+                .update(cx, |lending, cx| lending.use_link(link, cx)),
+            None => self.problem = Some("Copy a link from the home first.".into()),
+        }
+        cx.notify();
+    }
+}
+
+/// Drawing.
+impl ConnectionsPage {
+    fn section(&self, name: &'static str) -> Div {
+        div().mb(px(44.0)).child(
+            div()
+                .id(name)
+                .role(Role::Heading)
+                .aria_level(2)
+                .mb(px(6.0))
+                .font_family(LIGHT)
+                .text_size(px(28.0))
+                .line_height(px(34.0))
+                .child(name),
+        )
+    }
+
+    fn quiet(&self, words: impl Into<SharedString>) -> Div {
+        div()
+            .text_size(px(15.0))
+            .line_height(px(21.0))
+            .text_color(self.theme.ink_3)
+            .child(words.into())
+    }
+
+    fn wrong(&self, words: &str) -> Div {
+        self.quiet(words.to_string()).text_color(self.theme.ink_2)
+    }
+
+    /// A name with lines under it and maybe something to press beside it.
+    fn row(&self, name: &str, under: Vec<Div>, press: Option<AnyElement>) -> Div {
+        div()
+            .py(px(10.0))
+            .flex()
+            .gap(px(24.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .when(!name.is_empty(), |row| {
+                        row.child(SharedString::from(name.to_string()))
+                    })
+                    .children(under),
+            )
+            .children(press)
+    }
+
+    fn button(&self, id: String, words: impl Into<SharedString>) -> Stateful<Div> {
+        let ink = self.theme.ink;
+        ring(div().id(SharedString::from(id)), &self.theme)
+            .role(Role::Button)
+            .tab_index(0)
+            .min_h(px(44.0))
+            .mx(px(-8.0))
+            .px(px(6.0))
+            .rounded(px(6.0))
+            .flex()
+            .flex_none()
+            .items_center()
+            .cursor_pointer()
+            .text_size(px(13.0))
+            .font_weight(FontWeight::BOLD)
+            .text_color(self.theme.ink_2)
+            .hover(move |button| button.text_color(ink))
+            .child(words.into())
+    }
+
+    fn render_computer(&self, computer: &Computer, may: bool, cx: &mut Context<Self>) -> Div {
+        let mut under = vec![self.quiet(computer.standing())];
+        under.extend(computer.why.as_deref().map(|why| self.wrong(why)));
+        if let Some(offers) = &computer.asks {
+            under.push(self.wrong(
+                "It wants to be used for your projects. Workers could then change these there, \
+                 each in a copy, and nothing goes in without your yes.",
+            ));
+            if offers.is_empty() {
+                under.push(self.quiet("No project was picked on it yet."));
+            }
+            under.extend(offers.iter().map(|offer| {
+                self.quiet(match offer.folder.is_empty() {
+                    true => offer.name.clone(),
+                    false => format!("{}, in {}", offer.name, offer.folder),
+                })
+            }));
+            if may {
+                under.push(self.render_answers(computer, cx));
+            }
+        }
+        let press = (may && !computer.is_home && computer.asks.is_none()).then(|| {
+            let id = computer.id.clone();
+            self.button(format!("remove-{id}"), "Remove")
+                .aria_label(SharedString::from(format!("Remove {}", computer.name)))
+                .on_click(cx.listener(move |page, _, _, cx| page.remove(&id, cx)))
+                .into_any_element()
+        });
+        self.row(&computer.name, under, press)
+    }
+
+    /// The yes and the no for a computer that asks.
+    fn render_answers(&self, computer: &Computer, cx: &mut Context<Self>) -> Div {
+        let (yes, no) = (computer.id.clone(), computer.id.clone());
+        div()
+            .flex()
+            .gap(px(28.0))
+            .child(
+                self.button(format!("use-{yes}"), format!("Use {}", computer.name))
+                    .text_color(self.theme.accent)
+                    .on_click(cx.listener(move |page, _, _, cx| page.let_in(&yes, cx))),
+            )
+            .child(
+                self.button(format!("refuse-{no}"), "Don’t")
+                    .aria_label(SharedString::from(format!("Don’t use {}", computer.name)))
+                    .on_click(cx.listener(move |page, _, _, cx| page.remove(&no, cx))),
+            )
+    }
+
+    /// What this computer lends to the home.
+    fn render_lending(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let lending = self.lending.read(cx);
+        if !lending.can() {
+            return None;
+        }
+        let home = self.client.home().name();
+        let mut section = self.section("This computer").children(
+            lending
+                .problem
+                .iter()
+                .map(|problem| self.wrong(problem).text_color(self.theme.active)),
+        );
+        if lending.is_approving() {
+            return Some(
+                section
+                    .child(self.quiet(format!("Say yes in your browser, at {home}.")))
+                    .child(
+                        div()
+                            .flex()
+                            .child(self.button("stop-asking".into(), "Cancel").on_click(
+                                cx.listener(|page, _, _, cx| {
+                                    page.lending.update(cx, |lending, cx| lending.cancel(cx))
+                                }),
+                            )),
+                    ),
+            );
+        }
+        let begin = |words: &'static str| {
+            self.button("lend".into(), words)
+                .text_color(self.theme.accent)
+                .on_click(cx.listener(|page, _, _, cx| page.lend(cx)))
+        };
+        let by_link = self.client.home().paths.connect.is_none();
+        let how = "Make a link under Devices in the web app and copy it first.";
+        let Some(at) = &lending.lent.home else {
+            section = section
+                .children(
+                    lending
+                        .left
+                        .as_deref()
+                        .map(|left| self.quiet(left.trim().to_string())),
+                )
+                .child(self.quiet(
+                    "Paper Aero can work on projects on this computer too, while this app is open. \
+                     You pick the folders. Workers change them in a copy, and nothing goes in \
+                     without your yes.",
+                ))
+                .children(by_link.then(|| self.quiet(how)));
+            return Some(section.child(div().flex().child(begin("Use this computer"))));
+        };
+        let at = at.split("://").last().unwrap_or(at);
+        let state = lending.standing.as_ref().map(|standing| standing.state);
+        let ended = state == Some(State::Ended);
+        section = section.child(self.quiet(match state {
+            None => "Starting".to_string(),
+            Some(State::Asking) => {
+                format!("Waiting for your yes, on the Connections page at {at}.")
+            }
+            Some(State::In) => format!("{at} can use this computer while this app is open."),
+            Some(State::Away) => format!("{at} can’t be reached. Trying again."),
+            Some(State::Ended) => format!("{at} can’t use this computer any more."),
+        }));
+        let why = lending.standing.as_ref().and_then(|now| now.why.as_deref());
+        section = section
+            .children(why.map(|why| self.wrong(why)))
+            .children((ended && by_link).then(|| self.quiet(how)))
+            .children(ended.then(|| div().flex().child(begin("Connect again"))));
+        if lending.lent.folders.is_empty() {
+            section = section.child(self.quiet("No folder is picked yet."));
+        }
+        let folders = lending.lent.folders.iter().map(|lent| {
+            let mut under = vec![self.quiet(lent.folder.clone())];
+            under.extend(lent.why.as_deref().map(|why| self.wrong(why)));
+            let folder = lent.folder.clone();
+            let remove = self
+                .button(format!("take-back-{folder}"), "Remove")
+                .aria_label(SharedString::from(format!("Remove {}", lent.name)))
+                .on_click(cx.listener(move |page, _, _, cx| {
+                    let folder = folder.clone();
+                    page.lending
+                        .update(cx, |lending, cx| lending.remove(folder, cx))
+                }));
+            self.row(&lent.name, under, Some(remove.into_any_element()))
+        });
+        let add = self
+            .button("lend-folder".into(), "Add a folder")
+            .text_color(self.theme.accent)
+            .on_click(cx.listener(|page, _, _, cx| {
+                page.pick(cx, |page, folder, cx| {
+                    let folder = folder.to_string();
+                    page.lending
+                        .update(cx, |lending, cx| lending.add(folder, cx))
+                })
+            }));
+        let stop = self
+            .button("stop-lending".into(), "Stop using this computer")
+            .on_click(cx.listener(|page, _, _, cx| {
+                page.lending
+                    .update(cx, |lending, cx| lending.disconnect(cx))
+            }));
+        Some(
+            section
+                .children(folders)
+                .child(div().flex().gap(px(28.0)).child(add).child(stop)),
+        )
+    }
+
+    fn render_project(
+        &self,
+        connected: &Connected,
+        project: &Project,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div().children(project.places.iter().enumerate().map(|(at, place)| {
+            let on = connected.computer(&place.computer);
+            let mut under = vec![self.quiet(match place.folder.is_empty() {
+                true => format!("On {on}"),
+                false => format!("On {on}, in {}", place.folder),
+            })];
+            under.extend(place.why.as_deref().map(|why| self.wrong(why)));
+            if place.from_settings && connected.may_add {
+                under.push(self.quiet("Listed in the home’s settings"));
+            }
+            let (id, computer) = (project.id.clone(), place.computer.clone());
+            let press = (connected.may_add
+                && !place.from_settings
+                && connected.is_home(&place.computer))
+            .then(|| {
+                self.button(format!("take-off-{id}-{computer}"), "Take off")
+                    .aria_label(SharedString::from(format!(
+                        "Take {} off {on}",
+                        project.name
+                    )))
+                    .on_click(cx.listener(move |page, _, _, cx| page.take_off(&id, &computer, cx)))
+                    .into_any_element()
+            });
+            let name = if at == 0 { &project.name } else { "" };
+            self.row(name, under, press)
+        }))
+    }
+
+    fn render_adding(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.home_is_here {
+            let pick = self
+                .button("pick".into(), "Add a project")
+                .text_color(self.theme.accent)
+                .on_click(cx.listener(|page, _, _, cx| {
+                    page.pick(cx, |page, folder, cx| page.add(folder, cx))
+                }));
+            return Some(div().flex().child(pick));
+        }
+        let around = self.around.as_ref()?;
+        if !around.within {
+            return Some(self.quiet(
+                "To add projects from here, name the folder they’re in in the home’s settings.",
+            ));
+        }
+        let found = around.found.iter().map(|found| {
+            let folder = found.folder.clone();
+            let add = self
+                .button(format!("add-{folder}"), "Add")
+                .aria_label(SharedString::from(format!("Add {}", found.name)))
+                .text_color(self.theme.accent)
+                .on_click(cx.listener(move |page, _, _, cx| page.add(&folder, cx)));
+            let under = vec![self.quiet(found.folder.clone())];
+            self.row(&found.name, under, Some(add.into_any_element()))
+        });
+        (!around.found.is_empty()).then(|| {
+            div()
+                .mt(px(16.0))
+                .child(self.quiet("Also on the home"))
+                .children(found)
+        })
+    }
+
+    fn render_data(&self, data: &Data, cx: &mut Context<Self>) -> Div {
+        let mut under = Vec::new();
+        for words in [&data.about, &data.place] {
+            if !words.is_empty() {
+                under.push(self.quiet(words.clone()));
+            }
+        }
+        under.extend(data.problem.as_deref().map(|problem| self.wrong(problem)));
+        let press = match data.page.as_deref() {
+            Some("models") => Some(
+                self.button(format!("change-{}", data.id), "Change")
+                    .aria_label(SharedString::from(format!("Change {}", data.name)))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Go::Page(Page::Models))))
+                    .into_any_element(),
+            ),
+            Some(_) => {
+                under.push(self.quiet("You can change it in the web app"));
+                None
+            }
+            None => None,
+        };
+        self.row(&data.name, under, press)
+    }
+
+    fn render_connected(&self, connected: &Connected, cx: &mut Context<Self>) -> Div {
+        let mut projects = self.section("Projects");
+        if connected.projects.is_empty() {
+            projects = projects.child(self.quiet(
+                "None yet. Workers can change the projects you add, each in a copy, and nothing \
+                 goes in without your yes.",
+            ));
+        }
+        let mut data = self.section("Data");
+        if connected.data.is_empty() {
+            data = data.child(self.quiet("None yet. You connect data in the web app."));
+        }
+        let adding = connected.may_add.then(|| self.render_adding(cx)).flatten();
+        div()
+            .child(
+                self.section("Computers").children(
+                    connected
+                        .computers
+                        .iter()
+                        .map(|computer| self.render_computer(computer, connected.may_add, cx)),
+                ),
+            )
+            .children(self.render_lending(cx))
+            .child(
+                projects
+                    .children(
+                        connected
+                            .projects
+                            .iter()
+                            .map(|project| self.render_project(connected, project, cx)),
+                    )
+                    .children(adding),
+            )
+            .child(data.children(connected.data.iter().map(|data| self.render_data(data, cx))))
+    }
+}
+
+impl Render for ConnectionsPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = div()
+            .text_size(px(17.0))
+            .line_height(px(26.0))
+            .children(self.problem.clone().map(|problem| {
+                div()
+                    .id("problem")
+                    .role(Role::Alert)
+                    .mb(px(20.0))
+                    .text_color(self.theme.active)
+                    .child(SharedString::from(problem))
+            }))
+            .children(
+                self.connected
+                    .as_ref()
+                    .map(|connected| self.render_connected(connected, cx)),
+            );
+        div().size_full().track_focus(&self.focus).child(sheet(
+            &self.theme,
+            Some("Connections".into()),
+            body,
+            cx,
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_what_the_home_is_connected_to() {
+        let connected: Connected = serde_json::from_value(json!({
+            "mayAdd": true,
+            "computers": [
+                { "id": "home", "name": "Studio", "system": "mac", "isHome": true, "on": true,
+                  "seen": null, "works": true, "why": null },
+                { "id": "b", "name": "Laptop", "system": "linux", "isHome": false, "on": false,
+                  "seen": null, "works": false, "why": "It’s asleep.",
+                  "asks": [{ "name": "greeter", "folder": "/g", "remote": null }] },
+            ],
+            "projects": [{ "id": "p", "name": "greeter", "remote": null, "places": [
+                { "computer": "home", "folder": "/greeter", "works": true, "why": null, "fromSettings": true },
+            ] }],
+            "data": [{ "id": "d", "name": "Calendar", "about": "Your events", "where": "On the home",
+                "problem": null, "page": "plugins" }],
+        }))
+        .unwrap();
+        let [home, laptop] = &connected.computers[..] else {
+            panic!("there are two")
+        };
+        assert_eq!(home.standing(), "On now. Paper Aero runs here");
+        assert_eq!(laptop.standing(), "Off");
+        assert!(home.asks.is_none());
+        assert_eq!(laptop.asks.as_ref().unwrap()[0].name, "greeter");
+        assert!(connected.is_home("home") && !connected.is_home("b"));
+        assert_eq!(connected.computer("home"), "Studio");
+        assert_eq!(connected.computer("gone"), "Another computer");
+        assert!(connected.projects[0].places[0].from_settings);
+        assert_eq!(connected.data[0].place, "On the home");
+    }
+}
