@@ -1214,6 +1214,8 @@ export class Workers {
     this.set(id, { state: 'working', doing: 'Writing the short version' });
     const worker = this.get(id)!;
     let summary = '';
+    const uses = this.usesOf(worker);
+    const really = uses.length ? ` What was really used, from the record: ${uses.join(' and ')}. The record counts over anything else, so say the same. Your tools are put away now because only the short version is left, not because they were missing.` : '';
     const unfinished = worker.parts.some(({ text }) => text.startsWith(UNFINISHED)) ? ` ${NOT_ALL}` : '';
     const choice = this.choice(worker);
     await this.desk.ask(choice, {
@@ -1225,14 +1227,14 @@ export class Workers {
         { role: 'system', content: this.background(worker) },
         {
           role: 'user',
-          content: `${this.written(worker, -1)}\n\nThe work is finished. ${this.handsOn(worker) ? SHORT_BUILT : SHORT}${unfinished}${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
+          content: `${this.written(worker, -1)}\n\nThe work is finished. ${this.handsOn(worker) ? SHORT_BUILT : SHORT}${really}${unfinished}${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
         },
       ],
       onText: (text) => (summary += text),
     });
     if (this.pending(worker.id).length) return false;
     const text = this.onlyOpened(worker, summary.trim()) || worker.parts[0]!.text.split('\n\n')[0]!;
-    if (!this.handsOn(worker)) this.set(worker.id, { basis: [describeBasis(this.get(worker.id)!, this.usesOf(worker)), this.timesChecked(worker) === UNCHECKED && NOT_CHECKED].filter(Boolean).join(' ') });
+    if (!this.handsOn(worker)) this.set(worker.id, { basis: [describeBasis(this.get(worker.id)!, uses), this.timesChecked(worker) === UNCHECKED && NOT_CHECKED].filter(Boolean).join(' ') });
     const finished = { ...this.get(worker.id)!, summary: text };
     for (const capability of this.having(worker)) {
       const ask = await capability.whenDone?.(finished);
@@ -1457,7 +1459,7 @@ export function describeWorker(worker: Worker, now = Date.now()): string {
   const name = `Worker ${number}, "${title}"`;
   const ago = ended ? `${Math.max(1, Math.round((now - ended) / 60_000))} min ago` : '';
   // A project's short version was written before their yes or no, so what came of that goes with it.
-  const since = can.some((each) => each.startsWith('project:')) && basis ? ` What came of it after that, which counts over the short version: ${JSON.stringify(basis)}` : '';
+  const since = can.some((each) => /^(project|plugin):/.test(each)) && basis ? ` What came of it after that, which counts over the short version: ${JSON.stringify(basis)}` : '';
   if (state === 'done') return `${name}: finished ${ago}. Its short version: ${JSON.stringify(summary)}${since}${basis?.includes(NOT_CHECKED) ? ' The model couldn’t check this one, so say that when you tell them about it.' : ''}`;
   if (state === 'failed') return `${name}: failed ${ago}. ${error}`;
   if (state === 'stopped') return `${name}: stopped by them ${ago}.`;

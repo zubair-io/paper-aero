@@ -419,6 +419,56 @@ describe('a worker with one', () => {
     expect(() => open({ secret: 'short' })).toThrow('32 characters');
   });
 
+  test('the short version and the main conversation are told what was really used', async () => {
+    const server = calendar();
+    const heard = { short: '', main: '' };
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        const text = all(turns);
+        if (has(tools, 'plan')) return call('plan', { parts: ['The day'] });
+        if (text.includes('The work is finished')) return (heard.short = String(turns.at(-1)!.content)), write('There was no calendar to look in.');
+        if (has(tools, 'ask_person')) return turns.at(-1)!.role === 'tool' ? write('Dentist at 10:00.') : call('calendar__list_events', {});
+        if (text.includes('Did it work')) return (heard.main = text), write('Yes.');
+        if (turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off')) return write('A worker has it.');
+        return call('hand_off', { title: 'My day', task: 'Look at the day', difficulty: 1, needs: ['plugin:calendar'] });
+      }),
+    );
+    await connect(home, server.url);
+    home.say('What is on today?');
+    await home.idle();
+    home.say('Did it work');
+    await home.idle();
+    expect(heard.short).toMatch(/from the record: Calendar \(list_events\)/);
+    expect(heard.main).toContain('counts over the short version');
+    expect(heard.main).toContain('Calendar (list_events)');
+  });
+
+  test('what a report left out is looked up again instead of not known', async () => {
+    const mail = { name: 'mail', summary: 'read their mail', about: 'You can read mail.', tools: [{ type: 'function' as const, function: { name: 'read_mail', description: '', parameters: {} } }], readsOutside: false, isPrivate: true, doing: () => '', use: async () => 'The code is 4471.' };
+    const ask = async (capabilities: (typeof mail)[], answers: string[]) => {
+      let rounds = 0;
+      const home = openWith(
+        scripted(async (turns, write, _, tools) => {
+          if (has(tools, 'plan')) return call('plan', { parts: ['Code'] });
+          if (has(tools, 'ask_person') || all(turns).includes('The work is finished')) return write('The code is 4471.');
+          if (turns.at(-1)!.role === 'tool') return write('I’m having it looked up.');
+          rounds++;
+          if (String(turns.at(-1)!.content).includes('Not from them') && answers.length === 1) return call('hand_off', { title: 'Door code', task: 'Find the code', difficulty: 1, needs: ['mail'] });
+          return write(answers[rounds - 1] ?? 'Too often.');
+        }),
+        folder(),
+        { capabilities },
+      );
+      const { id } = home.say('What was the code for the door?');
+      await home.idle();
+      return { rounds, workers: home.workers.all().length, answer: home.store.answerTo(id)!.text };
+    };
+    const missing = 'I don’t know. No door code was mentioned anywhere in this conversation.';
+    expect(await ask([mail], [missing])).toEqual({ rounds: 2, workers: 1, answer: 'I’m having it looked up.' });
+    expect(await ask([mail], [missing, 'I don’t know, and it isn’t in your mail.'])).toEqual({ rounds: 2, workers: 0, answer: 'I don’t know, and it isn’t in your mail.' });
+    expect(await ask([], [missing])).toEqual({ rounds: 1, workers: 0, answer: missing });
+  });
+
   describe('after something private came in', () => {
     const SECRET = 'the code is 4471';
     const tool = (name: string) => ({ type: 'function' as const, function: { name, description: '', parameters: {} } });

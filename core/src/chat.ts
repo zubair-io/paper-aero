@@ -37,6 +37,10 @@ const ASKED_ALREADY =
 const sendsOut = (task: string, where: string): string => `“${task}” may have something from your own things in it. May I send it to ${where}?`;
 const SENT_OUT = /^“([^”]*)” may have something from your own things in it\. May I send it to ([^]+)\?$/;
 const MOST_SENT = 600;
+/** It says it can't tell. What someone looked at for them may still hold it. */
+const CANT_SAY = /\b(i (don['’]t|do not) (know|have|see|recall)|i (can['’]t|cannot|couldn['’]t) (see|find|tell)|(not|never|isn['’]t|wasn['’]t) (been )?(mentioned|included|given|stated)|no .{1,60} (was|were|is) (mentioned|included|given|stated))\b/i;
+const lookAgain = (places: Capability[]): string =>
+  `You said you can't tell. A worker's report leaves things out, so what they want may still be where a worker can look: ${places.map(({ name, summary }) => `${name} (${summary})`).join('; ')}. If it could be there, call hand_off now with that in needs and say in one sentence that you're having it looked up. If it couldn't, answer again.`;
 const RETRY_AFTER_MS = [1_000, 4_000];
 /** A short message that only tells it to do something. Once that is said and done, more words only repeat it. */
 const isOneAsk = (text: string) => !text.includes('?') && text.length < 160 && text.trim().split(/[.!]\s+|\n+/).length <= 2;
@@ -215,11 +219,13 @@ export class Chat {
       used.tokensIn += reply.tokensIn;
       used.tokensOut += reply.tokensOut;
       if (!reply.toolCalls.length) {
+        const places = situation.capabilities.filter(({ isPrivate, handsOn }) => isPrivate && !handsOn);
+        const unseen = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && CANT_SAY.test(working.text);
         const again = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !question.text.includes('?') && this.wasAsked(question, lastQuestion(working.text));
-        if (!again) break;
+        if (!again && !unseen) break;
         repeated = true;
         lookingUp = working.text;
-        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `(Not from them: ${ASKED_ALREADY})` });
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `(Not from them: ${unseen ? lookAgain(places) : ASKED_ALREADY})` });
         continue;
       }
       let failed = false;
