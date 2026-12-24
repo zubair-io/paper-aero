@@ -528,8 +528,8 @@ describe('a worker with one', () => {
     });
 
     test('what says by itself what is wanted, and what doesn’t', () => {
-      for (const clear of ['Pin “Dinner on Thursday” to my board.', 'Search the web for trains to Rome', 'Can you check the weather in Paris tomorrow?']) expect([clear, standsAlone(clear)]).toEqual([clear, true]);
-      for (const unclear of ['Search the web for the restaurant he mentions', 'Look up the same thing again please', 'Yes, go ahead', 'The second option sounds good to me']) expect([unclear, standsAlone(unclear)]).toEqual([unclear, false]);
+      for (const clear of ['Pin “Dinner on Thursday” to my board.', 'Search the web for trains to Rome', 'Can you check the weather in Paris tomorrow?', 'Read ticket 14 in my tracker and fix it in my greeter project too.', 'Comment “It’s in” on ticket 12 in my tracker, then close it.', 'Find a train to Rome and add it to my calendar']) expect([clear, standsAlone(clear)]).toEqual([clear, true]);
+      for (const unclear of ['Search the web for the restaurant he mentions', 'Look up the same thing again please', 'Yes, go ahead', 'Check it again and close ticket 12', 'Look up the restaurant and send it to me', 'Read ticket 14 and tell him what they said', 'The second option sounds good to me']) expect([unclear, standsAlone(unclear)]).toEqual([unclear, false]);
     });
 
     test('a worker that can reach outside is told only what they said', async () => {

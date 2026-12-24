@@ -10,7 +10,7 @@ import { ModelError, Unreadable, type ToolCall, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
 import { cleaned } from './web.ts';
-import { plainAnswer, SHUT_IN, taskOf, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
+import { plainAnswer, readingFor, SHUT_IN, taskOf, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
 
 export type Update =
   | { type: 'message'; message: Message }
@@ -290,10 +290,14 @@ export class Chat {
       if (next.does === 'work') {
         const { difficulty } = next;
         const can = this.known(next.needs);
-        const alone = this.workers.carriesOut(can);
+        const turns = this.workers.inTurns(can);
+        const alone = this.workers.carriesOut(turns.now);
         const title = alone ? nameOf(this.onlyTheirWords(question)) : next.title;
         if (this.workers.all().some((each) => each.question === question.id)) return;
-        this.workers.start({ title, task: alone ? this.onlyTheirWords(question) : words, question, difficulty, can, tz });
+        const own = alone ? this.onlyTheirWords(question) : words;
+        const { now, after } = turns;
+        if (after) this.workers.startInTurns({ title: next.title, task: next.title, question, difficulty, tz }, { now, after }, own);
+        else this.workers.start({ title, task: own, question, difficulty, can, tz });
       } else this.passOn(next.worker, question.text);
       const answered = this.store.answerTo(question.id);
       const named = answered && this.store.nameAnswer(answered.id, next.does === 'work' ? next.title : next.worker.title);
@@ -391,13 +395,14 @@ export class Chat {
         const title = asText(input['title']).slice(0, 80);
         const task = asText(input['task']);
         if (!title || !task) return { content: 'A worker needs a title and a task.' };
-        const already = this.workers.all().find((w) => w.question === question.id && w.title === title);
+        const already = this.workers.all().find((w) => w.question === question.id && [title, readingFor(title)].includes(w.title));
         if (already) return { content: `Worker ${already.number} is already on that.` };
         const own = asQuestion(asText(input['ask_first']));
         const repeats = own !== null && this.wasAsked(question, own);
         if (repeats && asksForMore(question.text)) return { content: `Not started. ${ASKED_ALREADY}` };
         const can = this.known(asList(input['needs']).map(asText));
-        const where = this.workers.carriesOut(can) ? this.workers.goesTo(can) : '';
+        const { now, after } = this.workers.inTurns(can);
+        const where = this.workers.carriesOut(now) ? this.workers.goesTo(now) : '';
         const goes = where ? this.mayGoOut(question, where) : null;
         if (goes === 'no') return { content: 'Not started. They said no to that, so nothing goes outside.', said: 'All right, nothing went out.', title };
         const first = goes ? null : (unsaid ?? (repeats ? null : own));
@@ -408,6 +413,15 @@ export class Chat {
         if (where && !goes) {
           const send = sendsOut(cleaned(task).replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim().slice(0, MOST_SENT), where);
           return { content: 'Not started. They are asked first whether these words may go outside.', said: send, title, asked: send };
+        }
+        if (after) {
+          const reader = this.workers.startInTurns({ title, task, question, difficulty: difficultyOf(input), tz }, { now, after }, goes?.task ?? words);
+          if (typeof reader === 'string') return { content: reader, said: reader };
+          return {
+            content: `Started. Worker ${reader.number} reads up on it first. When it has reported, another worker starts on “${title}” by itself, so don't hand that off again. Now tell them both in one or two sentences, and ask them nothing.`,
+            said: `A worker reads up on it first. Then another starts on “${title}”.`,
+            title,
+          };
         }
         const worker = this.workers.start({
           title: goes?.title ?? title,
