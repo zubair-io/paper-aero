@@ -4,7 +4,7 @@ import { privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
 import { describeFiles, namesOf, pathIn, pathsIn, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
 import { asList, asQuestion, asText, fillIn, findObject, fingerprint, readArguments, type Fields } from './form.ts';
-import { PUT_AWAY, RECORD, UNFINISHED, type Harness, type Held, type OtherHarness, type Outcome, type Step, type Words } from './harness.ts';
+import { PUT_AWAY, RECORD, UNFINISHED, withRoomToAnswer, type Harness, type Held, type OtherHarness, type Outcome, type Step, type Words } from './harness.ts';
 import { LATER, SteppedAside } from './lane.ts';
 import type { LaterClock } from './later.ts';
 import { HAS_TOLD } from './news.ts';
@@ -1611,7 +1611,11 @@ export class Workers {
         }
         if (!(error instanceof Unreadable) || ++unread > MOST_UNREAD || round >= most) throw error;
         withoutTools = unread > 1 && howInWords !== '';
-        turns.push({ role: 'user', content: withoutTools ? `${PUT_AWAY}\n\n${howInWords}` : [UNREAD, ...(howInWords ? [`If the call was for a long file: ${howInWords}`] : [])].join('\n\n') });
+        const roomy = withRoomToAnswer(this.contextOf(worker));
+        const wasCrowded = handsOn && sizeOfAll(fit) + sizeOf(offered) > roomy;
+        // Asked again with as much in front of it, it would break off in the same place.
+        if (wasCrowded) room = Math.min(room, roomy);
+        turns.push({ role: 'user', content: wasCrowded && !withoutTools ? RAN_OUT : withoutTools ? `${PUT_AWAY}\n\n${howInWords}` : [UNREAD, ...(howInWords ? [`If the call was for a long file: ${howInWords}`] : [])].join('\n\n') });
         return null;
       });
       if (!reply) {

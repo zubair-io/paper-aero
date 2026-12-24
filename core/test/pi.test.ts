@@ -206,6 +206,18 @@ describe.skipIf(!canShut())('another harness', () => {
       expect(text).toContain('Files that changed: `note.md`');
     }, 60_000);
 
+    test('writes in words when a call breaks for want of room with nothing left to shorten', async () => {
+      const { home, id, worker } = open(place(), (turns, n) => {
+        if (textOf(turns.slice(-1)).includes('Go on with this step')) return 'All done.';
+        throw n < 30 ? new Unreadable() : new Error('It never asked for words.');
+      });
+      home.projects.use(id, 'pi');
+      home.say(`Turn adding round. ${'x'.repeat(9_000)}`);
+      await home.idle();
+      expect(worker().parts[0]!.state).toBe('done');
+      expect(worker().parts[0]!.text).toContain('Files that changed: `note.md`');
+    }, 60_000);
+
     test('calls that break now and then in a long step don’t end it', async () => {
       const { home, heard, id, worker } = open(place(), (_turns, n) => {
         if (n > 24) return 'All done.';
@@ -371,6 +383,35 @@ describe('the way to the model', () => {
   const at = join(realpathSync(folder()), 'model');
   const send = (key: string, body: object, path = '/v1/chat/completions') =>
     fetch(`http://door${path}`, { unix: at, method: 'POST', headers: { authorization: `Bearer ${key}` }, body: JSON.stringify(body) } as RequestInit);
+
+  test('a call that broke when little room was left counts as too much sent, once for one answer', async () => {
+    mkdirSync(dirname(at), { recursive: true });
+    let asked = 0;
+    let works = false;
+    const door = openDoor({ context: 8_192, ask: async (_turns, tools) => {
+      asked++;
+      if (tools.length && !works) throw new Unreadable();
+      return { toolCalls: [], tokensIn: 5, tokensOut: 1 };
+    } }, at, 20);
+    const tools = [{ type: 'function', function: { name: 'write', parameters: { type: 'object' } } }];
+    const say = async (length: number, more: object = { tools }) => (await (await send(door.pass, { messages: [{ role: 'user', content: 'x'.repeat(length) }], ...more })).text()).includes('context_length_exceeded');
+    try {
+      expect(await say(100)).toBe(false);
+      expect(asked).toBe(2);
+      expect(door.trouble).toBeInstanceOf(Unreadable);
+      expect(await say(12_000)).toBe(true);
+      expect(asked).toBe(3);
+      expect(door.trouble).toBeInstanceOf(Unreadable);
+      await say(100, {});
+      expect(await say(12_000)).toBe(false);
+      works = true;
+      await say(12_000);
+      works = false;
+      expect(await say(12_000)).toBe(true);
+    } finally {
+      door.close();
+    }
+  });
 
   test('opens with its own key only, and passes on nothing but the conversation', async () => {
     const heard: Turn[][] = [];
