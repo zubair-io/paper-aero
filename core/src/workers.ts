@@ -134,7 +134,14 @@ const SHORT_CHANGE = `The app shows them the change and asks for their yes itsel
 const SHORT_READ = `Write what the person reads first, in under 60 words and with no heading: what you found that the work needs, and anything left for them to decide. The other worker starts by itself with your report, so don't give them anything to do or say that the work isn't done.`;
 const TURNED_DOWN =
   'They said no to something you asked for in this work. That is their decision, and it is settled: say in a few words that it wasn’t done because they said no. Don’t ask for it again or suggest it as the next step.';
-const NOT_ALL = 'Some steps were never finished, so say so.';
+const NOT_ALL = 'Some steps were never finished, or changed and ran nothing, so say so.';
+const NOTHING_MADE = 'Nothing was changed or run in this step.';
+const NOTHING_YET =
+  '(Not from them: you haven’t changed or run anything in this step, only written about it. Words alone do nothing. Do it now with your tools, one call at a time. If it really was done before, run it to show that.)';
+/** As this program saw it, whatever the words after it say. */
+const cameToNothing = ({ text }: { text: string }): boolean => text.startsWith(UNFINISHED) || text.startsWith(NOTHING_MADE);
+/** How often it is told that words do nothing. */
+const MOST_REMINDED = 2;
 const UNFINISHED = 'This step isn’t finished. The model stopped answering part-way through it.';
 /** Building something takes many small steps. */
 const HANDS_ON_ROUNDS = 40;
@@ -1199,6 +1206,8 @@ export class Workers {
     let acted = !!held || part.text !== '';
     let spoken = '';
     let squeezed = 0;
+    let made = !!held || (part.text !== '' && !cameToNothing(part));
+    let reminded = 0;
     let room = this.room(worker);
     try {
       for (let round = 0; ; round++) {
@@ -1252,7 +1261,7 @@ export class Workers {
         if (handsOn && !reply.toolCalls.length && !raw.trim()) {
           // Often there was too much to read. It's also how some models get stuck on one thing.
           if (++unread > MOST_UNREAD || round >= most) {
-            write(recording ? spoken : UNFINISHED);
+            write((recording && spoken) || UNFINISHED);
             break;
           }
           room /= 2;
@@ -1262,6 +1271,7 @@ export class Workers {
         const inWords = recording ? [] : web.flatMap((capability) => (capability.fromWords?.(raw) ?? []).map((step) => ({ capability, ...step })));
         if (inWords.length && !reply.toolCalls.length) {
           const did: string[] = [];
+          made = true;
           for (const { capability, tool, input } of inWords) {
             this.set(worker.id, { doing: `${doing}. ${capability.doing(input)}` });
             did.push(await capability.use(tool, input, { worker, signal, opened, linked: this.linking(worker.id) }));
@@ -1270,9 +1280,21 @@ export class Workers {
           this.set(worker.id, { doing });
           continue;
         }
+        if (recording && this.isCall(worker, raw) && reminded < MOST_REMINDED && round < most) {
+          reminded++;
+          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `Your tools are put away, so that call did nothing. Only words now. ${RECORD}` });
+          continue;
+        }
         if (!reply.toolCalls.length && handsOn && !recording) {
+          const isCall = this.isCall(worker, raw);
+          if ((isCall || !made) && reminded < MOST_REMINDED && round < most) {
+            reminded++;
+            turns.push({ role: 'assistant', content: raw }, { role: 'user', content: isCall ? [UNREAD, ...web.flatMap(({ inWords }) => inWords ?? [])].join('\n\n') : NOTHING_YET });
+            continue;
+          }
           recording = true;
-          spoken = raw;
+          reminded = 0;
+          spoken = isCall ? '' : raw;
           turns.push({ role: 'assistant', content: raw }, { role: 'user', content: RECORD });
           continue;
         }
@@ -1284,6 +1306,7 @@ export class Workers {
           continue;
         }
         if (!reply.toolCalls.length) break;
+        made ||= reply.toolCalls.some(({ function: { name } }) => web.some(({ tools, looks }) => tools.some((tool) => tool.function.name === name) && !looks?.includes(name)));
         acted ||= reply.toolCalls.some((call) => acts.includes(call.function.name));
         if (!handsOn && raw.trim().length < ASIDE_CHARS) {
           text = before;
@@ -1318,8 +1341,10 @@ export class Workers {
         this.set(worker.id, { doing });
       }
       if (!text.trim()) throw new ModelError('The model stopped answering.', true);
+      if (handsOn && this.isCall(worker, text)) text = UNFINISHED;
+      const nothing = handsOn && !made && !text.startsWith(UNFINISHED);
       const title = titleNow(text, part.title);
-      this.savePart(worker.id, position, { title, text: [notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), ...(await Promise.all(web.map((each) => each.receipt?.(worker) ?? ''))).filter(Boolean)].join('\n\n'), state: 'done', fault: '' });
+      this.savePart(worker.id, position, { title, text: [...(nothing ? [NOTHING_MADE] : []), notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), ...(await Promise.all(web.map((each) => each.receipt?.(worker) ?? ''))).filter(Boolean)].join('\n\n'), state: 'done', fault: '' });
       if (held) {
         // An answer they picked from the list was for this part. Anything else may matter to the parts before it.
         const alone = !worker.parts.some(({ state }, i) => i !== position && state === 'done');
@@ -1348,7 +1373,8 @@ export class Workers {
       signal.throwIfAborted();
       if (!ask) continue;
       this.set(worker.id, { summary: text });
-      this.askFor(worker, capability, null, ask);
+      const unmade = this.unmade(finished);
+      this.askFor(worker, capability, null, unmade.length ? { ...ask, mind: [`Not every step came to something. Nothing was made, or it wasn’t finished, in: ${unmade.join(', ')}`, ...ask.mind] } : ask);
       this.post(worker, text);
       return true;
     }
@@ -1359,8 +1385,13 @@ export class Workers {
   /** What answers one easy question is short and written for them, so a shorter version of it only adds a chance to go wrong. */
   private isItsOwnSummary(worker: Worker): boolean {
     const [part, another] = worker.parts;
-    if (!part || another || worker.summary || part.text.length > LONGEST_ANSWER || part.text.startsWith(UNFINISHED) || this.isCall(worker, part.text)) return false;
+    if (!part || another || worker.summary || part.text.length > LONGEST_ANSWER || this.unmade(worker).length > 0 || this.isCall(worker, part.text)) return false;
     return this.isLookup({ ...worker, words: theirPart(worker.task) });
+  }
+
+  /** The steps that came to nothing, as this program saw it. */
+  private unmade({ parts }: Worker): string[] {
+    return parts.filter(cameToNothing).map(({ title }) => title);
   }
 
   /** A model without tools sometimes writes the call it would have made. That is no report. */
@@ -1373,7 +1404,7 @@ export class Workers {
     this.set(worker.id, { state: 'working', doing: 'Writing the short version' });
     const uses = this.usesOf(worker);
     const really = uses.length ? ` What was really used, from the record: ${uses.join(' and ')}. The record counts over anything else, so say the same. Your tools are put away now because only the short version is left, not because they were missing.` : '';
-    const unfinished = worker.parts.some(({ text }) => text.startsWith(UNFINISHED)) ? ` ${NOT_ALL}` : '';
+    const unfinished = this.unmade(worker).length ? ` ${NOT_ALL}` : '';
     const refused = this.refusals(worker.id).length ? ` ${TURNED_DOWN}` : '';
     const form = worker.task.startsWith(READ_FIRST) ? SHORT_READ : this.handsOn(worker) ? SHORT_BUILT : SHORT;
     const choice = this.choice(worker);
@@ -1648,7 +1679,7 @@ function inShort({ parts }: Worker): string {
 }
 
 export function looksLikeCall(text: string, names: string[]): boolean {
-  if (/<\/?(tool_call|function_call|function|invoke|parameter)s?\b[^>]*>|<\|[\w-]+\|>/i.test(text)) return true;
+  if (/<\/?(?:\w+:)?(tool_call|function_call|function|invoke|parameter)s?\b[^>]*>|<\|[\w-]+\|>/i.test(text)) return true;
   const bare = text.trim().replace(/^```\w*\s*|\s*```$/g, '');
   if (/^[{[]/.test(bare)) {
     try {

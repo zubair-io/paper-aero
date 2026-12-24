@@ -1,8 +1,9 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import type { After, Ask, Capability, Use } from './capability.ts';
-import type { Task } from './computers.ts';
+import type { System, Task } from './computers.ts';
 import { asText } from './form.ts';
+import { systemHere } from './here.ts';
 import type { Tool } from './model.ts';
 import { Copy, Mirror, type Offer, type Pack, type Project } from './project.ts';
 import type { Worker } from './workers.ts';
@@ -63,11 +64,14 @@ const TOOLS = [
   tool('run', 'Run a shell command in your folder and see what it prints. It has no network and is stopped after two minutes.', { command: text('One command line') }, ['command']),
 ];
 
+/** Swift shuts macros and packages in by itself, and that can't be done twice. */
+export const SWIFT_SHUT_IN = 'Swift on a Mac: use `swiftc -disable-sandbox` and `swift build --disable-sandbox --build-system native`. Without those, macros and packages fail here.';
+
 /** Whether this computer has a way to shut commands in. */
 export const canShut = (): boolean => findShut() !== null;
 
 /** What a worker is told of a folder to work in. It's the same for one on another computer, with the tools that are there. */
-export function describeShop(project: string | undefined, tools: string[]): Omit<Capability, 'use'> {
+export function describeShop(project: string | undefined, tools: string[], system: System): Omit<Capability, 'use'> {
   return {
     name: project ? `project:${project}` : 'build',
     summary: project
@@ -75,8 +79,9 @@ export function describeShop(project: string | undefined, tools: string[]): Omit
       : 'write and run code in a folder of its own, to build and test an app, a tool or a script',
     about: `${project ? `You work on ${project}. Your folder holds a copy of it, made from its last commit. When your work is done, the person is shown every change you made to it and decides whether it goes in, so change its files where they are, never in a second copy beside them, and leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${tools.join(', ') || 'a plain shell'}).
 Build small, then run it, then build on it. Look at what a command printed before you decide it worked. Measure when a number is asked for.
-A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.`,
+A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.${system === 'mac' && tools.includes('swiftc') ? `\n${SWIFT_SHUT_IN}` : ''}`,
     tools: TOOLS,
+    looks: ['list_files', 'read_file'],
     readsOutside: false,
     handsOn: true,
     isPrivate: project !== undefined,
@@ -187,7 +192,7 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
   };
 
   return {
-    ...describeShop(project?.name, toolsHere()),
+    ...describeShop(project?.name, toolsHere(), systemHere()),
     async use(name, input, { worker, signal }) {
       try {
         return await act(name, input, worker, signal);
@@ -414,7 +419,27 @@ const ON_PATH = [dirname(process.execPath), '/opt/homebrew/bin', '/usr/local/bin
 
 /** Nothing of the server's own surroundings, where keys and secrets live. */
 function surroundings(place: string): Record<string, string> {
-  return { PATH: ON_PATH.join(':'), HOME: place, TMPDIR: join(place, '.tmp'), LANG: 'en_US.UTF-8', CI: '1' };
+  const common = { PATH: ON_PATH.join(':'), HOME: place, TMPDIR: join(place, '.tmp'), LANG: 'en_US.UTF-8', CI: '1' };
+  if (process.platform !== 'darwin') return common;
+  const { path, sdk } = (xcode ??= findXcode());
+  // Swift and clang keep built modules in a system folder otherwise, which is shut to them here.
+  return { ...common, CLANG_MODULE_CACHE_PATH: join(place, '.tmp', 'modules'), ...(path && sdk ? { PATH: `${path}:${common.PATH}`, SDKROOT: sdk } : {}) };
+}
+
+let xcode: { path: string; sdk: string } | null = null;
+
+/** Where Xcode's own programs are. Without this they're looked up again for each command, which prints errors when shut in. */
+function findXcode(): { path: string; sdk: string } {
+  const ask = (...line: string[]) => {
+    try {
+      const { success, stdout } = Bun.spawnSync(line, { stderr: 'ignore' });
+      return success ? stdout.toString().trim() : '';
+    } catch {
+      return '';
+    }
+  };
+  const path = join(ask('/usr/bin/xcode-select', '-p'), 'Toolchains/XcodeDefault.xctoolchain/usr/bin');
+  return existsSync(path) ? { path, sdk: ask('/usr/bin/xcrun', '--show-sdk-path') } : { path: '', sdk: '' };
 }
 
 export function toolsHere(): string[] {

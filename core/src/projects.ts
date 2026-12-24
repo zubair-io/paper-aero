@@ -8,7 +8,7 @@ import { systemHere } from './here.ts';
 import { ModelError, type Tool } from './model.ts';
 import { projectAt, remoteOf } from './project.ts';
 import type { Worker } from './workers.ts';
-import { asCode, canShut, carryOut, describeShop, toolsHere, workshop, type Shop } from './workshop.ts';
+import { asCode, canShut, carryOut, describeShop, SWIFT_SHUT_IN, toolsHere, workshop, type Shop } from './workshop.ts';
 
 export interface ProjectsOptions {
   /** Where workers' copies are kept. */
@@ -174,7 +174,7 @@ export class Projects {
     const [first] = [...inOrder, ...places.filter(({ computer }) => computer !== HOME)];
     if (!first) return null;
     const there = others.find(({ id }) => id === first.computer);
-    const { summary, about, tools, doing, ...rest } = describeShop(name, there?.tools ?? toolsHere());
+    const { summary, about, tools, doing, ...rest } = describeShop(name, there?.tools ?? toolsHere(), there?.system ?? systemHere());
     const where = there ? (usable.length ? ` It is on ${there.name}, another computer of theirs` : ` It can’t be changed now: ${whyNot(there, first.folder)} Tell them that instead of starting`) : '';
     const names = this.namesOf(places, others);
     const also = inOrder.length > 1 ? inOrder : [];
@@ -191,6 +191,7 @@ export class Projects {
         about,
         ...(there ? [`All of this happens on ${there.name}, a computer with ${SYSTEM_NAMES[there.system]}.`] : []),
         ...(also.length ? [`This project is on several computers: ${elsewhere.join('; ')}. run_on runs a command on another one of them, on your folder just as it is now, so there is nothing to copy. When you're done here, run the tests on each of the others too, unless the change can't behave differently there. Put what breaks right in your own folder and run it there again. Say in your record on which computers it was tested.`] : []),
+        ...(this.hasSwiftElsewhere(also, first, others) ? [SWIFT_SHUT_IN] : []),
         ...(off.length && usable.length ? [`It is also on ${off.join(' and ')}, which can't be used now, so say that it wasn't tested there.`] : []),
       ].join('\n'),
       tools: also.length ? [...tools, runOn(also.map(({ computer }) => names.get(computer)!))] : tools,
@@ -218,6 +219,13 @@ export class Projects {
         });
       },
     };
+  }
+
+  private hasSwiftElsewhere(places: Place[], first: Place, others: OtherComputer[]): boolean {
+    return places.some(({ computer }) => {
+      const { system, tools } = others.find(({ id }) => id === computer) ?? { system: systemHere(), tools: toolsHere() };
+      return computer !== first.computer && system === 'mac' && tools.includes('swiftc');
+    });
   }
 
   /** Has it done where the folder is. */
