@@ -178,6 +178,7 @@ export class Chat {
     let asks = '';
     let repeated = false;
     const words = this.theirWords(question);
+    const told = new Set<string>();
 
     for (let round = 0; ; round++) {
       let raw = '';
@@ -233,13 +234,18 @@ export class Chat {
       let failed = false;
       const unsaid = asks ? null : await this.unsaid(calls, question, words, abort.signal);
       if (!this.working.has(run.id)) return;
+      const heard = new Set(told);
       const results = calls.map((call): Turn => {
+        const telling = call.function.name === 'tell_worker' ? this.workers.byNumber(Number(readArguments(call)['worker'])) : null;
+        // Each time it is told something, it stops and works out what that changes.
+        if (telling && heard.has(telling.id)) return { role: 'tool', tool_call_id: call.id, content: `Worker ${telling.number} already has this from you. Don’t pass it on again, and don’t say that you did.` };
         const { said, content, title, asked } = this.act(call, question, run.tz, words, asks, unsaid);
         asks ||= asked ?? '';
         about ??= title;
         failed ||= title === undefined;
         fallback ||= said ?? '';
         acted ||= said !== undefined;
+        if (telling && title) told.add(telling.id);
         return { role: 'tool', tool_call_id: call.id, content };
       });
       if ((failed && !acted) || asks) lookingUp = working.text;
