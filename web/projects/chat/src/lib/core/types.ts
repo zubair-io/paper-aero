@@ -160,6 +160,8 @@ export interface Plugin {
   about: string;
   url: string;
   hasKey: boolean;
+  /** Null when it wasn't signed in to. "more" is when it wants to be allowed more than it was. */
+  signIn: 'in' | 'ended' | 'more' | null;
   tools: PluginTool[];
   used: number;
   lastUsed: number | null;

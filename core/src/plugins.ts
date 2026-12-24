@@ -2,7 +2,8 @@ import type { Database } from 'bun:sqlite';
 import type { Capability } from './capability.ts';
 import { fingerprint } from './form.ts';
 import { Lock } from './lock.ts';
-import { Mcp, McpError, type McpTool } from './mcp.ts';
+import { Mcp, McpError, NotSignedIn, type Access, type McpTool } from './mcp.ts';
+import { isSignIn, isThisComputer, SignedIn, SignInProblem, SignIns, type For } from './sign-in.ts';
 import type { Worker } from './workers.ts';
 import { cleaned, fenced, isPublic, URLS } from './web.ts';
 import { isIP } from 'node:net';
@@ -18,6 +19,8 @@ export interface Plugin {
   about: string;
   url: string;
   hasKey: boolean;
+  /** Null when it wasn't signed in to with a browser. "more" is when it wants to be allowed more than it was. */
+  signIn: 'in' | 'ended' | 'more' | null;
   tools: PluginTool[];
   /** How often it was used, and when last. */
   used: number;
@@ -55,6 +58,14 @@ interface ToolRow {
 }
 
 export class PluginProblem extends Error {}
+class SignInNeeded extends PluginProblem {
+  constructor(readonly why: NotSignedIn) {
+    super(why.message);
+  }
+}
+const asPluginProblem = (error: unknown): never => {
+  throw error instanceof SignInProblem ? new PluginProblem(error.message) : error;
+};
 
 const MOST_TOOLS = 100;
 const MOST_SCHEMA = 20_000;
@@ -67,6 +78,7 @@ const DECIDED =
 /** Tools other people made, that the person connected by address. What comes back is only ever something to read. */
 export class Plugins {
   private readonly clients = new Map<string, Mcp>();
+  private readonly signIns = new SignIns();
   private ready: Capability[] | null = null;
   /** Repeats a worker was told about, so one that means it can go on. Only within the part it's writing: the next part doing the same again means nothing by it. */
   private readonly told = new WeakMap<Worker, Set<string>>();
@@ -74,7 +86,7 @@ export class Plugins {
   constructor(
     private readonly db: Database,
     private readonly lock = new Lock(),
-    private readonly open = (url: string, key: string | null) => new Mcp(url, key),
+    private readonly open = (url: string, key: string | Access | null) => new Mcp(url, key),
   ) {}
 
   all(): Plugin[] {
@@ -83,7 +95,8 @@ export class Plugins {
       return {
         ...row,
         url: withoutSecrets(row.url),
-        hasKey: key !== null,
+        hasKey: key !== null && !isSignIn(key),
+        signIn: key !== null && isSignIn(key) ? new SignedIn(key, row.url, () => {}).state : null,
         used,
         lastUsed: last,
         tools: this.toolRows(row.id).map(({ schema: _schema, reads_only, destroys, changed, ...tool }) => ({ ...tool, readsOnly: reads_only === 1, destroys: destroys === 1, changed: changed === 1 })),
@@ -92,18 +105,83 @@ export class Plugins {
   }
 
   async add({ name, about, url, key }: { name: string; about: string; url: string; key: string | null }): Promise<string> {
+    this.checkNew(name, url);
+    if (key !== null && isSignIn(key)) throw new PluginProblem('That isn’t a key.');
+    return this.enter({ id: crypto.randomUUID(), name, about, url }, key);
+  }
+
+  /** Connects it, or gives the address where the person has to sign in first. They come back to `back`. */
+  async connect(plugin: { name: string; about: string; url: string; key: string | null }, back: string | null): Promise<string | null> {
+    try {
+      await this.add(plugin);
+      return null;
+    } catch (error) {
+      if (!(error instanceof SignInNeeded) || !back) throw error;
+      const { name, about, url } = plugin;
+      const at = await this.toSignIn({ id: crypto.randomUUID(), name, about, url }, error.why, back, null);
+      if (at === null) throw error;
+      return at;
+    }
+  }
+
+  /** Signs in once more to one that is connected, with everything it was allowed before. */
+  async signInAgain(id: string, back: string): Promise<string> {
+    const row = this.row(id);
+    const scope = row.key && isSignIn(row.key) ? new SignedIn(row.key, row.url, () => {}).scope : null;
+    const why = await this.open(row.url, null).tools().then(() => null, (error: unknown) => error);
+    if (!(why instanceof NotSignedIn)) throw new PluginProblem(why instanceof McpError ? why.message : 'It doesn’t ask you to sign in any more.');
+    const at = await this.toSignIn(row, why, back, scope);
+    if (at === null) throw new PluginProblem('It doesn’t say how to sign in any more.');
+    return at;
+  }
+
+  /** They are back from signing in. */
+  async signedIn(answer: Parameters<SignIns['finish']>[0]): Promise<void> {
+    const { is, stored } = await this.signIns.finish(answer).catch(asPluginProblem);
+    if (!this.rows().some(({ id }) => id === is.id)) {
+      if (this.db.query('SELECT 1 FROM plugins WHERE id = ?').get(is.id)) throw new PluginProblem('That plug-in is gone.');
+      this.checkNew(is.name, is.url);
+      await this.enter(is, stored);
+      return;
+    }
+    this.clients.delete(is.id);
+    this.db.query('UPDATE plugins SET key = ? WHERE id = ? AND removed = 0').run(this.lock.close(stored, `plugins.key.${is.id}`), is.id);
+    await this.look(is.id);
+  }
+
+  private async toSignIn({ id, name, about, url }: For, { challenge }: NotSignedIn, back: string, scope: string | null): Promise<string | null> {
+    const { protocol, hostname } = new URL(back);
+    if (protocol !== 'https:' && !isThisComputer(hostname)) throw new PluginProblem('It wants you to sign in, which only works where this app’s own address starts with https://, or on the computer it runs on.');
+    return this.signIns.begin({ id, name, about, url }, challenge, back, scope).catch(asPluginProblem);
+  }
+
+  private checkNew(name: string, url: string): void {
     if (this.rows().some((row) => row.name.toLowerCase() === name.toLowerCase())) throw new PluginProblem(`There is a plug-in called ${name} already.`);
     checkAddress(url);
-    const client = this.open(url, key);
+  }
+
+  private async enter({ id, name, about, url }: For, key: string | null): Promise<string> {
+    const { client, stored } = this.dial(id, url, key);
     const tools = await this.toolsOf(client);
-    const id = crypto.randomUUID();
+    // It may have been renewed on the way.
+    const last = stored();
     this.db.transaction(() => {
-      this.db.query('INSERT INTO plugins (id, slug, name, about, url, key, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, this.freeSlug(name), name, about, this.lock.close(url, `plugins.url.${id}`), key === null ? null : this.lock.close(key, `plugins.key.${id}`), Date.now());
+      this.db.query('INSERT INTO plugins (id, slug, name, about, url, key, at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, this.freeSlug(name), name, about, this.lock.close(url, `plugins.url.${id}`), last === null ? null : this.lock.close(last, `plugins.key.${id}`), Date.now());
       tools.forEach((tool, i) => this.saveTool(id, i, tool));
     })();
     this.clients.set(id, client);
     this.ready = null;
     return id;
+  }
+
+  private dial(id: string, url: string, key: string | null): { client: Mcp; stored: () => string | null } {
+    if (key === null || !isSignIn(key)) return { client: this.open(url, key), stored: () => key };
+    const access: SignedIn = new SignedIn(key, url, (stored) => {
+      // An older sign-in that is still finishing something mustn't replace a newer one.
+      if (this.clients.get(id) === client) this.db.query('UPDATE plugins SET key = ? WHERE id = ? AND removed = 0').run(this.lock.close(stored, `plugins.key.${id}`), id);
+    });
+    const client = this.open(url, access);
+    return { client, stored: () => access.stored };
   }
 
   /** Asks it again what it can do. One that isn't what they allowed any more goes back to asking. */
@@ -263,6 +341,7 @@ export class Plugins {
 
   private async toolsOf(client: Mcp): Promise<McpTool[]> {
     const found = await client.tools().catch((error: unknown) => {
+      if (error instanceof NotSignedIn) throw new SignInNeeded(error);
       throw error instanceof McpError ? new PluginProblem(error.message) : error;
     });
     const tools = found.filter((tool, i) => found.findIndex(({ name }) => name === tool.name) === i && JSON.stringify(tool.schema).length <= MOST_SCHEMA);
@@ -273,7 +352,7 @@ export class Plugins {
 
   private client(row: Row): Mcp {
     if (!row.url) throw new PluginProblem(`The address and key of ${row.name} can’t be read here any more. Remove it and connect it again.`);
-    const client = this.clients.get(row.id) ?? this.open(row.url, row.key);
+    const client = this.clients.get(row.id) ?? this.dial(row.id, row.url, row.key).client;
     this.clients.set(row.id, client);
     return client;
   }

@@ -30,6 +30,27 @@ export class McpError extends Error {
   }
 }
 
+/** What it said when it wanted someone to sign in: where it explains how, and what for. */
+export interface Challenge {
+  metadata: string | null;
+  scope: string | null;
+}
+
+/** It let nobody in, and there was no key to refuse. */
+export class NotSignedIn extends McpError {
+  constructor(readonly challenge: Challenge) {
+    super('It needs a key.');
+  }
+}
+
+/** A way in that changes over time, unlike a key. */
+export interface Access {
+  token(): Promise<string>;
+  /** Gets a new one after this one was refused. Throws when that isn't possible. */
+  renew(refused: string): Promise<void>;
+  needsMore(scope: string | null): void;
+}
+
 type Fields = Record<string, unknown>;
 type Era = { version: string; greeted: boolean; session: string | null };
 interface Answer {
@@ -47,7 +68,7 @@ export class Mcp {
 
   constructor(
     private readonly url: string,
-    private readonly key: string | null,
+    private readonly key: string | Access | null,
     private readonly callMs = CALL_MS,
   ) {}
 
@@ -131,7 +152,7 @@ export class Mcp {
     return era;
   }
 
-  private async send(era: Era, method: string, params: Fields | null, ms: number, signal?: AbortSignal, more: Record<string, string> = {}): Promise<Answer> {
+  private async send(era: Era, method: string, params: Fields | null, ms: number, signal?: AbortSignal, more: Record<string, string> = {}, isAgain = false): Promise<Answer> {
     const id = params ? ++this.count : undefined;
     const meta = {
       'io.modelcontextprotocol/protocolVersion': era.version,
@@ -139,6 +160,9 @@ export class Mcp {
       'io.modelcontextprotocol/clientCapabilities': {},
     };
     const acts = method === 'tools/call';
+    const access = typeof this.key === 'object' ? this.key : null;
+    const key = access ? await access.token() : (this.key as string | null);
+    signal?.throwIfAborted();
     const late = AbortSignal.timeout(ms);
     try {
       const response = await fetch(this.url, {
@@ -152,7 +176,7 @@ export class Mcp {
           ...(method === 'initialize' ? {} : { 'mcp-protocol-version': era.version }),
           ...(era.greeted ? {} : { 'mcp-method': method, ...more }),
           ...(era.session ? { 'mcp-session-id': era.session } : {}),
-          ...(this.key ? { authorization: `Bearer ${this.key}` } : {}),
+          ...(key ? { authorization: `Bearer ${key}` } : {}),
         },
         body: JSON.stringify({ jsonrpc: '2.0', ...(id === undefined ? {} : { id }), method, ...(params ? { params: era.greeted ? params : { ...params, _meta: meta } } : {}) }),
       });
@@ -160,7 +184,18 @@ export class Mcp {
       const session = response.headers.get('mcp-session-id');
       if (status === 401 || status === 403) {
         await response.body?.cancel();
-        throw new McpError(this.key ? 'It refused the key.' : 'It needs a key, or it only lets you sign in with a browser, which isn’t possible here yet.');
+        const challenge = challengeIn(response.headers.get('www-authenticate') ?? '');
+        if (!key) throw new NotSignedIn(challenge);
+        if (!access) throw new McpError('It refused the key.');
+        if (status === 401 && !isAgain) {
+          await access.renew(key);
+          return await this.send(era, method, params, ms, signal, more, true);
+        }
+        if (status === 403 && challenge.error === 'insufficient_scope') {
+          access.needsMore(challenge.scope);
+          throw new McpError('It needs you to allow more. Sign in again under Plug-ins.');
+        }
+        throw new McpError(status === 401 ? 'It refused your sign-in.' : 'It doesn’t let you do that.');
       }
       if (status >= 300 && status < 400) throw new McpError('It sends you on to another address. Use that address instead.');
       if (id === undefined) {
@@ -175,6 +210,16 @@ export class Mcp {
       throw new McpError(late.aborted ? 'It took too long to answer.' : refused ? 'Nothing answers at that address.' : 'The connection broke.', acts && !refused);
     }
   }
+}
+
+/** `Bearer resource_metadata="https://…", scope="read write"` */
+function challengeIn(header: string): Challenge & { error: string | null } {
+  const bearer = /(?:^|,)\s*bearer\s+(.*)$/i.exec(header)?.[1] ?? '';
+  const value = (name: string) => {
+    const [, quoted, plain] = new RegExp(`(?:^|[,\\s])${name}\\s*=\\s*(?:"((?:[^"\\\\]|\\\\.)*)"|([^",\\s]+))`, 'i').exec(bearer) ?? [];
+    return quoted?.replace(/\\(.)/g, '$1') || plain || null;
+  };
+  return { metadata: value('resource_metadata'), scope: value('scope'), error: value('error') };
 }
 
 /** Reads until the answer to this one question is in, whether it comes on its own or in a stream with other news. */

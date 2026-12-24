@@ -28,3 +28,16 @@ li {
     height: 44px;
   }
 }
+
+.again {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  margin: 12px 0;
+
+  p {
+    margin: 0;
+    font: var(--transit-callout-font);
+    color: var(--accent);
+  }
+}
