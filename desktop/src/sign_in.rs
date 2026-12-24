@@ -271,8 +271,7 @@ impl Approval {
     }
 
     pub fn place(&self) -> &str {
-        let address = &self.home.address;
-        address.split("://").last().unwrap_or(address)
+        self.home.host()
     }
 
     /// Hears whether the browser came back. It may open connections it then says nothing on.

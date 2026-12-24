@@ -15,6 +15,7 @@ What it does today:
 - Fetches earlier messages as you scroll up (or press Page Up), and goes to one message when another page asks for it.
 - Stops or tries again what you asked.
 - Notes: what is kept from the conversation, which you can correct or forget.
+- Connections: the computers, projects and data the home has, whether they work, and adding a project by picking its folder.
 - Models: which ones answer, your ratings and limits, and connecting another. The one the conversation uses can be changed from the top of the window.
 - Home: opens another home, keeps the ones you know, and signs in to them (below).
 - Search with Cmd/Ctrl-F, which takes you to what it found.

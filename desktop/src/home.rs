@@ -196,6 +196,8 @@ pub enum Update {
     },
     /// The notes changed: read them again.
     Notes,
+    /// A computer, a project or data came, went or changed: read them again.
+    Connected,
     Now {
         rev: i64,
     },
@@ -228,6 +230,10 @@ pub struct Client {
 impl Client {
     pub fn new(access: Arc<Access>) -> Self {
         Self { access }
+    }
+
+    pub fn is_here(&self) -> bool {
+        self.access.home.is_here()
     }
 
     /// Reads something. `path` starts after `/api`; `what` starts the sentence if it fails.

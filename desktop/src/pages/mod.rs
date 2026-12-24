@@ -1,4 +1,5 @@
-//! Pages that open on top of the conversation: a worker's work, notes, models and search.
+//! Pages that open on top of the conversation: a worker's work, notes, connections, models and search.
+mod connections;
 mod models;
 mod notes;
 mod search;
@@ -22,12 +23,14 @@ pub enum Page {
     /// A worker, by its id.
     Work(String),
     Notes,
+    Connections,
     Models,
     Search,
 }
 
-pub const NAV: [(&str, Page); 3] = [
+pub const NAV: [(&str, Page); 4] = [
     ("Notes", Page::Notes),
+    ("Connections", Page::Connections),
     ("Models", Page::Models),
     ("Search", Page::Search),
 ];
@@ -103,6 +106,11 @@ pub fn open(
         }
         Page::Notes => {
             let view = cx.new(|cx| notes::NotesPage::new(client, conversation, window, cx));
+            opened(page, view, window, cx)
+        }
+        Page::Connections => {
+            let view =
+                cx.new(|cx| connections::ConnectionsPage::new(client, conversation, window, cx));
             opened(page, view, window, cx)
         }
         Page::Models => {

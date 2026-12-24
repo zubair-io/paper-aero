@@ -70,8 +70,17 @@ impl Home {
         format!("{}{path}", self.address)
     }
 
+    pub fn is_here(&self) -> bool {
+        is_here(self.host())
+    }
+
+    /// With its port, if it has one.
+    pub fn host(&self) -> &str {
+        self.address.split("://").last().unwrap_or(&self.address)
+    }
+
     pub fn name(&self) -> String {
-        let host = self.address.split("://").last().unwrap_or(&self.address);
+        let host = self.host();
         match is_here(host) {
             true => "This computer".into(),
             false => host.split(':').next().unwrap_or(host).into(),

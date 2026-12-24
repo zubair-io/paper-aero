@@ -163,6 +163,7 @@ impl Chat {
                 self.conversation.update(cx, |conversation, cx| {
                     conversation.open(opened);
                     cx.emit(News::NotesChanged);
+                    cx.emit(News::ConnectionsChanged);
                     cx.emit(News::Draft {
                         place: MAIN.into(),
                         from: String::new(),
@@ -192,6 +193,7 @@ impl Chat {
     fn take_update(&mut self, update: home::Update, cx: &mut Context<Self>) {
         let news = match &update {
             home::Update::Notes => Some(News::NotesChanged),
+            home::Update::Connected => Some(News::ConnectionsChanged),
             home::Update::Draft { draft, device } => Some(News::Draft {
                 place: draft.place.clone(),
                 from: device.clone(),
