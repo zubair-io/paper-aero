@@ -3,8 +3,10 @@ import type { Desk, Period } from './desk.ts';
 import { MAX_FILE_BYTES, UnreadableFile, type FileStore } from './files.ts';
 import type { Chat, Update } from './chat.ts';
 import { ModelError } from './model.ts';
+import type { Connected } from './connected.ts';
 import type { Notes } from './notes.ts';
 import { isRule, PluginProblem, type Plugins } from './plugins.ts';
+import { HOME, ProjectProblem, type Projects } from './projects.ts';
 import { MAIN, MissingFile, type Store } from './store.ts';
 import type { VoiceModels } from './voice-models.ts';
 import type { Workers } from './workers.ts';
@@ -31,6 +33,8 @@ export interface Parts {
   notes: Notes;
   workers: Workers;
   plugins: Plugins;
+  projects: Projects;
+  connected: Connected;
   voiceModels: VoiceModels;
   announce: (update: Update) => void;
   listen: (listener: (update: Update) => void) => () => void;
@@ -52,7 +56,7 @@ export interface Handler {
   disconnect(device: string): void;
 }
 
-export function createHandler({ store, chat, files, desk, notes, workers, plugins, voiceModels, announce, listen }: Parts): Handler {
+export function createHandler({ store, chat, files, desk, notes, workers, plugins, projects, connected, voiceModels, announce, listen }: Parts): Handler {
   const streams = new Map<string, Set<() => void>>();
   return {
     disconnect: (device) => streams.get(device)?.forEach((close) => close()),
@@ -67,7 +71,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
         if (error instanceof Bad) return Response.json({ error: error.message }, { status: error.status });
         if (error instanceof MissingFile) return Response.json({ error: error.message, file: error.file }, { status: 409 });
         if (error instanceof UnreadableFile) return Response.json({ error: error.message }, { status: 415 });
-        if (error instanceof PluginProblem) return Response.json({ error: error.message }, { status: 422 });
+        if (error instanceof PluginProblem || error instanceof ProjectProblem) return Response.json({ error: error.message }, { status: 422 });
         if (error instanceof ModelError) return Response.json({ error: error.message }, { status: 502 });
         console.error(`${key} failed:`, error);
         return Response.json({ error: 'Something went wrong on the server.' }, { status: 500 });
@@ -143,7 +147,21 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
     if (/^\w+ \/workers/.test(key)) return aboutWorkers(request, key);
     if (/^\w+ \/(models|connections|defaults)/.test(key)) return aboutModels(request, key, device);
     if (/^\w+ \/plugins/.test(key)) return aboutPlugins(request, key, device);
+    if (/^\w+ \/(connected|projects)/.test(key)) return aboutConnected(request, key, device);
     throw new Bad('There is nothing here.', 404);
+  }
+
+  async function aboutConnected(request: Request, key: string, device: Device): Promise<Response> {
+    const mayAdd = device.mayPlugIn ?? device.mayConnect;
+    if (key === 'GET /connected') return Response.json(connected.all(mayAdd));
+    if (!mayAdd) throw new Bad('Connections are looked after in the settings of the app around this one.', 403);
+    if (key === 'GET /projects/found') return Response.json({ within: projects.mayLook, found: projects.found() });
+    const removal = /^DELETE \/projects\/([^/]+)\/places\/([^/]+)$/.exec(key);
+    if (key === 'POST /projects') projects.add(words((await json(request))['folder']));
+    else if (removal && removal[2] === HOME) projects.remove(identifier(removal[1]));
+    else throw new Bad('There is nothing here.', 404);
+    announce({ type: 'connected' });
+    return Response.json(connected.all(mayAdd));
   }
 
   async function aboutPlugins(request: Request, key: string, device: Device): Promise<Response> {

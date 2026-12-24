@@ -207,6 +207,16 @@ const MIGRATIONS = [
   ALTER TABLE messages ADD COLUMN spoken INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE messages ADD COLUMN heard INTEGER;
   `,
+  `
+  CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    remote TEXT,
+    folder TEXT NOT NULL UNIQUE,
+    listed INTEGER NOT NULL,
+    at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export function openDatabase(path: string): Database {
