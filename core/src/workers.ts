@@ -1055,7 +1055,7 @@ export class Workers {
       : worker.parts.length > 1
         ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. About 80 to 250 words, and shorter if that says it. A table or code can come on top.`
         : this.isLookup({ ...worker, words: theirPart(worker.task) })
-          ? 'Look it up now, and stop looking as soon as you have it. If you find nothing, look once more across every kind of thing you can search, and leave out any dates you limited it to. Then write only the answer, to the person, as short as says it, with who it is from, when, and where you found it. If it isn’t there, name what you searched, and never say more is missing than that.'
+          ? 'Look it up now, and stop looking as soon as you have it. If you find nothing, look once more across every kind of thing you can search, and leave out any dates you limited it to. Then write only the answer, to the person, as short as says it, with who it is from, when, and where you found it. If it isn’t there, name what you searched, and never say more is missing than that. If you can’t tell part of what they asked, such as what an unreadable message is about, say so.'
           : 'Do the work now. Write only the finished piece.';
     const turns: Turn[] = held
       ? [{ role: 'system', content: this.background(worker) }, ...held.turns.slice(1), { role: 'tool', tool_call_id: held.call, content: this.answerFor(held, answers) }]
