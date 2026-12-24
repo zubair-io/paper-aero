@@ -24,18 +24,27 @@ const Q8_0 = 8;
 const BF16 = 30;
 
 export function eveModel(source: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
-  const pieces = convert(source);
+  const bytes = new Bytes(source);
+  const pieces = convert(bytes);
   return new ReadableStream({
     async pull(out) {
       const { done, value } = await pieces.next();
       if (done) out.close();
       else out.enqueue(value);
     },
+    cancel: () => bytes.stop(),
   });
 }
 
-async function* convert(source: ReadableStream<Uint8Array>): AsyncGenerator<Uint8Array> {
-  const bytes = new Bytes(source);
+async function* convert(bytes: Bytes): AsyncGenerator<Uint8Array> {
+  try {
+    yield* converted(bytes);
+  } finally {
+    await bytes.stop();
+  }
+}
+
+async function* converted(bytes: Bytes): AsyncGenerator<Uint8Array> {
   const headerLength = Number(view(await bytes.take(8)).getBigUint64(0, true));
   if (headerLength > MOST_HEADER) throw new Error('That is not the voice model that was expected.');
   const tensors = wanted(JSON.parse(new TextDecoder().decode(await bytes.take(headerLength))));
@@ -131,6 +140,11 @@ class Bytes {
 
   skip(length: number): Promise<void> {
     return this.read(length, () => {});
+  }
+
+  /** Ends the download, however much of it has come in. */
+  stop(): Promise<void> {
+    return this.reader.cancel();
   }
 
   private async read(length: number, use: (piece: Uint8Array, at: number) => void): Promise<void> {

@@ -3,6 +3,7 @@ import { inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { DeviceSpeaker, voicesLoaded } from './device-speaker';
 import { EveSpeaker } from './eve-speaker';
+import { askPatiently } from './ask-patiently';
 import type { FromListener, ToListener } from './listener-messages';
 import type { Speaker } from './speaker';
 import type { Voice, VoiceEvents } from './voice';
@@ -169,7 +170,11 @@ class BrowserVoice implements Voice {
         loudspeaker,
         {
           ...this.files,
-          fetch: (url) => firstValueFrom(this.http.get(url, { responseType: 'arraybuffer' })),
+          fetch: (url) =>
+            askPatiently(
+              () => firstValueFrom(this.http.get(url, { responseType: 'arraybuffer' })),
+              isCurrent,
+            ),
         },
         (unsaid) => {
           if (!isCurrent()) return;
@@ -183,7 +188,9 @@ class BrowserVoice implements Voice {
     };
     const isHere = await EveSpeaker.isHere(this.files.models);
     if (!isCurrent()) return;
-    const arriving = load().catch((error: unknown) => console.warn('Eve can’t speak here:', error));
+    const arriving = load().catch((error: unknown) => {
+      if (isCurrent()) console.warn('Eve can’t speak here:', error);
+    });
     if (isHere) await arriving;
     if (isCurrent()) events.ready();
   }

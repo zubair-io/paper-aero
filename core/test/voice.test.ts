@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { eveModel } from '../src/eve-model.ts';
 import { openHome } from '../src/home.ts';
 import { cleanUp, folder } from './help.ts';
 
@@ -98,6 +99,16 @@ describe('speech models', () => {
     expect(new DataView(shrunk.buffer, shrunk.byteOffset).getFloat16(34, true)).toBeCloseTo(0.5 / 127, 5);
     expect([...kept]).toEqual([...bf16]);
     home.close();
+  });
+
+  test('a voice model that can’t be kept stops downloading', async () => {
+    let isStopped = false;
+    const download = new ReadableStream<Uint8Array>({ cancel: () => void (isStopped = true) });
+    const made = eveModel(download).getReader();
+    const first = made.read();
+    await made.cancel();
+    await first;
+    expect(isStopped).toBe(true);
   });
 
   test('a voice model that stops arriving halfway is asked for again', async () => {
