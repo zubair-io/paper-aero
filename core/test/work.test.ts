@@ -1135,6 +1135,7 @@ describe('work that needs something from outside and a project', () => {
 
   const open = (state = { broken: false }, at = folder()) => {
     const offered: string[][] = [];
+    const shorts: string[] = [];
     const model = scripted(async (turns, write, _, tools) => {
       const last = turns.at(-1)!;
       const words = String(last.content);
@@ -1146,19 +1147,21 @@ describe('work that needs something from outside and a project', () => {
       }
       if (has(tools, 'plan')) return call('plan', { parts: ['All of it'] });
       if (tools.length) offered.push(tools.map((each) => each.function.name));
+      if (words.includes('The work is finished')) shorts.push(words);
       const mine = ['read_ticket', 'change', 'find_texts'].find((name) => has(tools, name));
       if (mine === 'read_ticket' && state.broken) throw new ModelError('It broke.', false);
       if (mine && last.role !== 'tool') return call(mine, {});
       return write(JSON.stringify(turns).includes('Good evening') ? 'It has to say “Good evening”.' : 'Read.');
     });
     const home = openWith(model, at, { capabilities: [tracker, project, texts] });
-    return { home, offered, at, both: () => home.workers.all().filter(({ title }) => title.includes('Fix greeting')).toReversed() };
+    return { home, offered, shorts, at, both: () => home.workers.all().filter(({ title }) => title.includes('Fix greeting')).toReversed() };
   };
 
   test('is done in turns: one reads, and the other gets its report and nothing that reaches outside', async () => {
-    const { home, offered, both } = open();
+    const { home, offered, shorts, both } = open();
     home.say('Read ticket 12 and fix it in greeter.');
     await home.idle();
+    expect(shorts.map((asked) => asked.includes('starts by itself with your report'))).toEqual([true, false]);
     const [reader, maker] = both();
     expect(home.workers.all()).toHaveLength(2);
     expect(reader).toMatchObject({ title: 'Read up: Fix greeting', can: ['tracker'], state: 'done' });

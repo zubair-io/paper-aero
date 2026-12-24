@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Choice, Desk, Request } from './desk.ts';
 import { SteppedAside } from './lane.ts';
 import type { Reply, ToolCall } from './model.ts';
@@ -88,4 +89,12 @@ export function asQuestion(text: string): string {
   if (text.includes('?')) return text;
   const asks = /^(who|what|which|where|when|why|how|do|does|did|is|are|can|could|will|would|should|have|has)\b/i.test(text) && text.split(/\s+/).length > 2;
   return asks ? `${text.replace(/[.\s]+$/, '')}?` : '';
+}
+
+/** The same for the same input, in whatever order a model wrote it. */
+export function fingerprint(input: Record<string, unknown>): string {
+  const sorted = JSON.stringify(input, (_, value: unknown) =>
+    value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value,
+  );
+  return createHash('sha256').update(sorted).digest('hex');
 }
