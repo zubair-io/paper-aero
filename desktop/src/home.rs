@@ -1,10 +1,14 @@
 //! The home Paper Aero talks to: the core's HTTP API, the same one the web app uses.
+use crate::access::{self, Access, Trouble, Wait};
+use crate::homes::Home;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread;
 use std::time::Duration;
+use ureq::http::Request;
 
 /// The main conversation. Any other place is a worker's id.
 pub const MAIN: &str = "main";
@@ -193,6 +197,8 @@ pub enum Update {
     },
     /// The notes changed: read them again.
     Notes,
+    /// A computer, a project or data came, went or changed: read them again.
+    Connected,
     Now {
         rev: i64,
     },
@@ -207,7 +213,7 @@ pub enum Event {
     Update(Update),
     /// The stream dropped; the thread is trying again.
     Lost,
-    /// The home wants a passkey, which only the web app can give today.
+    /// The home doesn't let this computer in, or no longer.
     NeedsSignIn,
     Failed(String),
 }
@@ -216,37 +222,40 @@ pub enum Event {
 /// for text this app doesn't have.
 pub struct Resync(pub i64);
 
-/// Requests that change something on the home. Each blocks, so run them off the window's thread.
+/// Requests to the home. Each blocks, so run them off the window's thread.
 #[derive(Clone)]
 pub struct Client {
-    api: String,
-    origin: String,
-    agent: ureq::Agent,
+    access: Arc<Access>,
 }
 
 impl Client {
-    pub fn new(address: &str) -> Self {
-        let origin = address.trim_end_matches('/').to_string();
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(60)))
-            .build()
-            .new_agent();
-        Self {
-            api: format!("{origin}/api"),
-            origin,
-            agent,
-        }
+    pub fn new(access: Arc<Access>) -> Self {
+        Self { access }
+    }
+
+    pub fn home(&self) -> &Home {
+        &self.access.home
     }
 
     /// Reads something. `path` starts after `/api`; `what` starts the sentence if it fails.
     pub fn read<T: DeserializeOwned>(&self, path: &str, what: &str) -> Result<T, String> {
-        self.agent
-            .get(format!("{}{path}", self.api))
-            .call()
-            .map_err(|error| refusal(error, what))?
-            .body_mut()
-            .read_json::<T>()
-            .map_err(|error| format!("{what}: {error}"))
+        self.get(path).map_err(|trouble| refusal(trouble, what))
+    }
+
+    fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Trouble> {
+        let mut answer = self
+            .access
+            .send(Request::builder(), path, (), Wait::AMinute)?;
+        access::read(&mut answer)
+    }
+
+    fn send(&self, method: &str, path: &str, body: &impl Serialize) -> Result<Answer, Trouble> {
+        let body =
+            serde_json::to_string(body).map_err(|error| Trouble::Unreachable(error.to_string()))?;
+        let request = Request::builder()
+            .method(method)
+            .header("content-type", "application/json");
+        self.access.send(request, path, &body, Wait::AMinute)
     }
 
     /// Asks the home for something. A refusal comes back in the home's own words.
@@ -258,53 +267,33 @@ impl Client {
         body: Option<&impl Serialize>,
         otherwise: &str,
     ) -> Result<T, String> {
-        #[derive(Deserialize)]
-        struct Refusal {
-            error: String,
-        }
-        let failed = || otherwise.to_string();
-        let request = ureq::http::Request::builder()
-            .method(method)
-            .uri(format!("{}{path}", self.api))
-            .header("origin", &self.origin);
         let answer = match body {
-            None => request.body(()).map(|request| {
-                let request = self.agent.configure_request(request);
-                self.agent.run(request.http_status_as_error(false).build())
-            }),
-            Some(body) => request
-                .header("content-type", "application/json")
-                .body(serde_json::to_string(body).map_err(|_| failed())?)
-                .map(|request| {
-                    let request = self.agent.configure_request(request);
-                    self.agent.run(request.http_status_as_error(false).build())
-                }),
+            Some(body) => self.send(method, path, body),
+            None => {
+                let request = Request::builder().method(method);
+                self.access.send(request, path, (), Wait::AMinute)
+            }
         };
-        let mut answer = answer.map_err(|_| failed())?.map_err(|_| failed())?;
-        if !answer.status().is_success() {
-            let refusal = answer.body_mut().read_json::<Refusal>();
-            return Err(refusal.map_or_else(|_| failed(), |refusal| refusal.error));
-        }
-        answer.body_mut().read_json::<T>().map_err(|_| failed())
+        answer
+            .and_then(|mut answer| access::read(&mut answer))
+            .map_err(|trouble| match trouble {
+                Trouble::Refused(_, Some(words)) => words,
+                Trouble::SignedOut => SIGNED_OUT.into(),
+                _ => otherwise.into(),
+            })
     }
 
     /// Says something in `place`: the main conversation or a worker's id.
     pub fn say(&self, said: &Said) -> Result<(), String> {
-        self.agent
-            .post(format!("{}/messages", self.api))
-            .header("origin", &self.origin)
-            .send_json(said)
+        self.send("POST", "/messages", said)
             .map(drop)
-            .map_err(|error| refusal(error, "The message wasn't sent"))
+            .map_err(|trouble| refusal(trouble, "The message wasn't sent"))
     }
 
     pub fn save_draft(&self, draft: &DraftSave) -> Result<(), String> {
-        self.agent
-            .put(format!("{}/draft", self.api))
-            .header("origin", &self.origin)
-            .send_json(draft)
+        self.send("PUT", "/draft", draft)
             .map(drop)
-            .map_err(|error| refusal(error, "The draft wasn't saved"))
+            .map_err(|trouble| refusal(trouble, "The draft wasn't saved"))
     }
 
     pub fn upload(
@@ -314,51 +303,40 @@ impl Client {
         mime: &str,
         bytes: &[u8],
     ) -> Result<FileInfo, String> {
-        self.agent
-            .put(format!("{}/files/{id}", self.api))
-            .query("name", name)
-            .header("origin", &self.origin)
-            .header("content-type", mime)
-            .send(bytes)
-            .map_err(|error| refusal(error, &format!("{name} wasn't added")))?
-            .body_mut()
-            .read_json::<FileInfo>()
-            .map_err(|error| error.to_string())
+        let path = format!("/files/{id}?name={}", encoded(name));
+        let request = Request::builder()
+            .method("PUT")
+            .header("content-type", mime);
+        self.access
+            .send(request, &path, bytes, Wait::AMinute)
+            .and_then(|mut answer| access::read(&mut answer))
+            .map_err(|trouble| refusal(trouble, &format!("{name} wasn't added")))
     }
-}
 
-impl Client {
     /// Exactly what would happen on a yes: a git diff, or plain words.
     pub fn approval_detail(&self, worker: &str, approval: &str) -> Result<String, String> {
         #[derive(Deserialize)]
         struct Detail {
             detail: String,
         }
-        self.agent
-            .get(format!(
-                "{}/workers/{worker}/approvals/{approval}",
-                self.api
-            ))
-            .call()
-            .map_err(|error| refusal(error, "The details didn't load"))?
-            .body_mut()
-            .read_json::<Detail>()
-            .map(|detail| detail.detail)
-            .map_err(|error| error.to_string())
+        self.read::<Detail>(
+            &format!("/workers/{worker}/approvals/{approval}"),
+            "The details didn't load",
+        )
+        .map(|detail| detail.detail)
     }
 
     pub fn decide(&self, worker: &str, approval: &str, yes: bool) -> Result<(), String> {
-        self.agent
-            .post(format!(
-                "{}/workers/{worker}/approvals/{approval}",
-                self.api
-            ))
-            .header("origin", &self.origin)
-            .send_json(serde_json::json!({ "yes": yes }))
+        let path = format!("/workers/{worker}/approvals/{approval}");
+        self.send("POST", &path, &serde_json::json!({ "yes": yes }))
             .map(drop)
-            .map_err(|error| refusal(error, "That didn't get through"))
+            .map_err(|trouble| refusal(trouble, "That didn't get through"))
     }
 }
+
+type Answer = ureq::http::Response<ureq::Body>;
+
+const SIGNED_OUT: &str = "This computer is signed out.";
 
 /// Messages from before the ones this app has.
 #[derive(Debug, Deserialize)]
@@ -396,31 +374,40 @@ impl Client {
 
     /// `not_now` is what to say when the home answers that it's too late or too early for this.
     fn act(&self, path: &str, not_now: &str) -> Result<(), String> {
-        self.agent
-            .post(format!("{}{path}", self.api))
-            .header("origin", &self.origin)
-            .send_json(serde_json::json!({ "tz": time_zone() }))
+        self.send("POST", path, &serde_json::json!({ "tz": time_zone() }))
             .map(drop)
-            .map_err(|error| match error {
-                ureq::Error::StatusCode(409) => not_now.to_string(),
-                error => refusal(error, "That didn't get through"),
+            .map_err(|trouble| match trouble {
+                Trouble::Refused(409, _) => not_now.to_string(),
+                trouble => refusal(trouble, "That didn't get through"),
             })
     }
+}
+
+/// Words as they go in an address.
+pub fn encoded(words: &str) -> String {
+    words
+        .bytes()
+        .map(|byte| match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => char::from(byte).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
 }
 
 pub fn time_zone() -> String {
     iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".into())
 }
 
-fn refusal(error: ureq::Error, what: &str) -> String {
-    match error {
-        ureq::Error::StatusCode(409) => {
+fn refusal(trouble: Trouble, what: &str) -> String {
+    match trouble {
+        Trouble::SignedOut => format!("{what}: this computer is signed out."),
+        Trouble::Refused(409, _) => {
             "That question has changed or was answered already.".to_string()
         }
-        ureq::Error::StatusCode(413) => format!("{what}: it is over 25 MB."),
-        ureq::Error::StatusCode(415) => format!("{what}: the home can't read that kind of file."),
-        ureq::Error::StatusCode(code) => format!("{what} (the home answered {code})."),
-        _ => format!("{what}: the home can't be reached."),
+        Trouble::Refused(413, _) => format!("{what}: it is over 25 MB."),
+        Trouble::Refused(415, _) => format!("{what}: the home can't read that kind of file."),
+        Trouble::Refused(code, _) => format!("{what} (the home answered {code})."),
+        Trouble::Unreachable(_) => format!("{what}: the home can't be reached."),
     }
 }
 
@@ -441,27 +428,20 @@ pub struct DraftSave {
     pub from: String,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Me {
-    signed_in: bool,
-}
-
 /// Opens the conversation and follows it until `events` is dropped.
 pub fn follow(
-    address: String,
+    access: Arc<Access>,
     events: futures::channel::mpsc::UnboundedSender<Event>,
     resync: Receiver<Resync>,
 ) {
     thread::Builder::new()
         .name("home".into())
-        .spawn(move || Connection::new(address, events, resync).run())
+        .spawn(move || Connection::new(access, events, resync).run())
         .expect("the home connection thread starts");
 }
 
 struct Connection {
-    api: String,
-    agent: ureq::Agent,
+    client: Client,
     events: futures::channel::mpsc::UnboundedSender<Event>,
     resync: Receiver<Resync>,
     rev: Option<i64>,
@@ -475,17 +455,12 @@ enum Ended {
 
 impl Connection {
     fn new(
-        address: String,
+        access: Arc<Access>,
         events: futures::channel::mpsc::UnboundedSender<Event>,
         resync: Receiver<Resync>,
     ) -> Self {
-        let agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .build()
-            .new_agent();
         Self {
-            api: format!("{}/api", address.trim_end_matches('/')),
-            agent,
+            client: Client::new(access),
             events,
             resync,
             rev: None,
@@ -516,59 +491,31 @@ impl Connection {
     }
 
     fn open(&mut self) -> Ended {
-        match self.signed_in() {
-            Ok(true) => {}
-            Ok(false) => {
-                self.send(Event::NeedsSignIn);
-                return Ended::Stop;
-            }
-            Err(error) => return self.send(Event::Failed(error)),
-        }
-        let opened = self
-            .agent
-            .get(format!("{}/open", self.api))
-            .call()
-            .map_err(|error| error.to_string())
-            .and_then(|mut response| {
-                response
-                    .body_mut()
-                    .read_json::<Opened>()
-                    .map_err(|error| error.to_string())
-            });
+        let opened = self.client.get::<Opened>("/open");
         match opened {
             Ok(opened) => {
                 self.rev = Some(opened.rev);
                 self.failures = 0;
                 self.send(Event::Opened(opened))
             }
-            Err(error) => self.send(Event::Failed(error)),
+            Err(Trouble::SignedOut) => {
+                self.send(Event::NeedsSignIn);
+                Ended::Stop
+            }
+            Err(Trouble::Refused(status, words)) => {
+                let words = words.unwrap_or_else(|| format!("it answered {status}"));
+                self.send(Event::Failed(words))
+            }
+            Err(Trouble::Unreachable(error)) => self.send(Event::Failed(error)),
         }
     }
 
-    fn signed_in(&self) -> Result<bool, String> {
-        let mut response = self
-            .agent
-            .get(format!("{}/me", self.api))
-            .call()
-            .map_err(|error| error.to_string())?;
-        let me: Me = response
-            .body_mut()
-            .read_json()
-            .map_err(|error| error.to_string())?;
-        Ok(me.signed_in)
-    }
-
     fn listen(&mut self, after: i64) -> Ended {
-        let response = self
-            .agent
-            .get(format!("{}/updates?after={after}", self.api))
-            .config()
-            .timeout_global(None)
-            .build()
-            .call();
-        let response = match response {
+        let path = format!("/updates?after={after}");
+        let updates = Request::builder();
+        let response = match (self.client.access).send(updates, &path, (), Wait::WhileItTalks) {
             Ok(response) => response,
-            Err(ureq::Error::StatusCode(401)) => {
+            Err(Trouble::SignedOut) => {
                 self.send(Event::NeedsSignIn);
                 return Ended::Stop;
             }
@@ -577,6 +524,10 @@ impl Connection {
         let lines = BufReader::new(response.into_body().into_reader()).lines();
         for line in lines {
             let Ok(line) = line else { break };
+            if self.client.access.is_turned_away() {
+                self.send(Event::NeedsSignIn);
+                return Ended::Stop;
+            }
             match self.resync.try_recv() {
                 Ok(Resync(rev)) => {
                     self.rev = Some(rev.min(self.rev.unwrap_or(rev)));
@@ -616,6 +567,8 @@ fn rev_of(update: &Update) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::access::Key;
+    use crate::homes::Home;
 
     /// A home that gives one answer, and the request it got.
     fn home_answering(status: &str, body: &str) -> (Client, thread::JoinHandle<String>) {
@@ -636,7 +589,9 @@ mod tests {
             stream.write_all(answer.as_bytes()).unwrap();
             String::from_utf8(heard).unwrap()
         });
-        (Client::new(&address), heard)
+        let home = Home::at(&address);
+        let access = Access::new(home, Key::None, |_| {});
+        (Client::new(Arc::new(access)), heard)
     }
 
     #[test]
@@ -647,6 +602,18 @@ mod tests {
         let (client, _) = home_answering("502 Bad Gateway", "<html>");
         let refused = client.ask::<i64>("GET", "/models", None::<&()>, "That didn’t work.");
         assert_eq!(refused, Err("That didn’t work.".into()));
+    }
+
+    #[test]
+    fn a_file_keeps_its_name() {
+        let (client, heard) = home_answering("200 OK", r#"{"id":"f","name":"a b&c.txt"}"#);
+        let added = client
+            .upload("f", "a b&c.txt", "text/plain", b"words")
+            .unwrap();
+        assert_eq!(added.name, "a b&c.txt");
+        let heard = heard.join().unwrap();
+        assert!(heard.starts_with("PUT /api/files/f?name=a%20b%26c%2Etxt HTTP/1.1"));
+        assert!(heard.contains("content-type: text/plain") && heard.ends_with("words"));
     }
 
     #[test]
