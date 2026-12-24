@@ -93,7 +93,7 @@ const SORTER = `You look through what came in for one person and decide what the
 - now: it changes or clashes with something they have planned today or tomorrow, someone close to them is in trouble or needs them right away, or something they weren't shown needs them within hours.
 - today: worth knowing today, and can wait an hour or two. Something they weren't shown that matters to them, a request or a deadline in a mail, or several things that together show what none of them shows alone.
 - unanswered: a person asks them something, or asks them to do something, and would wait for their reply. They aren't told now. They are reminded only if they don't reply for hours, so every real question to them goes here.
-- drop: all the rest. Chat, thanks, status updates, other people's own plans, advertising, newsletters, receipts, automatic notices.
+- drop: all the rest. Chat, thanks, status updates, other people's own plans, advertising, newsletters, receipts, automatic notices. So is anything that pushes them to pay, sign in or give a code and may well be a trick.
 
 Things marked "seen" were shown to them by their phone already. Those still go in now or unanswered when that fits, and otherwise in drop, never in today.
 
