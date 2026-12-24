@@ -1,22 +1,26 @@
 //! The main conversation window: everything said so far, kept live from the home.
+use crate::access::Access;
 use crate::composer::{Composer, Sent};
 use crate::conversation::{Conversation, Line, News, Taken, describe};
 use crate::exchange::{COLUMN, Draw, Exchange, Redrawn, in_column, is_about};
 use crate::home::{self, Author, Client, Event, MAIN, Resync, Worker, WorkerState};
+use crate::homes::Home;
+use crate::lending::{Lending, Program};
 use crate::model_picker::ModelPicker;
 use crate::pages::{self, Go, OpenPage, Page};
 use crate::rows;
+use crate::select::ring;
 use crate::theme::{LIGHT, SANS, Theme};
 use futures::StreamExt;
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, Context, Entity, Focusable, FollowMode, FontWeight,
-    IntoElement, KeyBinding, ListAlignment, ListState, ParentElement, Pixels, Render, Role,
-    SharedString, Styled, Subscription, Window, actions, canvas, div, list, prelude::*, px,
+    AnyElement, App, Bounds, BoxShadow, Context, Entity, EventEmitter, Focusable, FollowMode,
+    FontWeight, IntoElement, KeyBinding, ListAlignment, ListState, ParentElement, Pixels, Render,
+    Role, SharedString, Styled, Subscription, Window, actions, canvas, div, list, prelude::*, px,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 actions!(chat, [PageUp, PageDown]);
@@ -49,9 +53,18 @@ enum Status {
     Failed(String),
 }
 
+/// What only the window around the conversation can do.
+pub enum Homeward {
+    /// Open another home, or see which one this is.
+    Change,
+    SignIn,
+}
+
+impl EventEmitter<Homeward> for Chat {}
+
 pub struct Chat {
     theme: Theme,
-    address: String,
+    pub home: Home,
     conversation: Entity<Conversation>,
     page: Option<OpenPage>,
     lines: Vec<Line>,
@@ -63,6 +76,7 @@ pub struct Chat {
     _picking: Subscription,
     seen: Rc<RefCell<Seen>>,
     exchange: Entity<Exchange>,
+    lending: Entity<Lending>,
     earlier: Earlier,
     /// The message you were taken to, tinted for a moment.
     marked: Option<String>,
@@ -92,9 +106,14 @@ struct Seen {
 }
 
 impl Chat {
-    pub fn new(address: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        access: Arc<Access>,
+        program: Option<Program>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let conversation = cx.new(|_| Conversation::default());
-        let client = Client::new(&address);
+        let client = Client::new(access.clone());
         let exchange = cx.new(|_| Exchange::new(client.clone(), conversation.clone()));
         let composer = cx.new(|cx| Composer::new(&exchange, MAIN.into(), "Message Paper Aero", cx));
         let focus = composer.read(cx).focus_handle(cx);
@@ -105,7 +124,8 @@ impl Chat {
         });
         let (events, mut incoming) = futures::channel::mpsc::unbounded();
         let (resync, resyncs) = mpsc::channel();
-        home::follow(address.clone(), events, resyncs);
+        let home = access.home.clone();
+        home::follow(access, events, resyncs);
         cx.spawn(async move |chat, cx| {
             while let Some(event) = incoming.next().await {
                 if chat.update(cx, |chat, cx| chat.take(event, cx)).is_err() {
@@ -126,7 +146,7 @@ impl Chat {
         ];
         Self {
             theme: Theme::dark(),
-            address,
+            home,
             conversation,
             page: None,
             lines: Vec::new(),
@@ -136,6 +156,7 @@ impl Chat {
             seen: Rc::default(),
             composer,
             exchange,
+            lending: cx.new(|cx| Lending::new(program, cx)),
             earlier: Earlier::After(0),
             marked: None,
             _watching: watching,
@@ -150,6 +171,7 @@ impl Chat {
                 self.conversation.update(cx, |conversation, cx| {
                     conversation.open(opened);
                     cx.emit(News::NotesChanged);
+                    cx.emit(News::ConnectionsChanged);
                     cx.emit(News::Draft {
                         place: MAIN.into(),
                         from: String::new(),
@@ -179,6 +201,7 @@ impl Chat {
     fn take_update(&mut self, update: home::Update, cx: &mut Context<Self>) {
         let news = match &update {
             home::Update::Notes => Some(News::NotesChanged),
+            home::Update::Connected => Some(News::ConnectionsChanged),
             home::Update::Draft { draft, device } => Some(News::Draft {
                 place: draft.place.clone(),
                 from: device.clone(),
@@ -327,10 +350,18 @@ impl Chat {
         }
     }
 
+    /// Puts the keyboard where it was: in the page that is open, or in the box.
+    pub fn take_keyboard(&self, window: &mut Window, cx: &mut App) {
+        let focus = match &self.page {
+            Some(page) => page.focus.clone(),
+            None => self.composer.read(cx).focus_handle(cx),
+        };
+        window.focus(&focus, cx);
+    }
+
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.page = None;
-        let focus = self.composer.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
+        self.take_keyboard(window, cx);
         cx.notify();
     }
 
@@ -341,6 +372,7 @@ impl Chat {
             page,
             at,
             self.exchange.clone(),
+            self.lending.clone(),
             self.picker.read(cx).models.clone(),
             window,
             cx,
@@ -359,6 +391,9 @@ impl Chat {
 
     fn render_nav(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
+        // Under a page it would still take the keyboard, and with nothing in it yet it has no
+        // line for the names next to it to stand on.
+        let picking = self.page.is_none() && self.picker.read(cx).models.read(cx).all.is_some();
         div()
             .id("nav")
             .role(Role::Navigation)
@@ -367,8 +402,7 @@ impl Chat {
             .flex_none()
             .items_center()
             .gap(px(24.0))
-            // Under a page it would still take the keyboard.
-            .children(self.page.is_none().then(|| self.picker.clone()))
+            .children(picking.then(|| self.picker.clone()))
             .children(pages::NAV.iter().map(|(name, page)| {
                 div()
                     .id(*name)
@@ -382,23 +416,51 @@ impl Chat {
                         chat.go(Go::Page(page.clone()), window, cx)
                     }))
             }))
+            .child(
+                div()
+                    .id("home")
+                    .role(Role::Link)
+                    .aria_label(SharedString::from(format!("Home: {}", self.home.name())))
+                    .cursor_pointer()
+                    .text_size(px(15.0))
+                    .text_color(theme.ink_2)
+                    .hover(|link| link.text_color(theme.ink))
+                    .child("Home")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(Homeward::Change))),
+            )
             .into_any_element()
     }
 
     fn status_words(&self) -> Option<String> {
         match &self.status {
             Status::Live => None,
-            Status::Connecting => Some(format!("Connecting to {}", self.address)),
+            Status::Connecting => Some(format!("Connecting to {}", self.home.name())),
             Status::Offline => Some("Offline. Trying again.".into()),
-            Status::NeedsSignIn => Some(format!(
-                "{} asks for a passkey. This app can only open a home that runs on this computer for now.",
-                self.address
-            )),
+            Status::NeedsSignIn => Some("Signed out.".into()),
             Status::Failed(error) => Some(format!(
-                "Can't reach {}. Trying again. ({error})",
-                self.address
+                "Can’t open {}. Trying again. ({error})",
+                self.home.name()
             )),
         }
+    }
+
+    /// The way back in, when the home doesn't know this computer.
+    fn render_sign_in(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = &self.theme;
+        (self.status == Status::NeedsSignIn).then(|| {
+            ring(div().id("sign-in"), theme)
+                .role(Role::Button)
+                .tab_index(0)
+                .flex_none()
+                .rounded(px(6.0))
+                .cursor_pointer()
+                .text_size(px(13.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme.accent)
+                .child("Sign in")
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(Homeward::SignIn)))
+                .into_any_element()
+        })
     }
 
     /// Work still going whose line you can't see. It is listed above the box instead.
@@ -646,6 +708,7 @@ impl Chat {
                                 .child(status),
                         )
                     })
+                    .children(self.render_sign_in(cx))
                     .child(div().flex_1())
                     .child(self.render_nav(cx)),
             )

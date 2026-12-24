@@ -134,7 +134,7 @@ impl NotesPage {
         window.focus(&focus, cx);
         let news = cx.subscribe(&conversation, |page, _, news, cx| match news {
             News::NotesChanged => page.read(cx),
-            News::Draft { .. } => {}
+            News::ConnectionsChanged | News::Draft { .. } => {}
         });
         let mut page = Self {
             theme: Theme::dark(),

@@ -21,6 +21,7 @@ pub struct Conversation {
 /// News for the pages on top of the conversation. Any other change is a plain `notify`.
 pub enum News {
     NotesChanged,
+    ConnectionsChanged,
     /// The home has another draft for `place`, written by the window named `from`.
     Draft {
         place: String,
@@ -260,7 +261,9 @@ impl Conversation {
                 self.keep_draft(draft);
                 Taken::Unchanged
             }
-            Update::Notes | Update::Now { .. } | Update::Other => Taken::Unchanged,
+            Update::Notes | Update::Connected | Update::Now { .. } | Update::Other => {
+                Taken::Unchanged
+            }
         }
     }
 
