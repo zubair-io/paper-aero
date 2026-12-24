@@ -4,7 +4,7 @@ import { mayNeedMore, namedProjects, nameOf } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
 import { Unreadable } from '../src/model.ts';
 import { lastQuestion } from '../src/chat.ts';
-import { apartIn, corrected, describeWorker, isOneQuestion, isOnPage, lengthAsked, looksLikeCall, notAgain, oneLinkEach, onlyAnnounces, renumbered, shortReplies, titleNow, wholePiece, withoutUnread } from '../src/workers.ts';
+import { apartIn, corrected, describeWorker, describeWorkers, isOneQuestion, isOnPage, lengthAsked, looksLikeCall, notAgain, oneLinkEach, onlyAnnounces, renumbered, shortReplies, titleNow, wholePiece, withoutUnread, type Worker } from '../src/workers.ts';
 import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
 
 afterEach(cleanUp);
@@ -1006,6 +1006,127 @@ describe('workers', () => {
     expect(shortReplies(undefined, 'Is it for the Mac or the iPhone?')).toEqual([]);
     expect(shortReplies(undefined, 'Can you tell me the budget?')).toEqual([]);
     expect(shortReplies(['Whatever you think is the most sensible thing to do here'], 'Which camera is it?')).toEqual([]);
+  });
+
+  describe('with twenty going', () => {
+    const systems: string[] = [];
+    /** The first one asks something. The others write until the test ends. */
+    const busy = scripted(async (turns, write, signal, tools) => {
+      if (has(tools, 'hand_off')) {
+        systems.push(system(turns));
+        const said = turns.at(-1)!;
+        if (said.role === 'tool') return write('');
+        return last(turns).startsWith('Investigate') ? call('hand_off', { ask_first: '', title: 'One more', task: 'One more', difficulty: 3 }) : write('Here they are.');
+      }
+      if (has(tools, 'plan')) return call('plan', { parts: ['Look'] });
+      if (system(turns).includes('Job 1 of') && has(tools, 'ask_person')) return call('ask_person', { question: 'When can it run?', replies: ['Tonight', 'Tomorrow'] });
+      await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped'))));
+    });
+    const start = async (many: number) => {
+      const home = openWith(busy, undefined, { slots: 50 });
+      const question = home.say('Hello.');
+      await home.chat.idle();
+      const begin = (n: number) => home.workers.start({ title: `Job ${n}`, task: `Job ${n} of many`, question, difficulty: 3, can: [], tz: 'UTC' });
+      for (let n = 1; n <= many; n++) expect(typeof begin(n)).toBe('object');
+      await until('the first one asks', () => home.workers.byNumber(1)?.state === 'needs_you');
+      return { home, begin };
+    };
+
+    test('"what is still going on?" gets all of them, the one that waits for them first', async () => {
+      const { home } = await start(20);
+      home.say('What is still going on?');
+      await home.chat.idle();
+      const list = systems.at(-1)!.split('at this moment:\n')[1]!.split('\n').filter((line) => line.startsWith('- Worker'));
+      expect(list).toHaveLength(20);
+      expect(list[0]).toBe('- Worker 1, "Job 1": waiting for their answer to "When can it run?"');
+      expect(systems.at(-1)).toContain('Still going on: 20, of which 1 waits for them.');
+    });
+
+    test('what is open is never left out, however much was started since', async () => {
+      const { home } = await start(20);
+      expect(home.workers.all(5).map(({ number }) => number)).toHaveLength(20);
+      Array.from({ length: 19 }, (_, i) => home.workers.stop(home.workers.byNumber(i + 2)!.id));
+      expect(home.workers.lately()[0]).toMatchObject({ number: 1, state: 'needs_you' });
+      expect(home.workers.lately()).toHaveLength(8);
+      expect(home.workers.all(5).map(({ number }) => number)).toEqual([20, 19, 18, 17, 16, 1]);
+    });
+
+    test('there is still an end to how many, and Chat says so', async () => {
+      const { home, begin } = await start(30);
+      expect(begin(31)).toContain('already 30 workers');
+      home.say('Investigate one more.');
+      await home.chat.idle();
+      expect(home.store.latest(1)[0]!.text).toContain('already 30 workers');
+      expect(home.workers.all()).toHaveLength(30);
+    });
+
+    test('a small model gets short lines, and hears how many are missing', async () => {
+      const { home } = await start(20);
+      const workers = home.workers.lately();
+      const inFull = describeWorkers(workers, Infinity);
+      const lines = (text: string) => text.split('\n').filter((line) => line.startsWith('- '));
+      const short = describeWorkers(workers, 1_400);
+      expect(lines(short)).toHaveLength(20);
+      expect(lines(short).join('\n').length).toBeLessThanOrEqual(1_400);
+      expect(lines(inFull).join('\n').length).toBeGreaterThan(1_400);
+      expect(short).toContain('"When can it run?"');
+      const few = describeWorkers(workers, 400);
+      expect(lines(few)[0]).toContain('waiting for their answer');
+      expect(few).toContain(`${20 - lines(few).length} more are left out here for lack of room, ${20 - lines(few).length} of them still going on.`);
+    });
+
+    test('with a small model and as many as there can be, the prompt still fits and a plain yes reaches the right one', async () => {
+      const done: unknown[] = [];
+      const lamp: Capability = {
+        name: 'lamp',
+        summary: 'switch the lamp',
+        about: 'You can switch the lamp.',
+        readsOutside: false,
+        tools: [{ type: 'function', function: { name: 'switch_lamp', description: 'Switch it', parameters: { type: 'object', properties: {} } } }],
+        doing: () => 'Switching the lamp',
+        needsYes: async (_, input) => ({ question: 'Switch the lamp on?', detail: '', mind: [], yes: 'Switch it', no: 'Leave it', input }),
+        use: async (_, input) => (done.push(input), 'The lamp is on.'),
+      };
+      const sizes: number[] = [];
+      const model = scripted(async (turns, write, signal, tools) => {
+        if (has(tools, 'hand_off')) {
+          sizes.push(JSON.stringify(turns).length + JSON.stringify(tools).length);
+          return write('All right. '.repeat(100));
+        }
+        if (has(tools, 'plan')) return call('plan', { parts: ['Look through all of it with care', 'Write down what was found'] });
+        if (has(tools, 'switch_lamp')) return turns.at(-1)!.role === 'tool' ? write('It is on.') : call('switch_lamp', {});
+        if (system(turns).includes('Lamp')) return write('The lamp is on.');
+        await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped'))));
+      });
+      const home = openWith(model, undefined, { slots: 50, capabilities: [lamp] });
+      home.desk.changeModel(home.desk.forChat().model.id, { context: 8_192 });
+      let question = home.say('Hello.');
+      for (let n = 0; n < 12; n++) {
+        await home.chat.idle();
+        question = home.say(`Something else, number ${n}. ${'It goes on for a while. '.repeat(60)}`);
+      }
+      await home.chat.idle();
+      const begin = (title: string, can: string[] = []) => home.workers.start({ title, task: title, question, difficulty: 3, can, tz: 'UTC' });
+      for (let n = 1; n < 30; n++) begin(`Something with quite a long name that says what it is about ${n}`);
+      begin('Lamp', ['lamp']);
+      await until('the lamp asks', () => home.workers.byNumber(30)?.approval);
+      expect(home.workers.lately()).toHaveLength(30);
+      sizes.length = 0;
+      home.say('Yes');
+      await until('the lamp is on', () => done.length);
+      await home.chat.idle();
+      expect(sizes).toHaveLength(1);
+      expect(sizes[0]).toBeLessThan(8_192 * 3);
+      expect(done).toHaveLength(1);
+    });
+
+    test('a question that waits for a yes keeps its number, title and words in short', () => {
+      const approval = { id: 'a', question: 'Put 12 files in?', mind: [], yes: 'Put it in', no: 'Not yet' };
+      const waiting = { number: 7, title: 'Rename', state: 'needs_you', doing: '', parts: [], asks: approval.question, summary: 'x'.repeat(900), at: 0, ended: null, approval, can: [], basis: '' } as unknown as Worker;
+      const short = describeWorkers([waiting], 300);
+      expect(short).toContain('Worker 7, "Rename": waiting for them to press "Put it in" or "Not yet" for "Put 12 files in?"');
+      expect(short).not.toContain('xxx');
+    });
   });
 
   test('a restart carries on with the part it was on', async () => {

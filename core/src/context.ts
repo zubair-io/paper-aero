@@ -4,7 +4,7 @@ import { readArguments } from './form.ts';
 import type { Part, Tool, ToolCall, Turn } from './model.ts';
 import { describeNote, type Note } from './notes.ts';
 import { type FileInfo, type Hit, type Message, type Store } from './store.ts';
-import { describeWorker, wholePiece, type Worker } from './workers.ts';
+import { describeWorker, describeWorkers, wholePiece, type Worker } from './workers.ts';
 
 const CONTEXT_TOKENS = 32_000;
 const CHARS_PER_TOKEN = 3;
@@ -18,6 +18,8 @@ const DOCUMENT_CHARS = 120_000;
 const READ_CHARS = 20_000;
 const SUBJECTS = 12;
 const OLDER_HITS = 8;
+/** How much of what a model can take in goes to the list of workers. */
+export const WORKERS_SHARE = 0.2;
 
 /** Looking through the person's own things. Never given to a worker that also reads the web. */
 export const privateTools: Tool[] = [
@@ -160,7 +162,7 @@ Workers:
 - A worker's result, question or failure appears in this conversation by itself.
 - If something they say changes work that is going on or finished, call tell_worker in the same answer, and say that you passed it on.
 - If something they say changes a text you wrote for them here yourself, write that text again with the change in the same answer. Don't ask whether you should.
-- For "where are we", answer only from the list of workers below. It is always up to date. Say what is finished, what is being worked on and what is left. Never guess progress.
+- For "where are we", answer only from the list of workers below. It is always up to date. Say what is finished, what is being worked on and what is left. When they ask what is still going on, name every one that is, the ones waiting for them first. Never guess progress.
 - Talking, choosing a dinner, quick facts and short advice need no worker. Just answer.
 
 Notes:
@@ -196,9 +198,12 @@ export function toolsFor({ worker, workers, capabilities }: Situation): Tool[] {
   return worker ? [CHANGE_WORK, ...privateTools] : mainTools(capabilities, workers);
 }
 
+/** How many characters a model can take in. */
+export const charsIn = (context: number | null): number => Math.min(context ?? CONTEXT_TOKENS, 200_000) * CHARS_PER_TOKEN;
+
 export function buildTurns(situation: Situation): Turn[] {
   const { store, files, question, tz, now, notes, workers, worker, capabilities } = situation;
-  const room = Math.min(situation.context ?? CONTEXT_TOKENS, 200_000) * CHARS_PER_TOKEN - JSON.stringify(toolsFor(situation)).length;
+  const room = charsIn(situation.context) - JSON.stringify(toolsFor(situation)).length;
   const earlier = store
     .before(question.ord, RECENT_MESSAGES, question.place)
     .filter(({ state, heard }) => state !== 'replaced' || (heard ?? 0) > 0);
@@ -216,7 +221,7 @@ export function buildTurns(situation: Situation): Turn[] {
     worker ? `Your work. ${describeWorker(worker, now.getTime())}\n\nThe task:\n${worker.task}\n\nWhat you've written:\n"""\n${clip(wholePiece(worker), room * 0.4)}\n"""` : '',
     !worker && !workers.length ? 'Workers: none. Nothing is being worked on in the background, so never say that something is.' : '',
     !worker && workers.length
-      ? `Workers, as they are at this moment:\n${workers.map((each) => `- ${describeWorker(each, now.getTime())}${saidDirectly(store, each)}`).join('\n')}`
+      ? describeWorkers(workers, room * WORKERS_SHARE, now.getTime(), (each) => saidDirectly(store, each))
       : '',
     open.length
       ? [
