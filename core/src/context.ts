@@ -314,9 +314,12 @@ function questionContent(store: Store, files: FileStore, question: Message, room
 export function useTool(store: Store, call: ToolCall, question: Message | null): string {
   const input = readArguments(call);
   if (call.function.name === 'search_conversation' && typeof input['words'] === 'string') {
-    const hits = store.search(input['words'], 12).filter(({ message }) => message !== question?.id);
+    const others = ({ message }: Hit) => message !== question?.id;
+    const all = store.search(input['words'], 12).filter(others);
+    // A model asks in more words than were said, and one that isn't there would hide the rest.
+    const hits = all.length ? all : store.related(input['words'], Number.MAX_SAFE_INTEGER, 12).filter(others);
     if (!hits.length) return 'Nothing found.';
-    return hits.map((hit) => describeHit(store, hit)).join('\n');
+    return [...(all.length ? [] : ['Nothing has all of these words. This has some of them:']), ...hits.map((hit) => describeHit(store, hit))].join('\n');
   }
   if (call.function.name === 'read_document' && typeof input['id'] === 'string') {
     const file = store.file(input['id']);
