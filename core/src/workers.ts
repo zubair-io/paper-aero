@@ -10,6 +10,7 @@ import { ModelError, TooLong, Unreadable, type Reply, type Tool, type Turn } fro
 import { describeNote, type Note, type Notes } from './notes.ts';
 import { MAIN, type Message, type Store } from './store.ts';
 import { fenced } from './web.ts';
+import { withoutFiles } from './workshop.ts';
 
 export type WorkerState = 'queued' | 'working' | 'needs_you' | 'done' | 'failed' | 'stopped';
 
@@ -122,6 +123,7 @@ const MOST_UNREAD = 4;
 /** How often it tries again with half as much to read. */
 const MOST_SQUEEZES = 3;
 const MOST_CUTS = 3;
+const PUT_AWAY = 'Your tool calls keep coming out broken, so nothing of them happened. Your tools are put away for this one answer. If you were writing a file, do this. If not, say in one line what you want to do next.';
 const UNREAD = 'Your last tool call could not be read, so nothing happened. Make that one call again. If you have nothing left to do, write your answer without a tool.';
 const RAN_OUT = 'You ran out of room before that was finished, so nothing of it happened. Do it in smaller pieces: one short tool call at a time. For a long file, write a first part of it that is complete, and add to it with change_file.';
 const GO_ON = 'You ran out of room there. Go on from exactly where you stopped, without repeating anything or saying that you go on.';
@@ -1477,7 +1479,11 @@ export class Workers {
       return other.length ? `\n\nThat changed ${other.join(', ')}. Read ${other.length > 1 ? 'them' : 'it'} again before you change ${other.length > 1 ? 'them' : 'it'}.` : '';
     };
     const most = handsOn ? HANDS_ON_ROUNDS : TOOL_ROUNDS;
+    /** How often in a row nothing usable came. */
     let unread = 0;
+    /** For one answer its tools are put away, because its calls keep coming out broken. Without tools none can. */
+    let withoutTools = false;
+    const howInWords = web.flatMap(({ inWords }) => inWords ?? []).join('\n\n');
     let recording = false;
     let acted = !!held || part.text !== '';
     let spoken = '';
@@ -1495,7 +1501,7 @@ export class Workers {
       let raw = '';
       let begun = false;
       const before = words.text;
-      const offered = round < most && !recording ? this.leftOf(tools, web, worker) : [];
+      const offered = round < most && !recording && !withoutTools ? this.leftOf(tools, web, worker) : [];
       const fit = await fitting(room - sizeOf(offered));
       const asking = this.desk.ask(this.choice(worker), {
         purpose: 'worker',
@@ -1517,13 +1523,16 @@ export class Workers {
           return null;
         }
         if (!(error instanceof Unreadable) || ++unread > MOST_UNREAD || round >= most) throw error;
-        turns.push({ role: 'user', content: [UNREAD, ...web.flatMap(({ inWords }) => (inWords ? [`If the call was for a long file: ${inWords}`] : []))].join('\n\n') });
+        withoutTools = unread > 1 && howInWords !== '';
+        turns.push({ role: 'user', content: withoutTools ? `${PUT_AWAY}\n\n${howInWords}` : [UNREAD, ...(howInWords ? [`If the call was for a long file: ${howInWords}`] : [])].join('\n\n') });
         return null;
       });
       if (!reply) {
         words.backTo(before);
         continue;
       }
+      const hadNone = withoutTools;
+      withoutTools = false;
       goingOn = false;
       if (reply.cut) {
         const context = this.contextOf(worker);
@@ -1553,6 +1562,12 @@ export class Workers {
         continue;
       }
       const inWords = recording ? [] : web.flatMap((capability) => (capability.fromWords?.(raw) ?? []).map((step) => ({ capability, ...step })));
+      if (hadNone && !inWords.length) {
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: 'Your tools are back. Go on with this step.' });
+        continue;
+      }
+      // Its calls broke only just now, so the next broken one is enough to have it in words again.
+      unread = hadNone ? 1 : 0;
       if (inWords.length && !reply.toolCalls.length) {
         const did: string[] = [];
         made = true;
@@ -1573,7 +1588,7 @@ export class Workers {
         const isCall = this.isCall(worker, raw);
         if ((isCall || !made) && reminded < MOST_REMINDED && round < most) {
           reminded++;
-          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: isCall ? [UNREAD, ...web.flatMap(({ inWords }) => inWords ?? [])].join('\n\n') : NOTHING_YET });
+          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: isCall ? [UNREAD, howInWords].filter(Boolean).join('\n\n') : NOTHING_YET });
           continue;
         }
         recording = true;
@@ -2378,7 +2393,8 @@ export function fitted(turns: Turn[], room: number, goal = room): Turn[] {
 
 function shortened(turn: Turn): Turn {
   if (turn.role === 'tool') return turn.content.length > WORTH_SHORTENING ? { ...turn, content: FORGOTTEN } : turn;
-  if (turn.role !== 'assistant' || !turn.tool_calls) return turn;
+  if (turn.role !== 'assistant') return turn;
+  if (!turn.tool_calls) return turn.content.length > WORTH_SHORTENING ? { ...turn, content: withoutFiles(turn.content) } : turn;
   return {
     ...turn,
     tool_calls: turn.tool_calls.map((call) => {
