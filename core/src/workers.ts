@@ -139,6 +139,14 @@ const CHECK_ROUNDS = 30;
 const MOST_FINDINGS = 12;
 /** Putting something right can bring in a new mistake, so that is read once more too, for what can be shown to be wrong. */
 const MOST_CHECKS = 2;
+const ANNOUNCES = /^\W*((now|next|first|okay|ok|sure)\b\W*)?(let me|i['’]ll|i will|i['’]m (now |going )|(fixing|checking|inspecting|looking|working|starting|verifying|reviewing|investigating|running|reading|testing|updating|applying)\b)/i;
+const SAYS_HOW_IT_IS = /\b(is|are|was|were|has|have|had|works?|worked|done|found|fixed|added|changed|made|tested|pass(es|ed)?|shows?|takes?|gives?|prints?|says?|\w+ed)\b/i;
+/** "Checking the script before I change it": about to do something, where a report should say what came of it. */
+export const onlyAnnounces = (text: string): boolean => {
+  const opening = ANNOUNCES.exec(text)?.[0];
+  return opening !== undefined && text.trim().split(/\s+/).length <= 40 && !SAYS_HOW_IT_IS.test(text.slice(opening.length));
+};
+
 /** Words this short before a look-up are "let me check", not part of the piece. */
 const ASIDE_CHARS = 400;
 const CHARS_PER_TOKEN = 3;
@@ -1360,28 +1368,30 @@ export class Workers {
 
   private async shorten(worker: Worker, signal: AbortSignal): Promise<string> {
     this.set(worker.id, { state: 'working', doing: 'Writing the short version' });
-    let summary = '';
     const uses = this.usesOf(worker);
     const really = uses.length ? ` What was really used, from the record: ${uses.join(' and ')}. The record counts over anything else, so say the same. Your tools are put away now because only the short version is left, not because they were missing.` : '';
     const unfinished = worker.parts.some(({ text }) => text.startsWith(UNFINISHED)) ? ` ${NOT_ALL}` : '';
     const refused = this.refusals(worker.id).length ? ` ${TURNED_DOWN}` : '';
     const form = worker.task.startsWith(READ_FIRST) ? SHORT_READ : this.handsOn(worker) ? SHORT_BUILT : SHORT;
     const choice = this.choice(worker);
-    await this.desk.ask(choice, {
-      purpose: 'worker',
-      priority: LATER,
-      signal,
-      effort: 'low',
-      turns: [
-        { role: 'system', content: this.background(worker) },
-        {
-          role: 'user',
-          content: `${this.written(worker, -1)}\n\nThe work is finished. ${form}${really}${refused}${unfinished}${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
-        },
-      ],
-      onText: (text) => (summary += text),
-    });
-    return this.isCall(worker, summary) ? '' : summary;
+    const turns: Turn[] = [
+      { role: 'system', content: this.background(worker) },
+      {
+        role: 'user',
+        content: `${this.written(worker, -1)}\n\nThe work is finished. ${form}${really}${refused}${unfinished}${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
+      },
+    ];
+    const write = async (): Promise<string> => {
+      let summary = '';
+      await this.desk.ask(choice, { purpose: 'worker', priority: LATER, signal, effort: 'low', turns, onText: (text) => (summary += text) });
+      return summary;
+    };
+    const first = await write();
+    if (this.isCall(worker, first)) return '';
+    if (!onlyAnnounces(first)) return first;
+    turns.push({ role: 'assistant', content: first }, { role: 'user', content: 'That says what you are about to do, but the work is over and nothing more will happen. Write the short version again: what came of it, from the parts above.' });
+    const second = await write();
+    return this.isCall(worker, second) || onlyAnnounces(second) ? '' : second;
   }
 
   /** The calls they said no to in this work. */
