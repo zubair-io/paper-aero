@@ -8,6 +8,8 @@ export interface Unsent {
   tz: string;
   /** Heard, not typed. A misheard yes must never answer an approval. */
   spoken?: boolean;
+  /** The answer this one spoke over, and how much of it had been read out. */
+  heard?: { message: string; upTo: number };
 }
 
 export interface UnsentFile {

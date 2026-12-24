@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Talk, type Reply, type TalkState } from './talk';
+import { Talk, type Heard, type Reply, type TalkState } from './talk';
 import type { Voice, VoiceEvents } from './voice';
 
 class FakeVoice implements Voice {
@@ -33,13 +33,15 @@ class FakeVoice implements Voice {
 function setUp() {
   const voice = new FakeVoice();
   const sent: string[] = [];
+  const heards: (Heard | undefined)[] = [];
   const replies = new Map<string, Reply>();
   const states: TalkState[] = [];
   const talk = new Talk(
     voice,
     {
-      send: async (text) => {
+      send: async (text, heard) => {
         sent.push(text);
+        heards.push(heard);
         return `q${sent.length}`;
       },
       reply: (id) => replies.get(id) ?? null,
@@ -47,7 +49,7 @@ function setUp() {
     (state) => states.push(state),
   );
   const answer = (id: string, text: string, done = false) => {
-    replies.set(id, { text, done, failed: false });
+    replies.set(id, { id: `a-${id}`, text, done, failed: false });
     talk.refresh();
   };
   const say = async (text: string) => {
@@ -55,7 +57,7 @@ function setUp() {
     voice.events.heard(text);
     await Bun.sleep(0);
   };
-  return { voice, sent, talk, answer, say };
+  return { voice, sent, heards, talk, answer, say };
 }
 
 describe('Talk', () => {
@@ -91,6 +93,32 @@ describe('Talk', () => {
     expect(sent).toEqual(['Book dinner for four.', 'No, make it five.']);
     answer('q1', 'Booking dinner for four at seven. I will call. More words.', true);
     expect(voice.queue).toEqual([]);
+  });
+
+  test('says how much of the answer was heard when it was talked over', async () => {
+    const { voice, heards, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('What trains go to Leeds?');
+    const first = 'The 9:10 goes direct. ';
+    answer('q1', first);
+    answer('q1', `${first}The 9:40 changes at York. `);
+    voice.finishOne();
+    voice.events.speechStarted();
+    voice.events.speechHeld();
+    voice.events.heard('Is the first one cheaper?');
+    await Bun.sleep(0);
+    expect(heards).toEqual([undefined, { message: 'a-q1', upTo: first.length }]);
+  });
+
+  test('says nothing about hearing when the answer was read out in full', async () => {
+    const { voice, heards, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('Is it raining?');
+    answer('q1', 'No, it is dry.', true);
+    voice.finishOne();
+    await Bun.sleep(1600);
+    await say('Good, thanks.');
+    expect(heards).toEqual([undefined, undefined]);
   });
 
   test('carries on after an "mm-hmm" that cut it off', async () => {
@@ -144,7 +172,7 @@ describe('Talk', () => {
     await talk.begin();
     await say('Hello there.');
     const replies = (talk as unknown as { talker: { reply: (id: string) => Reply | null } }).talker;
-    replies.reply = () => ({ text: '', done: true, failed: true });
+    replies.reply = () => ({ id: 'a', text: '', done: true, failed: true });
     talk.refresh();
     expect(voice.queue).toEqual(["That didn't work. The chat says why."]);
   });

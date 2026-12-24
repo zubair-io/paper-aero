@@ -105,7 +105,15 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
       const text = words(body['text']);
       const attached = identifiers(body['files']);
       if (!text.trim() && !attached.length) throw new Bad("There's nothing in that message.");
-      const message = chat.say({ id, place: somewhere(body['place']), text, files: attached, tz: safeTimeZone(body['tz']), spoken: body['spoken'] === true });
+      const message = chat.say({
+        id,
+        place: somewhere(body['place']),
+        text,
+        files: attached,
+        tz: safeTimeZone(body['tz']),
+        spoken: body['spoken'] === true,
+        ...(body['heard'] === undefined ? {} : { heard: heardOf(body['heard']) }),
+      });
       return Response.json(message, { status: 201 });
     }
     const action = /^POST \/messages\/([^/]+)\/(stop|again)$/.exec(key);
@@ -422,6 +430,13 @@ async function json(request: Request): Promise<Record<string, unknown>> {
 function identifier(value: unknown): string {
   if (typeof value !== 'string' || !ID.test(value)) throw new Bad("That request didn't make sense.");
   return value;
+}
+
+/** How much of an answer was read out loud before they spoke over it. */
+function heardOf(value: unknown): { message: string; upTo: number } {
+  const { message, upTo } = (value ?? {}) as { message?: unknown; upTo?: unknown };
+  if (typeof upTo !== 'number' || !Number.isSafeInteger(upTo) || upTo < 0) throw new Bad("That request didn't make sense.");
+  return { message: identifier(message), upTo };
 }
 
 function identifiers(value: unknown): string[] {

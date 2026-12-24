@@ -11,6 +11,9 @@ const CHARS_PER_TOKEN = 3;
 const RECENT_CHARS = 32_000;
 const RECENT_MESSAGES = 80;
 const OLD_MESSAGE_CHARS = 4_000;
+const CUT_OFF = '[This was being read out loud. They heard it up to here, then spoke over it.]';
+const SAID = '[Said out loud and written down by speech recognition, so a word may be misheard.]';
+const READ_OUT = '[Said out loud and written down by speech recognition, so a word may be misheard. Your answer is read out loud as it is written.]';
 const DOCUMENT_CHARS = 120_000;
 const READ_CHARS = 20_000;
 const SUBJECTS = 12;
@@ -195,7 +198,9 @@ export function toolsFor({ worker, workers, capabilities }: Situation): Tool[] {
 export function buildTurns(situation: Situation): Turn[] {
   const { store, files, question, tz, now, notes, workers, worker, capabilities } = situation;
   const room = Math.min(situation.context ?? CONTEXT_TOKENS, 200_000) * CHARS_PER_TOKEN;
-  const earlier = store.before(question.ord, RECENT_MESSAGES, question.place).filter(({ state }) => state !== 'replaced');
+  const earlier = store
+    .before(question.ord, RECENT_MESSAGES, question.place)
+    .filter(({ state, heard }) => state !== 'replaced' || (heard ?? 0) > 0);
   const open = earlier.filter(({ state }) => state === 'answering');
   const subjects = [...new Set(earlier.toReversed().flatMap(({ subject }) => (subject ? [subject] : [])))];
   const can = capabilities.length
@@ -273,10 +278,13 @@ function pastTurn(message: Message): Turn {
   if (message.worker) return { role: 'assistant', content: `[From the worker on "${message.subject}"]\n${text}` };
   if (message.author === 'main') return { role: 'user', content: `[Passed on from the main conversation] ${text}` };
   if (message.author === 'chat') {
+    if (message.heard !== null && message.heard < message.text.length) {
+      return { role: 'assistant', content: `${clip(message.text.slice(0, message.heard), OLD_MESSAGE_CHARS)}\n${CUT_OFF}` };
+    }
     const cut = message.state === 'stopped' ? '\n[They stopped this answer here.]' : '';
     return { role: 'assistant', content: `${text}${cut}` };
   }
-  return { role: 'user', content: [text, ...message.files.map(mention)].filter(Boolean).join('\n\n') };
+  return { role: 'user', content: [message.spoken ? SAID : '', text, ...message.files.map(mention)].filter(Boolean).join('\n\n') };
 }
 
 function mention(file: FileInfo): string {
@@ -294,7 +302,7 @@ function questionContent(store: Store, files: FileStore, question: Message, room
       const more = text.length > share ? `\n[It continues. Use read_document with id ${id}, from ${share}.]` : '';
       return `[Document ${JSON.stringify(name)}, id ${id}]\n${text.slice(0, share)}${more}\n[End of document]`;
     });
-  const text = [...documents, question.text].filter(Boolean).join('\n\n');
+  const text = [question.spoken ? READ_OUT : '', ...documents, question.text].filter(Boolean).join('\n\n');
   const photos = question.files.filter(({ kind }) => kind === 'photo');
   if (!photos.length) return text;
   return [

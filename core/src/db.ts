@@ -203,6 +203,10 @@ const MIGRATIONS = [
   `
   ALTER TABLE plugin_calls ADD COLUMN given TEXT;
   `,
+  `
+  ALTER TABLE messages ADD COLUMN spoken INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE messages ADD COLUMN heard INTEGER;
+  `,
 ];
 
 export function openDatabase(path: string): Database {

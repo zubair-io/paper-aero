@@ -21,7 +21,7 @@ test('keeps the database as it was before it steps up, and a new one leaves noth
   expect(existsSync(`${path}.before-0`)).toBe(false);
 
   const older = new Database(path);
-  older.exec(`ALTER TABLE plugin_calls DROP COLUMN given; PRAGMA user_version = ${newest - 1}`);
+  older.exec(`ALTER TABLE messages DROP COLUMN heard; ALTER TABLE messages DROP COLUMN spoken; PRAGMA user_version = ${newest - 1}`);
   older.exec("INSERT INTO settings (name, value) VALUES ('kept', 'yes')");
   older.close();
   openDatabase(path).close();
