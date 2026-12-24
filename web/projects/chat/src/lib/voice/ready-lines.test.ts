@@ -64,6 +64,8 @@ describe('howItGoes', () => {
   test('leaves everything else to the chat', () => {
     const all = [viewer, hotels, photos];
     for (const text of [
+      'How are you doing?',
+      'Are you ready?',
       'How is mom doing?',
       'What came of the Paris hotels?',
       'How is it going with the new school, did they call?',
@@ -85,6 +87,8 @@ describe('howItGoes', () => {
 
 test('asksHowItGoes takes only the plain question', () => {
   expect(asksHowItGoes('How is it going?')).toBe(true);
+  expect(asksHowItGoes('What are you working on?')).toBe(true);
+  expect(asksHowItGoes('Are you done yet?')).toBe(true);
   expect(asksHowItGoes('How is the soup going?')).toBe(false);
 });
 

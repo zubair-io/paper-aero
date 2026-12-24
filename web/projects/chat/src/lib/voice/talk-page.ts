@@ -9,10 +9,10 @@ import {
 } from '@angular/core';
 import { Conversation } from '../core/conversation';
 import { Places } from '../core/host';
-import { MAIN, type Message, type Worker } from '../core/types';
+import { MAIN, type Message } from '../core/types';
 import { Close } from '../pages/close';
-import { howItGoes, newsOf } from './ready-lines';
 import { Talk, type Reply, type TalkState } from './talk';
+import { WorkAloud } from './work-aloud';
 
 const STILL_WRITING: ReadonlySet<Message['state']> = new Set(['sending', 'answering', 'writing']);
 
@@ -55,14 +55,13 @@ export class TalkPage implements OnDestroy {
         {
           send: (text, heard) => this.conversation.say(text, [], MAIN, { spoken: true, heard }),
           reply: (question) => this.replyTo(question),
-          status: (text) => howItGoes(text, this.conversation.workers()),
+          status: (text) => this.work.status(text),
         },
         (state) => this.state.set(state),
       )
     : null;
 
-  /** What each worker was last seen doing, so that only what changes while talking is news. */
-  private readonly seen = new Map<string, Pick<Worker, 'state' | 'rev'>>();
+  private readonly work = new WorkAloud(this.conversation, (line) => this.talk?.tell(line));
 
   constructor() {
     effect(() => {
@@ -70,25 +69,9 @@ export class TalkPage implements OnDestroy {
       this.talk?.refresh();
     });
     effect(() => {
-      const workers = this.conversation.workers();
       const { mood } = this.state();
-      const talking = mood !== 'off' && mood !== 'waking';
-      workers.forEach((worker) => {
-        const before = this.seen.get(worker.id);
-        // What needs a yes is told also when it was waiting already, and again when it asks something else.
-        const isNews =
-          worker.state === 'needs_you' ? before?.rev !== worker.rev : before && before.state !== worker.state;
-        if (!talking && worker.state === 'needs_you') return;
-        this.seen.set(worker.id, { state: worker.state, rev: worker.rev });
-        if (talking && isNews) this.talk?.tell(() => this.newsStill(worker));
-      });
+      this.work.notice(mood !== 'off' && mood !== 'waking');
     });
-  }
-
-  /** The news about a worker, unless it has moved on since. */
-  private newsStill({ id, rev, state }: Worker): string | null {
-    const now = this.conversation.worker(id);
-    return now && now.state === state && (state !== 'needs_you' || now.rev === rev) ? newsOf(now) : null;
   }
 
   protected start(): void {

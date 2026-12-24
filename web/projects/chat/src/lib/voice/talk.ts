@@ -253,6 +253,7 @@ export class Talk {
       if (this.paused || wasInterrupted) this.falseStarts++;
       return this.carryOn();
     }
+    this.falseStarts = 0;
     if (BACKCHANNEL.has(words) && !isAnswer) return this.carryOn();
     if (HUSH.has(words)) {
       this.hush();

@@ -23,12 +23,14 @@ const HOW = "how(?:'s|s| is| are)";
 const IS = '(?:is|are)';
 const GOING = '(?:going|coming along|coming on|coming|doing|getting on)';
 const OVER = '(?:done|finished|ready|complete)';
-const THIS_WORK = '(?:it|that|this|things|everything|the work|we|you|they|it all)';
+const THIS_WORK = '(?:it|that|this|things|everything|the work|we|they|it all)';
 const NOW = '(?: (?:so far|yet|now|right now|today))*';
 const EVERYTHING = new RegExp(
   `^(?:${[
     `${HOW} ${THIS_WORK} ${GOING}`,
     `${IS} ${THIS_WORK} ${OVER}`,
+    // "How are you doing?" and "are you ready?" are said to Chat, not about its work.
+    'are you (?:done|finished)',
     "what(?:'s|s| is) (?:the )?(?:status|progress)",
     'what are you (?:working on|doing)',
     'where are we',
@@ -43,6 +45,7 @@ const SMALL_WORDS = new Set([
   'an',
   'my',
   'our',
+  'you',
   'your',
   'that',
   'this',

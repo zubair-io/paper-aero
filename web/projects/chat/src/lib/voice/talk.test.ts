@@ -323,6 +323,10 @@ describe('Talk', () => {
       voice.events.heard('trains run on rails');
     }
     expect([voice.pauses, voice.resumes]).toEqual([2, 2]);
+    await say('And what about planes?');
+    answer('q2', 'Planes fly. They are faster.', true);
+    voice.events.speechStarted();
+    expect(voice.pauses).toBe(3);
   });
 
   test('"yes" answers a question it just asked, and is only a nod otherwise', async () => {
