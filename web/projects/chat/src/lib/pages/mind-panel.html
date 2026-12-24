@@ -33,7 +33,9 @@
       <a class="all" [routerLink]="places.to('tasks')">{{
         tasks().length > shown().length ? 'See all ' + tasks().length : 'See all tasks'
       }}</a>
-      <a class="all" [routerLink]="places.to('later')">Set for later</a>
+      <a class="all" [routerLink]="places.to('later')">{{
+        laters().length ? laters().length + ' set for later' : 'Set for later'
+      }}</a>
     </div>
   </div>
 </section>

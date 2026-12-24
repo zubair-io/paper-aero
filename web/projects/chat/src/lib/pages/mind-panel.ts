@@ -4,6 +4,7 @@ import { describeState } from '../chat/work-state';
 import { Conversation } from '../core/conversation';
 import { Places } from '../core/host';
 import { Close } from './close';
+import { readLaters } from './due';
 import { Memory } from './memory';
 
 const MOST_SHOWN = 3;
@@ -21,6 +22,7 @@ const MOST_NEEDING = 6;
 export class MindPanel {
   protected readonly places = inject(Places);
   protected readonly conversation = inject(Conversation);
+  protected readonly laters = readLaters();
   /** What needs you, then what is going on, then what waits its turn. */
   protected readonly tasks = computed(() => {
     const asked = this.conversation.unanswered().map(({ id, ord, title, asks }) => ({

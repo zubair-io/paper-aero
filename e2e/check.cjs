@@ -450,7 +450,9 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await say(mac, 'Remind me every day to water the tomatoes');
     await onPhone.getByText('Reminder, every day').waitFor();
     await mac.getByRole('link', { name: 'Tasks' }).click();
-    await mac.getByRole('link', { name: 'Set for later' }).click();
+    await mac.getByRole('link', { name: '1 set for later' }).waitFor();
+    await mac.getByRole('link', { name: 'See all' }).click();
+    await mac.locator('aero-tasks').getByRole('link', { name: /Water the tomatoes.*every day/ }).click();
     assert.equal(new URL(mac.url()).pathname, '/later');
     await mac.reload();
     await onMac.getByText('Water the tomatoes').waitFor();

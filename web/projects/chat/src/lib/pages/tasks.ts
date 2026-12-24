@@ -7,13 +7,15 @@ import { Replies } from '../chat/replies';
 import { countNeeding } from '../chat/work-state';
 import { Conversation } from '../core/conversation';
 import { Places } from '../core/host';
-import type { Worker } from '../core/types';
+import type { Later, Worker } from '../core/types';
 import { Close } from './close';
+import { describeDue, describeRepeat, nameLater, readLaters } from './due';
 import { Memory } from './memory';
 
 const LATELY_MS = 3 * 86_400_000;
 const MOST_OVER = 8;
 const ACROSS = 3;
+const MOST_LATER = 5;
 
 /** Every task at once: what needs you first, then what is going on, then what finished lately. */
 @Component({
@@ -35,6 +37,8 @@ export class Tasks {
   protected readonly waiting = computed(() =>
     this.conversation.busyWorkers().filter(({ state }) => state === 'queued'),
   );
+  protected readonly laters = readLaters();
+  protected readonly soonest = computed(() => this.laters().slice(0, MOST_LATER));
   protected readonly over = computed(() =>
     this.conversation
       .workers()
@@ -56,6 +60,14 @@ export class Tasks {
   protected readonly asList = computed(
     () => this.needing().length + this.conversation.unanswered().length > ACROSS,
   );
+
+  protected readonly name = nameLater;
+
+  protected when({ due, repeat }: Later): string {
+    return [describeDue(new Date(due), new Date()), repeat ? describeRepeat(repeat) : '']
+      .filter(Boolean)
+      .join(', ');
+  }
 
   protected ended({ state, ended }: Worker): string {
     const how = state === 'done' ? 'Done' : state === 'failed' ? 'Failed' : 'Stopped';

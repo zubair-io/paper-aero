@@ -7,9 +7,7 @@ import { Places } from '../core/host';
 import { reason } from '../core/reason';
 import type { Later, NoticeSettings } from '../core/types';
 import { Close } from './close';
-import { describeDue, describeRepeat } from './due';
-
-const KINDS: Record<Later['kind'], string> = { timer: 'Timer', reminder: 'Reminder', work: 'Work' };
+import { describeDue, describeRepeat, KINDS, nameLater } from './due';
 
 /** Everything that is set to happen by itself, soonest first. */
 @Component({
@@ -50,9 +48,7 @@ export class LaterPage {
     return [what ? KINDS[kind] : '', repeat ? describeRepeat(repeat) : ''].filter(Boolean).join(', ');
   }
 
-  protected name({ kind, what }: Later): string {
-    return what || KINDS[kind];
-  }
+  protected readonly name = nameLater;
 
   protected async cancel({ number }: Later): Promise<void> {
     await this.take(

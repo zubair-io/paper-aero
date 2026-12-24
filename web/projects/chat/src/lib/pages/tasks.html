@@ -70,21 +70,46 @@
             </ul>
           </section>
         }
-        @if (over().length) {
-          <section>
-            <h2>Finished lately</h2>
-            <ul>
-              @for (worker of over(); track worker.id) {
-                <li [class]="worker.state">
-                  <a [routerLink]="places.to('work', worker.id)">
-                    <i aria-hidden="true"></i>
-                    <b>{{ worker.title }}</b>
-                    <span>{{ ended(worker) }}</span>
-                  </a>
-                </li>
-              }
-            </ul>
-          </section>
+        @if (laters().length || over().length) {
+          <div class="stack">
+            @if (laters().length) {
+              <section>
+                <h2>
+                  Later <span>{{ laters().length }}</span>
+                </h2>
+                <ul>
+                  @for (later of soonest(); track later.number) {
+                    <li class="set">
+                      <a [routerLink]="places.to('later')">
+                        <i aria-hidden="true"></i>
+                        <b>{{ name(later) }}</b>
+                        <span>{{ when(later) }}</span>
+                      </a>
+                    </li>
+                  }
+                </ul>
+                @if (laters().length > soonest().length) {
+                  <a class="later" [routerLink]="places.to('later')">See all {{ laters().length }}</a>
+                }
+              </section>
+            }
+            @if (over().length) {
+              <section>
+                <h2>Finished lately</h2>
+                <ul>
+                  @for (worker of over(); track worker.id) {
+                    <li [class]="worker.state">
+                      <a [routerLink]="places.to('work', worker.id)">
+                        <i aria-hidden="true"></i>
+                        <b>{{ worker.title }}</b>
+                        <span>{{ ended(worker) }}</span>
+                      </a>
+                    </li>
+                  }
+                </ul>
+              </section>
+            }
+          </div>
         }
       </div>
       @if (
@@ -92,11 +117,14 @@
         !conversation.unanswered().length &&
         !working().length &&
         !waiting().length &&
+        !laters().length &&
         !over().length
       ) {
         <p class="quiet">When you ask for something that takes longer, it shows here until it’s done.</p>
       }
-      <a class="later" [routerLink]="places.to('later')">Set for later</a>
+      @if (!laters().length) {
+        <a class="later" [routerLink]="places.to('later')">Set for later</a>
+      }
     }
   </section>
   <aside aria-label="In mind"><aero-memory /></aside>
