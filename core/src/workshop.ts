@@ -7,7 +7,7 @@ import { findFiles, sentSize, type FileNow } from './step-files.ts';
 import { asText } from './form.ts';
 import { systemHere } from './here.ts';
 import type { Tool } from './model.ts';
-import { bringPackages, compilersAtHome, hasPackages, takePackages, toolSettings, toolsPath, whyNotCopied } from './packages.ts';
+import { bringPackages, compilersAtHome, hasPackages, takePackages, toolSettings, toolsPaths, whyNotCopied } from './packages.ts';
 import { Copy, Mirror, type Offer, type Pack, type Project } from './project.ts';
 import type { Worker } from './workers.ts';
 
@@ -687,11 +687,13 @@ const ON_PATH = [dirname(process.execPath), '/opt/homebrew/bin', '/usr/local/bin
 
 /** Nothing of the server's own surroundings, where keys and secrets live. */
 function surroundings(place: string, withPackages = false): Record<string, string> {
-  const common = { ...(withPackages && toolSettings(place)), PATH: [...ON_PATH, ...(withPackages ? [toolsPath(place)] : [])].join(':'), HOME: place, TMPDIR: join(place, '.tmp'), LANG: 'en_US.UTF-8', CI: '1' };
-  if (process.platform !== 'darwin') return common;
+  const own = withPackages ? toolsPaths(place) : null;
+  const inFront = own ? `${own.first}:` : '';
+  const common = { ...(own && toolSettings(place)), PATH: [...ON_PATH, ...(own ? [own.last] : [])].join(':'), HOME: place, TMPDIR: join(place, '.tmp'), LANG: 'en_US.UTF-8', CI: '1' };
+  if (process.platform !== 'darwin') return { ...common, PATH: `${inFront}${common.PATH}` };
   const { path, sdk } = (xcode ??= findXcode());
   // Swift and clang keep built modules in a system folder otherwise, which is shut to them here.
-  return { ...common, CLANG_MODULE_CACHE_PATH: join(place, '.tmp', 'modules'), ...(path && sdk ? { PATH: `${path}:${common.PATH}`, SDKROOT: sdk } : {}) };
+  return { ...common, CLANG_MODULE_CACHE_PATH: join(place, '.tmp', 'modules'), PATH: `${inFront}${path && sdk ? `${path}:` : ''}${common.PATH}`, ...(path && sdk ? { SDKROOT: sdk } : {}) };
 }
 
 let xcode: { path: string; sdk: string } | null = null;

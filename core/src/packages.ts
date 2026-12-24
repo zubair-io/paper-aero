@@ -73,7 +73,8 @@ export function toolSettings(place: string): Record<string, string> {
   const tools = join(place, TOOLS);
   return { CARGO_HOME: join(tools, 'cargo'), RUSTUP_HOME: join(tools, 'rustup'), CARGO_NET_OFFLINE: 'true' };
 }
-export const toolsPath = (place: string): string => join(place, TOOLS, 'bin');
+/** `first` goes before where commands look already, and `last` after it. */
+export const toolsPaths = (place: string): { first: string; last: string } => ({ first: join(place, TOOLS, 'first'), last: join(place, TOOLS, 'bin') });
 
 /**
  * Puts the packages a project has installed on this computer in a worker's copy of it. Only those: what is next to a
@@ -99,7 +100,8 @@ export function whyNotCopied(error: unknown): string {
 
 async function bring(project: Project, place: string, beside: string, onPath: string[]): Promise<void> {
   const compilers = findCompilers(onPath);
-  const plan = await planFor(project, compilers);
+  const metal = await findMetal();
+  const plan = await planFor(project, compilers, metal);
   const before = recordIn(beside);
   if (before?.stamp === plan.stamp && before.folders.every((folder) => existsSync(join(place, folder)))) return;
   await takeOut(place, beside, [...plan.folders, ...(before?.folders ?? [])]);
@@ -113,6 +115,10 @@ async function bring(project: Project, place: string, beside: string, onPath: st
     if (as === 'repository') writeFileSync(join(there, 'config'), '[core]\n\trepositoryformatversion = 0\n\tbare = true\n');
   }
   layOutTools(join(stage, TOOLS), compilers);
+  if (metal) {
+    mkdirSync(join(stage, TOOLS, 'first'), { mode: 0o700 });
+    writeFileSync(join(stage, TOOLS, 'first/xcrun'), xcrunWith(metal), { mode: 0o700 });
+  }
   // The worker may have taken away the folder it belongs in.
   const placed = plan.folders.filter((folder) => isOwnFolder(place, dirname(folder)));
   placed.forEach((folder) => renameSync(join(stage, folder), join(place, folder)));
@@ -150,7 +156,7 @@ function recordIn(beside: string): { stamp: string; folders: string[] } | null {
   }
 }
 
-async function planFor(project: Project, compilers: Found): Promise<Plan> {
+async function planFor(project: Project, compilers: Found, metal: string | null): Promise<Plan> {
   const paths = (await output(['-C', project.path, 'ls-tree', '-r', '-z', '--name-only', 'HEAD'])).split('\0').filter(Boolean);
   const inCommit = (folder: string) => paths.some((path) => path.startsWith(`${folder}/`));
   const folders = paths
@@ -159,7 +165,7 @@ async function planFor(project: Project, compilers: Found): Promise<Plan> {
     .filter((folder) => !inCommit(folder) && isOwnFolder(project.path, folder));
   const locks = await Promise.all(paths.filter((path) => basename(path) === 'Cargo.lock').map((path) => output(['-C', project.path, 'show', `HEAD:${path}`])));
   const items: Item[] = [...folders.map((folder): Item => ({ from: join(project.path, folder), to: folder, as: 'packages' })), ...(await cratesIn(locks))];
-  const parts = [items.map(({ from }) => from), folders.map((folder) => marksOf(join(project.path, folder))), compilers];
+  const parts = [items.map(({ from }) => from), folders.map((folder) => marksOf(join(project.path, folder))), compilers, metal];
   return { items, folders: [...folders, TOOLS], stamp: new Bun.CryptoHasher('sha256').update(JSON.stringify(parts)).digest('hex') };
 }
 
@@ -255,6 +261,37 @@ function layOutTools(tools: string, { rustup, toolchains, node }: Found): void {
   const settings = join(rustupHome(), 'settings.toml');
   const picked = isFile(settings) ? /^default_toolchain = "([\w.-]+)"$/m.exec(readFileSync(settings, 'utf8'))?.[1] : undefined;
   writeFileSync(join(tools, 'rustup/settings.toml'), `version = "12"\n${picked ? `default_toolchain = "${picked}"\n` : ''}`);
+}
+
+/** Where the compiler for shaders is on a Mac. It's looked up each time, because the folder's name changes with its version. */
+async function findMetal(): Promise<string | null> {
+  if (process.platform !== 'darwin') return null;
+  try {
+    const child = Bun.spawn(['/usr/bin/xcrun', '--sdk', 'macosx', '--find', 'metal'], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' });
+    const path = (await new Response(child.stdout).text()).trim();
+    return (await child.exited) === 0 && isFile(path) ? path : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Stands in for xcrun, which can't find Metal when it's shut in. Metal also keeps built modules in a folder it shares
+ * with everything else on the Mac, which stays shut, so it's told to use one in the copy.
+ */
+export function xcrunWith(metal: string): string {
+  const quoted = (path: string) => `'${path.replaceAll("'", "'\\''")}'`;
+  return `#!/bin/sh
+case "$1 $2" in
+  '-sdk macosx' | '--sdk macosx') skip=3 tool=$3 ;;
+  *) skip=1 tool=$1 ;;
+esac
+case "$tool" in
+  metal) shift $skip; exec ${quoted(metal)} -fmodules-cache-path="$TMPDIR/modules" "$@" ;;
+  metallib) shift $skip; exec ${quoted(join(dirname(metal), 'metallib'))} "$@" ;;
+esac
+exec /usr/bin/xcrun "$@"
+`;
 }
 
 /** Links are kept as links and never followed, and one that leads out of `within` stays behind. */

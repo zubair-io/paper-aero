@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { xcrunWith } from '../src/packages.ts';
 import { projectAt } from '../src/project.ts';
 import type { Worker } from '../src/workers.ts';
 import { canShut, workshop } from '../src/workshop.ts';
@@ -101,6 +102,21 @@ function computer() {
     allow: (yes: boolean) => (may = yes),
   };
 }
+
+test.skipIf(process.platform === 'win32')('the stand-in for xcrun runs Metal itself and leaves everything else alone', () => {
+  const at = realpathSync(folder());
+  const tools = join(at, "Metal's own/bin");
+  for (const name of ['metal', 'metallib']) {
+    put(tools, { [name]: `#!/bin/sh\necho ${name} "$@"\n` });
+    chmodSync(join(tools, name), 0o755);
+  }
+  put(at, { xcrun: xcrunWith(join(tools, 'metal')) });
+  const xcrun = (...args: string[]) => Bun.spawnSync(['/bin/sh', join(at, 'xcrun'), ...args], { env: { TMPDIR: '/copy/.tmp' } }).stdout.toString().trim();
+  expect(xcrun('-sdk', 'macosx', 'metal', '-c', 'a b.metal')).toBe('metal -fmodules-cache-path=/copy/.tmp/modules -c a b.metal');
+  expect(xcrun('metal', '-v')).toBe('metal -fmodules-cache-path=/copy/.tmp/modules -v');
+  expect(xcrun('--sdk', 'macosx', 'metallib', 'a.air')).toBe('metallib a.air');
+  expect(xcrun('-sdk', 'iphoneos', 'metal', '-c', 'a.metal')).not.toContain('modules-cache');
+});
 
 describe.skipIf(!canShut())('installed packages', () => {
   test('are there for a worker and for the check, and are never part of the change', async () => {
