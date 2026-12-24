@@ -216,9 +216,10 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
     if (!mayAdd) throw new Bad('Connections are looked after in the settings of the app around this one.', 403);
     if (key === 'GET /projects/found') return Response.json({ within: projects.mayLook, found: projects.found() });
     const removal = /^DELETE \/projects\/([^/]+)\/places\/([^/]+)$/.exec(key);
-    const picked = /^PUT \/projects\/([^/]+)\/harness$/.exec(key);
+    const picked = /^PUT \/projects\/([^/]+)\/(harness|minutes)$/.exec(key);
     const computer = /^(POST|DELETE) \/computers\/([^/]+)(\/let-in)?$/.exec(key);
     if (key === 'POST /projects') projects.add(words((await json(request))['folder']));
+    else if (picked?.[2] === 'minutes') projects.allow(identifier(picked[1]), Number((await json(request))['minutes']));
     else if (picked) {
       const harness = words((await json(request))['harness']);
       if (harness && !harnesses.some(({ id, why }) => id === harness && !why)) throw new Bad('That can’t be used here.');

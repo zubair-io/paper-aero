@@ -227,6 +227,8 @@ export interface KnownProject {
   remote: string | null;
   /** What does the steps of work on it. Empty for Paper Aero's own way. */
   harness: string;
+  /** How many minutes a worker's command may run on it. */
+  minutes: number;
   places: { computer: string; folder: string; works: boolean; why: string | null; fromSettings: boolean }[];
 }
 

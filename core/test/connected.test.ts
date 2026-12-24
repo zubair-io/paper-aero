@@ -70,6 +70,25 @@ describe('what is connected', () => {
     home.close();
   });
 
+  test('a project can be given more time for a command, and starts with two minutes', async () => {
+    const within = realpathSync(folder());
+    const { all, ask, home } = open({ within: [within] });
+    await ask('POST', '/projects', { folder: repository(join(within, 'engine')) });
+    const { id, minutes } = (await all()).projects[0]!;
+    expect(minutes).toBe(2);
+    const told = () => home.projects.capabilities()[0]?.tools.find((tool) => tool.function.name === 'run')?.function.description;
+    if (canShut()) expect(told()).toContain('stopped after 2 minutes');
+    expect((await ask('PUT', `/projects/${id}/minutes`, { minutes: 30 })).status).toBe(200);
+    expect((await all()).projects[0]!.minutes).toBe(30);
+    if (canShut()) expect(told()).toContain('stopped after 30 minutes');
+    for (const minutes of [0, 31, 600, 'x', null]) expect((await ask('PUT', `/projects/${id}/minutes`, { minutes })).status).toBe(422);
+    expect((await ask('PUT', '/projects/nothing/minutes', { minutes: 30 })).ok).toBe(false);
+    expect((await all()).projects[0]!.minutes).toBe(30);
+    await ask('DELETE', `/projects/${id}/places/home`);
+    expect(home.store.db.query("SELECT count(*) AS n FROM settings WHERE name LIKE 'minutes %'").get()).toEqual({ n: 0 });
+    home.close();
+  });
+
   test('nothing outside those folders gets in, not by a link or a step up either', async () => {
     const within = realpathSync(folder());
     const secret = repository(join(realpathSync(folder()), 'secret'));

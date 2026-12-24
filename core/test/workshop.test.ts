@@ -13,9 +13,9 @@ const here = folder();
 const canShut = workshop({ folder: here }) !== null;
 
 describe.skipIf(!canShut)('building', () => {
-  const open = (timeoutMs?: number) => {
+  const open = (longestMs?: () => number) => {
     const at = folder();
-    const build = workshop({ folder: at, ...(timeoutMs ? { timeoutMs } : {}) })!;
+    const build = workshop({ folder: at, ...(longestMs ? { longestMs } : {}) })!;
     const worker = { id: 'w', number: 3, title: 'Open a RAW: fast!' } as Worker;
     const use = (name: string, input: Record<string, unknown> = {}, signal = new AbortController().signal) =>
       build.use(name, input, { worker, signal });
@@ -75,8 +75,11 @@ describe.skipIf(!canShut)('building', () => {
   });
 
   test('a command that never ends is stopped, and so is what it left running', async () => {
-    const { use } = open(400);
+    let longest = 400;
+    const { use } = open(() => longest);
     expect(await use('run', { command: 'echo started; sleep 60' })).toBe('It was stopped because it took too long.\nstarted');
+    longest = 20_000;
+    expect(await use('run', { command: 'sleep 1; echo ended' })).toBe('It worked.\nended');
     const began = Date.now();
     expect(await use('run', { command: 'sleep 60 & echo away' })).toBe('It worked.\naway');
     expect(Date.now() - began).toBeLessThan(5_000);

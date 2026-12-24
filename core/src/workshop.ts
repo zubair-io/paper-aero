@@ -13,7 +13,8 @@ import type { Worker } from './workers.ts';
 export interface WorkshopOptions {
   /** Each worker that builds gets a folder of its own in here, and can touch nothing else. */
   folder: string;
-  timeoutMs?: number;
+  /** How long a command may run, asked for again each time. */
+  longestMs?: () => number;
   /** Work on this project, in a copy of its own, instead of starting from nothing. */
   project?: Project;
 }
@@ -30,6 +31,8 @@ export interface Shop extends Capability {
 type Shut = (inside: string, command: string, guest?: Guest) => string[];
 
 const TIMEOUT_MS = 120_000;
+/** As it's told to whoever has to work within it. */
+export const inMinutes = (ms: number): string => `${Math.round(ms / 60_000)} minutes`;
 const CHECK_TIMEOUT_MS = 600_000;
 const MOST_OUTPUT = 5_000;
 const MOST_READ = 9_000;
@@ -58,7 +61,7 @@ const tool = (name: string, description: string, properties: Record<string, obje
 });
 
 const PATH_IN = 'Where it is in your folder, such as src/main.ts';
-const TOOLS = [
+const toolsFor = (longestMs: number) => [
   // Some models can't write a call that takes nothing, so this one always takes something.
   tool('list_files', 'See the files in your folder.', { path: text('Which folder in it. "." for all of it.') }, ['path']),
   tool('search_files', 'Find words in the files of your folder. Gives each file, line number and line.', { words: text('The exact words, not a pattern'), path: text('Which folder or file to look in. "." for all of it.') }, ['words']),
@@ -70,7 +73,7 @@ const TOOLS = [
     { path: text(PATH_IN), old: text('The exact words there now, without line numbers. They must appear once.'), new: text('What to put there') },
     ['path', 'old', 'new'],
   ),
-  tool('run', 'Run a shell command in your folder and see what it prints. It has no network and is stopped after two minutes.', { command: text('One command line') }, ['command']),
+  tool('run', `Run a shell command in your folder and see what it prints. It has no network and is stopped after ${inMinutes(longestMs)}.`, { command: text('One command line') }, ['command']),
 ];
 
 /** Swift shuts macros and packages in by itself, and that can't be done twice. */
@@ -80,7 +83,7 @@ export const SWIFT_SHUT_IN = 'Swift on a Mac: use `swiftc -disable-sandbox` and 
 export const canShut = (): boolean => findShut() !== null;
 
 /** What a worker is told of a folder to work in. It's the same for one on another computer, with the tools that are there. */
-export function describeShop(project: string | undefined, tools: string[], system: System): Omit<Capability, 'use'> {
+export function describeShop(project: string | undefined, tools: string[], system: System, longestMs = TIMEOUT_MS): Omit<Capability, 'use'> {
   return {
     name: project ? `project:${project}` : 'build',
     summary: project
@@ -89,7 +92,7 @@ export function describeShop(project: string | undefined, tools: string[], syste
     about: `${project ? `You work on ${project}. Your folder holds a copy of it, made from its last commit. When your work is done, the person is shown every change you made to it and decides whether it goes in, so change its files where they are, never in a second copy beside them, and leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${tools.join(', ') || 'a plain shell'}).
 Build small, then run it, then build on it. Look at what a command printed before you decide it worked. Measure when a number is asked for.
 A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.${system === 'mac' && tools.includes('swiftc') ? `\n${SWIFT_SHUT_IN}` : ''}`,
-    tools: TOOLS,
+    tools: toolsFor(longestMs),
     looks: ['list_files', 'search_files', 'read_file'],
     readsOutside: false,
     handsOn: true,
@@ -111,7 +114,7 @@ A test you made with the same numbers and beliefs as the code proves nothing, be
  */
 export function workshop(options: WorkshopOptions & { project: Project }): Shop | null;
 export function workshop(options: WorkshopOptions): Capability | null;
-export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOptions): Capability | null {
+export function workshop({ folder, longestMs = () => TIMEOUT_MS, project }: WorkshopOptions): Capability | null {
   const shut = findShut();
   if (!shut) return null;
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -161,7 +164,7 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
     return new Mirror(project!, join(at, 'history'), place);
   };
 
-  const runIn = async (place: string, command: string, signal: AbortSignal, most = timeoutMs) => {
+  const runIn = async (place: string, command: string, signal: AbortSignal, most = longestMs()) => {
     if (!command) throw new Refused('There was no command.');
     const { code, output, late } = await run(shut(place, command), place, most, signal);
     const how = late ? 'was stopped because it took too long' : code === 0 ? 'worked' : `failed with ${code}`;
@@ -181,6 +184,7 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
     const copy = await copyFor(worker);
     const command = (await commandOf((path) => copy.fileIn(path), systemHere())) ?? '';
     if (!command) return { how: 'none', command, said: '' };
+    const most = Math.max(CHECK_TIMEOUT_MS, longestMs());
     try {
       const base = await copy.base();
       const mirror = mirrorFor(worker);
@@ -189,19 +193,19 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
       const known = checks.get(`${worker.id} ${pack.commit}`);
       if (known) return known;
       await mirror.become(pack);
-      const { how, output, late } = await runIn(mirror.place, command, signal, CHECK_TIMEOUT_MS);
+      const { how, output, late } = await runIn(mirror.place, command, signal, most);
       const wasBroken = async () => {
         const key = `${worker.id} ${base}`;
         if (!failedBefore.has(key)) {
           await mirror.show(base);
-          failedBefore.set(key, (await runIn(mirror.place, command, signal, CHECK_TIMEOUT_MS)).how !== 'worked');
+          failedBefore.set(key, (await runIn(mirror.place, command, signal, most)).how !== 'worked');
         }
         return failedBefore.get(key)!;
       };
       const checked: Checked = how === 'worked'
         ? { how: 'passed', command, said: '' }
         : late
-          ? { how: 'unable', command, said: 'It took more than ten minutes.' }
+          ? { how: 'unable', command, said: `It took more than ${inMinutes(most)}.` }
           : { how: (await wasBroken()) ? 'before' : 'failed', command, said: firstError(output) };
       checks.set(`${worker.id} ${pack.commit}`, checked);
       return checked;
@@ -230,7 +234,7 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
         const under = folderIn(place, input['path']) || '.';
         if (!existsSync(join(place, under))) throw new Refused('There is no such folder or file.');
         const line = `grep -rHnIiF ${[...NOT_LISTED].map((name) => `--exclude-dir=${name}`).join(' ')} -e ${quoted(words)} -- ${quoted(under)} | cut -c1-240 | head -${MOST_FOUND + 1}`;
-        const { output, late } = await run(shut(place, line), place, timeoutMs, signal);
+        const { output, late } = await run(shut(place, line), place, TIMEOUT_MS, signal);
         const found = output.split('\n').filter(Boolean).map((line) => line.replace(/^\.\//, ''));
         const more = found.length > MOST_FOUND ? '\n[There is more. Look for longer words, or in one folder.]' : late ? '\n[It took too long, so there may be more.]' : '';
         return `${found.slice(0, MOST_FOUND).join('\n') || 'Those words aren’t in there.'}${more}`;
@@ -306,7 +310,7 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
     async house(worker) {
       if (project) await copyFor(worker);
       const place = placeOf(worker);
-      return { start: (guest) => host(shut, place, guest), ran: (command, how) => noteRun(worker, command, how) };
+      return { start: (guest) => host(shut, place, guest), ran: (command, how) => noteRun(worker, command, how), longestMs: longestMs() };
     },
     receipt(worker) {
       const lines = ran.get(worker.id) ?? [];
