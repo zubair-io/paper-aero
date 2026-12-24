@@ -1,5 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { Router } from '@angular/router';
 import { firstValueFrom, type Observable } from 'rxjs';
 import { Places } from '../core/host';
 import { reason } from '../core/reason';
@@ -7,6 +8,8 @@ import type { Plugin, PluginTool, Rule } from '../core/types';
 import { Close } from './close';
 
 interface Answer {
+  /** Where to sign in first, before it can be used. */
+  signIn: string | null;
   plugins: Plugin[];
   mayConnect: boolean;
 }
@@ -28,17 +31,40 @@ const RULES: { value: Rule; name: string }[] = [
 export class PluginsPage {
   private readonly http = inject(HttpClient);
   private readonly places = inject(Places);
+  private readonly router = inject(Router);
+  /** This page, where signing in comes back to. */
+  private readonly back = `${location.origin}${this.router.serializeUrl(this.router.createUrlTree(this.places.to('plugins')))}`;
   protected readonly rules = RULES;
   protected readonly all = signal<Answer | null>(null);
   protected readonly busy = signal(false);
+  protected readonly finishing = signal(false);
   protected readonly problem = signal<string | null>(null);
 
   constructor() {
-    void this.act(this.http.get<Answer>(this.places.api('/plugins')));
+    void this.open();
+  }
+
+  private async open(): Promise<void> {
+    const { state, code, iss, error, error_description: says } = this.places.here().query;
+    if (!state) {
+      await this.act(this.http.get<Answer>(this.places.api('/plugins')));
+      return;
+    }
+    // It works once, so it has no place in the history.
+    await this.router.navigate(this.places.to('plugins'), { replaceUrl: true });
+    this.finishing.set(true);
+    const worked = await this.act(
+      this.http.post<Answer>(this.places.api('/plugins/signed-in'), { state, code, iss, error, says }),
+    );
+    this.finishing.set(false);
+    if (worked) return;
+    const problem = this.problem();
+    await this.act(this.http.get<Answer>(this.places.api('/plugins')));
+    this.problem.update((other) => other ?? problem);
   }
 
   protected async add(form: HTMLFormElement): Promise<void> {
-    const plugin = Object.fromEntries(new FormData(form));
+    const plugin = { ...Object.fromEntries(new FormData(form)), back: this.back };
     if (await this.act(this.http.post<Answer>(this.places.api('/plugins'), plugin))) form.reset();
   }
 
@@ -48,6 +74,10 @@ export class PluginsPage {
 
   protected look({ id }: Plugin): void {
     void this.act(this.http.post<Answer>(this.places.api(`/plugins/${id}/look`), {}));
+  }
+
+  protected signIn({ id }: Plugin): void {
+    void this.act(this.http.post<Answer>(this.places.api(`/plugins/${id}/sign-in`), { back: this.back }));
   }
 
   protected remove({ id }: Plugin): void {
@@ -78,9 +108,12 @@ export class PluginsPage {
   private async act(change: Observable<Answer>): Promise<boolean> {
     this.busy.set(true);
     try {
-      this.all.set(await firstValueFrom(change));
+      const answer = await firstValueFrom(change);
+      this.all.set(answer);
       this.problem.set(null);
-      return true;
+      if (!answer.signIn) return true;
+      location.assign(answer.signIn);
+      return false;
     } catch (error) {
       this.problem.set(reason(error, 'That didn’t work. Try once more.'));
       return false;

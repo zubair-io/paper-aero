@@ -148,8 +148,9 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
 
   async function aboutPlugins(request: Request, key: string, device: Device): Promise<Response> {
     const mayPlugIn = device.mayPlugIn ?? device.mayConnect;
-    const answer = () =>
+    const answer = (signIn: string | null = null) =>
       Response.json({
+        signIn,
         plugins: plugins.all().map((plugin) => ({ ...plugin, url: mayPlugIn ? plugin.url : '' })),
         mayConnect: mayPlugIn,
       });
@@ -157,15 +158,22 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
     if (!mayPlugIn) throw new Bad('Plug-ins are looked after in the settings of the app around this one.', 403);
     if (key === 'POST /plugins') {
       const body = await json(request);
-      await plugins.add({ name: line(body['name']).slice(0, 40), about: about(body['about']), url: address(body['url']), key: words(body['key'] ?? '').trim() || null });
+      const plugin = { name: line(body['name']).slice(0, 40), about: about(body['about']), url: address(body['url']), key: words(body['key'] ?? '').trim() || null };
+      return answer(await plugins.connect(plugin, body['back'] === undefined ? null : wayBack(body['back'], request)));
+    }
+    if (key === 'POST /plugins/signed-in') {
+      const body = await json(request);
+      const said = (name: string) => (typeof body[name] === 'string' ? body[name] : null);
+      await plugins.signedIn({ state: words(body['state']), code: said('code'), iss: said('iss'), error: said('error'), says: said('says') });
       return answer();
     }
-    const one = /^(PATCH|DELETE|POST|PUT) \/plugins\/([^/]+)(\/look|\/rule)?$/.exec(key);
+    const one = /^(PATCH|DELETE|POST|PUT) \/plugins\/([^/]+)(\/look|\/rule|\/sign-in)?$/.exec(key);
     if (!one) throw new Bad('There is nothing here.', 404);
     const id = identifier(one[2]);
     const how = `${one[1]}${one[3] ?? ''}`;
     if (how === 'DELETE') plugins.remove(id);
     else if (how === 'POST/look') await plugins.look(id);
+    else if (how === 'POST/sign-in') return answer(await plugins.signInAgain(id, wayBack((await json(request))['back'], request)));
     else if (how === 'PATCH') {
       const body = await json(request);
       plugins.change(id, { ...(body['name'] === undefined ? {} : { name: line(body['name']).slice(0, 40) }), ...(body['about'] === undefined ? {} : { about: about(body['about']) }) });
@@ -413,6 +421,13 @@ function address(value: unknown): string {
   const text = line(value);
   if (!URL.canParse(text) || !/^https?:$/.test(new URL(text).protocol)) throw new Bad('That address should start with http:// or https://.');
   return text;
+}
+
+/** Where a sign-in comes back to. Only ever the page that asked. */
+function wayBack(value: unknown, request: Request): string {
+  const text = typeof value === 'string' && URL.canParse(value) ? new URL(value) : null;
+  if (!text || text.origin !== request.headers.get('origin')) throw new Bad("That request didn't make sense.");
+  return `${text.origin}${text.pathname}`;
 }
 
 async function json(request: Request): Promise<Record<string, unknown>> {

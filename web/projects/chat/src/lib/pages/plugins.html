@@ -12,6 +12,22 @@
       <section [attr.aria-label]="plugin.name">
         <h2>{{ plugin.name }}</h2>
         <p class="plan">{{ use(plugin) }}</p>
+        @if (plugin.signIn === 'ended' || plugin.signIn === 'more') {
+          <div class="again">
+            <p>
+              {{
+                plugin.signIn === 'ended'
+                  ? 'Your sign-in has ended, so workers can’t use it.'
+                  : 'It wants to be allowed more than you allowed it.'
+              }}
+            </p>
+            @if (all.mayConnect) {
+              <button type="button" class="go" [disabled]="busy()" (click)="signIn(plugin)">
+                Sign in again
+              </button>
+            }
+          </div>
+        }
         <ul>
           @for (tool of plugin.tools; track tool.name) {
             <li>
@@ -54,6 +70,9 @@
             <p class="address">{{ plugin.url }}</p>
             <div class="buttons">
               <button type="button" (click)="look(plugin)">Look for changes</button>
+              @if (plugin.signIn === 'in') {
+                <button type="button" (click)="signIn(plugin)">Sign in again</button>
+              }
               <button type="button" (click)="remove(plugin)">Disconnect</button>
             </div>
           </details>
@@ -86,8 +105,9 @@
           }
         </form>
         <p class="quiet explain">
-          What only reads goes ahead by itself, by what the plug-in says of it. The rest asks you each time. A
-          worker with a plug-in can’t search the web or look through this conversation.
+          If it wants you to sign in, you go to its own page for that and come back here. What only reads goes
+          ahead by itself, by what the plug-in says of it. The rest asks you each time. A worker with a
+          plug-in can’t search the web or look through this conversation.
         </p>
       </section>
     } @else {
@@ -96,6 +116,8 @@
         <p role="alert">{{ words }}</p>
       }
     }
+  } @else if (finishing()) {
+    <p class="quiet explain" role="status">Finishing the sign-in…</p>
   } @else if (problem()) {
     <p role="alert">{{ problem() }}</p>
   }
