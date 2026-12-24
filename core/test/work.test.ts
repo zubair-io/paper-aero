@@ -4,7 +4,7 @@ import { mayNeedMore, namedProjects, nameOf } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
 import { Unreadable } from '../src/model.ts';
 import { lastQuestion } from '../src/chat.ts';
-import { apartIn, corrected, describeWorker, isOnPage, isOneQuestion, lengthAsked, looksLikeCall, oneLinkEach, renumbered, shortReplies, titleNow, wholePiece, withoutUnread } from '../src/workers.ts';
+import { apartIn, corrected, describeWorker, isOneQuestion, isOnPage, lengthAsked, looksLikeCall, oneLinkEach, onlyAnnounces, renumbered, shortReplies, titleNow, wholePiece, withoutUnread } from '../src/workers.ts';
 import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
 
 afterEach(cleanUp);
@@ -448,6 +448,32 @@ describe('workers', () => {
     expect(alone).toContain('Compare headlamps');
     expect(alone).not.toContain('Miso');
     expect(await taskAfter('Yes, and compare both with last year.')).toContain('Miso eats three times a day.');
+  });
+
+  test('a short version that only says what comes next is written again', async () => {
+    const announced = 'Fixing miles.sh — inspecting the script to confirm the bad factor before patching it.';
+    const reportOf = async (again: string) => {
+      let tries = 0;
+      const home = openWith(
+        scripted(async (turns, write, _, tools) => {
+          if (has(tools, 'plan')) return call('plan', { parts: ['Launch', 'Memory'] });
+          if (last(turns).includes('The work is finished') || last(turns).includes('nothing more will happen')) return write(++tries === 1 ? announced : again);
+          if (last(turns).includes('Write part')) return write('The factor is right, and 10 miles are 16.1.');
+          if (turns.at(-1)!.role === 'tool') return write('On it.');
+          return call('hand_off', { title: 'Miles', task: 'Look into miles', difficulty: 4 });
+        }),
+      );
+      home.say('Investigate miles');
+      await home.idle();
+      return { tries, summary: home.workers.byNumber(1)!.summary! };
+    };
+    expect(await reportOf('Ten miles are 16.1 now.')).toEqual({ tries: 2, summary: 'Ten miles are 16.1 now.' });
+    const { tries, summary } = await reportOf(announced);
+    expect(tries).toBe(2);
+    expect(summary).not.toContain('before patching');
+    expect(summary).toContain('16.1');
+    expect(['Let me check the script first.', 'I’ll look at the script now, then patch it.'].map(onlyAnnounces)).toEqual([true, true]);
+    expect(['Reading each folder once is twice as fast.', 'I’m going with SQLite, because it is one file.', 'Checking showed nothing wrong.', 'Buy the red one.'].map(onlyAnnounces)).toEqual([false, false, false, false]);
   });
 
   test('a link to a page it never opened is taken away', () => {
