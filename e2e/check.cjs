@@ -24,6 +24,9 @@ git('config', 'user.email', 'ada@example.com');
 git('add', '-A');
 git('commit', '-qm', 'Start');
 
+const programs = join(project, '..', 'programs.json');
+writeFileSync(programs, JSON.stringify({ mcpServers: { 'My notes': { command: 'bun', args: [join(root, 'core/test/programs.ts'), 'before'], about: 'what I wrote down' } } }));
+
 const children = [];
 const pages = [];
 function run(cwd, args, env) {
@@ -51,6 +54,7 @@ const startServer = async () => {
     MODEL_FROM: 'At home',
     MODEL_SLOTS: '6',
     PROJECTS: project,
+    PROGRAMS: programs,
   });
   await until('server starts', () => server.log.includes('Paper Aero is at'));
   return server;
@@ -389,6 +393,15 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await shared.screenshot({ path: join(shots, 'mac-18-signed-in.png') });
     await shared.getByRole('button', { name: 'Disconnect' }).click();
     await shared.waitFor({ state: 'detached' });
+    await page.getByRole('region', { name: 'On this computer' }).screenshot({ path: join(shots, 'mac-18-programs.png') });
+    await page.getByRole('button', { name: 'Connect My notes' }).click();
+    const notes = page.getByRole('region', { name: 'My notes' });
+    await notes.getByText('Reads the notes.').waitFor();
+    await page.getByRole('button', { name: 'Connect My notes' }).waitFor({ state: 'detached' });
+    await notes.getByText('Name and connection').click();
+    await notes.getByText('A program on the computer').waitFor();
+    await notes.getByRole('button', { name: 'Disconnect' }).click();
+    await page.getByRole('button', { name: 'Connect My notes' }).waitFor();
     await phone.goto(`${origin}/plugins`);
     await phone.getByRole('heading', { name: 'Calendar' }).waitFor();
     assert.equal(await phone.getByLabel('Clear day').evaluate((el) => el.value), 'off');

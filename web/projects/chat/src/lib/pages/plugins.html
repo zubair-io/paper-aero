@@ -79,6 +79,33 @@
         }
       </section>
     }
+    @if (all.programs.length) {
+      <section aria-label="On this computer">
+        <h2>On the computer Paper Aero runs on</h2>
+        <ul>
+          @for (program of all.programs; track program.name) {
+            <li>
+              <div>
+                <b>{{ program.name }}</b>
+                @if (program.about) {
+                  <span>{{ program.about }}</span>
+                }
+              </div>
+              <button
+                type="button"
+                class="go"
+                [disabled]="busy()"
+                [attr.aria-label]="'Connect ' + program.name"
+                (click)="addProgram(program.name)"
+              >
+                {{ busy() ? 'Looking…' : 'Connect' }}
+              </button>
+            </li>
+          }
+        </ul>
+        <p class="quiet explain">These run as programs there and can do whatever this app can.</p>
+      </section>
+    }
     @if (all.mayConnect) {
       <section class="add">
         <h2>{{ all.plugins.length ? 'Connect another' : 'Connect one' }}</h2>

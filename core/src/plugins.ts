@@ -4,6 +4,7 @@ import { fingerprint } from './form.ts';
 import { Lock } from './lock.ts';
 import { Mcp, McpError, NotSignedIn, type Access, type McpTool } from './mcp.ts';
 import { isSignIn, isThisComputer, SignedIn, SignInProblem, SignIns, type For } from './sign-in.ts';
+import { Program, type ProgramOptions } from './program.ts';
 import type { Worker } from './workers.ts';
 import { cleaned, fenced, isPublic, URLS } from './web.ts';
 import { isIP } from 'node:net';
@@ -67,6 +68,8 @@ const asPluginProblem = (error: unknown): never => {
   throw error instanceof SignInProblem ? new PluginProblem(error.message) : error;
 };
 
+const PROGRAM = 'program:';
+const programUrl = (name: string) => `${PROGRAM}${encodeURIComponent(name)}`;
 const MOST_TOOLS = 100;
 const MOST_SCHEMA = 20_000;
 const MOST_WORDS = 14_000;
@@ -86,8 +89,32 @@ export class Plugins {
   constructor(
     private readonly db: Database,
     private readonly lock = new Lock(),
-    private readonly open = (url: string, key: string | Access | null) => new Mcp(url, key),
+    private readonly programs: ProgramOptions[] = [],
   ) {}
+
+  /** Programs on this computer that aren't connected yet. */
+  toConnect(): { name: string; about: string }[] {
+    const connected = new Set(this.rows().map(({ url }) => url));
+    return this.programs.filter(({ name }) => !connected.has(programUrl(name))).map(({ name, about = '' }) => ({ name, about }));
+  }
+
+  async addProgram(name: string): Promise<void> {
+    const program = this.programs.find((each) => each.name === name);
+    if (!program) throw new PluginProblem('That program isn’t on the list any more.');
+    await this.add({ name, about: program.about ?? '', url: programUrl(name), key: null });
+  }
+
+  close(): void {
+    [...this.clients.values()].forEach((client) => client.close());
+    this.clients.clear();
+  }
+
+  private open(url: string, key: string | Access | null): Mcp {
+    if (!url.startsWith(PROGRAM)) return new Mcp(url, key);
+    const program = this.programs.find(({ name }) => programUrl(name) === url);
+    if (!program) throw new PluginProblem('That program isn’t on the list any more, so it can’t be used.');
+    return new Mcp(new Program(program), null);
+  }
 
   all(): Plugin[] {
     return this.rows().map(({ slug: _, key, ...row }) => {
@@ -162,7 +189,10 @@ export class Plugins {
 
   private async enter({ id, name, about, url }: For, key: string | null): Promise<string> {
     const { client, stored } = this.dial(id, url, key);
-    const tools = await this.toolsOf(client);
+    const tools = await this.toolsOf(client).catch((error: unknown) => {
+      client.close();
+      throw error;
+    });
     // It may have been renewed on the way.
     const last = stored();
     this.db.transaction(() => {
@@ -216,6 +246,7 @@ export class Plugins {
       this.db.query('DELETE FROM plugin_tools WHERE plugin = ?').run(id);
       this.db.query("UPDATE plugins SET removed = 1, key = NULL, url = '' WHERE id = ?").run(id);
     })();
+    this.clients.get(id)?.close();
     this.clients.delete(id);
     this.ready = null;
   }
@@ -382,6 +413,7 @@ export class Plugins {
 
 /** A key mustn't cross the open internet for anyone to read. At home, plain addresses are how things are. */
 function checkAddress(url: string): void {
+  if (url.startsWith(PROGRAM)) return;
   const { protocol, hostname, username, password } = new URL(url);
   if (username || password) throw new PluginProblem('Leave the name and password out of the address, and put the key in its own box.');
   const name = hostname.replace(/^\[|\]$/g, '');
@@ -392,6 +424,7 @@ function checkAddress(url: string): void {
 /** Some services put the key in the address. */
 function withoutSecrets(url: string): string {
   if (!url) return '';
+  if (url.startsWith(PROGRAM)) return 'A program on the computer Paper Aero runs on';
   const { origin, pathname, search } = new URL(url);
   return `${origin}${pathname}${search ? '?…' : ''}`;
 }

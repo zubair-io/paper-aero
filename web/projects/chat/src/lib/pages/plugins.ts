@@ -12,6 +12,8 @@ interface Answer {
   signIn: string | null;
   plugins: Plugin[];
   mayConnect: boolean;
+  /** Listed on the server's computer, and not connected yet. */
+  programs: { name: string; about: string }[];
 }
 
 const RULES: { value: Rule; name: string }[] = [
@@ -66,6 +68,10 @@ export class PluginsPage {
   protected async add(form: HTMLFormElement): Promise<void> {
     const plugin = { ...Object.fromEntries(new FormData(form)), back: this.back };
     if (await this.act(this.http.post<Answer>(this.places.api('/plugins'), plugin))) form.reset();
+  }
+
+  protected addProgram(program: string): void {
+    void this.act(this.http.post<Answer>(this.places.api('/plugins'), { program }));
   }
 
   protected rule({ id }: Plugin, { name }: PluginTool, rule: string): void {

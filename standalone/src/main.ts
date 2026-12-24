@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { MAX_FILE_BYTES, openHome, projectAt, web, workshop } from '../../core/src/index.ts';
 import { Auth, newSetupCode } from './auth.ts';
+import { programsIn } from './programs.ts';
 import { createServer } from './server.ts';
 
 const env = process.env;
@@ -31,6 +32,7 @@ const home = openHome({
   folder,
   ...(env['SECRET'] ? { secret: env['SECRET'] } : {}),
   capabilities: [...(env['LOOK_UP'] === 'no' ? [] : [web({ searchKey: env['BRAVE_SEARCH_KEY'] })]), ...(build ? [build] : []), ...projects],
+  programs: env['PROGRAMS'] ? programsIn(resolve(env['PROGRAMS'])) : [],
   connections: url && model ? [{ id: 'env', name: env['MODEL_FROM'] ?? providerAt(url), url, key: key || null, slots: Number(env['MODEL_SLOTS']) || undefined, models: [model] }] : [],
 });
 const setupCode = newSetupCode();

@@ -153,11 +153,16 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
         signIn,
         plugins: plugins.all().map((plugin) => ({ ...plugin, url: mayPlugIn ? plugin.url : '' })),
         mayConnect: mayPlugIn,
+        programs: mayPlugIn ? plugins.toConnect() : [],
       });
     if (key === 'GET /plugins') return answer();
     if (!mayPlugIn) throw new Bad('Plug-ins are looked after in the settings of the app around this one.', 403);
     if (key === 'POST /plugins') {
       const body = await json(request);
+      if (body['program'] !== undefined) {
+        await plugins.addProgram(words(body['program']));
+        return answer();
+      }
       const plugin = { name: line(body['name']).slice(0, 40), about: about(body['about']), url: address(body['url']), key: words(body['key'] ?? '').trim() || null };
       return answer(await plugins.connect(plugin, body['back'] === undefined ? null : wayBack(body['back'], request)));
     }
