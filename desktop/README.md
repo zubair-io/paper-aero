@@ -2,7 +2,7 @@
 
 The one conversation as a desktop app for Mac, Windows and Linux, drawn with [GPUI](https://gpui.rs), the UI framework Maple's desktop app uses. iPhone and iPad get a Swift app around the web screens instead.
 
-It is a client of a home, the same `core/` API the web app talks to. Nothing of the conversation lives in the app. A home is a Paper Aero of its own, on this computer or another one, or the Paper Aero inside Just Maple.
+It is a client of a home, the same `core/` API the web app talks to. Nothing of the conversation lives in the app. A home is a Paper Aero of its own, on this computer or another one, or one that another server hosts.
 
 What it does today:
 
@@ -47,9 +47,9 @@ The app asks for an address the first time, and opens the home it last had after
 | --- | --- |
 | Paper Aero on this computer, without sign-in | Nothing to do |
 | Paper Aero on another computer | Paste the link it gives a device that is signed in. The link works once and names the certificate to expect |
-| Just Maple | The app shows a number and opens the browser, where you pick the same number |
+| Paper Aero hosted by another server | The app shows a number and opens the browser, where you pick the same number |
 
-The key for a home is kept in the system's keychain: Keychain, Credential Manager or the Secret Service. Without one it is only held until the app closes. Just Maple's key changes each time it is used, so only one copy of the app can be open. Addresses other than this computer have to be https. `src/access.rs` has the connection and the keys, `src/sign_in.rs` the two ways in.
+The key for a home is kept in the system's keychain: Keychain, Credential Manager or the Secret Service. Without one it is only held until the app closes. A hosting server's key changes each time it is used, so only one copy of the app can be open. Addresses other than this computer have to be https. `src/access.rs` has the connection and the keys, `src/sign_in.rs` the two ways in.
 
 ## Work on it
 

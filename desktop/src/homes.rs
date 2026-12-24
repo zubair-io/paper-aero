@@ -9,8 +9,8 @@ use std::{env, fs, io};
 pub enum Kind {
     /// Paper Aero on its own.
     Standalone,
-    /// Paper Aero as a part of Just Maple, with Just Maple's sign-in.
-    JustMaple,
+    /// Paper Aero as a part of another server, which signs people in its own way.
+    Hosted,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -35,16 +35,15 @@ impl Home {
     pub fn api(&self) -> String {
         match self.kind {
             Kind::Standalone => format!("{}/api", self.address),
-            Kind::JustMaple => format!("{}/api/paper-aero", self.address),
+            Kind::Hosted => format!("{}/api/paper-aero", self.address),
         }
     }
 
     pub fn name(&self) -> String {
         let host = self.address.split("://").last().unwrap_or(&self.address);
         match self.kind {
-            Kind::JustMaple => "Just Maple".into(),
             Kind::Standalone if is_here(host) => "This computer".into(),
-            Kind::Standalone => host.split(':').next().unwrap_or(host).into(),
+            _ => host.split(':').next().unwrap_or(host).into(),
         }
     }
 
@@ -126,10 +125,10 @@ pub fn folder() -> Option<PathBuf> {
 mod tests {
     use super::*;
 
-    fn just_maple() -> Home {
+    fn hosted() -> Home {
         Home {
-            kind: Kind::JustMaple,
-            address: "https://maple.example".into(),
+            kind: Kind::Hosted,
+            address: "https://home.example".into(),
             print: None,
         }
     }
@@ -141,10 +140,10 @@ mod tests {
         let here = Home::standalone("http://localhost:8787/");
         let mut homes = Homes::default();
         homes.choose(here.clone());
-        homes.choose(just_maple());
+        homes.choose(hosted());
         homes.save(&folder).unwrap();
         let mut homes = Homes::load(&folder);
-        assert_eq!(homes.current(), Some(&just_maple()));
+        assert_eq!(homes.current(), Some(&hosted()));
         homes.choose(here.clone());
         assert_eq!((homes.current(), homes.all.len()), (Some(&here), 2));
         homes.forget(&here.address);
@@ -154,8 +153,8 @@ mod tests {
 
     #[test]
     fn knows_where_each_kind_keeps_its_api_and_what_to_call_it() {
-        assert_eq!(just_maple().api(), "https://maple.example/api/paper-aero");
-        assert_eq!(just_maple().name(), "Just Maple");
+        assert_eq!(hosted().api(), "https://home.example/api/paper-aero");
+        assert_eq!(hosted().name(), "home.example");
         let here = Home::standalone("http://localhost:8787/");
         assert_eq!(here.api(), "http://localhost:8787/api");
         assert_eq!(here.name(), "This computer");

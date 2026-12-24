@@ -457,9 +457,9 @@ mod tests {
         format!("HTTP/1.1 {status}\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{body}")
     }
 
-    /// Just Maple in small: a key works once and gives the next one, and only the newest pass
+    /// A server that hosts Paper Aero, in small: a key works once and gives the next one, and only the newest pass
     /// gets in.
-    fn just_maple() -> Home {
+    fn hosted() -> Home {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let turn = Arc::new(Mutex::new(1));
@@ -491,7 +491,7 @@ mod tests {
             }
         });
         Home {
-            kind: Kind::JustMaple,
+            kind: Kind::Hosted,
             address,
             print: None,
         }
@@ -504,7 +504,7 @@ mod tests {
     #[test]
     fn a_key_is_used_once_however_many_ask_and_the_next_is_kept() {
         let (kept, keys) = mpsc::channel();
-        let access = Access::new(just_maple(), Key::Renewing("key1".into()), move |key| {
+        let access = Access::new(hosted(), Key::Renewing("key1".into()), move |key| {
             kept.send(key.to_string()).unwrap();
         });
         thread::scope(|scope| {
@@ -521,11 +521,11 @@ mod tests {
 
     #[test]
     fn a_home_that_took_the_key_back_signs_you_out() {
-        let access = Access::new(just_maple(), Key::Renewing("old".into()), |_| {});
+        let access = Access::new(hosted(), Key::Renewing("old".into()), |_| {});
         assert!(!access.is_turned_away());
         assert!(matches!(open(&access), Err(Trouble::SignedOut)));
         assert!(access.is_turned_away());
-        let access = Access::new(just_maple(), Key::None, |_| {});
+        let access = Access::new(hosted(), Key::None, |_| {});
         assert!(matches!(open(&access), Err(Trouble::SignedOut)));
     }
 

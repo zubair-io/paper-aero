@@ -64,7 +64,7 @@ impl Welcome {
         cx: &mut Context<Self>,
     ) -> Self {
         let address =
-            cx.new(|cx| TextBox::new("maple.example.com", cx).named("Its address, or a link"));
+            cx.new(|cx| TextBox::new("home.example.com", cx).named("Its address, or a link"));
         let listening = cx.subscribe(&address, |welcome, _, event, cx| match event {
             TextBoxEvent::Submitted => welcome.find(cx),
             TextBoxEvent::Changed => {
@@ -135,7 +135,7 @@ impl Welcome {
     /// Signs in to a home this computer knows, again.
     pub fn sign_in(&mut self, home: Home, cx: &mut Context<Self>) {
         match home.kind {
-            Kind::JustMaple => self.approve(home, cx),
+            Kind::Hosted => self.approve(home, cx),
             Kind::Standalone => {
                 self.doing = Doing::Locked(home);
                 cx.notify();
@@ -310,10 +310,7 @@ impl Welcome {
     fn render_choosing(&self, cx: &mut Context<Self>) -> Div {
         let knows_here = self.homes.iter().any(|home| home.address == HERE);
         div()
-            .child(self.words(
-                "Type the address of your Just Maple or of a Paper Aero on another computer. \
-                 You can also paste the link that a Paper Aero gives you.",
-            ))
+            .child(self.words("Type its address, or paste the link it gives you."))
             .child(self.render_box(cx))
             .children(self.render_problem())
             .when(!knows_here, |page| {

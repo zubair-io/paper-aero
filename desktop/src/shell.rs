@@ -114,7 +114,7 @@ impl Shell {
             let key = match (home.kind, key) {
                 (_, None) => Key::None,
                 (Kind::Standalone, Some(key)) => Key::Lasting(key),
-                (Kind::JustMaple, Some(key)) => Key::Renewing(key),
+                (Kind::Hosted, Some(key)) => Key::Renewing(key),
             };
             let _ = shell.update_in(cx, |shell, window, cx| {
                 let way = shell.way(home, key);

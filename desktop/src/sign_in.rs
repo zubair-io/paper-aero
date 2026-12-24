@@ -1,7 +1,8 @@
 //! How this computer gets let into a home.
 //!
 //! A standalone home gives a link on a device that is signed in; the link holds a code that works
-//! once. Just Maple shows a page in the browser, where you pick the number this app shows.
+//! once. A server that hosts Paper Aero shows a page in the browser, where you pick the number
+//! this app shows.
 use crate::access::{self, Key, Trouble, Wait, ask, read};
 use crate::homes::{Home, Kind, is_here};
 use serde::Deserialize;
@@ -22,7 +23,7 @@ pub enum Found {
     Open(Home),
     /// A standalone home that wants a link first.
     Locked(Home),
-    /// Just Maple, which wants a yes in the browser.
+    /// A server that hosts Paper Aero and wants a yes in the browser.
     Asks(Home),
 }
 
@@ -117,7 +118,7 @@ pub fn look(address: &str) -> Result<Found, String> {
     }
     match get("/api/paper-aero/open") {
         Err(Trouble::SignedOut) => Ok(Found::Asks(Home {
-            kind: Kind::JustMaple,
+            kind: Kind::Hosted,
             address: address.into(),
             print: None,
         })),
@@ -255,12 +256,10 @@ impl Approval {
     }
 }
 
+/// The key is in the cookie for refreshing. Each server puts its own name in front of `_refresh`.
 fn key_in(cookie: &str) -> Option<String> {
-    let value = cookie.split(';').next()?.trim();
-    value
-        .strip_prefix("maple_refresh=")
-        .filter(|key| !key.is_empty())
-        .map(Into::into)
+    let (name, key) = cookie.split(';').next()?.trim().split_once('=')?;
+    (name.ends_with("_refresh") && !key.is_empty()).then(|| key.into())
 }
 
 #[cfg(test)]
@@ -273,16 +272,16 @@ mod tests {
             Ok(Place::Address(address)) => address,
             other => format!("{other:?}"),
         };
-        assert_eq!(at(" Maple.example/chat "), "https://maple.example");
+        assert_eq!(at(" Home.example/chat "), "https://home.example");
         assert_eq!(at("localhost:8787"), "http://localhost:8787");
         assert_eq!(
             at("https://studio.local:8788/"),
             "https://studio.local:8788"
         );
         for odd in [
-            "http://maple.example",
-            "ftp://maple.example",
-            "https://me@maple.example",
+            "http://home.example",
+            "ftp://home.example",
+            "https://me@home.example",
             "two words",
         ] {
             assert!(place(odd).is_err(), "{odd}");
@@ -307,9 +306,9 @@ mod tests {
 
     #[test]
     fn the_key_is_in_its_cookie() {
-        let cookie = "maple_refresh=abc.def; Path=/api/auth; HttpOnly; Secure";
+        let cookie = "home_refresh=abc.def; Path=/api/auth; HttpOnly; Secure";
         assert_eq!(key_in(cookie).as_deref(), Some("abc.def"));
-        assert_eq!(key_in("maple_refresh=; Max-Age=0"), None);
+        assert_eq!(key_in("home_refresh=; Max-Age=0"), None);
         assert_eq!(key_in("other=1"), None);
     }
 }
