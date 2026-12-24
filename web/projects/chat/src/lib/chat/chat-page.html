@@ -30,6 +30,12 @@
         <span>{{ link.name }}</span>
       </a>
     }
+    @if (inPhoneApp) {
+      <a href="paperaero://homes">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3" /></svg>
+        <span>Switch</span>
+      </a>
+    }
   </nav>
   <section
     aria-label="Conversation"

@@ -1,0 +1,62 @@
+import XCTest
+
+/// Runs against a real home on this Mac, started by check.sh, which hands over the links.
+final class ConversationUITests: XCTestCase {
+  private let app = XCUIApplication()
+
+  override func setUp() {
+    continueAfterFailure = false
+  }
+
+  private func link(_ name: String) throws -> URL {
+    let text = try XCTUnwrap(ProcessInfo.processInfo.environment[name], "Run this with check.sh")
+    return try XCTUnwrap(URL(string: text))
+  }
+
+  private func keep(_ name: String) {
+    let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    picture.name = name
+    picture.lifetime = .keepAlways
+    add(picture)
+  }
+
+  private func connect(_ url: URL) {
+    app.open(url)
+    let yes = app.alerts.buttons["Connect"]
+    XCTAssertTrue(yes.waitForExistence(timeout: 10))
+    yes.tap()
+  }
+
+  @MainActor
+  func testACodeOpensTheConversationAndItStaysOpen() throws {
+    app.launch()
+    XCTAssertTrue(app.buttons["Open"].waitForExistence(timeout: 10))
+    keep("1-first")
+
+    // The right address with another certificate: nothing loads, and it says why.
+    connect(try link("WRONG_LINK"))
+    XCTAssertTrue(app.staticTexts["This isn’t the same computer"].waitForExistence(timeout: 20))
+    keep("2-not-the-same")
+
+    connect(try link("LINK"))
+    let box = app.webViews.textViews.firstMatch
+    XCTAssertTrue(box.waitForExistence(timeout: 20))
+    keep("3-conversation")
+    box.tap()
+    box.typeText("Hello from the phone")
+    keep("4-keyboard")
+    XCTAssertTrue(box.isHittable)
+    XCTAssertLessThan(box.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
+    app.webViews.buttons["Send"].tap()
+    XCTAssertTrue(app.webViews.staticTexts["Hello from the phone"].waitForExistence(timeout: 10))
+    keep("5-sent")
+
+    app.terminate()
+    app.launch()
+    XCTAssertTrue(app.webViews.staticTexts["Hello from the phone"].waitForExistence(timeout: 20))
+
+    app.webViews.links["Switch"].tap()
+    XCTAssertTrue(app.staticTexts["Open now"].waitForExistence(timeout: 10))
+    keep("6-homes")
+  }
+}

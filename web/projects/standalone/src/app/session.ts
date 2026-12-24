@@ -1,6 +1,7 @@
 import { HttpClient, HttpErrorResponse, type HttpInterceptorFn } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
+import { reason } from 'paper-aero-chat';
 import { firstValueFrom, tap } from 'rxjs';
 
 const SIGNED_IN = 'paper-aero.signed-in';
@@ -11,12 +12,24 @@ export class Session {
   /** A device that was signed in opens straight away, so it works before the server answers. */
   readonly state = signal<'checking' | 'in' | 'out'>(localStorage.getItem(SIGNED_IN) ? 'in' : 'checking');
   readonly setUp = signal(true);
+  /** Off where only paired phones come in: a passkey doesn't work at that address. */
+  readonly passkeys = signal(true);
+  readonly problem = signal<string | null>(null);
+
+  /** The iPhone app opens `/pair#<code>`. What's after the # never reaches a log. */
+  async start(): Promise<void> {
+    if (location.pathname === '/pair') await this.pair(location.hash.slice(1));
+    await this.check();
+  }
 
   async check(): Promise<void> {
     for (let wait = 1_000; ; wait = Math.min(wait * 2, 30_000)) {
       try {
-        const me = await firstValueFrom(this.http.get<{ signedIn: boolean; setUp: boolean }>('/api/me'));
+        const me = await firstValueFrom(
+          this.http.get<{ signedIn: boolean; setUp: boolean; passkeys: boolean }>('/api/me'),
+        );
         this.setUp.set(me.setUp);
+        this.passkeys.set(me.passkeys);
         this.enter(me.signedIn);
         return;
       } catch {
@@ -41,6 +54,15 @@ export class Session {
 
   left(): void {
     this.enter(false);
+  }
+
+  private async pair(code: string): Promise<void> {
+    history.replaceState(null, '', '/');
+    try {
+      await this.post('/api/pair', { code });
+    } catch (error) {
+      this.problem.set(reason(error, "That didn't work. Try once more."));
+    }
   }
 
   private enter(signedIn: boolean): void {

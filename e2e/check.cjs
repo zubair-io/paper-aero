@@ -10,6 +10,7 @@ const root = join(__dirname, '..');
 const shots = join(root, 'shots');
 const data = mkdtempSync(join(tmpdir(), 'paper-aero-e2e-'));
 const origin = 'http://localhost:8790';
+const phonesAt = 'https://my-mac.local:8791';
 mkdirSync(shots, { recursive: true });
 
 /** A small project with a mistake in it, for a worker to put right. */
@@ -55,6 +56,7 @@ const startServer = async () => {
     MODEL_SLOTS: '6',
     PROJECTS: project,
     PROGRAMS: programs,
+    PHONES_AT: phonesAt,
   });
   await until('server starts', () => server.log.includes('Paper Aero is at'));
   return server;
@@ -70,7 +72,7 @@ async function check(name, act) {
   run(__dirname, ['provider.ts'], { PORT: '8799' });
   run(__dirname, ['calendar.ts'], { PORT: '8798' });
   let server = await startServer();
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP my-mac.local 127.0.0.1'] });
   const phoneContext = await browser.newContext({ ...devices['iPhone 15 Pro'], colorScheme: 'dark' });
   phoneContext.setDefaultTimeout(8000);
   const phone = await phoneContext.newPage();
@@ -472,6 +474,33 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.goto(`${origin}/devices`);
     await mac.getByRole('listitem').filter({ hasText: 'iPhone' }).getByRole('button', { name: 'Sign out' }).click();
     await phone.getByRole('button', { name: 'Sign in with a passkey' }).waitFor();
+  });
+
+  await check('a code from the Mac lets the iPhone app in, and only once', async () => {
+    const answer = mac.waitForResponse((r) => r.url().endsWith('/api/phones/new'));
+    await mac.getByRole('button', { name: 'Show the code' }).click();
+    const link = new URL((await (await answer).json()).link);
+    assert.equal(link.searchParams.get('home'), phonesAt);
+    await mac.getByRole('img', { name: 'Code for your phone’s camera' }).waitFor();
+    await mac.screenshot({ path: join(shots, 'mac-20-connect-a-phone.png') });
+    const appContext = await browser.newContext({ ...devices['iPhone 15 Pro'], colorScheme: 'dark', ignoreHTTPSErrors: true });
+    appContext.setDefaultTimeout(8000);
+    const app = await appContext.newPage();
+    pages.push(app);
+    watch(app, 'app');
+    await app.goto(phonesAt);
+    await app.getByText('This device isn’t let in.').waitFor();
+    const opens = `${phonesAt}/pair#${link.searchParams.get('code')}`;
+    await app.goto(opens);
+    await app.getByText('line60').waitFor();
+    assert.equal(app.url(), `${phonesAt}/`);
+    await mac.getByRole('button', { name: 'Show the code' }).waitFor();
+    await mac.getByRole('listitem').filter({ hasText: 'iPhone' }).waitFor();
+    await app.context().clearCookies();
+    await app.goto(`${phonesAt}/devices`);
+    await app.goto(opens);
+    await app.getByText('That code was used already or ran out.').waitFor();
+    await app.screenshot({ path: join(shots, 'phone-20-not-let-in.png') });
   });
 
   await check('light follows the system', async () => {

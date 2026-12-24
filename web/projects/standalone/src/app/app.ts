@@ -13,6 +13,6 @@ export class App {
   protected readonly session = inject(Session);
 
   constructor() {
-    void this.session.check();
+    void this.session.start();
   }
 }
