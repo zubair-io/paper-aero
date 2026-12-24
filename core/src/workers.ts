@@ -2,7 +2,7 @@ import type { Ask, Capability, Use } from './capability.ts';
 import { faultOf, recordOf } from './check.ts';
 import { privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
-import { describeFiles, namesOf, pathIn, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
+import { describeFiles, namesOf, pathIn, pathsIn, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
 import { asList, asQuestion, asText, fillIn, findObject, fingerprint, readArguments, type Fields } from './form.ts';
 import { PUT_AWAY, RECORD, UNFINISHED, type Harness, type Held, type OtherHarness, type Outcome, type Step, type Words } from './harness.ts';
 import { LATER, SteppedAside } from './lane.ts';
@@ -62,6 +62,8 @@ export interface Worker {
 
 export interface Approval extends Pick<Ask, 'question' | 'mind' | 'yes' | 'no'> {
   id: string;
+  /** The work stopped before it was finished, so only pressing the button puts it in. "Okay" could also mean carry on. */
+  unfinished?: true;
 }
 
 /** An approval with what it's for. The rest of it stays on the server. */
@@ -154,6 +156,8 @@ const NOTHING_YET =
   '(Not from them: you haven’t changed or run anything in this step, only written about it. Words alone do nothing. Do it now with your tools, one call at a time. If it really was done before, run it to show that.)';
 /** As this program saw it, whatever the words after it say. */
 const cameToNothing = ({ text }: { text: string }): boolean => text.startsWith(UNFINISHED) || text.startsWith(NOTHING_MADE);
+const STARTED_OVER =
+  '(Not from them: you were in the middle of this step, and there was no more room for what you did before. All of it is in the files. Look at them first, then go on, and work in smaller pieces than before.)';
 /** How often it is told that words do nothing. */
 const MOST_REMINDED = 2;
 const MOST_STEPS = 12;
@@ -637,9 +641,13 @@ export class Workers {
       }
     };
     await loop()
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         if (!(error instanceof ModelError)) console.error('Worker failed:', error);
-        this.finish(id, 'failed', error instanceof ModelError ? error.message : 'Something went wrong on the server.');
+        const why = error instanceof ModelError ? error.message : 'Something went wrong on the server.';
+        // Trying again later is what helps when the model is away, or its plan has run out.
+        const isAway = error instanceof ModelError && !(error instanceof Unreadable) && (error.temporary || error.usedUp);
+        if (!isAway && (await this.offerUnfinished(id, why, abort.signal))) return;
+        if (!abort.signal.aborted) this.finish(id, 'failed', why);
       })
       .finally(() => {
         if (this.working.get(id) !== abort) return;
@@ -688,6 +696,10 @@ export class Workers {
       this.set(id, { held: JSON.stringify({ ...held, result }), approval: null });
       return false;
     }
+    if (answer === 'no' && approval.unfinished) {
+      this.finish(id, 'stopped');
+      return true;
+    }
     if (answer === 'no') {
       this.finish(id, 'done', null, worker.summary ?? undefined, 'You said not now, so nothing went in. The work is kept, and you can ask for it again.');
       return true;
@@ -720,8 +732,29 @@ export class Workers {
     return { position, turns: [...turns, { role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...results, ...others], call, result: null, replies };
   }
 
-  private askFor(worker: Worker, capability: Capability, tool: string | null, { question, detail, mind, yes, no, input }: Ask): void {
-    const approval: Pending = { id: crypto.randomUUID(), capability: capability.name, tool, question, detail, mind, yes, no, input };
+  /** What was made before it had to stop can still be worth having. True when it now waits for their answer. */
+  private async offerUnfinished(id: string, why: string, signal: AbortSignal): Promise<boolean> {
+    const worker = this.get(id)!;
+    const summary = howFar(worker);
+    this.set(id, { state: 'working', doing: 'It had to stop. Checking what is made so far' });
+    try {
+      for (const capability of this.having(worker)) {
+        const ask = await capability.whenDone?.({ ...worker, summary }, signal);
+        signal.throwIfAborted();
+        if (!ask) continue;
+        this.set(id, { summary });
+        this.askFor(this.get(id)!, capability, null, { ...ask, question: `This isn’t finished. ${ask.question}`, mind: [summary, ...ask.mind] }, true);
+        this.post(this.get(id)!, `I had to stop. ${why} ${summary} You can put in what’s made so far, or tell me to carry on.`);
+        return true;
+      }
+    } catch (error) {
+      if (!signal.aborted) console.error('What was made so far couldn’t be offered:', error);
+    }
+    return false;
+  }
+
+  private askFor(worker: Worker, capability: Capability, tool: string | null, { question, detail, mind, yes, no, input }: Ask, unfinished = false): void {
+    const approval: Pending = { id: crypto.randomUUID(), capability: capability.name, tool, question, detail, mind, yes, no, input, ...(unfinished && { unfinished }) };
     this.set(worker.id, { state: 'needs_you', doing: 'Waiting for your yes', asks: question, replies: '[]', approval: JSON.stringify(approval) });
   }
 
@@ -1401,7 +1434,7 @@ export class Workers {
       const nothing = handsOn && !outcome.made && !text.startsWith(UNFINISHED);
       const checked = nothing ? null : await this.checkedBy(worker, given, position, doing, signal);
       const title = checked?.fault ? part.title : titleNow(text, part.title);
-      this.savePart(worker.id, position, { title, text: [...(nothing ? [NOTHING_MADE] : []), ...(missing.length ? [`(Paper Aero did this step itself, because ${other!.label} can’t use ${missing.join(' and ')}.)`] : []), notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), ...(await Promise.all(given.map((each) => each.receipt?.(worker) ?? ''))), checked?.record ?? ''].filter(Boolean).join('\n\n'), state: checked?.fault ? 'waiting' : 'done', fault: checked?.fault ?? '' });
+      this.savePart(worker.id, position, { title, text: [...(nothing ? [NOTHING_MADE] : []), ...(missing.length ? [`(Paper Aero did this step itself, because ${other!.label} can’t use ${missing.join(' and ')}.)`] : []), notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), await this.notThere(worker, text), ...(await Promise.all(given.map((each) => each.receipt?.(worker) ?? ''))), checked?.record ?? ''].filter(Boolean).join('\n\n'), state: checked?.fault ? 'waiting' : 'done', fault: checked?.fault ?? '' });
       if (held) {
         // An answer they picked from the list was for this part. Anything else may matter to the parts before it.
         const alone = !worker.parts.some(({ state }, i) => i !== position && state === 'done');
@@ -1530,6 +1563,7 @@ export class Workers {
     let acted = !!held || part.text !== '';
     let spoken = '';
     let squeezed = 0;
+    let startedOver = false;
     let cuts = 0;
     let goingOn = false;
     let made = !!held || (part.text !== '' && !cameToNothing(part));
@@ -1562,6 +1596,17 @@ export class Workers {
       const reply = await asking.catch((error: unknown): Reply | null => {
         if (error instanceof TooLong && ++squeezed <= MOST_SQUEEZES) {
           room /= 2;
+          return null;
+        }
+        // The last thing it did is never shortened, and that alone can be too much. Everything it made is in its folder.
+        if (error instanceof TooLong && handsOn && !startedOver && !recording) {
+          startedOver = true;
+          squeezed = 1;
+          room = this.room(worker) / 2;
+          turns.splice(0, turns.length, { role: 'system', content: this.background(worker) }, opening(Math.floor(forFiles / 2)), {
+            role: 'user',
+            content: [STARTED_OVER, held ? this.answerFor(held, answers) : '', part.fault ? faultIn(part) : ''].filter(Boolean).join('\n\n'),
+          });
           return null;
         }
         if (!(error instanceof Unreadable) || ++unread > MOST_UNREAD || round >= most) throw error;
@@ -1681,6 +1726,18 @@ export class Workers {
     return { how: 'finished', made };
   }
 
+  /** A record can name files that were never made, and the steps after it would count on them. */
+  private async notThere(worker: Worker, record: string): Promise<string> {
+    const shop = this.filesOf(worker);
+    const named = shop ? pathsIn(record) : [];
+    if (!shop || !named.length) return '';
+    const missing = (await shop.filesNow!(worker, named, 0)).filter(({ size }) => size === null).map(({ path }) => path);
+    // A name without its folder is still the right file.
+    const found = missing.length ? ((await shop.filesFor!(worker, missing))?.found ?? []) : [];
+    const gone = missing.filter((path) => !found.some((each) => each.path.endsWith(`/${path}`)));
+    return gone.length ? `(Paper Aero looked: there is no ${gone.map((path) => `\`${path}\``).join(' or ')} in the folder now.)` : '';
+  }
+
   /** Whether a step really works, by the project's own check. With a fault, the step has to be done again. */
   private async checkedBy(worker: Worker, given: Capability[], position: number, doing: string, signal: AbortSignal): Promise<{ record: string; fault: string } | null> {
     const shop = given.find(({ check }) => check);
@@ -1759,8 +1816,12 @@ export class Workers {
     ];
     const write = async (): Promise<string> => {
       let summary = '';
-      const { cut } = await this.desk.ask(choice, { purpose: 'worker', priority: LATER, signal, effort: 'low', turns, onText: (text) => (summary += text) });
-      return cut ? '' : summary;
+      const reply = await this.desk.ask(choice, { purpose: 'worker', priority: LATER, signal, effort: 'low', turns, onText: (text) => (summary += text) }).catch((error: unknown) => {
+        // The work is done, so it isn't lost for want of a shorter version of it.
+        if (error instanceof TooLong || error instanceof Unreadable) return null;
+        throw error;
+      });
+      return !reply || reply.cut ? '' : summary;
     };
     const first = await write();
     if (this.isCall(worker, first)) return '';
@@ -1989,8 +2050,8 @@ export class Workers {
   }
 }
 
-function shown({ id, question, mind, yes, no }: Pending): Approval {
-  return { id, question, mind, yes, no };
+function shown({ id, question, mind, yes, no, unfinished }: Pending): Approval {
+  return { id, question, mind, yes, no, ...(unfinished && { unfinished }) };
 }
 
 /** What a worker is told: the model's account of it, and what they really said. */
@@ -2181,6 +2242,13 @@ export function wholePiece({ title, parts, basis, state, summary }: Worker): str
 function whatIsKept({ parts }: Worker): string {
   const done = parts.filter(({ state }) => state === 'done').length;
   return done ? `${done} of ${parts.length} parts are done and kept. Tell me to carry on and I’ll pick it up from there.` : '';
+}
+
+/** "2 of 5 steps are done. Not done: The menu, Its tests." */
+function howFar({ parts }: Worker): string {
+  const left = parts.filter((part) => part.state !== 'done' || cameToNothing(part)).map(({ title }) => title);
+  if (!left.length) return parts.length === 1 ? 'Its one step is done.' : `All ${parts.length} steps are done.`;
+  return `${parts.length - left.length} of ${parts.length} ${parts.length === 1 ? 'step is' : 'steps are'} done. Not done: ${left.join(', ')}.`;
 }
 
 /** Only what the page really says. Where the sentence has a number the words don't, the words are the fact. */

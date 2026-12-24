@@ -172,7 +172,7 @@ export class Chat {
     const { run, abort } = working;
     const question = this.store.message(run.question)!;
     const worker = question.place === MAIN ? null : this.workers.get(question.place);
-    const onlyYesOrNo = worker?.approval && plainAnswer(question.text, worker.approval) !== null;
+    const onlyYesOrNo = worker?.approval && !worker.approval.unfinished && plainAnswer(question.text, worker.approval) !== null;
     if (worker?.state === 'needs_you' && !onlyYesOrNo) this.workers.tell(worker.id, question);
     const open = this.openBefore(question);
     const choice = this.desk.forChat();
@@ -331,7 +331,7 @@ export class Chat {
     const worker = question.place === MAIN ? null : this.workers.get(question.place);
     const waiting = worker ? [worker] : this.workers.all().filter(({ approval }) => approval);
     const [one] = waiting;
-    if (waiting.length !== 1 || !one?.approval) return;
+    if (waiting.length !== 1 || !one?.approval || one.approval.unfinished) return;
     const before = this.store.before(question.ord, 1, question.place)[0];
     if (!worker && before?.worker !== one.id) return;
     const yes = plainAnswer(question.text, one.approval);
