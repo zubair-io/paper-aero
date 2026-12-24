@@ -1,7 +1,10 @@
 @use './overlay';
 
 .sheet {
-  max-width: 1240px;
+  max-width: none;
+}
+aside {
+  margin-top: 56px;
 }
 h1 {
   text-wrap: balance;
@@ -50,6 +53,10 @@ i {
   height: 14px;
   border: 3px solid var(--transit-ink-1);
   border-radius: 50%;
+}
+.queued i {
+  border-width: 2px;
+  border-color: var(--transit-ink-4);
 }
 .done i,
 .stopped i {
@@ -115,5 +122,24 @@ i {
     li {
       break-inside: avoid;
     }
+  }
+}
+@container aero (min-width: 1100px) {
+  aero-close {
+    --under: var(--panel);
+  }
+  .sheet {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 30%, 440px);
+    min-height: 100%;
+    padding: 0;
+  }
+  .board {
+    padding: calc(env(safe-area-inset-top) + 72px) 48px 80px 64px;
+  }
+  aside {
+    margin: 0;
+    padding: calc(env(safe-area-inset-top) + 72px) 44px 80px;
+    background: var(--panel);
   }
 }

@@ -2,10 +2,10 @@
   @if (beside()) {
     <h2>Chat</h2>
   }
-  <nav aria-label="Paper Aero" [inert]="overlay() !== null">
+  <nav aria-label="Paper Aero" [inert]="overlay() !== null && !along()">
     <aero-model-picker />
     <i class="space"></i>
-    <a [routerLink]="places.to('tasks')">
+    <a [routerLink]="along() ? places.to() : places.to('mind')">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M10.5 6H20M10.5 12H20M10.5 18H20" />
         <circle cx="5.5" cy="6" r="1.8" />
@@ -44,7 +44,7 @@
   <section
     aria-label="Conversation"
     #scroller
-    [inert]="overlay() !== null && !beside()"
+    [inert]="overlay() !== null && !beside() && !along()"
     (scroll)="scrolled()"
     [class.empty]="conversation.opened() && !lines().length"
   >
@@ -72,12 +72,21 @@
       }
     </div>
   </section>
-  <footer [inert]="overlay() !== null">
+  <footer [inert]="overlay() !== null && overlay() !== 'mind'">
     @if (!atEnd()) {
       <button type="button" class="latest" (click)="toEnd()">Latest</button>
     }
-    @if (outOfSight().length) {
+    @if (overlay() !== 'mind' && (outOfSight().length || passedOver().length)) {
       <ul class="going" aria-label="Work going on">
+        @for (question of passedOver().slice(0, 3); track question.id) {
+          <li>
+            <a [routerLink]="places.to('tasks')" class="asks">
+              <i aria-hidden="true"></i>
+              <b>{{ question.title }}</b>
+              <span>{{ question.asks }}</span>
+            </a>
+          </li>
+        }
         @for (worker of listed(); track worker.id) {
           <li>
             <a [routerLink]="places.to('work', worker.id)" [class.asks]="worker.state === 'needs_you'">
@@ -87,11 +96,9 @@
             </a>
           </li>
         }
-        @if (outOfSight().length > listed().length) {
+        @if (outOfSight().length > listed().length || passedOver().length > 3) {
           <li>
-            <a class="all" [routerLink]="places.to('tasks')"
-              >See all {{ conversation.busyWorkers().length }}</a
-            >
+            <a class="all" [routerLink]="places.to('tasks')">See all {{ goingOn() }}</a>
           </li>
         }
       </ul>
@@ -111,6 +118,11 @@
   @case ('tasks') {
     @defer (on immediate) {
       <aero-tasks />
+    }
+  }
+  @case ('mind') {
+    @defer (on immediate) {
+      <aero-mind-panel />
     }
   }
   @case ('notes') {

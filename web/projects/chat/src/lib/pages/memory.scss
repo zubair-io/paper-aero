@@ -1,0 +1,92 @@
+:host {
+  display: block;
+}
+p {
+  margin: 0;
+}
+.label {
+  color: var(--transit-ink-3);
+  font: var(--transit-callout-font);
+}
+h2 {
+  margin: 0 44px 0 0;
+  font: var(--transit-display-s-font);
+  letter-spacing: var(--transit-display-s-tracking);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.bar {
+  height: 6px;
+  margin: 18px 0 10px;
+  border-radius: 3px;
+  background: var(--transit-line);
+
+  i {
+    display: block;
+    height: 100%;
+    min-width: 6px;
+    border-radius: inherit;
+    background: var(--transit-ink-1);
+    transition: width var(--transit-travel);
+  }
+}
+.fullness {
+  color: var(--transit-ink-3);
+  font: var(--transit-caption-font);
+}
+.quiet {
+  margin-top: 8px;
+  color: var(--transit-ink-2);
+}
+h3 {
+  margin: 32px 0 4px;
+  color: var(--transit-ink-3);
+  font: var(--transit-label-font);
+}
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+li {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 44px;
+}
+span {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+a {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--transit-ink-1);
+  line-height: 44px;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.more,
+button {
+  color: var(--transit-ink-3);
+  font: var(--transit-label-font);
+  line-height: 44px;
+}
+button {
+  flex: none;
+  min-height: 44px;
+}
+.more:hover,
+button:hover {
+  color: var(--transit-ink-1);
+}
+.aside span {
+  color: var(--transit-ink-2);
+}

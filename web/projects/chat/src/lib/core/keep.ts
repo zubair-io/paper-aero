@@ -6,6 +6,8 @@ export interface Unsent {
   files: string[];
   at: number;
   tz: string;
+  /** The question from Chat that this answers. */
+  answers?: string;
   /** Heard, not typed. A misheard yes must never answer an approval. */
   spoken?: boolean;
   /** The answer this one spoke over, and how much of it had been read out. */

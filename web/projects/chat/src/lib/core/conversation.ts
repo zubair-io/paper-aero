@@ -6,7 +6,15 @@ import { Places } from './host';
 import { keep, type Unsent } from './keep';
 import { reason } from './reason';
 import { updatesFrom } from './stream';
-import { MAIN, type Draft, type FileInfo, type Message, type Update, type Worker } from './types';
+import {
+  MAIN,
+  type Draft,
+  type FileInfo,
+  type Message,
+  type Unanswered,
+  type Update,
+  type Worker,
+} from './types';
 
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 20_000];
 
@@ -22,6 +30,7 @@ interface Opened {
   draft: Draft;
   more: boolean;
   workers: Worker[];
+  unanswered: Unanswered[];
 }
 
 const NO_DRAFT = { text: '', files: [], rev: 0, from: '' };
@@ -51,6 +60,16 @@ export class Conversation {
   /** Goes up whenever a note was kept, changed or forgotten. */
   readonly notesChanged = signal(0);
   readonly connectedChanged = signal(0);
+  /** Goes up whenever an answer was built from something new. */
+  readonly mindChanged = signal(0);
+  private readonly questions = signal<Unanswered[]>([]);
+  /** What Chat asked and still waits for, without the ones your answer is on its way to. */
+  readonly unanswered = computed(() => {
+    const underway = new Set(
+      this.unsent().flatMap(({ message, problem }) => (problem ? [] : (message.answers ?? []))),
+    );
+    return this.questions().filter(({ id }) => !underway.has(id));
+  });
   readonly workers = computed(() => [...this.workersById().values()].sort((a, b) => a.number - b.number));
   readonly busyWorkers = computed(() => this.workers().filter(({ state }) => BUSY.has(state)));
   private readonly sorted = computed(() => {
@@ -108,7 +127,7 @@ export class Conversation {
     text: string,
     files: FileInfo[],
     place = MAIN,
-    { spoken = false, heard }: { spoken?: boolean; heard?: Unsent['heard'] } = {},
+    { spoken = false, heard, answers }: { spoken?: boolean; heard?: Unsent['heard']; answers?: string } = {},
   ): Promise<string> {
     const message: Unsent = {
       id: crypto.randomUUID(),
@@ -119,6 +138,7 @@ export class Conversation {
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
       ...(spoken ? { spoken } : {}),
       ...(heard ? { heard } : {}),
+      ...(answers ? { answers } : {}),
     };
     await keep.message(message);
     this.unsent.update((list) => [...list, { message, files, problem: null }]);
@@ -141,6 +161,12 @@ export class Conversation {
   again(question: string): Promise<unknown> {
     const { timeZone: tz } = Intl.DateTimeFormat().resolvedOptions();
     return firstValueFrom(this.http.post(this.places.api(`/messages/${question}/again`), { tz }));
+  }
+
+  /** Lets go of a question, and of the work that waited for it. */
+  async leave(question: string): Promise<void> {
+    await firstValueFrom(this.http.post(this.places.api(`/unanswered/${question}/drop`), {}));
+    this.settled(question);
   }
 
   changeWorker(id: string, action: 'stop' | 'again'): Promise<unknown> {
@@ -181,6 +207,10 @@ export class Conversation {
     );
     this.put(page.messages);
     this.setMore(place, page.more);
+  }
+
+  private settled(question: string): void {
+    this.questions.update((list) => list.filter(({ id }) => id !== question));
   }
 
   private setMore(place: string, more: boolean): void {
@@ -258,9 +288,19 @@ export class Conversation {
   private async send({ message }: NotSent): Promise<'sent' | 'later' | { problem: string }> {
     try {
       for (const id of message.files) await this.upload(id);
-      const { id, place = MAIN, text, files, tz, spoken, heard } = message;
-      const body = { id, place, text, files, tz, ...(spoken ? { spoken } : {}), ...(heard ? { heard } : {}) };
+      const { id, place = MAIN, text, files, tz, spoken, heard, answers } = message;
+      const body = {
+        id,
+        place,
+        text,
+        files,
+        tz,
+        ...(spoken ? { spoken } : {}),
+        ...(heard ? { heard } : {}),
+        ...(answers ? { answers } : {}),
+      };
       this.put([await firstValueFrom(this.http.post<Message>(this.places.api('/messages'), body))]);
+      if (answers) this.settled(answers);
       return 'sent';
     } catch (error) {
       const status = error instanceof HttpErrorResponse ? error.status : 0;
@@ -298,6 +338,7 @@ export class Conversation {
       const all = await firstValueFrom(this.http.get<Opened>(this.places.api('/open')));
       this.rev = all.rev;
       this.fill(MAIN, all);
+      this.questions.set(all.unanswered);
       this.listen();
     } catch {
       this.tryLater(() => void this.open());
@@ -362,6 +403,12 @@ export class Conversation {
         ]);
         break;
       }
+      case 'unanswered':
+        this.questions.set(update.questions);
+        break;
+      case 'mind':
+        this.mindChanged.update((n) => n + 1);
+        break;
       case 'notes':
         this.notesChanged.update((n) => n + 1);
         break;

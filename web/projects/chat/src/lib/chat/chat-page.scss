@@ -179,6 +179,26 @@ footer {
     opacity: 0.3;
   }
 }
+:host(.minding) {
+  footer {
+    z-index: 4;
+    background: var(--panel);
+  }
+  .latest {
+    display: none;
+  }
+}
+:host(.along) {
+  --side: clamp(380px, 34%, 480px);
+
+  .chat {
+    width: calc(100% - var(--side));
+  }
+  aero-mind-panel {
+    left: auto;
+    width: var(--side);
+  }
+}
 :host(.beside) {
   --side: clamp(340px, 34%, 440px);
 
