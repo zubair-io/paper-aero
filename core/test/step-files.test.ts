@@ -108,13 +108,13 @@ describe.skipIf(!canShut)('a step and its files', () => {
     expect(asked[0]).toContain('- a.ts (');
     expect(worker.parts.map(({ title }) => title)).toEqual(['Loader: a.ts', 'Loader: b.ts', 'Loader: c.ts']);
     expect(worker.parts.every(({ state }) => state === 'done')).toBe(true);
-    const [before, after] = seen.filter(({ step }) => step === 'Loader: b.ts').map(({ turns }) => String(turns[1]!.content));
-    expect(before).toContain('const b7 = 7;');
-    expect(before).toContain('Leave `c.ts` for now');
-    expect(before).not.toContain('const c7');
-    expect(before).not.toContain('const u7');
-    expect(after).toContain('const b7 = 700;');
-    expect(after).not.toContain('const b7 = 7;');
+    const [before, after] = seen.filter(({ step }) => step === 'Loader: b.ts').map(({ turns }) => turns);
+    expect(before![1]!.content).toContain('const b7 = 7;');
+    expect(before![1]!.content).toContain('Leave `c.ts` for now');
+    expect(before![1]!.content).not.toContain('const c7');
+    expect(before![1]!.content).not.toContain('const u7');
+    const then = JSON.stringify(after);
+    expect(then.slice(then.lastIndexOf('FILE: b.ts'))).toContain('const b7 = 700;');
     expect(Math.max(...seen.map(({ size }) => size))).toBeLessThan(8_192 * 3 * 0.65);
   });
 
@@ -124,6 +124,27 @@ describe.skipIf(!canShut)('a step and its files', () => {
     const told = String(seen[0]!.turns[1]!.content);
     for (const name of ['a7', 'b7', 'c7']) expect(told).toContain(`const ${name} = 7;`);
     expect(told).not.toContain('const u7');
+  });
+
+  test('what was sent stays as it was until it’s full, and its newest files are always there', async () => {
+    const edit = (n: number) => call('change_file', { path: 'a.ts', old: `const a7 = ${n === 1 ? 7 : n - 1 + 700};`, new: `const a7 = ${n + 700};` });
+    for (const [context, most] of [[32_768, 1], [8_192, 14]] as const) {
+      const { seen, worker } = await run(context, { change: ['a.ts'], make: [], read: ['b.ts'] }, (_, _turns, n) => (n <= 14 ? edit(n) : 'Done.'), three);
+      expect(worker.state).toBe('done');
+      expect(seen).toHaveLength(15);
+      const again = seen.slice(1).filter(({ turns }, i) => !JSON.stringify(turns).startsWith(JSON.stringify(seen[i]!.turns).slice(0, -1)));
+      expect(again.length).toBeLessThanOrEqual(most);
+      seen.slice(1).forEach(({ turns, size }, i) => {
+        const all = JSON.stringify(turns);
+        expect(all.slice(all.lastIndexOf('FILE: a.ts'))).toContain(`const a7 = ${i + 701};`);
+        expect(size).toBeLessThanOrEqual(context * 3 * 0.65 + 200);
+      });
+    }
+  });
+
+  test('a file it wrote whole isn’t sent back to it', async () => {
+    const { seen } = await run(8_192, { change: [], make: ['new.ts'], read: [] }, (_, _turns, n) => (n === 1 ? call('write_file', { path: 'new.ts', text: 'const fresh = 1;\n', content: 'const fresh = 1;\n' }) : 'Done.'), three);
+    expect(seen.at(-1)!.turns.at(-1)!.content).not.toContain('fresh');
   });
 
   test('its files make way when what it does takes the room', async () => {

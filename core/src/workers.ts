@@ -1,10 +1,10 @@
 import type { Ask, Capability, Use } from './capability.ts';
 import { describeTime, privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
-import { describeFiles, namesOf, pathIn, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
+import { asFile, describeFiles, namesOf, pathIn, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
 import { asList, asQuestion, asText, fillIn, findObject, fingerprint, readArguments, type Fields } from './form.ts';
 import { LATER, SteppedAside } from './lane.ts';
-import { ModelError, TooLong, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
+import { ModelError, TooLong, Unreadable, type Reply, type Tool, type ToolCall, type Turn } from './model.ts';
 import { describeNote, type Note, type Notes } from './notes.ts';
 import { MAIN, type Message, type Store } from './store.ts';
 import { fenced } from './web.ts';
@@ -162,6 +162,9 @@ const MOST_TOGETHER = 100_000;
 const PLENTY = 20_000;
 const MOST_CHOSEN = 20;
 const MOST_OFFERED = 2_500;
+/** Fuller than this after old copies went, and old results go too. */
+const STILL_FULL = 0.75;
+const COPIES = '\n\nAs it is now, instead of any copy further up:\n\n';
 const OTHER_FILES = 'That choice can be wrong. If you need another file, find it with search_files and read it.';
 /** Building something takes many small steps. */
 const HANDS_ON_ROUNDS = 40;
@@ -1318,18 +1321,29 @@ export class Workers {
           : `Do the work now. Write only the finished piece.${length ? ` They want about ${length} words at most.` : ''}`;
     const opening = (room: number): Turn => ({ role: 'user', content: [this.written(worker, position), taskWith(room)].filter(Boolean).join('\n\n') });
     const turns: Turn[] = held
-      ? [{ role: 'system', content: this.background(worker) }, ...(chosen ? [opening(forFiles), ...held.turns.slice(2)] : held.turns.slice(1)), { role: 'tool', tool_call_id: held.call, content: this.answerFor(held, answers) }]
+      ? [{ role: 'system', content: this.background(worker) }, ...(chosen ? [opening(forFiles), ...held.turns.slice(2).map(withoutCopies)] : held.turns.slice(1)), { role: 'tool', tool_call_id: held.call, content: this.answerFor(held, answers) }]
       : [
           { role: 'system', content: this.background(worker) },
           opening(forFiles),
         ];
-    /** Its files take less when everything else takes more. They come first, and what it did last must never fall out. */
+    let forShown = forFiles;
+    const taken = () => turns.reduce((sum, turn) => sum + sizeOf(turn), 0);
+    /**
+     * A model reads everything after the first changed word again, which takes longer than most steps. So nothing sent
+     * before is touched until it's full, and then a lot goes at once: old copies of its files, old results, and only
+     * after that its files.
+     */
     const fitting = (space: number): Turn[] => {
-      const sent = fitted(turns, space);
-      const over = sent.reduce((sum, turn) => sum + sizeOf(turn), 0) - space;
-      if (!chosen || over <= 0) return sent;
-      const taken = filesNow.reduce((sum, { text, size }) => sum + (text === null ? 0 : size!), 0);
-      return fitted([turns[0]!, opening(Math.max(0, Math.min(taken, forFiles) - over)), ...turns.slice(2)], space);
+      if (!chosen || taken() <= space) return fitted(turns, space);
+      turns.splice(1, turns.length, opening(forShown), ...turns.slice(2).map(withoutCopies));
+      if (taken() > space * STILL_FULL) turns.splice(0, turns.length, ...shortenedTo(turns, space / 2));
+      const over = taken() - space;
+      if (over > 0) {
+        const files = filesNow.reduce((sum, { text, size }) => sum + (text === null ? 0 : size!), 0);
+        forShown = Math.max(0, Math.floor(Math.min(files, forShown) - over - space * (1 - STILL_FULL) / 2));
+        turns[1] = opening(forShown);
+      }
+      return fitted(turns, space);
     };
     if (held) {
       // It has all of that in mind already.
@@ -1350,13 +1364,15 @@ export class Workers {
       });
     }
 
-    /** So it sees what it wrote, and never has to read a file of its own again. */
-    const refresh = async () => {
+    /** So it sees its files as they are, and never has to read one again. What it has just written whole it knows. */
+    const refresh = async (calls: ToolCall[]) => {
       if (!chosen) return;
-      const next = await look();
-      if (JSON.stringify(next) === JSON.stringify(filesNow)) return;
-      filesNow = next;
-      turns[1] = opening(forFiles);
+      const wrote = calls.flatMap((call) => Object.values(readArguments(call)));
+      const before = new Map(filesNow.map(({ path, text }) => [path, text]));
+      filesNow = await look();
+      const copies = filesNow.filter(({ path, text }) => text !== null && text !== before.get(path) && !wrote.includes(text));
+      const last = turns.at(-1)!;
+      if (copies.length) turns[turns.length - 1] = { ...last, content: `${last.content}${COPIES}${copies.map(asFile).join('\n\n')}` } as Turn;
     };
     let text = already;
     let saved = 0;
@@ -1463,7 +1479,7 @@ export class Workers {
             did.push(await capability.use(tool, input, { worker, signal, opened, linked: this.linking(worker.id) }));
           }
           turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `${did.join('\n')}\n\nGo on with this step.` });
-          await refresh();
+          await refresh(reply.toolCalls);
           this.set(worker.id, { doing });
           continue;
         }
@@ -1525,7 +1541,7 @@ export class Workers {
           results.push({ role: 'tool', tool_call_id: call.id, content });
         }
         turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...results);
-        if (reply.toolCalls.some(({ function: { name } }) => shop?.tools.some((tool) => tool.function.name === name) && !shop.looks?.includes(name))) await refresh();
+        if (reply.toolCalls.some(({ function: { name } }) => shop?.tools.some((tool) => tool.function.name === name) && !shop.looks?.includes(name))) await refresh(reply.toolCalls);
         this.set(worker.id, { doing });
       }
       if (!text.trim()) throw new ModelError('The model stopped answering.', true);
@@ -2174,9 +2190,24 @@ const sizeOf = (sent: Turn | Tool[]): number => JSON.stringify(sent).length;
 
 /** Shortens the oldest things it read and wrote until everything fits. The latest few only get clipped, and only when that wasn't enough. */
 export function fitted(turns: Turn[], room: number): Turn[] {
+  const shorter = shortenedTo(turns, room);
+  let over = shorter.reduce((sum, turn) => sum + sizeOf(turn), 0) - room;
+  return shorter
+    .reverse()
+    .map((turn) => {
+      if (over <= 0 || turn.role !== 'tool' || turn.content.length <= WORTH_CLIPPING) return turn;
+      const content = clipped(turn.content, turn.content.length - over);
+      over -= turn.content.length - content.length;
+      return { ...turn, content };
+    })
+    .reverse();
+}
+
+/** Without the oldest things it read and wrote, as far as that is needed and helps. */
+function shortenedTo(turns: Turn[], room: number): Turn[] {
   const lastSaid = turns.findLastIndex(({ role }) => role === 'assistant');
   let over = turns.reduce((sum, turn) => sum + sizeOf(turn), 0) - room;
-  const shorter = turns.map((turn, i) => {
+  return turns.map((turn, i) => {
     if (over <= 0 || i >= turns.length - 4) return turn;
     const short = shortened(turn);
     over -= sizeOf(turn) - sizeOf(short);
@@ -2188,16 +2219,9 @@ export function fitted(turns: Turn[], room: number): Turn[] {
     over -= sizeOf(turn) - sizeOf(short);
     return short;
   });
-  return shorter
-    .reverse()
-    .map((turn) => {
-      if (over <= 0 || turn.role !== 'tool' || turn.content.length <= WORTH_CLIPPING) return turn;
-      const content = clipped(turn.content, turn.content.length - over);
-      over -= turn.content.length - content.length;
-      return { ...turn, content };
-    })
-    .reverse();
 }
+
+const withoutCopies = (turn: Turn): Turn => (turn.role !== 'assistant' && typeof turn.content === 'string' && turn.content.includes(COPIES) ? { ...turn, content: turn.content.slice(0, turn.content.indexOf(COPIES)) } : turn);
 
 function shortened(turn: Turn): Turn {
   if (turn.role === 'tool') return turn.content.length > WORTH_SHORTENING ? { ...turn, content: FORGOTTEN } : turn;
