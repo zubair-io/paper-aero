@@ -112,7 +112,7 @@ export class Projects {
 
   add(folder: string): void {
     const path = existsSync(folder) ? realpathSync(folder) : null;
-    if (!path || !this.isAllowed(path)) throw new ProjectProblem('That folder isn’t in a place Paper Aero may look for projects.');
+    if (!path || !this.isAllowed(path)) throw new ProjectProblem('That folder isn’t in a place Paper Aero may look for projects. Name the folder it’s in under PROJECTS_IN in the app’s settings, start the app again, and then add it.');
     if (projectAt(path)?.path !== path) throw new ProjectProblem('That isn’t the top folder of a git repository with a commit in it, so workers can’t change it.');
     this.enter(path, false);
     this.refresh();
