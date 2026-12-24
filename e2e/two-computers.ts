@@ -106,9 +106,14 @@ async function home(): Promise<void> {
   );
   check('what can be built with there', true, built);
   const builtHere = await use('run', {
-    command: `printf 'print("built here")' > a.swift; command -v swiftc && swiftc a.swift -o a && ./a; rm -f a a.swift`,
+    command: `printf 'print("built here")' > a.swift; command -v swiftc && swiftc a.swift -o a && ./a`,
   });
-  check('what can be built with here', true, builtHere);
+  check(
+    'Swift can be built here, where there is any',
+    !builtHere.includes('swiftc') || builtHere.includes('built here'),
+    builtHere,
+  );
+  await use('run', { command: 'rm -f a a.swift' });
   const ask = await shop!.whenDone!(worker);
   const after = await shop!.afterYes!(ask!.input, {
     worker,
