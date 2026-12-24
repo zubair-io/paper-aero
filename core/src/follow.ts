@@ -14,8 +14,10 @@ const ASKS_FOR_WORK =
 /** Something new to do, so not an answer to what was asked last. */
 export const asksForMore = (text: string): boolean => ASKS_FOR_WORK.test(text) || /^\W*(and|also|please|have|get|put|add|in my)\b|\bworkers?\b/i.test(text);
 /** Says by itself what is wanted, so a worker needs no more than these words. */
-export const standsAlone = (text: string): boolean => text.trim().split(/\s+/).length >= 5 && (asksForMore(text) || TELLS_IT_TO.test(text)) && !POINTS_BACK.test(text);
-const TELLS_IT_TO = /^\W*((can|could|will|would) you |i want you to )?(search|look up|check|show|pin|send|post|book|order|buy|remind|remove|move|create|make|start|tell me|give me|read|open)\b/i;
+export const standsAlone = (text: string): boolean => text.trim().split(/\s+/).length >= 5 && (asksForMore(text) || TELLS_IT_TO.test(text)) && !POINTS_BACK.test(text.replace(/“[^”]*”|"[^"]*"/g, '“…”').replace(NAMED_BEFORE, '$1'));
+/** "Read ticket 14 and fix it": what “it” is stands in the same message. */
+const NAMED_BEFORE = /^((?:\S+\s+){0,12}?(?:\S*\d\S*|“…”|(?:my|an?)\s+\S+)[^?]*?\b(?:and|then)\s(?:then\s)?\w+\s)(?:it|them)\b/i;
+const TELLS_IT_TO = /^\W*((can|could|will|would) you |i want you to )?(search|find|look up|check|show|pin|send|post|book|order|buy|remind|remove|move|create|make|start|tell me|give me|read|open|close|comment|reply|mark|update|fix)\b/i;
 const POINTS_BACK = /\b(it|that|this|them|those|these|they|their|he|him|his|she|her|there|mentioned|same|other one|second one|first one)\b/i;
 /** A correction reaches the only worker even when the model sees nothing to do: it's cheap to hear and costly to miss. */
 const CORRECTS = /^\W*(actually|instead|correction|change|make (it|that)|no,|wait|i meant)\b/i;

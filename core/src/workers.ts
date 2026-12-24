@@ -6,6 +6,7 @@ import { LATER, SteppedAside } from './lane.ts';
 import { ModelError, TooLong, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
 import { describeNote, type Note, type Notes } from './notes.ts';
 import { MAIN, type Message, type Store } from './store.ts';
+import { fenced } from './web.ts';
 
 export type WorkerState = 'queued' | 'working' | 'needs_you' | 'done' | 'failed' | 'stopped';
 
@@ -96,6 +97,12 @@ const EASY = 2;
 /** Beyond this many characters, even one answer gets a short version. */
 const LONGEST_ANSWER = 1_200;
 const THEIR_WORDS = '\n\nTheir own words:\n';
+/** Work that starts by itself once the worker with this id is done. */
+const THEN = 'then ';
+const READ_FIRST =
+  'Read up on what the request below needs, for another worker who does it after you and can’t look there. Change nothing. Give every detail that work needs, and quote exact names, values and wording. Where something isn’t said or is left to the person, say so.';
+export const readingFor = (title: string): string => `Read up: ${title}`.slice(0, 80);
+const MOST_HANDED_ON = 6_000;
 const MOST_UNREAD = 4;
 /** How often it tries again with half as much to read. */
 const MOST_SQUEEZES = 3;
@@ -258,6 +265,19 @@ const ASK_PERSON: Tool = {
   },
 };
 
+interface Start {
+  title: string;
+  task: string;
+  question: Message;
+  difficulty: number;
+  can: string[];
+  tz: string;
+}
+/** What waits for another worker's report. The words are theirs, and go last in the task. */
+interface Next extends Omit<Start, 'question'> {
+  words: string;
+}
+
 /** Longer work, done beside the conversation. Everything about it is saved as it goes, so a restart carries on. */
 export class Workers {
   private readonly working = new Map<string, AbortController>();
@@ -313,10 +333,32 @@ export class Workers {
       .reverse();
   }
 
-  start(input: { title: string; task: string; question: Message; difficulty: number; can: string[]; tz: string }): Worker | string {
+  /**
+   * Whoever works on a project gets nothing with words from outside. Work that needs both is done in turns: one worker
+   * reads what is out there, and another, who only gets that report, makes the change.
+   */
+  inTurns(can: string[]): { now: string[]; after: string[] | null } {
+    const given = this.capabilities.filter(({ name }) => can.includes(name));
+    if (!given.some(({ handsOn, isPrivate }) => handsOn && isPrivate)) return { now: can, after: null };
+    const kept = this.having({ can });
+    const now = given.filter((each) => !kept.includes(each)).map(({ name }) => name);
+    return now.length ? { now, after: kept.map(({ name }) => name) } : { now: can, after: null };
+  }
+
+  /** Starts the reading. The change waits for its report. `words` is all that the reader is told of the request. */
+  startInTurns(input: Omit<Start, 'can'>, turns: { now: string[]; after: string[] }, words: string): Worker | string {
+    const next: Next = { title: input.title, task: input.task, difficulty: input.difficulty, can: turns.after, tz: input.tz, words };
+    return this.start({ ...input, title: readingFor(input.title), task: taskOf(READ_FIRST, words), difficulty: EASY, can: turns.now }, next);
+  }
+
+  start(input: Start, next?: Next): Worker | string {
     if (this.all().filter(({ state }) => ACTIVE.has(state)).length >= MOST_AT_ONCE) {
       return `There are already ${MOST_AT_ONCE} workers going. One has to finish or be stopped first.`;
     }
+    return this.begin(input, next);
+  }
+
+  private begin(input: Start, next?: Next): Worker {
     const choice = this.desk.forWork(input.difficulty);
     const id = crypto.randomUUID();
     this.db.transaction(() => {
@@ -340,10 +382,24 @@ export class Workers {
           Date.now(),
         );
       this.store.post({ place: id, author: 'main', text: input.task });
+      if (next) this.store.saveSetting(THEN + id, JSON.stringify(next));
     })();
     this.tellEveryone(id);
     this.run(id);
     return this.get(id)!;
+  }
+
+  /** Starts what waited for this worker, with its report as something to read. */
+  private handOn(worker: Worker): void {
+    const waiting = this.store.setting(THEN + worker.id);
+    const question = this.store.message(worker.question);
+    if (!waiting || !question) return;
+    const { words, task, ...next } = JSON.parse(waiting) as Next;
+    const report = fenced(`What worker ${worker.number} found for this`, wholePiece(worker).slice(0, MOST_HANDED_ON));
+    this.db.transaction(() => {
+      this.store.saveSetting(THEN + worker.id, null);
+      this.begin({ ...next, question, task: taskOf(`${task}\n\n${report}`, words) });
+    })();
   }
 
   /** Passes something on to a worker. It stops what it's writing, works out what that changes, and carries on. */
@@ -413,6 +469,10 @@ export class Workers {
   }
 
   resume(): void {
+    this.store.settingsNamed(THEN).forEach(({ name }) => {
+      const worker = this.get(name.slice(THEN.length));
+      if (worker?.state === 'done') this.handOn(worker);
+    });
     this.all()
       .filter(({ state }) => state === 'queued' || state === 'working')
       .forEach(({ id }) => this.run(id));
@@ -1306,7 +1366,13 @@ export class Workers {
     const worker = this.get(id)!;
     if (state === 'done' && says !== worker.summary) this.post(worker, says!);
     else if (state === 'done' && basis === undefined) this.post(worker, worker.summary!);
-    if (state === 'failed') this.post(worker, [`I had to stop. ${error}`, whatIsKept(worker)].filter(Boolean).join(' '));
+    if (state === 'failed') this.post(worker, [`I had to stop. ${error}`, whatIsKept(worker), this.whatWaits(worker)].filter(Boolean).join(' '));
+    if (state === 'done') this.handOn(worker);
+  }
+
+  private whatWaits({ id }: Worker): string {
+    const waiting = this.store.setting(THEN + id);
+    return waiting ? `“${(JSON.parse(waiting) as Next).title}” needs this first, so it hasn’t started.` : '';
   }
 
   /** A worker speaks in the main conversation only when it has a result, a question or a failure. */
