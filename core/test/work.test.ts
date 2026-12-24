@@ -4,7 +4,7 @@ import { mayNeedMore, namedProjects, nameOf } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
 import { Unreadable } from '../src/model.ts';
 import { lastQuestion } from '../src/chat.ts';
-import { apartIn, corrected, describeWorker, isOnPage, isOneQuestion, looksLikeCall, oneLinkEach, renumbered, shortReplies, titleNow, wholePiece, withoutUnread } from '../src/workers.ts';
+import { apartIn, corrected, describeWorker, isOnPage, isOneQuestion, lengthAsked, looksLikeCall, oneLinkEach, renumbered, shortReplies, titleNow, wholePiece, withoutUnread } from '../src/workers.ts';
 import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
 
 afterEach(cleanUp);
@@ -458,6 +458,26 @@ describe('workers', () => {
     const waiting = (again: boolean) => corrected(parts, found, new Set([page]), again).map(({ state }) => state === 'waiting');
     expect(waiting(false)).toEqual([true, true, true]);
     expect(waiting(true)).toEqual([false, true, true]);
+  });
+
+  test('a length they ask for sets how many parts there are and how long each is', async () => {
+    const asks: string[] = [];
+    const home = openWith(
+      everything(async (turns, write, _, tools) => {
+        if (has(tools, 'keep_notes') || has(tools, 'follow_up') || has(tools, 'before_start')) return;
+        if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? undefined : call('hand_off', { title: 'Launch', task: 'Plan the launch', difficulty: 3 });
+        asks.push(last(turns));
+        if (has(tools, 'plan')) return call('plan', { parts: ['Goal', 'Steps', 'Risks', 'Costs', 'After'] });
+        return write('Go.');
+      }),
+    );
+    home.say('Write me a one-page launch plan for my app.');
+    await home.idle();
+    expect(home.workers.all()[0]!.parts).toHaveLength(3);
+    expect(asks[0]).toContain('about 400 words in all, so use at most 3 parts');
+    expect(asks[1]).toContain('at most 133 here');
+    const lengths = ['a two-page report', 'Explain it in 200 words', 'half a page on tea', 'one short paragraph', 'Build a one page website', 'Read page 3 of the lease', 'a plan for the launch'].map(lengthAsked);
+    expect(lengths).toEqual([800, 200, 200, 100, null, null, null]);
   });
 
   test('a title takes on the new number its part was rewritten for, and nothing else', () => {
