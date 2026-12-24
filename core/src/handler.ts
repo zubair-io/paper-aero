@@ -3,6 +3,7 @@ import type { Desk, Period } from './desk.ts';
 import { MAX_FILE_BYTES, UnreadableFile, type FileStore } from './files.ts';
 import type { Chat, Update } from './chat.ts';
 import { ModelError } from './model.ts';
+import type { OtherHarness } from './harness.ts';
 import { ComputerProblem, type Computers, type Order } from './computers.ts';
 import type { Connected } from './connected.ts';
 import type { Laters } from './later.ts';
@@ -42,6 +43,7 @@ export interface Parts {
   projects: Projects;
   computers: Computers;
   connected: Connected;
+  harnesses: OtherHarness[];
   voiceModels: VoiceModels;
   announce: (update: Update) => void;
   listen: (listener: (update: Update) => void) => () => void;
@@ -63,7 +65,7 @@ export interface Handler {
   disconnect(device: string): void;
 }
 
-export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, voiceModels, announce, listen }: Parts): Handler {
+export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, voiceModels, announce, listen }: Parts): Handler {
   const streams = new Map<string, Set<() => void>>();
   return {
     disconnect(device) {
@@ -189,9 +191,14 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
     if (!mayAdd) throw new Bad('Connections are looked after in the settings of the app around this one.', 403);
     if (key === 'GET /projects/found') return Response.json({ within: projects.mayLook, found: projects.found() });
     const removal = /^DELETE \/projects\/([^/]+)\/places\/([^/]+)$/.exec(key);
+    const picked = /^PUT \/projects\/([^/]+)\/harness$/.exec(key);
     const computer = /^(POST|DELETE) \/computers\/([^/]+)(\/let-in)?$/.exec(key);
     if (key === 'POST /projects') projects.add(words((await json(request))['folder']));
-    else if (removal) projects.remove(identifier(removal[1]), removal[2]!);
+    else if (picked) {
+      const harness = words((await json(request))['harness']);
+      if (harness && !harnesses.some(({ id, why }) => id === harness && !why)) throw new Bad('That can’t be used here.');
+      projects.use(identifier(picked[1]), harness);
+    } else if (removal) projects.remove(identifier(removal[1]), removal[2]!);
     else if (computer) {
       const id = identifier(computer[2]);
       if (computer[1] === 'POST' && computer[3]) computers.letIn(id);

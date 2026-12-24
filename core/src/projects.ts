@@ -34,6 +34,8 @@ export interface KnownProject {
   /** Where it's shared, such as github.com/ada/calculator. */
   remote: string | null;
   places: ProjectPlace[];
+  /** What does the steps of work on it. Empty for Paper Aero's own way. */
+  harness: string;
 }
 
 interface Row {
@@ -56,6 +58,7 @@ export const HOME = 'home';
 export const NOT_ON = 'Projects aren’t switched on here.';
 export const NO_WALLS = 'Commands can’t be shut in on this computer, so workers can’t change projects here. Linux needs bubblewrap for that.';
 
+const HARNESS = 'harness ';
 const DEEPEST = 3;
 const MOST_LOOKED_AT = 3_000;
 const MOST_FOUND = 300;
@@ -112,7 +115,7 @@ export class Projects {
     this.refresh();
     const others = this.computers.all();
     const places = this.places();
-    return this.rows().map((row) => ({ ...row, places: places.filter(({ project }) => project === row.id).map((place) => this.about(place, others)) }));
+    return this.rows().map((row) => ({ ...row, harness: this.harnessOf(row.id), places: places.filter(({ project }) => project === row.id).map((place) => this.about(place, others)) }));
   }
 
   /** Projects in the folders that may be looked in, that aren't there yet. */
@@ -141,6 +144,19 @@ export class Projects {
     if (projectAt(path)?.path !== path) throw new ProjectProblem('That isn’t the top folder of a git repository with a commit in it, so workers can’t change it.');
     this.enterHere(path, false);
     this.refresh();
+  }
+
+  /** Picks what does the steps of work on a project. Empty for Paper Aero's own way. */
+  use(id: string, harness: string): void {
+    if (!this.rows().some((row) => row.id === id)) throw new ProjectProblem('That project isn’t there any more.');
+    if (harness && !this.places(HOME).some(({ project }) => project === id)) throw new ProjectProblem('That only works for a project on the computer Paper Aero runs on.');
+    this.db.query('DELETE FROM settings WHERE name = ?').run(HARNESS + id);
+    if (harness) this.db.query('INSERT INTO settings VALUES (?, ?)').run(HARNESS + id, harness);
+    this.refresh();
+  }
+
+  private harnessOf(id: string): string {
+    return (this.db.query('SELECT value FROM settings WHERE name = ?').get(HARNESS + id) as { value: string } | null)?.value ?? '';
   }
 
   /** The folder itself is left as it is. */
@@ -173,7 +189,7 @@ export class Projects {
     return { computer, folder, works: typeof why !== 'string', why: typeof why === 'string' ? why : null, fromSettings: listed === 1 };
   }
 
-  private capability({ name }: Row, places: Place[], others: OtherComputer[]): Capability | null {
+  private capability({ id, name }: Row, places: Place[], others: OtherComputer[]): Capability | null {
     const usable = places.filter((place) => this.about(place, others).works);
     const inOrder = [...usable.filter(({ computer }) => computer === HOME), ...usable.filter(({ computer }) => computer !== HOME)];
     // One on a computer that is off stays, so that work on it can say so and go on later.
@@ -208,6 +224,12 @@ export class Projects {
       filesFor: async (worker, texts) => this.have(at(worker), worker, { do: 'filesFor', texts }).catch(unlessTooOld),
       filesNow: async (worker, paths, room) => this.have(at(worker), worker, { do: 'filesNow', paths, room }),
       check: async (worker, signal) => this.have(at(worker), worker, { do: 'check' }, signal).catch(unlessTooOld),
+      house: async (worker) => {
+        const { computer, folder } = at(worker);
+        const shop = this.shops.get(folder);
+        return computer === HOME && typeof shop === 'object' ? shop.house!(worker) : null;
+      },
+      harness: this.harnessOf(id),
       receipt: async (worker) => {
         const own = await this.have(at(worker), worker, { do: 'receipt' });
         const tried = this.tried.get(worker.id)?.splice(0) ?? [];
@@ -308,6 +330,7 @@ export class Projects {
   private forget({ computer, folder }: Place): void {
     this.db.query('DELETE FROM project_places WHERE computer = ? AND folder = ?').run(computer, folder);
     this.db.query('DELETE FROM projects WHERE id NOT IN (SELECT project FROM project_places)').run();
+    this.db.query('DELETE FROM settings WHERE substr(name, 1, length(?1)) = ?1 AND substr(name, length(?1) + 1) NOT IN (SELECT id FROM projects)').run(HARNESS);
   }
 
   /** Workers are given a project by its name, so no two have the same. */

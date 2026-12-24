@@ -37,6 +37,10 @@ export interface Capability {
   filesNow?(worker: Worker, paths: string[], room: number): Promise<FileNow[]>;
   /** Runs the project's own check on what the worker made, by this program and not by the model. Null when there is nothing to check. */
   check?(worker: Worker, signal: AbortSignal): Promise<Checked | null>;
+  /** Lets another harness work in the folder this worker has. Null where that can't be done, such as on another computer. */
+  house?(worker: Worker): Promise<House | null>;
+  /** The harness the person picked for this. Left out, it's Paper Aero's own. */
+  harness?: string;
   /** What really happened since the last time this was called, as this program saw it. Added to the worker's own words. */
   receipt?(worker: Worker): string | Promise<string>;
   /** Everything it was used for in this work, from the record, so the work can say so. Empty when it wasn't. */
@@ -59,6 +63,31 @@ export interface Capability {
   whenDone?(worker: Worker, signal?: AbortSignal): Promise<Ask | null>;
   /** Does what they said yes to. Only ever called by this program, with the input that was in the question. */
   afterYes?(input: Record<string, unknown>, context: Use): Promise<After>;
+}
+
+/** A program that works in a worker's folder, shut in the same way as the worker's commands. */
+export interface Guest {
+  line: string[];
+  /** A folder it can write to besides the worker's. */
+  own: string;
+  /** Folders it can read, such as the one it's installed in. */
+  reads: string[];
+  /** The one port of this computer it can reach. Null where it needs none. */
+  port: number | null;
+  env: Record<string, string>;
+}
+
+export interface House {
+  start(guest: Guest): {
+    /** One message, on one line. */
+    tell(message: object): void;
+    /** Hears each line, until it ends. Then gives the last it had to say about what went wrong. */
+    listen(hear: (line: string) => void): Promise<string>;
+    /** Ends it, and everything it started. */
+    end(): void;
+  };
+  /** Puts a command it ran in the record. */
+  ran(command: string, how: string): void;
 }
 
 /** Something only the person can allow. What they see and what then happens are the same thing. */

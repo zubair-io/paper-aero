@@ -225,6 +225,8 @@ export interface KnownProject {
   id: string;
   name: string;
   remote: string | null;
+  /** What does the steps of work on it. Empty for Paper Aero's own way. */
+  harness: string;
   places: { computer: string; folder: string; works: boolean; why: string | null; fromSettings: boolean }[];
 }
 
@@ -246,5 +248,7 @@ export interface Connected {
   mayAdd: boolean;
   computers: Computer[];
   projects: KnownProject[];
+  /** Other harnesses that are set up here, with why one can't be used, if so. */
+  harnesses: { id: string; label: string; about: string; why: string | null }[];
   data: DataSource[];
 }

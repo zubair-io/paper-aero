@@ -4,7 +4,7 @@ import { privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
 import { describeFiles, namesOf, pathIn, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
 import { asList, asQuestion, asText, fillIn, findObject, fingerprint, readArguments, type Fields } from './form.ts';
-import type { Harness, Held, Outcome, Step, Words } from './harness.ts';
+import { PUT_AWAY, RECORD, UNFINISHED, type Harness, type Held, type OtherHarness, type Outcome, type Step, type Words } from './harness.ts';
 import { LATER, SteppedAside } from './lane.ts';
 import type { LaterClock } from './later.ts';
 import { ModelError, TooLong, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
@@ -125,13 +125,14 @@ const MOST_UNREAD = 4;
 /** How often it tries again with half as much to read. */
 const MOST_SQUEEZES = 3;
 const MOST_CUTS = 3;
-const PUT_AWAY = 'Your tool calls keep coming out broken, so nothing of them happened. Your tools are put away for this one answer. If you were writing a file, do this. If not, say in one line what you want to do next.';
+const DONE_BEFORE = 'You did this step before, and this is your record. If something changed since, or it was cut short, bring the files in line with what they said last, run them, and write the record again';
+const faultIn = (part: Part): string =>
+  `You did this step already.${part.text ? ` Your record of it:\n"""\n${part.text}\n"""` : ''}\n\n${part.fault}\n\nFind the cause in the files, put it right and run it again. The check is there to find mistakes, so don't change it or take a test away to make it pass, unless they asked for what it tests to be different. Then write the record of this step again.`;
 const UNREAD = 'Your last tool call could not be read, so nothing happened. Make that one call again. If you have nothing left to do, write your answer without a tool.';
 const RAN_OUT = 'You ran out of room before that was finished, so nothing of it happened. Do it in smaller pieces: one short tool call at a time. For a long file, write a first part of it that is complete, and add to it with change_file.';
 const GO_ON = 'You ran out of room there. Go on from exactly where you stopped, without repeating anything or saying that you go on.';
 const CUT_SHORT = '(It ends here because the model ran out of room.)';
 const NOTHING_CAME = 'Nothing came from you. You have what you need: make the next tool call now, a different one from the last, or write the record of this step.';
-const RECORD = `Now write the record of this step for someone who wasn't there and wants to use it, in under 100 words: what there is, how to run it, what it did when you ran it, and what doesn't work or wasn't tried. Leave out how you got there, your own test mistakes and the code.`;
 const SHORT = `Write what the person reads first, in under 100 words and with no heading:
 1. The answer, in one to three plain sentences. If they are choosing between things, the first sentence says which one you'd take for what they described, and the next one what would change that.
 2. A line starting "**Do first:**" with the one thing to do first.
@@ -154,7 +155,6 @@ const NOTHING_YET =
 const cameToNothing = ({ text }: { text: string }): boolean => text.startsWith(UNFINISHED) || text.startsWith(NOTHING_MADE);
 /** How often it is told that words do nothing. */
 const MOST_REMINDED = 2;
-const UNFINISHED = 'This step isn’t finished. The model stopped answering part-way through it.';
 const MOST_STEPS = 12;
 /** How much of the space that is left at the start of a step goes to its files. The rest is for what it does. */
 const FILES_SHARE = 0.6;
@@ -348,7 +348,7 @@ export interface Runner extends LaterClock {
 export class Workers {
   private readonly working = new Map<string, AbortController>();
   private readonly live = new Map<string, string>();
-  private readonly harness: Harness = { take: (step) => this.ownWay(step) };
+  private readonly own: Harness = { take: (step) => this.ownWay(step) };
   private readonly inLine = new Set<string>();
   private readonly going = new Map<string, Promise<void>>();
   private closed = false;
@@ -361,6 +361,7 @@ export class Workers {
     private readonly announce: (update: WorkerUpdate | { type: 'message'; message: Message; news?: true }) => void,
     private readonly retryAfter: number[] = RETRY_AFTER_MS,
     private readonly runner?: Runner,
+    private readonly others: OtherHarness[] = [],
   ) {
     desk.onWait = (signal) => this.waitsFor(signal);
   }
@@ -1360,8 +1361,29 @@ export class Workers {
       },
     };
     try {
-      const outcome = await this.harness.take({ worker, position, doing, given, files: (shop && this.filesOfStep(worker, part.title)) ?? null, held: held ?? null, answers, words, signal });
+      const other = held ? null : this.otherFor(shop);
+      // Nothing it was given may be missing without a word, so this one step is done the usual way then.
+      const missing = other ? given.filter((each) => each !== shop).map(({ name, label }) => label ?? name) : [];
+      const outcome = await (other && !missing.length ? other : this.own).take({
+        worker,
+        position,
+        doing,
+        given,
+        files: (shop && this.filesOfStep(worker, part.title)) ?? null,
+        held: held ?? null,
+        answers,
+        words,
+        now: (doing) => this.set(worker.id, { doing }),
+        brief: () => this.brief(worker, position),
+        model: {
+          context: this.contextOf(worker),
+          ask: (turns, tools, signal, onText) => this.desk.ask(this.choice(worker), { purpose: 'worker', priority: LATER, signal, effort: 'medium', turns, tools, onText }),
+        },
+        most: HANDS_ON_ROUNDS,
+        signal,
+      });
       if (outcome.how !== 'finished') {
+        signal.throwIfAborted();
         this.savePart(worker.id, position, { text });
         this.applied(answers);
         this.set(worker.id, { held: JSON.stringify(outcome.held) });
@@ -1376,7 +1398,7 @@ export class Workers {
       const nothing = handsOn && !outcome.made && !text.startsWith(UNFINISHED);
       const checked = nothing ? null : await this.checkedBy(worker, given, position, doing, signal);
       const title = checked?.fault ? part.title : titleNow(text, part.title);
-      this.savePart(worker.id, position, { title, text: [...(nothing ? [NOTHING_MADE] : []), notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), ...(await Promise.all(given.map((each) => each.receipt?.(worker) ?? ''))), checked?.record ?? ''].filter(Boolean).join('\n\n'), state: checked?.fault ? 'waiting' : 'done', fault: checked?.fault ?? '' });
+      this.savePart(worker.id, position, { title, text: [...(nothing ? [NOTHING_MADE] : []), ...(missing.length ? [`(Paper Aero did this step itself, because ${other!.label} can’t use ${missing.join(' and ')}.)`] : []), notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), ...(await Promise.all(given.map((each) => each.receipt?.(worker) ?? ''))), checked?.record ?? ''].filter(Boolean).join('\n\n'), state: checked?.fault ? 'waiting' : 'done', fault: checked?.fault ?? '' });
       if (held) {
         // An answer they picked from the list was for this part. Anything else may matter to the parts before it.
         const alone = !worker.parts.some(({ state }, i) => i !== position && state === 'done');
@@ -1390,6 +1412,21 @@ export class Workers {
     } finally {
       this.live.delete(key);
     }
+  }
+
+  /** What the person picked instead of Paper Aero's own way. When that can't be used they hear it, and nothing else quietly takes over. */
+  private otherFor(shop: Capability | undefined): OtherHarness | null {
+    if (!shop?.harness) return null;
+    const other = this.others.find(({ id }) => id === shop.harness);
+    const why = other ? other.why : 'What you picked to do the work on this project isn’t set up here any more.';
+    if (why) throw new ModelError(`${why} You can pick another for this project under Connections.`, false);
+    return other!;
+  }
+
+  private brief(worker: Worker, position: number): string {
+    const part = worker.parts[position]!;
+    const before = part.fault ? faultIn(part) : part.text ? `${DONE_BEFORE}:\n"""\n${part.text}\n"""` : part.state === 'writing' ? 'You were interrupted in this step, so some of it may be done already. Look at the files first.' : '';
+    return [this.background(worker), this.written(worker, position), before].filter(Boolean).join('\n\n');
   }
 
   /** Paper Aero's own way to do a step. */
@@ -1456,7 +1493,7 @@ export class Workers {
     } else if (handsOn && part.fault) {
       turns.push({
         role: 'user',
-        content: `You did this step already.${part.text ? ` Your record of it:\n"""\n${part.text}\n"""` : ''}\n\n${part.fault}\n\nFind the cause in the files, put it right and run it again. The check is there to find mistakes, so don't change it or take a test away to make it pass, unless they asked for what it tests to be different. Then write the record of this step again.`,
+        content: faultIn(part),
       });
     } else if (part.text && part.fault) {
       turns.push({
@@ -1466,7 +1503,7 @@ export class Workers {
     } else if (part.text) {
       turns.push({
         role: 'user',
-        content: `${handsOn ? 'You did this step before, and this is your record. If something changed since, or it was cut short, bring the files in line with what they said last, run them, and write the record again' : 'This is the version from before the change. Rewrite it so it fits what they said last'}:\n"""\n${part.text}\n"""`,
+        content: `${handsOn ? DONE_BEFORE : 'This is the version from before the change. Rewrite it so it fits what they said last'}:\n"""\n${part.text}\n"""`,
       });
     }
 
