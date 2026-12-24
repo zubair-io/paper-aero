@@ -134,6 +134,8 @@ const SHORT_WORDS = 600;
 /** How often a check may come back as talk before the piece goes out marked as unchecked. */
 const MOST_TALK = 2;
 const UNCHECKED = MOST_CHECKS + 1;
+/** A shorter wait than this isn't worth a word. */
+const IN_LINE_MS = 2_000;
 const NOT_CHECKED = 'The model didn’t manage to check this piece.';
 const FINISH = `Then call check. In "problems", only what would mislead them, worst first. In "confirmed", the facts a page you opened bears out. Give the page's link as "source" for both. Leave style alone.`;
 
@@ -214,6 +216,8 @@ Copy the words exactly. Empty lists if there are none.`;
 /** Something new was said to this worker, so what it's writing may already be out of date. */
 class Changed extends Error {}
 
+/** Beside what a worker was given: it knows something private, so it may not look things up, even though nobody gave it anything private. */
+export const SHUT_IN = 'shut-in';
 const RULES = `You are a worker. You were handed one piece of work by an assistant that is talking to a person. You work on it alone, in the background, one part at a time. The person can read your work and talk to you.
 
 - Do the real work. Be specific: numbers, names, steps, trade-offs.
@@ -253,6 +257,7 @@ const ASK_PERSON: Tool = {
 export class Workers {
   private readonly working = new Map<string, AbortController>();
   private readonly live = new Map<string, string>();
+  private readonly inLine = new Set<string>();
 
   constructor(
     private readonly store: Store,
@@ -261,7 +266,9 @@ export class Workers {
     private readonly able: () => Capability[],
     private readonly announce: (update: WorkerUpdate | { type: 'message'; message: Message }) => void,
     private readonly retryAfter: number[] = RETRY_AFTER_MS,
-  ) {}
+  ) {
+    desk.onWait = (signal) => this.waitsFor(signal);
+  }
 
   private get db() {
     return this.store.db;
@@ -425,6 +432,20 @@ export class Workers {
     return {
       ...worker,
       parts: worker.parts.map((part, i) => ({ ...part, text: this.live.get(`${worker.id}/${i}`) ?? part.text })),
+    };
+  }
+
+  /** Taking turns on one computer can take minutes, and looks just like being stuck unless it says so. */
+  private waitsFor(signal: AbortSignal): (() => void) | undefined {
+    const [id] = [...this.working].find(([, abort]) => abort.signal === signal) ?? [];
+    if (!id) return undefined;
+    const timer = setTimeout(() => {
+      this.inLine.add(id);
+      this.tellEveryone(id);
+    }, IN_LINE_MS);
+    return () => {
+      clearTimeout(timer);
+      if (this.inLine.delete(id) && this.working.has(id)) this.tellEveryone(id);
     };
   }
 
@@ -778,13 +799,33 @@ export class Workers {
     return apartIn(fields, worker.parts);
   }
 
-  private usesPrivate(worker: Worker): boolean {
+  /**
+   * Whether work like this could carry something private to a place that has no business with it: it reaches outside, and
+   * the main conversation has seen what another private source gave. That conversation then can't write what goes out,
+   * because words planted in a mail could have it put anything in there.
+   */
+  carriesOut(can: string[]): boolean {
+    const outside = [...this.having({ can }), ...this.outside({ can })].some(({ readsOutside }) => readsOutside);
+    if (!outside) return false;
+    const seen = this.db.query("SELECT DISTINCT can FROM workers").all() as { can: string }[];
+    // What isn't here any more counts as private, since nobody can tell.
+    const isPrivate = (name: string) => this.capabilities.every((each) => each.name !== name || each.isPrivate);
+    return seen.some((row) => (JSON.parse(row.can) as string[]).some((name) => isPrivate(name) && !can.includes(name)));
+  }
+
+  /** Where work that was given these can send words, for a person to read. Empty when it was given nothing that reaches outside. */
+  goesTo(can: string[]): string {
+    const reach = this.having({ can }).filter(({ readsOutside }) => readsOutside);
+    return reach.map(({ name, label }) => label ?? `the ${name}`).join(' and ');
+  }
+
+  private usesPrivate(worker: Pick<Worker, 'can'>): boolean {
     return this.capabilities.some(({ name, isPrivate }) => isPrivate && worker.can.includes(name));
   }
 
   /** What it may look things up with on its own accord. Someone who sees something private mustn't put it in a search. */
-  private outside(worker: Worker): Capability[] {
-    if (this.usesPrivate(worker)) return [];
+  private outside(worker: Pick<Worker, 'can'>): Capability[] {
+    if (this.usesPrivate(worker) || worker.can.includes(SHUT_IN)) return [];
     return this.capabilities.filter(({ readsOutside, isPrivate }) => readsOutside && !isPrivate);
   }
 
@@ -915,8 +956,9 @@ export class Workers {
     for (let round = 0; round < CHECK_ROUNDS; round++) {
       const last = round === CHECK_ROUNDS - 1;
       let raw = '';
-      const reply: Reply | null = await this.desk
-        .ask(this.choice(worker), {
+      const request = (): Promise<Reply> => {
+        raw = '';
+        return this.desk.ask(this.choice(worker), {
           purpose: 'worker',
           priority: LATER,
           signal,
@@ -925,14 +967,19 @@ export class Workers {
           // Without tools there is no call that can break.
           tools: inPlainWords ? [] : last ? [form] : [...outside.flatMap(({ tools }) => tools), form],
           onText: (words) => (raw += words),
-        })
-        .catch((error: unknown): Reply | null => {
-          if (error instanceof TooLong && ++squeezed <= MOST_SQUEEZES) return null;
-          if (!(error instanceof Unreadable) || ++unread > MOST_UNREAD) throw error;
-          inPlainWords = unread > 1;
-          turns.push({ role: 'user', content: inPlainWords ? inWords : UNREAD });
-          return null;
+        }).catch((error: unknown) => {
+          // Making room for an answer is no reason to forget what was read, or to stop reading.
+          if (error instanceof SteppedAside) return request();
+          throw error;
         });
+      };
+      const reply = await request().catch((error: unknown): Reply | null => {
+        if (error instanceof TooLong && ++squeezed <= MOST_SQUEEZES) return null;
+        if (!(error instanceof Unreadable) || ++unread > MOST_UNREAD) throw error;
+        inPlainWords = unread > 1;
+        turns.push({ role: 'user', content: inPlainWords ? inWords : UNREAD });
+        return null;
+      });
       inPlainWords &&= !reply;
       if (!reply) {
         room = this.room(worker) / 2 ** squeezed;
@@ -1167,6 +1214,8 @@ export class Workers {
     this.set(id, { state: 'working', doing: 'Writing the short version' });
     const worker = this.get(id)!;
     let summary = '';
+    const uses = this.usesOf(worker);
+    const really = uses.length ? ` What was really used, from the record: ${uses.join(' and ')}. The record counts over anything else, so say the same. Your tools are put away now because only the short version is left, not because they were missing.` : '';
     const unfinished = worker.parts.some(({ text }) => text.startsWith(UNFINISHED)) ? ` ${NOT_ALL}` : '';
     const choice = this.choice(worker);
     await this.desk.ask(choice, {
@@ -1178,14 +1227,14 @@ export class Workers {
         { role: 'system', content: this.background(worker) },
         {
           role: 'user',
-          content: `${this.written(worker, -1)}\n\nThe work is finished. ${this.handsOn(worker) ? SHORT_BUILT : SHORT}${unfinished}${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
+          content: `${this.written(worker, -1)}\n\nThe work is finished. ${this.handsOn(worker) ? SHORT_BUILT : SHORT}${really}${unfinished}${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
         },
       ],
       onText: (text) => (summary += text),
     });
     if (this.pending(worker.id).length) return false;
     const text = this.onlyOpened(worker, summary.trim()) || worker.parts[0]!.text.split('\n\n')[0]!;
-    if (!this.handsOn(worker)) this.set(worker.id, { basis: [describeBasis(this.get(worker.id)!, this.usesOf(worker)), this.timesChecked(worker) === UNCHECKED && NOT_CHECKED].filter(Boolean).join(' ') });
+    if (!this.handsOn(worker)) this.set(worker.id, { basis: [describeBasis(this.get(worker.id)!, uses), this.timesChecked(worker) === UNCHECKED && NOT_CHECKED].filter(Boolean).join(' ') });
     const finished = { ...this.get(worker.id)!, summary: text };
     for (const capability of this.having(worker)) {
       const ask = await capability.whenDone?.(finished);
@@ -1254,15 +1303,15 @@ export class Workers {
    * and is wrong. Whoever sees something private can't: a page could talk it into putting that in a search. And whoever sees a
    * project of theirs gets nothing at all with words from outside in it.
    */
-  private having(worker: Worker): Capability[] {
+  private having(worker: Pick<Worker, 'can'>): Capability[] {
     const builds = this.handsOn(worker);
     const given = this.capabilities.filter(({ name }) => worker.can.includes(name));
-    if (given.some(({ isPrivate, readsOutside }) => isPrivate && !readsOutside)) return given.filter(({ readsOutside }) => !readsOutside);
+    if (worker.can.includes(SHUT_IN) || given.some(({ isPrivate, readsOutside }) => isPrivate && !readsOutside)) return given.filter(({ readsOutside }) => !readsOutside);
     if (given.some(({ isPrivate }) => isPrivate)) return given.filter(({ isPrivate, readsOutside }) => isPrivate || !readsOutside);
     return this.capabilities.filter((each) => given.includes(each) || (builds && each.readsOutside && !each.isPrivate));
   }
 
-  private handsOn(worker: Worker): boolean {
+  private handsOn(worker: Pick<Worker, 'can'>): boolean {
     return this.capabilities.some(({ name, handsOn }) => handsOn && worker.can.includes(name));
   }
 
@@ -1273,7 +1322,8 @@ export class Workers {
 
   private background(worker: Worker, more: Capability[] = []): string {
     const said = this.store.before(Number.MAX_SAFE_INTEGER, 40, worker.id).filter(({ author }) => author !== 'chat').slice(1);
-    const notes = this.notes.forText(`${worker.title} ${worker.task}`);
+    const topic = `${worker.title} ${worker.task}`;
+    const notes = this.carriesOut(worker.can) ? this.notes.inTheirWords(topic) : this.notes.forText(topic).map((note) => describeNote(note));
     const web = [...new Set([...this.having(worker), ...more])];
     return [
       RULES,
@@ -1282,7 +1332,7 @@ export class Workers {
       worker.facts?.length
         ? `Read on real pages for this work. Build on these. Where you remember something else, these are right. A number for one of these things that isn't here is a guess. Put the page's link beside the first fact you use from it, as ([source](link)).\n${describeFacts(worker.facts, this.room(worker) / 4)}`
         : '',
-      notes.length ? `What the person has told the assistant before ("you" in these means the person):\n${notes.map((note) => `- ${describeNote(note)}`).join('\n')}` : '',
+      notes.length ? `What the person has told the assistant before ("you" in these means the person):\n${notes.map((note) => `- ${note}`).join('\n')}` : '',
       `The task, "${worker.title}":\n${worker.task}`,
       said.length ? `Said since the work started, oldest first. This overrules the task:\n${said.map((message) => `- ${this.withQuestion(message)}`).join('\n')}` : '',
     ]
@@ -1372,7 +1422,8 @@ export class Workers {
     const parts = this.db.query('SELECT title, text, state, fault FROM parts WHERE worker = ? ORDER BY position').all(row.id);
     const name = this.db.query('SELECT name FROM models WHERE id = ?').get(row.model) as { name: string } | null;
     const { held: _, approval, ...plain } = row;
-    return { ...plain, approval: approval ? shown(JSON.parse(approval) as Pending) : null, can: JSON.parse(row.can) as string[], replies: JSON.parse(row.replies) as string[], pages: JSON.parse(row.pages) as string[], facts: row.facts === null ? null : (JSON.parse(row.facts) as Fact[]), modelName: name?.name ?? null, parts: parts as Part[] };
+    const doing = row.state === 'working' && this.inLine.has(row.id) ? `${row.doing}. Waiting for its turn with the model` : row.doing;
+    return { ...plain, doing, approval: approval ? shown(JSON.parse(approval) as Pending) : null, can: JSON.parse(row.can) as string[], replies: JSON.parse(row.replies) as string[], pages: JSON.parse(row.pages) as string[], facts: row.facts === null ? null : (JSON.parse(row.facts) as Fact[]), modelName: name?.name ?? null, parts: parts as Part[] };
   }
 }
 
@@ -1381,7 +1432,7 @@ function shown({ id, question, mind, yes, no }: Pending): Approval {
 }
 
 /** Their own plain yes or no, with nothing else in it. Anything more is something to work on, not an answer. */
-export function plainAnswer(text: string, { yes, no }: Approval): boolean | null {
+export function plainAnswer(text: string, { yes, no }: Pick<Approval, 'yes' | 'no'>): boolean | null {
   const said = text.toLowerCase().replace(/[.!,]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (said === yes.toLowerCase() || /^(yes|yep|yeah|ok|okay|sure|go ahead|do it)( please| go ahead| do it)?$/.test(said)) return true;
   if (said === no.toLowerCase() || /^(no|nope|no thanks|not yet|not now|don['’]t)$/.test(said)) return false;
@@ -1408,7 +1459,7 @@ export function describeWorker(worker: Worker, now = Date.now()): string {
   const name = `Worker ${number}, "${title}"`;
   const ago = ended ? `${Math.max(1, Math.round((now - ended) / 60_000))} min ago` : '';
   // A project's short version was written before their yes or no, so what came of that goes with it.
-  const since = can.some((each) => each.startsWith('project:')) && basis ? ` What came of it after that, which counts over the short version: ${JSON.stringify(basis)}` : '';
+  const since = can.some((each) => /^(project|plugin):/.test(each)) && basis ? ` What came of it after that, which counts over the short version: ${JSON.stringify(basis)}` : '';
   if (state === 'done') return `${name}: finished ${ago}. Its short version: ${JSON.stringify(summary)}${since}${basis?.includes(NOT_CHECKED) ? ' The model couldn’t check this one, so say that when you tell them about it.' : ''}`;
   if (state === 'failed') return `${name}: failed ${ago}. ${error}`;
   if (state === 'stopped') return `${name}: stopped by them ${ago}.`;

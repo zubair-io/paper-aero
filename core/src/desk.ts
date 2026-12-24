@@ -1,4 +1,5 @@
 import { Lane, type Priority } from './lane.ts';
+import { Lock } from './lock.ts';
 import { CompatibleModel, ModelError, type Effort, type Model, type Reply, type Tool, type Turn } from './model.ts';
 import type { Store } from './store.ts';
 
@@ -84,11 +85,14 @@ export class Desk {
   private readonly hostKeys = new Map<string, string | null>();
   private readonly closed = new AbortController();
   private readonly checks = new Map<string, () => Promise<void>>();
+  /** Told when a request has to wait for its turn. What it gives back is called when the wait is over. */
+  onWait?: (signal: AbortSignal) => (() => void) | undefined;
 
   constructor(
     private readonly store: Store,
     private readonly connect: Connect = connectCompatible,
     private readonly now: () => number = Date.now,
+    private readonly lock = new Lock(),
   ) {}
 
   private get db() {
@@ -99,7 +103,7 @@ export class Desk {
     return (this.db.query('SELECT * FROM connections ORDER BY rowid').all() as ConnectionRow[]).map(
       ({ from_host, token_limit, empty_until, ...row }) => ({
         ...row,
-        key: from_host === 1 ? (this.hostKeys.get(row.id) ?? null) : row.key,
+        key: from_host === 1 ? (this.hostKeys.get(row.id) ?? null) : row.key && this.lock.open(row.key, `connections.key.${row.id}`),
         fromHost: from_host === 1,
         tokenLimit: token_limit,
         emptyUntil: empty_until,
@@ -197,7 +201,9 @@ export class Desk {
     await this.check(connection);
     const isOllama = await this.isOllama(connection);
     const lane = this.lane(connection);
+    const waited = lane.full ? this.onWait?.(signal) : undefined;
     return lane.run(priority, signal, async (signal) => {
+      waited?.();
       const started = this.now();
       let heard = 0;
       const save = (tokensIn: number, tokensOut: number) =>
@@ -226,7 +232,7 @@ export class Desk {
         }
         throw error;
       }
-    });
+    }).finally(() => waited?.());
   }
 
   /** Asks a provider which models it has. New ones start switched off, except the first ever. */
@@ -301,7 +307,7 @@ export class Desk {
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, url = excluded.url, key = excluded.key, slots = excluded.slots,
            token_limit = excluded.token_limit, period = excluded.period, from_host = excluded.from_host, empty_until = 0`,
       )
-      .run(input.id, row.name, row.url, row.key, row.slots, row.limit, row.period, row.fromHost);
+      .run(input.id, row.name, row.url, row.key && this.lock.close(row.key, `connections.key.${input.id}`), row.slots, row.limit, row.period, row.fromHost);
     const lane = this.lanes.get(input.id);
     if (lane) lane.slots = row.slots;
     this.ollama.delete(input.id);

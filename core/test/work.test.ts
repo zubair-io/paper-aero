@@ -730,6 +730,49 @@ describe('workers', () => {
     expect(home.workers.byNumber(1)!.parts[0]!.text).toBe('First paragraph.\n\nAbout 1, for 250 ms.');
   });
 
+  test('a word from them in the middle of its reading doesn’t cut the reading short, and a wait in line says so', async () => {
+    const page = 'https://example.com/lenses';
+    let readings = 0;
+    const lookUp: Capability = {
+      name: 'web',
+      summary: 'read pages',
+      about: 'You can read pages.',
+      tools: [{ type: 'function', function: { name: 'open_page', description: '', parameters: {} } }],
+      readsOutside: true,
+      doing: () => 'Reading',
+      use: async (_tool, _input, { opened }) => opened!(page, 'The 35 mm lens weighs 300 g.', async () => ''),
+    };
+    const talking = gate();
+    const heard: string[] = [];
+    const home = openWith(
+      scripted(async (turns, write, signal, tools) => {
+        if (has(tools, 'hand_off')) {
+          if (/dinner/.test(last(turns))) return await talking.opened, write('Pasta.');
+          return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Lenses', task: 'Compare lenses', difficulty: 2 });
+        }
+        if (has(tools, 'keep_facts')) return call('keep_facts', { facts: [{ words: 'The 35 mm lens weighs 300 g.', fact: 'It weighs 300 g.' }] });
+        if (has(tools, 'ready')) {
+          if (!turns.some(({ role }) => role === 'tool')) return call('open_page', { link: page });
+          if (++readings === 1) return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped'))));
+          heard.push(String(turns.findLast(({ role }) => role === 'tool')!.content));
+          return call('ready', { missing: '' });
+        }
+        if (has(tools, 'plan')) return call('plan', { parts: ['Weight'] });
+        return write('It weighs 300 g.');
+      }),
+      folder(),
+      { slots: 1, capabilities: [lookUp] },
+    );
+    home.say('Compare my lenses.');
+    await until('it has read a page', () => readings === 1);
+    home.say('What should I make for dinner?');
+    await until('it says that it waits', () => home.workers.byNumber(1)!.doing.endsWith('Waiting for its turn with the model'), 4_000);
+    talking.open();
+    await home.idle();
+    expect(heard[0]).toContain('It weighs 300 g.');
+    expect(home.workers.byNumber(1)!.doing).toBe('');
+  });
+
   test('a worker can ask, and an answer in its own conversation sets it going again', async () => {
     let asked = false;
     const home = openWith(

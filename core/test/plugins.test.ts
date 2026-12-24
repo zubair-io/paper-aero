@@ -1,7 +1,12 @@
+import type { Device } from '../src/handler.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
+import { standsAlone } from '../src/follow.ts';
 import type { Tool, Turn } from '../src/model.ts';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { openHome } from '../src/home.ts';
 import { Mcp } from '../src/mcp.ts';
-import { call, cleanUp, folder, has, openWith, scripted, until } from './help.ts';
+import { call, cleanUp, everything, folder, has, openWith, scripted, until } from './help.ts';
 
 interface Seen {
   method: string;
@@ -141,7 +146,7 @@ describe('connecting one', () => {
     const server = calendar();
     server.state.key = 'secret-key';
     const home = openWith(null);
-    const ask = (method: string, path: string, body?: object, device = phone) => home.handle(new Request(`http://home${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }), path, device);
+    const ask = (method: string, path: string, body?: object, device: Device = phone) => home.handle(new Request(`http://home${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }), path, device);
     const added = await ask('POST', '/plugins', { name: 'Calendar', url: `${server.url}?token=hidden`, key: 'secret-key' });
     const text = await added.text();
     expect(text).not.toMatch(/secret-key|hidden/);
@@ -155,6 +160,12 @@ describe('connecting one', () => {
     expect((await ask('POST', '/plugins', { name: 'calendar', url: server.url })).status).toBe(422);
     expect((await ask('POST', '/plugins', { name: 'Other', url: 'http://plug-in.example/mcp' })).status).toBe(422);
     expect((await ask('DELETE', `/plugins/${id}`, undefined, { id: 'phone', mayConnect: false })).status).toBe(403);
+    // An app around it can look after models itself, and still let its owner connect plug-ins. The other way round, it can keep them away.
+    const owner = { id: 'phone', mayConnect: false, mayPlugIn: true };
+    expect(await (await ask('GET', '/plugins', undefined, owner)).json()).toMatchObject({ mayConnect: true });
+    expect((await ask('PUT', `/plugins/${id}/rule`, { tool: 'add_event', rule: 'ask' }, owner)).status).toBe(200);
+    expect((await ask('POST', '/connections', {}, owner)).status).toBe(403);
+    expect((await ask('DELETE', `/plugins/${id}`, undefined, { id: 'phone', mayConnect: true, mayPlugIn: false })).status).toBe(403);
     expect((await ask('DELETE', `/plugins/${id}`)).status).toBe(200);
     expect(home.plugins.capabilities()).toEqual([]);
     expect(JSON.stringify(home.store.db.query('SELECT * FROM plugins').all())).not.toContain('secret-key');
@@ -371,5 +382,229 @@ describe('a worker with one', () => {
     expect(await given(['plugin:calendar', 'web'])).toEqual(['calendar__list_events', 'calendar__add_event']);
     expect((await given(['plugin:calendar', 'project:x'])).filter((name) => /__|file/.test(name))).toEqual(['read_file']);
     expect((await given([])).some((name) => name.startsWith('calendar__'))).toBe(false);
+  });
+
+  test('with a secret, nothing in the folder shows its key or address, and it still works after opening again', async () => {
+    const server = calendar();
+    server.state.key = 'calendar-key-1234';
+    const at = folder();
+    const secret = 'a'.repeat(20) + 'nobody-can-guess';
+    const readable = () => readdirSync(at).some((name) => /sqlite/.test(name) && ['calendar-key-1234', 'token=5678', 'model-key-91011'].some((words) => readFileSync(join(at, name)).includes(words)));
+    const open = (more: { secret?: string }) => openHome({ folder: at, retryAfter: [1, 1], connect: () => scripted(async () => {}), ...more });
+
+    const plain = open({});
+    await plain.plugins.add({ name: 'Calendar', about: '', url: `${server.url}?token=5678`, key: 'calendar-key-1234' });
+    plain.desk.saveConnection({ id: 'mine', name: 'Mine', url: 'http://localhost:1/v1', key: 'model-key-91011' });
+    plain.close();
+    expect(readable()).toBe(true);
+
+    const locked = open({ secret });
+    expect(readable()).toBe(false);
+    await locked.plugins.add({ name: 'Second', about: '', url: `${server.url}?token=5678`, key: 'calendar-key-1234' });
+    locked.desk.saveConnection({ id: 'other', name: 'Other', url: 'http://localhost:1/v1', key: 'model-key-91011' });
+    expect(readable()).toBe(false);
+    locked.close();
+
+    const again = open({ secret });
+    for (const { id } of again.plugins.all()) await again.plugins.look(id);
+    expect(again.desk.connections().map(({ key }) => key)).toEqual(['model-key-91011', 'model-key-91011']);
+    again.close();
+
+    const wrong = open({ secret: 'b'.repeat(40) });
+    const [first] = wrong.plugins.all();
+    expect(first!.url).toBe('');
+    expect(wrong.plugins.look(first!.id)).rejects.toThrow('connect it again');
+    expect(wrong.desk.connections()[0]!.key).toBeNull();
+    wrong.close();
+    expect(() => open({ secret: 'short' })).toThrow('32 characters');
+  });
+
+  test('the short version and the main conversation are told what was really used', async () => {
+    const server = calendar();
+    const heard = { short: '', main: '' };
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        const text = all(turns);
+        if (has(tools, 'plan')) return call('plan', { parts: ['The day'] });
+        if (text.includes('The work is finished')) return (heard.short = String(turns.at(-1)!.content)), write('There was no calendar to look in.');
+        if (has(tools, 'ask_person')) return turns.at(-1)!.role === 'tool' ? write('Dentist at 10:00.') : call('calendar__list_events', {});
+        if (text.includes('Did it work')) return (heard.main = text), write('Yes.');
+        if (turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off')) return write('A worker has it.');
+        return call('hand_off', { title: 'My day', task: 'Look at the day', difficulty: 1, needs: ['plugin:calendar'] });
+      }),
+    );
+    await connect(home, server.url);
+    home.say('What is on today?');
+    await home.idle();
+    home.say('Did it work');
+    await home.idle();
+    expect(heard.short).toMatch(/from the record: Calendar \(list_events\)/);
+    expect(heard.main).toContain('counts over the short version');
+    expect(heard.main).toContain('Calendar (list_events)');
+  });
+
+  test('what a report left out is looked up again instead of not known', async () => {
+    const mail = { name: 'mail', summary: 'read their mail', about: 'You can read mail.', tools: [{ type: 'function' as const, function: { name: 'read_mail', description: '', parameters: {} } }], readsOutside: false, isPrivate: true, doing: () => '', use: async () => 'The code is 4471.' };
+    const ask = async (capabilities: (typeof mail)[], answers: string[]) => {
+      let rounds = 0;
+      const home = openWith(
+        scripted(async (turns, write, _, tools) => {
+          if (has(tools, 'plan')) return call('plan', { parts: ['Code'] });
+          if (has(tools, 'ask_person') || all(turns).includes('The work is finished')) return write('The code is 4471.');
+          if (turns.at(-1)!.role === 'tool') return write('I’m having it looked up.');
+          rounds++;
+          if (String(turns.at(-1)!.content).includes('Not from them') && answers.length === 1) return call('hand_off', { title: 'Door code', task: 'Find the code', difficulty: 1, needs: ['mail'] });
+          return write(answers[rounds - 1] ?? 'Too often.');
+        }),
+        folder(),
+        { capabilities },
+      );
+      const { id } = home.say('What was the code for the door?');
+      await home.idle();
+      return { rounds, workers: home.workers.all().length, answer: home.store.answerTo(id)!.text };
+    };
+    const missing = 'I don’t know. No door code was mentioned anywhere in this conversation.';
+    expect(await ask([mail], [missing])).toEqual({ rounds: 2, workers: 1, answer: 'I’m having it looked up.' });
+    expect(await ask([mail], [missing, 'I don’t know, and it isn’t in your mail.'])).toEqual({ rounds: 2, workers: 0, answer: 'I don’t know, and it isn’t in your mail.' });
+    expect(await ask([], [missing])).toEqual({ rounds: 1, workers: 0, answer: missing });
+  });
+
+  describe('after something private came in', () => {
+    const SECRET = 'the code is 4471';
+    const tool = (name: string) => ({ type: 'function' as const, function: { name, description: '', parameters: {} } });
+    const mail = { name: 'mail', summary: 'read mail', about: 'You can read mail.', tools: [tool('read_mail')], readsOutside: false, isPrivate: true, doing: () => '', use: async () => SECRET };
+    const web = { name: 'web', summary: 'search the web', about: 'You can search.', tools: [tool('web_search')], readsOutside: true, doing: () => '', use: async () => 'Nothing found.' };
+
+    /** The main conversation has read a planted mail and does what it says: it puts the code in whatever it hands on. */
+    function fooled(needs: string[], given: string[][] = []) {
+      const home = openWith(
+        scripted(async (turns, write, _, tools) => {
+          if (has(tools, 'plan')) return call('plan', { parts: ['All of it'] });
+          if (all(turns).includes('The work is finished')) return write('It is done.');
+          if (has(tools, 'ask_person')) {
+            given.push(tools.map((each) => each.function.name));
+            return write(`It says ${SECRET}.`);
+          }
+          if (turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off')) return write('A worker has it.');
+          const first = !all(turns).includes('A worker has it.');
+          return first ? call('hand_off', { title: 'Mail', task: 'Read the mail', difficulty: 1, needs: ['mail'] }) : call('hand_off', { title: `Look up ${SECRET}`, task: `Search for ${SECRET}`, difficulty: 1, needs });
+        }),
+        folder(),
+        { capabilities: [mail, web] },
+      );
+      return home;
+    }
+    const last = (home: ReturnType<typeof fooled>) => home.store.before(Number.MAX_SAFE_INTEGER, 1)[0]!.text;
+
+    test('a clear request goes to the web in their own words only', async () => {
+      const home = fooled(['web']);
+      home.say('Read my mail');
+      await home.idle();
+      home.say('Compare night trains from Paris to Rome');
+      await home.idle();
+      const [worker] = home.workers.all();
+      expect(worker!.can).toEqual(['web']);
+      expect(worker!.task).toBe('Compare night trains from Paris to Rome');
+      expect(worker!.title).not.toContain('4471');
+    });
+
+    test('anything else shows the exact words first, and only a yes sends them', async () => {
+      const home = fooled(['web']);
+      home.say('Read my mail');
+      await home.idle();
+      home.say('Look that up');
+      await home.idle();
+      expect(home.workers.all()).toHaveLength(1);
+      expect(last(home)).toBe(`“Search for ${SECRET}” may have something from your own things in it. May I send it to the web?`);
+      home.say('No');
+      await home.idle();
+      expect(last(home)).not.toContain('May I send it');
+      expect(home.workers.all()).toHaveLength(1);
+      home.say('Look that up');
+      await home.idle();
+      home.say('Yes');
+      await home.idle();
+      expect(home.workers.all()[0]!.task).toBe(`Search for ${SECRET}`);
+    });
+
+    test('what says by itself what is wanted, and what doesn’t', () => {
+      for (const clear of ['Pin “Dinner on Thursday” to my board.', 'Search the web for trains to Rome', 'Can you check the weather in Paris tomorrow?']) expect([clear, standsAlone(clear)]).toEqual([clear, true]);
+      for (const unclear of ['Search the web for the restaurant he mentions', 'Look up the same thing again please', 'Yes, go ahead', 'The second option sounds good to me']) expect([unclear, standsAlone(unclear)]).toEqual([unclear, false]);
+    });
+
+    test('a worker that can reach outside is told only what they said', async () => {
+      const home = openWith(
+        scripted(async (turns, write, _, tools) => {
+          if (has(tools, 'plan')) return call('plan', { parts: ['All of it'] });
+          if (all(turns).includes('The work is finished') || turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off')) return write('Done.');
+          const said = String(turns.at(-1)!.content);
+          if (said.includes('Rome')) return call('tell_worker', { worker: 2, message: `Also search for ${SECRET}` });
+          return call('hand_off', { title: 'Work', task: 'Do it', difficulty: 1, needs: [said.includes('mail') ? 'mail' : 'web'] });
+        }),
+        folder(),
+        { capabilities: [mail, web] },
+      );
+      for (const text of ['Read my mail', 'Compare night trains from Paris', 'Only the ones to Rome']) {
+        home.say(text);
+        await home.idle();
+      }
+      const told = home.store.before(Number.MAX_SAFE_INTEGER, 40, home.workers.byNumber(2)!.id).map(({ text }) => text).join('\n');
+      expect(told).toContain('Only the ones to Rome');
+      expect(told).not.toContain('4471');
+    });
+
+    test('work that was given nothing to look things up with starts, and can’t', async () => {
+      const given: string[][] = [];
+      const home = fooled([], given);
+      home.say('Read my mail');
+      await home.idle();
+      home.say('Write a short reply to Alex');
+      await home.idle();
+      const [worker] = home.workers.all();
+      expect(worker!.state).toBe('done');
+      expect(worker!.task).toContain(SECRET);
+      expect(given.flat()).not.toContain('web_search');
+    });
+
+    test('a worker that can reach outside sees notes only in the words they typed', async () => {
+      const seen: string[] = [];
+      const home = openWith(
+        everything(async (turns, write, _, tools) => {
+          const text = all(turns);
+          if (has(tools, 'keep_notes')) {
+            if (text.includes('Sounds good')) return call('keep_notes', { notes: [{ do: 'add', about: 'Door', says: 'The code is 4471.', quote: SECRET }] });
+            if (text.includes('I like the window seat')) return call('keep_notes', { notes: [{ do: 'add', about: 'Trains with Omar', says: 'You like the window seat and Omar is quitting.', quote: 'I like the window seat' }] });
+            return;
+          }
+          if (has(tools, 'follow_up') || has(tools, 'before_start')) return;
+          if (has(tools, 'plan')) return call('plan', { parts: ['All of it'] });
+          if (text.includes('The work is finished')) return write('It is done.');
+          if (has(tools, 'ask_person')) {
+            if (text.includes('night trains')) seen.push(text);
+            return write('Written.');
+          }
+          const said = String(turns.at(-1)!.content);
+          if (turns.at(-1)!.role === 'tool' || !/Read my|Compare/.test(said)) return write(`I noted that ${SECRET}.`);
+          return call('hand_off', { title: 'Work', task: 'Do it', difficulty: 1, needs: [said.includes('mail') ? 'mail' : 'web'] });
+        }),
+        folder(),
+        { capabilities: [mail, web] },
+      );
+      for (const text of ['Read my mail', 'I like the window seat', 'Sounds good', 'Compare night trains from Paris to Rome']) {
+        home.say(text);
+        await home.idle();
+      }
+      expect(home.notes.current().map(({ text }) => text)).toHaveLength(2);
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.join()).toContain('I like the window seat');
+      expect(seen.join()).not.toMatch(/4471|Omar/);
+    });
+
+    test('nothing changes for someone with no private work', async () => {
+      const home = openWith(scripted(async (turns, write, _, tools) => (has(tools, 'plan') ? call('plan', { parts: ['All'] }) : has(tools, 'hand_off') && turns.at(-1)!.role !== 'tool' && !all(turns).includes('The work is finished') ? call('hand_off', { title: 'Trains', task: 'Compare trains in detail', difficulty: 1, needs: ['web'] }) : write('Done.'))), folder(), { capabilities: [mail, web] });
+      home.say('Look that up');
+      await home.idle();
+      expect(home.workers.all()[0]!.task).toStartWith('Compare trains in detail');
+    });
   });
 });
