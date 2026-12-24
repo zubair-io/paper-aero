@@ -166,6 +166,9 @@ describe.skipIf(!canShut)('building', () => {
     expect(parts).toEqual(['It works very well.', 'Nothing was changed or run in this step.', 'Nothing was changed or run in this step.']);
     expect(said.some((each) => each.includes('Words alone do nothing'))).toBe(true);
     expect(recorded).toBe(3);
+    const [wrote, , looked] = home.workers.all()[0]!.parts;
+    expect(wrote!.text).toContain('Files that changed: `hello.sh`.');
+    expect(looked!.text).toContain('No file changed in this part.');
     expect(short).toContain('changed and ran nothing');
   });
 
