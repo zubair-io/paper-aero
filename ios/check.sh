@@ -48,9 +48,10 @@ if [ "$status" != 0 ]; then
   cat "$data"/*.log
   xcrun xcresulttool get test-results summary --path "$result" --compact || true
   sleep 10
-  # When the app itself stopped, the reason is only in the Mac's crash report.
-  find ~/Library/Logs/DiagnosticReports -name 'Paper Aero*.ips' -newer "$data/started" -exec head -c 20000 {} \; || true
-  ls -lt ~/Library/Logs/DiagnosticReports | head || true
-  xcrun simctl spawn "$device" log show --last 5m --style compact --predicate '(process == "Paper Aero" AND messageType >= error) OR (eventMessage CONTAINS "aero.paper.app" AND eventMessage CONTAINS[c] "exited" AND NOT eventMessage CONTAINS "xctrunner")' | cut -c1-900 | tail -150 || true
+  # What the app wrote before it stopped, and how it ended.
+  xcrun xcresulttool export diagnostics --path "$result" --output-path "$data/diagnostics" > /dev/null || true
+  find "$data/diagnostics" -type f | sed "s|$data/||" || true
+  find "$data/diagnostics" -type f \( -name 'StandardOutput*aero.paper.app*' -o -name '*.ips' -o -name '*.crash' \) -exec tail -c 12000 {} \; || true
+  xcrun simctl spawn "$device" log show --last 5m --style compact --predicate 'process == "SpringBoard" AND eventMessage CONTAINS "app<aero.paper.app>" AND eventMessage CONTAINS "exited"' | cut -c1-400 || true
 fi
 exit "$status"
