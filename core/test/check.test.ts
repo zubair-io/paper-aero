@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { commandOf, firstError } from '../src/check.ts';
+import { commandOf, firstError, isNamedIn } from '../src/check.ts';
 import type { Turn } from '../src/model.ts';
 import { projectAt } from '../src/project.ts';
 import type { Worker } from '../src/workers.ts';
@@ -60,6 +60,13 @@ describe.skipIf(!canShut())('checking work', () => {
     const { signal } = new AbortController();
     return { use: (tool: string, input: Record<string, unknown>) => shop.use(tool, input, { worker, signal }), check: () => shop.check!(worker, signal), mind: async () => (await shop.whenDone!(worker))!.mind.join('\n') };
   };
+
+  test('a file is known by its last folder and its name', () => {
+    expect(isNamedIn('Tests/main.swift', 'tests/main.swift:200: Fatal error')).toBe(true);
+    expect(isNamedIn('Sources/Loader/Raw.swift', 'Loader/Raw.swift:3: Fatal error')).toBe(true);
+    expect(isNamedIn('core/test/pack.test.ts', 'test/pack.test.ts:3: error')).toBe(true);
+    expect(isNamedIn('core/test/pack.test.ts', 'test/other.test.ts:3: error')).toBe(false);
+  });
 
   test('one that only took too long is run again when it gets more time', async () => {
     const slow = { ...FILES, '.paper-aero/check': 'test ! -f note.md && sleep 2; test ! -f wrong.md && sleep 2; test ! -f wrong.md' };
@@ -161,6 +168,24 @@ describe.skipIf(!canShut())('checking work', () => {
     expect(worker.state).toBe('needs_you');
     expect(worker.approval!.mind.join()).toContain('This breaks the project’s own check');
     expect(worker.parts[0]!.text).toContain('and it failed');
+  });
+
+  test('a file is known in what the check says, also when it’s written with other capitals', async () => {
+    const files = { ...FILES, 'tests/run.ts': FILES['tests/run.ts'].replace('add.ts: twice', 'ADD.ts: twice') };
+    const { steps } = await run(['add.ts', 'twice.ts'], (step, turns, n) => {
+      if (turns.at(-1)!.role === 'tool') return 'Changed.';
+      return n === 1 ? swap('add.ts', 'a + b', 'a - b') : n === 3 ? swap('add.ts', 'a - b', 'a + b') : swap(step, 'export', 'export ');
+    }, files);
+    expect(steps.slice(0, 4).map(({ step }) => step)).toEqual(['add.ts', 'add.ts', 'add.ts', 'add.ts']);
+  });
+
+  test('when a step was never finished, the question itself says so', async () => {
+    const { worker } = await run(['add.ts', 'twice.ts'], (step, turns) => {
+      if (step === 'add.ts') return '';
+      return turns.at(-1)!.role === 'tool' ? 'Changed.' : swap('twice.ts', 'export', 'export ');
+    });
+    expect(worker.approval!.question).toStartWith('This isn’t finished. Put this change to 1 file in ');
+    expect(worker.approval!.mind[0]).toContain('it wasn’t finished, in: add.ts');
   });
 
   test('what a later step still has to change doesn’t send an earlier one back', async () => {

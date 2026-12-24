@@ -66,6 +66,12 @@ export function firstError(output: string): string {
 
 const inCode = (command: string): string => `\`${command.replace(/^export PATH=\S+; /, '').replace(/\s+/g, ' ').replaceAll('`', "'").slice(0, 120)}\``;
 
+/**
+ * Whether what a check says is about this file. Swift writes the module and then the file, and a check that runs in a
+ * folder writes paths from there, so the last folder and the name are enough.
+ */
+export const isNamedIn = (path: string, said: string): boolean => said.toLowerCase().includes(path.toLowerCase().split('/').slice(-2).join('/'));
+
 /** For the record of a step. Empty when there is nothing to say. */
 export function recordOf({ how, command, said }: Checked): string {
   if (how === 'none') return '';
