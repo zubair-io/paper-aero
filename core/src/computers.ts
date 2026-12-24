@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import type { After, Ask } from './capability.ts';
+import type { FileNow, Files } from './step-files.ts';
 import { ModelError } from './model.ts';
 import type { Pack } from './project.ts';
 import type { Worker } from './workers.ts';
@@ -38,7 +39,10 @@ export type WorkerThere = Pick<Worker, 'id' | 'number' | 'title' | 'summary'>;
 
 export type Task =
   | { do: 'use'; tool: string; input: Record<string, unknown> }
-  | { do: 'now' }
+  /** An older computer doesn't know `guide`, and says everything. */
+  | { do: 'now'; guide?: number }
+  | { do: 'filesFor'; texts: string[] }
+  | { do: 'filesNow'; paths: string[]; room: number }
   | { do: 'receipt' }
   | { do: 'whenDone' }
   | { do: 'afterYes'; input: Record<string, unknown> }
@@ -54,6 +58,8 @@ export type Order = { type: 'wanted'; jobs: string[]; isIn: boolean } | { type: 
 export interface Answers {
   use: string;
   now: string;
+  filesFor: Files | null;
+  filesNow: FileNow[];
   receipt: string;
   whenDone: Ask | null;
   afterYes: After;
@@ -251,11 +257,14 @@ const nameFrom = (value: unknown): string => (typeof value === 'string' ? value.
 const sentence = (value: unknown): string => (typeof value === 'string' && value.trim() ? value.replace(/\s+/g, ' ').trim().slice(0, 300) : 'It can’t be used there now.');
 
 function fits(what: Task['do'], said: unknown): boolean {
-  const { question, detail, mind, yes, no, input, commit, bundle, said: words } = (said ?? {}) as Record<string, unknown>;
+  const { question, detail, mind, yes, no, input, commit, bundle, count, found, said: words } = (said ?? {}) as Record<string, unknown>;
   const areWords = (...all: unknown[]) => all.every((each) => typeof each === 'string');
+  const isSize = (each: unknown) => Number.isInteger(each) && (each as number) >= 0;
   if (what === 'whenDone') return said === null || (areWords(question, detail, yes, no) && Array.isArray(mind) && mind.every((each) => typeof each === 'string') && typeof input === 'object' && input !== null);
   if (what === 'known') return Array.isArray(said) && said.every((each) => typeof each === 'string');
   if (what === 'pack') return said === null || areWords(commit, bundle);
   if (what === 'afterYes') return areWords(words);
+  if (what === 'filesFor') return said === null || (isSize(count) && Array.isArray(found) && found.every((each) => areWords(each?.path) && isSize(each.size)));
+  if (what === 'filesNow') return Array.isArray(said) && said.every((each) => areWords(each?.path) && (each.size === null || isSize(each.size)) && (each.text === null || areWords(each.text)));
   return typeof said === 'string';
 }
