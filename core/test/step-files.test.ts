@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { Turn } from '../src/model.ts';
+import { Unreadable, type Turn } from '../src/model.ts';
 import { describeFiles, findFiles, namesOf, NEW_FILE, pathIn, splitUp } from '../src/step-files.ts';
 import { workshop } from '../src/workshop.ts';
 import { call, cleanUp, folder, has, openWith, scripted } from './help.ts';
@@ -124,6 +124,20 @@ describe.skipIf(!canShut)('a step and its files', () => {
     const told = String(seen[0]!.turns[1]!.content);
     for (const name of ['a7', 'b7', 'c7']) expect(told).toContain(`const ${name} = 7;`);
     expect(told).not.toContain('const u7');
+  });
+
+  test('a call that broke off for want of room is asked for again in pieces, with room for it', async () => {
+    let broken = 0;
+    const { seen, worker } = await run(8_192, { change: ['a.ts'], make: [], read: ['b.ts'] }, (_, turns, n) => {
+      if (n <= 6) return call('run', { command: `seq 1 ${900 + n}` });
+      const size = JSON.stringify(turns).length;
+      if (size > 8_192 * 3 * 0.45) throw (broken++, new Unreadable());
+      return String(turns.at(-1)!.content).startsWith('You ran out of room') ? call('change_file', { path: 'a.ts', old: 'const a7 = 7;', new: 'const a7 = 700;' }) : 'Changed.';
+    }, three);
+    expect(broken).toBe(1);
+    expect(worker.parts[0]!.text).toContain('`a.ts`');
+    const after = seen.slice(7).map(({ size }) => size);
+    expect(Math.max(...after)).toBeLessThanOrEqual(8_192 * 3 * 0.45);
   });
 
   const startsLike = (turns: Turn[], before: Turn[]) => JSON.stringify(turns.slice(0, before.length)) === JSON.stringify(before);

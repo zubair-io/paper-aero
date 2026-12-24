@@ -1,3 +1,4 @@
+import { withRoomToAnswer } from './harness.ts';
 import { SteppedAside } from './lane.ts';
 import { ModelError, TooLong, Unreadable, type Part, type Reply, type Tool, type ToolCall, type Turn } from './model.ts';
 
@@ -41,15 +42,26 @@ export function openDoor(model: ToModel, file: string | null, most: number, unti
   let trouble: unknown = null;
   let asked = 0;
   let withoutTools = false;
+  let saidTooLong = false;
 
   const ask = async (turns: Turn[], tools: Tool[], signal: AbortSignal): Promise<Reply & { text: string }> => {
     for (let unread = 0; ; ) {
       signal.throwIfAborted();
       let text = '';
       try {
-        return { ...(await model.ask(turns, tools, signal, (more) => (text += more))), text };
+        const reply = { ...(await model.ask(turns, tools, signal, (more) => (text += more))), text };
+        // Writing down what to keep, a harness offers no tools.
+        if (tools.length) saidTooLong = false;
+        return reply;
       } catch (error) {
         if (error instanceof SteppedAside) continue;
+        // The same again would break off in the same place. Told this, a harness shortens it, but not twice for one answer.
+        // One that finds nothing to shorten stops there, so the broken call stays known as its trouble.
+        if (error instanceof Unreadable && !saidTooLong && JSON.stringify([turns, tools]).length > withRoomToAnswer(model.context)) {
+          saidTooLong = true;
+          trouble = error;
+          throw new TooLong();
+        }
         if (error instanceof Unreadable && ++unread <= MOST_UNREAD) continue;
         throw error;
       }
