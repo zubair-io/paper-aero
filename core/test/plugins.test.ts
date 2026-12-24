@@ -566,9 +566,20 @@ describe('a worker with one', () => {
       expect(home.workers.all()[0]!.task).toBe(`Search for ${SECRET}`);
     });
 
+    test('something new to do leaves that question behind, instead of answering it', async () => {
+      const home = fooled(['web']);
+      for (const text of ['Read my mail', 'Look that up', 'Search the web for trains to Rome']) {
+        home.say(text);
+        await home.idle();
+      }
+      const [worker] = home.workers.all();
+      expect(home.workers.all()).toHaveLength(2);
+      expect(worker!.task).toBe('Search the web for trains to Rome');
+    });
+
     test('what says by itself what is wanted, and what doesn’t', () => {
-      for (const clear of ['Pin “Dinner on Thursday” to my board.', 'Search the web for trains to Rome', 'Can you check the weather in Paris tomorrow?', 'Read ticket 14 in my tracker and fix it in my greeter project too.', 'Comment “It’s in” on ticket 12 in my tracker, then close it.', 'Find a train to Rome and add it to my calendar', 'Cancel order 31 in my orders too.']) expect([clear, standsAlone(clear)]).toEqual([clear, true]);
-      for (const unclear of ['Search the web for the restaurant he mentions', 'Look up the same thing again please', 'Yes, go ahead', 'Check it again and close ticket 12', 'Look up the restaurant and send it to me', 'Read ticket 14 and tell him what they said', 'The second option sounds good to me']) expect([unclear, standsAlone(unclear)]).toEqual([unclear, false]);
+      for (const clear of ['Pin “Dinner on Thursday” to my board.', 'Search the web for trains to Rome', 'Can you check the weather in Paris tomorrow?', 'Read ticket 14 in my tracker and fix it in my greeter project too.', 'Comment “It’s in” on ticket 12 in my tracker, then close it.', 'Find a train to Rome and add it to my calendar', 'Cancel order 31 in my orders too.', 'Is there anything I should know about my guests on Friday? It’s in my papers.', 'Take 2 potatoes out of my pantry, I just used them.', 'How many potatoes do I have now?', 'When does my train to Porto leave? Look in my papers.', 'Read /home/ann/diary.txt with Papers and tell me what it says.']) expect([clear, standsAlone(clear)]).toEqual([clear, true]);
+      for (const unclear of ['Search the web for the restaurant he mentions', 'Look up the same thing again please', 'Yes, go ahead', 'Check it again and close ticket 12', 'Look up the restaurant and send it to me', 'Read ticket 14 and tell him what they said', 'The second option sounds good to me', 'How much is that one in euros?', 'What about the one in Finland?', 'Is there a train to where he lives?', 'Tell me what it says in my papers']) expect([unclear, standsAlone(unclear)]).toEqual([unclear, false]);
     });
 
     test('a worker that can reach outside is told only what they said', async () => {

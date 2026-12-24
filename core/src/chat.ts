@@ -458,7 +458,7 @@ export class Chat {
         });
         if (typeof worker === 'string') return { content: worker, said: worker };
         return {
-          content: `Started. This is worker ${worker.number}, "${title}". Now tell them in one or two sentences, and answer anything else in their message. Ask them nothing: it has started, and does without.`,
+          content: `Started. This is worker ${worker.number}, "${title}". ${goes?.task === this.onlyTheirWords(question) ? 'It was given only their own words, not what you know from other work, so don’t say that it has that. ' : ''}Now tell them in one or two sentences, and answer anything else in their message. Ask them nothing: it has started, and does without.`,
           said: `A worker has started on “${title}”.`,
           title,
         };
