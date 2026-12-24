@@ -111,6 +111,20 @@
                     }
                   </select>
                 </label>
+                <label class="harness">
+                  Installed packages
+                  <select #packages [disabled]="busy()" (change)="share(project, packages.value === 'yes')">
+                    <option value="" [selected]="!project.packages">Not used</option>
+                    <option value="yes" [selected]="project.packages">Copied into its work</option>
+                  </select>
+                </label>
+                @if (project.packages) {
+                  <span
+                    >Work on it gets a copy of its node_modules and of the crates its Cargo.lock names, and
+                    can read Rust and Node in your home folder. It can’t change those or read anything else
+                    there, and it has no network.</span
+                  >
+                }
               }
             </div>
             @for (place of project.places; track place.computer) {

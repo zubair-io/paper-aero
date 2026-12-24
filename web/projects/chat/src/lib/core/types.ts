@@ -229,6 +229,8 @@ export interface KnownProject {
   harness: string;
   /** How many minutes a worker's command may run on it. */
   minutes: number;
+  /** Whether work on it may use what is installed for it on this computer. */
+  packages: boolean;
   places: { computer: string; folder: string; works: boolean; why: string | null; fromSettings: boolean }[];
 }
 

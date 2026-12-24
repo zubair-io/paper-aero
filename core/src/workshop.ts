@@ -7,6 +7,7 @@ import { findFiles, sentSize, type FileNow } from './step-files.ts';
 import { asText } from './form.ts';
 import { systemHere } from './here.ts';
 import type { Tool } from './model.ts';
+import { bringPackages, compilersAtHome, hasPackages, takePackages, toolSettings, toolsPaths, whyNotCopied } from './packages.ts';
 import { Copy, Mirror, type Offer, type Pack, type Project } from './project.ts';
 import type { Worker } from './workers.ts';
 
@@ -15,6 +16,8 @@ export interface WorkshopOptions {
   folder: string;
   /** How long a command may run, asked for again each time. */
   longestMs?: () => number;
+  /** Whether the project's installed packages and the compilers in the person's home may be used, asked for again each time. */
+  withPackages?: () => boolean;
   /** The least time a project's own check gets. For tests. */
   checkMs?: number;
   /** Work on this project, in a copy of its own, instead of starting from nothing. */
@@ -29,8 +32,11 @@ export interface Shop extends Capability {
   tryOut(worker: Worker, pack: Pack, command: string, signal: AbortSignal): Promise<string>;
 }
 
-/** The command line that runs `command` shut in to one folder. */
-type Shut = (inside: string, command: string, guest?: Guest) => string[];
+/**
+ * The command line that runs `command` shut in to one folder. `reads` is what it may read besides that, and `path` is
+ * where it finds programs. That may name folders the worker can write to, so it's only for inside the walls.
+ */
+type Shut = (inside: string, command: string, path: string, reads: string[], guest?: Guest) => string[];
 
 const TIMEOUT_MS = 120_000;
 /** As it's told to whoever has to work within it. */
@@ -81,19 +87,22 @@ const toolsFor = (longestMs: number) => [
 /** Swift shuts macros and packages in by itself, and that can't be done twice. */
 export const SWIFT_SHUT_IN = 'Swift on a Mac: use `swiftc -disable-sandbox` and `swift build --disable-sandbox --build-system native`. Without those, macros and packages fail here. Warnings about folders in ~/Library, saved copies of the package file or that build system mean nothing.';
 
+/** On Linux a worker has a network of its own with nothing else on it. On a Mac there's only the one everything shares. */
+const NO_PORTS = 'On this Mac no program of yours can open a port, not even for itself. A test that starts a server fails here with "Operation not permitted", and that says nothing about the code: don’t change the test for it, and say in your record that it couldn’t run here.';
+
 /** Whether this computer has a way to shut commands in. */
 export const canShut = (): boolean => findShut() !== null;
 
 /** What a worker is told of a folder to work in. It's the same for one on another computer, with the tools that are there. */
-export function describeShop(project: string | undefined, tools: string[], system: System, longestMs = TIMEOUT_MS): Omit<Capability, 'use'> {
+export function describeShop(project: string | undefined, tools: string[], system: System, longestMs = TIMEOUT_MS, withPackages = false): Omit<Capability, 'use'> {
   return {
     name: project ? `project:${project}` : 'build',
     summary: project
       ? `change the code of ${project}. Hand over the change just as they asked for it: they are shown it, and it only goes in with their yes, without anyone asking for that`
       : 'write and run code in a folder of its own, to build and test an app, a tool or a script',
-    about: `${project ? `You work on ${project}. Your folder holds a copy of it, made from its last commit. When your work is done, the person is shown every change you made to it and decides whether it goes in, so change its files where they are, never in a second copy beside them, and leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${tools.join(', ') || 'a plain shell'}).
+    about: `${project ? `You work on ${project}. Your folder holds a copy of it, made from its last commit. When your work is done, the person is shown every change you made to it and decides whether it goes in, so change its files where they are, never in a second copy beside them, and leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${tools.join(', ') || 'a plain shell'}).${withPackages ? ' The packages the project has installed are in your folder too: node_modules, and the crates its Cargo.lock names. If the work needs one that isn’t there, don’t work around it: say in your record which one, so that the person can install it.' : ''}
 Build small, then run it, then build on it. Look at what a command printed before you decide it worked. Measure when a number is asked for.
-A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.${system === 'mac' && tools.includes('swiftc') ? `\n${SWIFT_SHUT_IN}` : ''}`,
+A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.${system === 'mac' ? `\n${NO_PORTS}` : ''}${system === 'mac' && tools.includes('swiftc') ? `\n${SWIFT_SHUT_IN}` : ''}`,
     tools: toolsFor(longestMs),
     looks: ['list_files', 'search_files', 'read_file'],
     readsOutside: false,
@@ -116,7 +125,7 @@ A test you made with the same numbers and beliefs as the code proves nothing, be
  */
 export function workshop(options: WorkshopOptions & { project: Project }): Shop | null;
 export function workshop(options: WorkshopOptions): Capability | null;
-export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK_TIMEOUT_MS, project }: WorkshopOptions): Capability | null {
+export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK_TIMEOUT_MS, withPackages = () => false, project }: WorkshopOptions): Capability | null {
   const shut = findShut();
   if (!shut) return null;
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -155,6 +164,27 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
     return copy;
   };
 
+  const fitting = new Map<string, Promise<string>>();
+  /**
+   * Puts the installed packages in a copy, or takes them out again when they may not be used any more. One at a time for
+   * each copy. Work can go on without them, so this never fails: it gives what to say about it, or nothing.
+   */
+  const fit = ({ place, history }: Copy | Mirror): Promise<string> => {
+    const next = (fitting.get(place) ?? Promise.resolve('')).then(async () => {
+      const may = withPackages();
+      try {
+        if (may) await bringPackages(project!, place, history, ON_PATH);
+        else if (hasPackages(history)) await takePackages(place, history);
+        return '';
+      } catch (error) {
+        console.error('Installed packages couldn’t be copied or taken out:', error);
+        return may ? `The project’s installed packages couldn’t be copied, because ${whyNotCopied(error)}.` : '';
+      }
+    });
+    fitting.set(place, next);
+    return next;
+  };
+
   /** Kept apart from workers' own copies, and cleared away when it wasn't used for a week. */
   const mirrorFor = (worker: Worker): Mirror => {
     const all = join(root, '.elsewhere');
@@ -168,7 +198,8 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
 
   const runIn = async (place: string, command: string, signal: AbortSignal, most = longestMs()) => {
     if (!command) throw new Refused('There was no command.');
-    const { code, output, late } = await run(shut(place, command), place, most, signal);
+    const reads = withPackages() ? compilersAtHome(ON_PATH).reads : [];
+    const { code, output, late } = await run(shut(place, command, pathInside(place, withPackages()), reads), place, most, signal, withPackages());
     const how = late ? 'was stopped because it took too long' : code === 0 ? 'worked' : `failed with ${code}`;
     return { how, output, late, said: `It ${how}.\n${output || '(It printed nothing.)'}` };
   };
@@ -195,7 +226,9 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
       const known = checks.get(`${worker.id} ${pack.commit}`);
       if (known) return known;
       await mirror.become(pack);
+      const lacks = await fit(mirror);
       const { how, output, late } = await runIn(mirror.place, command, signal, most);
+      if (lacks && how !== 'worked') return { how: 'unable', command, said: lacks };
       // One that only took too long isn't kept, because the person may give it more time.
       if (late) return { how: 'unable', command, said: `It took more than ${inMinutes(most)}.` };
       const key = `${worker.id} ${base}`;
@@ -221,8 +254,14 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
     if (await copy.clear(commit).catch(() => false)) copies.delete(worker.id);
   };
 
+  /** Its copy, without packages it may not have any more. New ones only come in at the start of a step. */
+  const ready = async (worker: Worker) => {
+    const copy = await copyFor(worker);
+    if (!withPackages() && hasPackages(copy.history)) await fit(copy);
+  };
+
   const act = async (name: string, input: Record<string, unknown>, worker: Worker, signal: AbortSignal): Promise<string> => {
-    if (project) await copyFor(worker);
+    if (project) await ready(worker);
     const place = placeOf(worker);
     switch (name) {
       case 'list_files': {
@@ -235,7 +274,7 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
         const under = folderIn(place, input['path']) || '.';
         if (!existsSync(join(place, under))) throw new Refused('There is no such folder or file.');
         const line = `grep -rHnIiF ${[...NOT_LISTED].map((name) => `--exclude-dir=${name}`).join(' ')} -e ${quoted(words)} -- ${quoted(under)} | cut -c1-240 | head -${MOST_FOUND + 1}`;
-        const { output, late } = await run(shut(place, line), place, TIMEOUT_MS, signal);
+        const { output, late } = await run(shut(place, line, pathInside(place), []), place, TIMEOUT_MS, signal);
         const found = output.split('\n').filter(Boolean).map((line) => line.replace(/^\.\//, ''));
         const more = found.length > MOST_FOUND ? '\n[There is more. Look for longer words, or in one folder.]' : late ? '\n[It took too long, so there may be more.]' : '';
         return `${found.slice(0, MOST_FOUND).join('\n') || 'Those words aren’t in there.'}${more}`;
@@ -271,7 +310,7 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
   };
 
   return {
-    ...describeShop(project?.name, toolsHere(), systemHere()),
+    ...describeShop(project?.name, toolsHere(withPackages()), systemHere(), longestMs(), withPackages()),
     async use(name, input, { worker, signal }) {
       try {
         return await act(name, input, worker, signal);
@@ -282,12 +321,13 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
       }
     },
     async now(worker, guide) {
-      if (project) await copyFor(worker);
+      const lacks = project ? await fit(await copyFor(worker)) : '';
+      const without = lacks && `${lacks} Go on without them where you can, and say in your record what couldn’t be tested.`;
       const place = placeOf(worker);
       before.set(worker.id, versions(place));
-      if (guide !== undefined) return project ? guideIn(place, Math.min(guide, MOST_GUIDE)) : '';
+      if (guide !== undefined) return [without, project ? guideIn(place, Math.min(guide, MOST_GUIDE)) : ''].filter(Boolean).join('\n\n');
       const files = list(place);
-      return [files ? `Your folder now:\n${files}` : 'Your folder is empty.', project ? guideIn(place) : ''].filter(Boolean).join('\n\n');
+      return [without, files ? `Your folder now:\n${files}` : 'Your folder is empty.', project ? guideIn(place) : ''].filter(Boolean).join('\n\n');
     },
     async filesFor(worker, texts) {
       if (project) await copyFor(worker);
@@ -309,9 +349,9 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
       });
     },
     async house(worker) {
-      if (project) await copyFor(worker);
+      if (project) await fit(await copyFor(worker));
       const place = placeOf(worker);
-      return { start: (guest) => host(shut, place, guest), ran: (command, how) => noteRun(worker, command, how), longestMs: longestMs() };
+      return { start: (guest) => host(shut, place, guest, withPackages()), ran: (command, how) => noteRun(worker, command, how), longestMs: longestMs() };
     },
     receipt(worker) {
       const lines = ran.get(worker.id) ?? [];
@@ -338,7 +378,8 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
       async tryOut(worker: Worker, pack: Pack, command: string, signal: AbortSignal) {
         const mirror = mirrorFor(worker);
         await mirror.become(pack);
-        return (await runIn(mirror.place, command, signal)).said;
+        const lacks = await fit(mirror);
+        return [(await runIn(mirror.place, command, signal)).said, lacks].filter(Boolean).join('\n');
       },
       async whenDone(worker: Worker, signal = new AbortController().signal): Promise<Ask | null> {
         const copy = await copyFor(worker);
@@ -569,9 +610,9 @@ function seen(place: string, under = ''): string[] {
   return found;
 }
 
-async function run(line: string[], place: string, timeoutMs: number, signal: AbortSignal) {
+async function run(line: string[], place: string, timeoutMs: number, signal: AbortSignal, withPackages = false) {
   signal.throwIfAborted();
-  const child = Bun.spawn(line, { cwd: place, env: surroundings(place), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true });
+  const child = Bun.spawn(line, { cwd: place, env: surroundings(place, withPackages), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true });
   let late = false;
   /** Takes everything it started with it, so nothing is left running. */
   const end = () => {
@@ -597,8 +638,9 @@ async function run(line: string[], place: string, timeoutMs: number, signal: Abo
 }
 
 /** Starts a program that stays, to be talked to line by line. */
-function host(shut: Shut, place: string, guest: Guest): ReturnType<House['start']> {
-  const child = Bun.spawn(shut(place, `exec ${guest.line.map(quoted).join(' ')}`, guest), { cwd: place, env: { ...surroundings(place), ...guest.env }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', detached: true });
+function host(shut: Shut, place: string, guest: Guest, withPackages: boolean): ReturnType<House['start']> {
+  const reads = withPackages ? compilersAtHome(ON_PATH).reads : [];
+  const child = Bun.spawn(shut(place, `exec ${guest.line.map(quoted).join(' ')}`, pathInside(place, withPackages), reads, guest), { cwd: place, env: { ...surroundings(place, withPackages), ...guest.env }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', detached: true });
   const end = () => {
     try {
       process.kill(-child.pid, 'SIGKILL');
@@ -649,13 +691,23 @@ async function tail(stream: ReadableStream<Uint8Array>): Promise<string> {
 
 const ON_PATH = [dirname(process.execPath), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'];
 
-/** Nothing of the server's own surroundings, where keys and secrets live. */
-function surroundings(place: string): Record<string, string> {
-  const common = { PATH: ON_PATH.join(':'), HOME: place, TMPDIR: join(place, '.tmp'), LANG: 'en_US.UTF-8', CI: '1' };
+/**
+ * Nothing of the server's own surroundings, where keys and secrets live. What puts up the walls starts with these too,
+ * outside them, so no folder that a worker can write to may be on this PATH.
+ */
+function surroundings(place: string, withPackages = false): Record<string, string> {
+  const common = { ...(withPackages && toolSettings(place)), PATH: ON_PATH.join(':'), HOME: place, TMPDIR: join(place, '.tmp'), LANG: 'en_US.UTF-8', CI: '1' };
   if (process.platform !== 'darwin') return common;
   const { path, sdk } = (xcode ??= findXcode());
   // Swift and clang keep built modules in a system folder otherwise, which is shut to them here.
-  return { ...common, CLANG_MODULE_CACHE_PATH: join(place, '.tmp', 'modules'), ...(path && sdk ? { PATH: `${path}:${common.PATH}`, SDKROOT: sdk } : {}) };
+  return { ...common, CLANG_MODULE_CACHE_PATH: join(place, '.tmp', 'modules'), ...(path && sdk ? { SDKROOT: sdk } : {}) };
+}
+
+/** Where a command finds programs once it's shut in. */
+function pathInside(place: string, withPackages = false): string {
+  const own = withPackages ? toolsPaths(place) : null;
+  const { path, sdk } = process.platform === 'darwin' ? (xcode ??= findXcode()) : { path: '', sdk: '' };
+  return [...(own ? [own.first] : []), ...(path && sdk ? [path] : []), ...ON_PATH, ...(own ? [own.last] : [])].join(':');
 }
 
 let xcode: { path: string; sdk: string } | null = null;
@@ -674,9 +726,10 @@ function findXcode(): { path: string; sdk: string } {
   return existsSync(path) ? { path, sdk: ask('/usr/bin/xcrun', '--show-sdk-path') } : { path: '', sdk: '' };
 }
 
-export function toolsHere(): string[] {
+export function toolsHere(withPackages = false): string[] {
   const names = ['bun', 'node', 'python3', 'swiftc', 'clang', 'gcc', 'cargo', 'go'];
-  return names.filter((name) => Bun.which(name, { PATH: ON_PATH.join(':') }));
+  const atHome = withPackages ? compilersAtHome(ON_PATH).names : [];
+  return names.filter((name) => atHome.includes(name) || Bun.which(name, { PATH: ON_PATH.join(':') }));
 }
 
 let known: Shut | null = null;
@@ -687,40 +740,46 @@ const findShut = (): Shut | null => (known ??= tryShut());
 function tryShut(): Shut | null {
   const works = (shut: Shut, probe: string) => {
     try {
-      return Bun.spawnSync(shut(probe, 'exit 0'), { cwd: probe, env: surroundings(probe), stdout: 'ignore', stderr: 'ignore' }).success;
+      return Bun.spawnSync(shut(probe, 'exit 0', ON_PATH.join(':'), []), { cwd: probe, env: surroundings(probe), stdout: 'ignore', stderr: 'ignore' }).success;
     } catch {
       return false;
     }
   };
-  const shut = process.platform === 'darwin' ? onMac : process.platform === 'linux' ? onLinux : null;
+  // By its full path, so that nothing with the same name is ever started instead of it.
+  const bwrap = process.platform === 'linux' ? Bun.which('bwrap', { PATH: ON_PATH.join(':') }) : null;
+  const shut = process.platform === 'darwin' ? onMac : bwrap ? onLinux(bwrap) : null;
   return shut && works(shut, realpathSync('/tmp')) ? shut : null;
 }
 
-const onLinux: Shut = (inside, command, guest) => {
+/** Sets the PATH by itself inside the walls. */
+const shell = (command: string, path: string) => ['/usr/bin/env', `PATH=${path}`, '/bin/sh', '-c', command];
+
+const onLinux = (bwrap: string): Shut => (inside, command, path, reads, guest) => {
   const runtime = realpathSync(process.execPath);
   const system = ['/bin', '/sbin', '/lib', '/lib64'].flatMap((path) => {
     if (!existsSync(path)) return [];
     return lstatSync(path).isSymbolicLink() ? ['--symlink', `usr/${basename(realpathSync(path))}`, path] : ['--ro-bind', path, path];
   });
   return [
-    'bwrap', '--unshare-all', '--die-with-parent', '--new-session',
+    bwrap, '--unshare-all', '--die-with-parent', '--new-session',
     '--ro-bind', '/usr', '/usr', ...system,
     '--ro-bind-try', '/etc/alternatives', '/etc/alternatives',
     '--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache',
     '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp',
     '--ro-bind', runtime, join(dirname(process.execPath), basename(runtime)),
+    ...reads.flatMap((path) => ['--ro-bind', path, path]),
     ...(guest ? [...guest.reads.flatMap((path) => ['--ro-bind', path, path]), '--bind', guest.own, guest.own] : []),
     '--bind', inside, inside, '--chdir', inside,
-    '/bin/sh', '-c', command,
+    ...shell(command, path),
   ];
 };
 
-const onMac: Shut = (inside, command, guest) => ['/usr/bin/sandbox-exec', '-p', macRules(inside, guest), '/bin/sh', '-c', command];
+const onMac: Shut = (inside, command, path, reads, guest) => ['/usr/bin/sandbox-exec', '-p', macRules(inside, reads, guest), ...shell(command, path)];
 
 /** The last rule that fits is the one that counts. */
-function macRules(inside: string, guest?: Guest): string {
+function macRules(inside: string, reads: string[], guest?: Guest): string {
   const quoted = (path: string) => JSON.stringify(path);
-  const above = [inside, ...(guest ? [guest.own, ...guest.reads] : [])].flatMap(foldersAbove);
+  const above = [inside, ...reads, ...(guest ? [guest.own, ...guest.reads] : [])].flatMap(foldersAbove);
   return `(version 1)
 (allow default)
 (deny network*)
@@ -737,7 +796,8 @@ function macRules(inside: string, guest?: Guest): string {
 (allow file-read* (literal ${quoted(realpathSync(process.execPath))}) (literal ${quoted(process.execPath)}))
 (allow file-read-metadata ${above.concat(dirname(process.execPath)).map((path) => `(literal ${quoted(path)})`).join(' ')})
 (allow file-write* (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))
-(allow file-read* file-write* (subpath ${quoted(inside)}))${guest ? `
+(allow file-read* file-write* (subpath ${quoted(inside)}))${reads.length ? `
+(allow file-read* ${reads.map((path) => `(subpath ${quoted(path)})`).join(' ')})` : ''}${guest ? `
 (allow file-read* ${guest.reads.map((path) => `(subpath ${quoted(path)})`).join(' ')})
 (allow file-read* file-write* (subpath ${quoted(guest.own)}))${guest.port === null ? '' : `
 (allow network-outbound (remote ip "localhost:${guest.port}"))`}` : ''}`;

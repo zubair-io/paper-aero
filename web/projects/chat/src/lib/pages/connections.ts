@@ -104,6 +104,10 @@ export class ConnectionsPage {
     );
   }
 
+  protected share({ id }: KnownProject, packages: boolean): void {
+    void this.take(this.http.put<Connected>(this.places.api(`/projects/${id}/packages`), { packages }));
+  }
+
   protected isHere({ places }: KnownProject): boolean {
     return places.some(({ computer }) => computer === this.home()?.id);
   }

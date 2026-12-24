@@ -38,6 +38,8 @@ export interface KnownProject {
   harness: string;
   /** How many minutes a worker's command may run on this computer. */
   minutes: number;
+  /** Whether work on it may use the packages and compilers that are installed on this computer. */
+  packages: boolean;
 }
 
 interface Row {
@@ -62,6 +64,7 @@ export const NO_WALLS = 'Commands can’t be shut in on this computer, so worker
 
 const HARNESS = 'harness ';
 const MINUTES = 'minutes ';
+const PACKAGES = 'packages ';
 /** How long a command of a worker may run. The first is for a project where nothing was picked. */
 export const MAY_RUN = [2, 10, 30, 60];
 const MINUTE_MS = 60_000;
@@ -121,7 +124,7 @@ export class Projects {
     this.refresh();
     const others = this.computers.all();
     const places = this.places();
-    return this.rows().map((row) => ({ ...row, harness: this.harnessOf(row.id), minutes: this.minutesOf(row.id), places: places.filter(({ project }) => project === row.id).map((place) => this.about(place, others)) }));
+    return this.rows().map((row) => ({ ...row, harness: this.harnessOf(row.id), minutes: this.minutesOf(row.id), packages: this.mayUsePackages(row.id), places: places.filter(({ project }) => project === row.id).map((place) => this.about(place, others)) }));
   }
 
   /** Projects in the folders that may be looked in, that aren't there yet. */
@@ -163,6 +166,11 @@ export class Projects {
     this.pick(MINUTES, id, minutes === MAY_RUN[0] ? '' : String(minutes));
   }
 
+  /** Lets work on a project use its installed packages and the compilers in the person's home, or takes that back. */
+  share(id: string, packages: boolean): void {
+    this.pick(PACKAGES, id, packages ? 'yes' : '');
+  }
+
   private pick(what: string, id: string, value: string): void {
     if (!this.rows().some((row) => row.id === id)) throw new ProjectProblem('That project isn’t there any more.');
     if (value && !this.places(HOME).some(({ project }) => project === id)) throw new ProjectProblem('That only works for a project on the computer Paper Aero runs on.');
@@ -177,6 +185,10 @@ export class Projects {
 
   private minutesOf(id: string): number {
     return Number(this.picked(MINUTES, id) ?? MAY_RUN[0]);
+  }
+
+  private mayUsePackages(id: string): boolean {
+    return this.picked(PACKAGES, id) === 'yes';
   }
 
   private picked(what: string, id: string): string | undefined {
@@ -220,7 +232,8 @@ export class Projects {
     const [first] = [...inOrder, ...places.filter(({ computer }) => computer !== HOME)];
     if (!first) return null;
     const there = others.find(({ id }) => id === first.computer);
-    const { summary, about, tools, doing, ...rest } = describeShop(name, there?.tools ?? toolsHere(), there?.system ?? systemHere(), there ? undefined : this.minutesOf(id) * MINUTE_MS);
+    const packages = !there && this.mayUsePackages(id);
+    const { summary, about, tools, doing, ...rest } = describeShop(name, there?.tools ?? toolsHere(packages), there?.system ?? systemHere(), there ? undefined : this.minutesOf(id) * MINUTE_MS, packages);
     const where = there ? (usable.length ? ` It is on ${there.name}, another computer of theirs` : ` It can’t be changed now: ${whyNot(there, first.folder)} Tell them that instead of starting`) : '';
     const names = this.namesOf(places, others);
     const also = inOrder.length > 1 ? inOrder : [];
@@ -355,7 +368,7 @@ export class Projects {
     this.db.query('DELETE FROM project_places WHERE computer = ? AND folder = ?').run(computer, folder);
     this.db.query('DELETE FROM projects WHERE id NOT IN (SELECT project FROM project_places)').run();
     const unused = this.db.query('DELETE FROM settings WHERE substr(name, 1, length(?1)) = ?1 AND substr(name, length(?1) + 1) NOT IN (SELECT id FROM projects)');
-    [HARNESS, MINUTES].forEach((what) => unused.run(what));
+    [HARNESS, MINUTES, PACKAGES].forEach((what) => unused.run(what));
   }
 
   /** Workers are given a project by its name, so no two have the same. */
@@ -375,7 +388,7 @@ export class Projects {
     const before = this.shops.get(folder);
     if (typeof before === 'object') return before;
     const { name } = this.rows().find(({ id }) => id === project)!;
-    return workshop({ folder: join(this.options.copies, project), project: { name, path: folder }, longestMs: () => this.minutesOf(project) * MINUTE_MS })!;
+    return workshop({ folder: join(this.options.copies, project), project: { name, path: folder }, longestMs: () => this.minutesOf(project) * MINUTE_MS, withPackages: () => this.mayUsePackages(project) })!;
   }
 
   private isAllowed(path: string): boolean {

@@ -70,6 +70,27 @@ describe('what is connected', () => {
     home.close();
   });
 
+  test('a project’s installed packages may be used only after the person says so', async () => {
+    const within = realpathSync(folder());
+    const { all, ask, home } = open({ within: [within] });
+    await ask('POST', '/projects', { folder: repository(join(within, 'engine')) });
+    const { id, packages } = (await all()).projects[0]!;
+    expect(packages).toBe(false);
+    const told = () => home.projects.capabilities()[0]?.about;
+    if (canShut()) expect(told()).not.toContain('node_modules');
+    for (const packages of ['yes', 1, null]) await ask('PUT', `/projects/${id}/packages`, { packages });
+    expect((await all()).projects[0]!.packages).toBe(false);
+    expect((await ask('PUT', `/projects/${id}/packages`, { packages: true })).status).toBe(200);
+    expect((await all()).projects[0]!.packages).toBe(true);
+    if (canShut()) expect(told()).toContain('node_modules');
+    await ask('PUT', `/projects/${id}/packages`, { packages: false });
+    expect((await all()).projects[0]!.packages).toBe(false);
+    await ask('PUT', `/projects/${id}/packages`, { packages: true });
+    await ask('DELETE', `/projects/${id}/places/home`);
+    expect(home.store.db.query("SELECT count(*) AS n FROM settings WHERE name LIKE 'packages %'").get()).toEqual({ n: 0 });
+    home.close();
+  });
+
   test('a project can be given more time for a command, and starts with two minutes', async () => {
     const within = realpathSync(folder());
     const { all, ask, home } = open({ within: [within] });
