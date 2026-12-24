@@ -12,6 +12,7 @@ use gpui::{
     FontWeight, MouseButton, Role, SharedString, Stateful, Subscription, Task, Window, div,
     prelude::*, px,
 };
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How often to see if the browser came back.
@@ -43,7 +44,7 @@ enum Doing {
     Looking,
     /// A home that needs a link.
     Locked(Home),
-    Approving(Approval),
+    Approving(Arc<Approval<Key>>),
 }
 
 impl EventEmitter<Chosen> for Welcome {}
@@ -143,6 +144,7 @@ impl Welcome {
     fn approve(&mut self, home: Home, cx: &mut Context<Self>) {
         match Approval::start(&home) {
             Ok(approval) => {
+                let approval = Arc::new(approval);
                 cx.open_url(&approval.page);
                 self.wait(home, approval, cx);
             }
@@ -153,7 +155,7 @@ impl Welcome {
         }
     }
 
-    fn wait(&mut self, home: Home, approval: Approval, cx: &mut Context<Self>) {
+    fn wait(&mut self, home: Home, approval: Arc<Approval<Key>>, cx: &mut Context<Self>) {
         self.doing = Doing::Approving(approval.clone());
         self.asking = Some(cx.spawn(async move |welcome, cx| {
             let over = loop {
@@ -388,7 +390,7 @@ impl Welcome {
             .child(self.render_cancel(cx))
     }
 
-    fn render_approving(&self, approval: &Approval, cx: &mut Context<Self>) -> Div {
+    fn render_approving(&self, approval: &Approval<Key>, cx: &mut Context<Self>) -> Div {
         let (again, copied) = (approval.page.clone(), approval.page.clone());
         div()
             .child(self.words(format!(

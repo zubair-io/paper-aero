@@ -5,6 +5,7 @@ use crate::conversation::{Conversation, Line, News, Taken, describe};
 use crate::exchange::{COLUMN, Draw, Exchange, Redrawn, in_column, is_about};
 use crate::home::{self, Author, Client, Event, MAIN, Resync, Worker, WorkerState};
 use crate::homes::Home;
+use crate::lending::{Lending, Program};
 use crate::model_picker::ModelPicker;
 use crate::pages::{self, Go, OpenPage, Page};
 use crate::rows;
@@ -75,6 +76,7 @@ pub struct Chat {
     _picking: Subscription,
     seen: Rc<RefCell<Seen>>,
     exchange: Entity<Exchange>,
+    lending: Entity<Lending>,
     earlier: Earlier,
     /// The message you were taken to, tinted for a moment.
     marked: Option<String>,
@@ -104,7 +106,12 @@ struct Seen {
 }
 
 impl Chat {
-    pub fn new(access: Arc<Access>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        access: Arc<Access>,
+        program: Option<Program>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let conversation = cx.new(|_| Conversation::default());
         let client = Client::new(access.clone());
         let exchange = cx.new(|_| Exchange::new(client.clone(), conversation.clone()));
@@ -149,6 +156,7 @@ impl Chat {
             seen: Rc::default(),
             composer,
             exchange,
+            lending: cx.new(|cx| Lending::new(program, cx)),
             earlier: Earlier::After(0),
             marked: None,
             _watching: watching,
@@ -364,6 +372,7 @@ impl Chat {
             page,
             at,
             self.exchange.clone(),
+            self.lending.clone(),
             self.picker.read(cx).models.clone(),
             window,
             cx,

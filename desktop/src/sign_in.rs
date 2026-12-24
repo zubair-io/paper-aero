@@ -12,7 +12,6 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use ureq::http::{Request, Uri};
 
@@ -172,7 +171,14 @@ fn look_without_word(agent: &ureq::Agent, home: Home) -> Result<Found, String> {
     }
 }
 
-fn this_device() -> String {
+/// A link that lets something else on this computer in, with the proof its code needs.
+pub fn link(home: &Home, code: &str, proof: &str) -> String {
+    let (at, code) = (encoded(&home.address), encoded(code));
+    let print = (home.print.as_deref()).map_or_else(String::new, |print| format!("&print={print}"));
+    format!("{LINK}home={at}&code={code}&proof={proof}{print}")
+}
+
+pub fn this_device() -> String {
     format!("Paper Aero on {}", access::computer())
 }
 
@@ -214,29 +220,46 @@ fn trade(agent: &ureq::Agent, home: &Home, code: &str, proof: Option<&str>) -> R
 }
 
 /// A sign-in that waits for a yes on the home's page, in the browser.
-#[derive(Clone)]
-pub struct Approval {
+pub struct Approval<T> {
     home: Home,
+    /// What the code that comes back is for: it is given that and the proof that goes with it.
+    then: Then<T>,
     /// The page to say yes on.
     pub page: String,
     state: String,
     proof: String,
-    listener: Arc<TcpListener>,
+    listener: TcpListener,
     until: Instant,
 }
 
+type Then<T> = Box<dyn Fn(&Home, &str, &str) -> Result<T, String> + Send + Sync>;
+
 /// How an approval stands.
 #[derive(Debug, PartialEq)]
-pub enum Standing {
+pub enum Standing<T> {
     Waiting,
-    Approved(Key),
+    Approved(T),
     Over(String),
 }
 
 const LONGEST: Duration = Duration::from_secs(15 * 60);
 
-impl Approval {
+impl Approval<Key> {
+    /// Lets this app in.
     pub fn start(home: &Home) -> io::Result<Self> {
+        Self::start_for(home, &this_device(), |home, code, proof| {
+            trade(&access::agent(None), home, code, Some(proof))
+        })
+    }
+}
+
+impl<T> Approval<T> {
+    /// Lets something in under `name`.
+    pub fn start_for(
+        home: &Home,
+        name: &str,
+        then: impl Fn(&Home, &str, &str) -> Result<T, String> + Send + Sync + 'static,
+    ) -> io::Result<Self> {
         let connect = home
             .paths
             .connect
@@ -257,15 +280,16 @@ impl Approval {
         let page = format!(
             "{}?name={}&state={state}&challenge={challenge}&back={}",
             home.url(connect),
-            encoded(&this_device()),
+            encoded(name),
             encoded(&back)
         );
         Ok(Self {
             home: home.clone(),
+            then: Box::new(then),
             page,
             state,
             proof,
-            listener: Arc::new(listener),
+            listener,
             until: Instant::now() + LONGEST,
         })
     }
@@ -275,7 +299,7 @@ impl Approval {
     }
 
     /// Hears whether the browser came back. It may open connections it then says nothing on.
-    pub fn check(&self) -> Standing {
+    pub fn check(&self) -> Standing<T> {
         while let Ok((stream, _)) = self.listener.accept() {
             match self.hear(stream) {
                 Ok(Standing::Waiting) | Err(_) => {}
@@ -288,7 +312,7 @@ impl Approval {
         }
     }
 
-    fn hear(&self, mut stream: TcpStream) -> io::Result<Standing> {
+    fn hear(&self, mut stream: TcpStream) -> io::Result<Standing<T>> {
         stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(Duration::from_secs(1)))?;
         stream.set_write_timeout(Some(Duration::from_secs(1)))?;
@@ -308,24 +332,20 @@ impl Approval {
             say(&mut stream, "404 Not Found", "There’s nothing here.")?;
             return Ok(Standing::Waiting);
         };
-        let key = match part_of(query, "code") {
-            Some(code) => trade(&access::agent(None), &self.home, &code, Some(&self.proof)),
+        let got = match part_of(query, "code") {
+            Some(code) => (self.then)(&self.home, &code, &self.proof),
             None => Err("This computer wasn’t let in.".into()),
         };
         // The sign-in stands even if the browser has gone.
-        let _ = match &key {
-            Ok(_) => say(
-                &mut stream,
-                "200 OK",
-                "You’re signed in. Go back to Paper Aero.",
-            ),
+        let _ = match &got {
+            Ok(_) => say(&mut stream, "200 OK", "That worked. Go back to Paper Aero."),
             Err(_) => say(
                 &mut stream,
                 "200 OK",
                 "That didn’t work. Go back to Paper Aero.",
             ),
         };
-        Ok(key.map_or_else(Standing::Over, Standing::Approved))
+        Ok(got.map_or_else(Standing::Over, Standing::Approved))
     }
 }
 
@@ -348,7 +368,7 @@ fn say(stream: &mut TcpStream, status: &str, words: &str) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::access::tests::{answer, hear};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
     use std::thread;
 
     #[test]
@@ -452,12 +472,23 @@ mod tests {
         assert_eq!(standing, Standing::Waiting);
         let (standing, page) = visit(format!("code=a%20b&state={}", part("state")));
         assert_eq!(standing, Standing::Approved(Key::Renewing("next".into())));
-        assert!(page.contains("You’re signed in."));
+        assert!(page.contains("That worked."));
         let (standing, _) = visit(format!("error=denied&state={}", part("state")));
         assert_eq!(
             standing,
             Standing::Over("This computer wasn’t let in.".into())
         );
+    }
+
+    #[test]
+    fn a_link_with_a_proof_reads_back() {
+        let home = Home::at("https://home.example:8788");
+        let link = link(&home, "a b", "c1");
+        assert_eq!(
+            link,
+            "paperaero://pair?home=https%3A%2F%2Fhome%2Eexample%3A8788&code=a%20b&proof=c1"
+        );
+        assert!(matches!(place(&link), Ok(Place::Link { code, .. }) if code == "a b"));
     }
 
     #[test]

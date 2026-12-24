@@ -2,6 +2,7 @@
 use crate::access::{Access, Key};
 use crate::chat::{Chat, Homeward};
 use crate::homes::{self, Home, Homes};
+use crate::lending::Program;
 use crate::pages::{self, Go};
 use crate::select::ring;
 use crate::theme::{SANS, Theme};
@@ -146,7 +147,10 @@ impl Shell {
         // The old conversation goes first, so its box has saved its draft.
         self.chat = None;
         self.welcome = None;
-        let chat = cx.new(|cx| Chat::new(way, window, cx));
+        let program = (self.folder.as_ref())
+            .filter(|_| !way.home.is_here())
+            .and_then(|folder| Program::find(folder, &way.home));
+        let chat = cx.new(|cx| Chat::new(way, program, window, cx));
         let going = cx.subscribe_in(&chat, window, |shell, chat, event, window, cx| {
             let home = chat.read(cx).home.clone();
             shell.welcome(
@@ -219,6 +223,7 @@ impl Shell {
         }
         self.homes.forget(&home.address);
         self.save();
+        let lent = (self.folder.as_ref()).and_then(|folder| Program::find(folder, home));
         let way = self.ways.remove(&home.address);
         let (reading, home) = (self.read_key(home, cx), home.clone());
         let (keeping, name) = (self.keeping.clone(), home.key_name());
@@ -227,7 +232,17 @@ impl Shell {
                 Some(way) => way,
                 None => Arc::new(Access::new(home, reading.await, |_| {})),
             };
-            let left = cx.background_spawn(async move { way.leave() }).await;
+            let left = cx
+                .background_spawn(async move {
+                    // What this computer lent has a sign-in of its own.
+                    if let Some(program) = lent
+                        && let Err(error) = program.disconnect()
+                    {
+                        eprintln!("this computer could not be taken off the home: {error}");
+                    }
+                    way.leave()
+                })
+                .await;
             if let Err(trouble) = left {
                 eprintln!("the home could not be told that this computer left: {trouble:?}");
             }

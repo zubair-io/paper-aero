@@ -1,5 +1,6 @@
 //! The home Paper Aero talks to: the core's HTTP API, the same one the web app uses.
 use crate::access::{self, Access, Trouble, Wait};
+use crate::homes::Home;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
@@ -232,8 +233,8 @@ impl Client {
         Self { access }
     }
 
-    pub fn is_here(&self) -> bool {
-        self.access.home.is_here()
+    pub fn home(&self) -> &Home {
+        &self.access.home
     }
 
     /// Reads something. `path` starts after `/api`; `what` starts the sentence if it fails.

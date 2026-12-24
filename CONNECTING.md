@@ -19,7 +19,7 @@ How the desktop and phone apps find a Paper Aero, and how it lets them in. Whate
 
 | Path | What it is |
 | --- | --- |
-| `page` | The web app. Everything it needs is under this path |
+| `page` | The web app. It may load files, and send someone to sign in, elsewhere on the same address |
 | `api` | Where the API of `core/` is mounted |
 | `pair` | Trades a code for a key, and a used-up key for the next (step 3) |
 | `connect` | The page that lets an app in (step 2). Leave it out if there is none. The app then asks for a link |

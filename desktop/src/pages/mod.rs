@@ -7,6 +7,7 @@ mod work;
 
 use crate::chat::Chat;
 use crate::exchange::Exchange;
+use crate::lending::Lending;
 use crate::models::ModelChoices;
 use crate::theme::{LIGHT, Theme};
 use gpui::{
@@ -91,6 +92,7 @@ pub fn open(
     page: Page,
     at: Option<i64>,
     exchange: Entity<Exchange>,
+    lending: Entity<Lending>,
     models: Entity<ModelChoices>,
     window: &mut Window,
     cx: &mut Context<Chat>,
@@ -109,8 +111,9 @@ pub fn open(
             opened(page, view, window, cx)
         }
         Page::Connections => {
-            let view =
-                cx.new(|cx| connections::ConnectionsPage::new(client, conversation, window, cx));
+            let view = cx.new(|cx| {
+                connections::ConnectionsPage::new(client, conversation, lending, window, cx)
+            });
             opened(page, view, window, cx)
         }
         Page::Models => {

@@ -8,6 +8,7 @@ mod editing;
 mod exchange;
 mod home;
 mod homes;
+mod lending;
 mod markdown;
 mod model_picker;
 mod models;

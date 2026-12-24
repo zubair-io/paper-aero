@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes the .deb and the AppImage from a release build. Needs dpkg-dev, squashfs-tools, patchelf and curl.
+# Makes the .deb and the AppImage from a release build. Needs Bun, dpkg-dev, squashfs-tools, patchelf and curl.
 #
 #   cargo build --release && packaging/linux/package.sh [output folder]
 set -euo pipefail
@@ -18,12 +18,15 @@ architecture=$(dpkg --print-architecture)
 machine=$(uname -m)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+"$here/../computer.sh" "$work/paper-aero-computer"
 
 # The files both packages hold, under usr/.
 stage() {
   local usr=$1/usr
   install -Dm755 "$binary" "$usr/bin/$name"
   strip --strip-unneeded "$usr/bin/$name"
+  # Stripping this one would cut off the code at its end.
+  install -Dm755 "$work/paper-aero-computer" "$usr/bin/paper-aero-computer"
   install -Dm644 "$here/$id.desktop" "$usr/share/applications/$id.desktop"
   for size in 192 512; do
     install -Dm644 "$desktop/assets/icon/icon-$size.png" "$usr/share/icons/hicolor/${size}x$size/apps/$id.png"
@@ -49,7 +52,7 @@ Architecture: $architecture
 Maintainer: Paper Aero <zubair-io@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $linked, libvulkan1, libwayland-client0
-Recommends: mesa-vulkan-drivers | vulkan-icd, xdg-desktop-portal, xdg-utils
+Recommends: bubblewrap, mesa-vulkan-drivers | vulkan-icd, xdg-desktop-portal, xdg-utils
 Section: net
 Priority: optional
 Homepage: https://github.com/zubair-io/paper-aero

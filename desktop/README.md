@@ -15,7 +15,8 @@ What it does today:
 - Fetches earlier messages as you scroll up (or press Page Up), and goes to one message when another page asks for it.
 - Stops or tries again what you asked.
 - Notes: what is kept from the conversation, which you can correct or forget.
-- Connections: the computers, projects and data the home has, whether they work, and adding a project by picking its folder.
+- Connections: the computers, projects and data the home has, whether they work, and adding a project by picking its folder. When another computer asks to be used, you say yes or no there.
+- This computer: lets a home on another computer work on projects here, in the folders you pick, while the app is open (below).
 - Models: which ones answer, your ratings and limits, and connecting another. The one the conversation uses can be changed from the top of the window.
 - Home: opens another home, keeps the ones you know, and signs in to them (below).
 - Search with Cmd/Ctrl-F, which takes you to what it found.
@@ -52,6 +53,18 @@ The app asks for an address the first time, and opens the home it last had after
 
 The key for a home is kept in the system's keychain: Keychain, Credential Manager or the Secret Service. Without one it is only held until the app closes. Some homes change the key each time it is used, so only one copy of the app can be open. **Forget** also ends the sign-in at the home. Addresses other than this computer have to be https. `src/access.rs` has the connection and the keys, `src/sign_in.rs` the ways in.
 
+## Lending this computer
+
+Under **Connections**, **Use this computer** lets the home that is open work on projects on this one. The work is done by a program of its own, `standalone/src/computer.ts`, which the app starts and stops. It has its own key, so it can be taken off by itself. `src/lending.rs` runs it. It sees only the folders picked here, and keeps its files in a folder for each home next to the app's settings.
+
+The app looks for the program next to itself as `paper-aero-computer`, or where `PAPER_AERO_COMPUTER` says. Without it, the page doesn't offer this. To try it while you work on the app:
+
+```bash
+(cd standalone && bun build --compile src/computer.ts --outfile ../desktop/target/debug/paper-aero-computer)
+```
+
+The Linux packages hold it (`packaging/computer.sh` builds it). It needs [bubblewrap](https://github.com/containers/bubblewrap) there to shut in a worker's commands. It isn't in the Windows ones, where nothing can do that yet.
+
 ## Work on it
 
 ```bash
@@ -62,7 +75,7 @@ Colours, type and fonts come from Transit in the Maple repo: `scripts/pull-trans
 
 ## Packages
 
-`.github/workflows/desktop.yml` checks and builds all of these when `desktop/` changes, starts the Linux and Windows ones, and keeps them as artifacts of the run. On macOS it only builds and tests. Nothing is published, and **nothing is signed**: Windows SmartScreen warns before it opens the installer or the app.
+`.github/workflows/desktop.yml` checks and builds all of these when `desktop/`, `core/` or `standalone/` changes, starts the Linux and Windows ones, and keeps them as artifacts of the run. On macOS it only builds and tests. Nothing is published, and **nothing is signed**: Windows SmartScreen warns before it opens the installer or the app.
 
 | System | Files | Made by |
 | --- | --- | --- |
