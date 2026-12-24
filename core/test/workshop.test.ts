@@ -3,7 +3,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Unreadable, type Turn } from '../src/model.ts';
 import { fitted, inRoom, wholePiece, type Worker } from '../src/workers.ts';
-import { filesIn, workshop } from '../src/workshop.ts';
+import { describeShop, filesIn, workshop } from '../src/workshop.ts';
 import { call, cleanUp, folder, has, openWith, scripted } from './help.ts';
 
 afterEach(cleanUp);
@@ -11,6 +11,11 @@ afterEach(cleanUp);
 const last = (turns: Turn[]) => String(turns.findLast(({ role }) => role === 'user')!.content);
 const here = folder();
 const canShut = workshop({ folder: here }) !== null;
+
+test('a worker on a Mac is told that a server can’t be tested there, and others aren’t', () => {
+  expect(describeShop('engine', ['bun'], 'mac').about).toContain('can open a port');
+  expect(describeShop('engine', ['bun'], 'linux').about).not.toContain('can open a port');
+});
 
 describe.skipIf(!canShut)('building', () => {
   const open = (longestMs?: () => number) => {

@@ -84,6 +84,9 @@ const toolsFor = (longestMs: number) => [
 /** Swift shuts macros and packages in by itself, and that can't be done twice. */
 export const SWIFT_SHUT_IN = 'Swift on a Mac: use `swiftc -disable-sandbox` and `swift build --disable-sandbox --build-system native`. Without those, macros and packages fail here. Warnings about folders in ~/Library, saved copies of the package file or that build system mean nothing.';
 
+/** On Linux a worker has a network of its own with nothing else on it. On a Mac there's only the one everything shares. */
+const NO_PORTS = 'On this Mac no program of yours can open a port, not even for itself. A test that starts a server fails here with "Operation not permitted", and that says nothing about the code: don’t change the test for it, and say in your record that it couldn’t run here.';
+
 /** Whether this computer has a way to shut commands in. */
 export const canShut = (): boolean => findShut() !== null;
 
@@ -96,7 +99,7 @@ export function describeShop(project: string | undefined, tools: string[], syste
       : 'write and run code in a folder of its own, to build and test an app, a tool or a script',
     about: `${project ? `You work on ${project}. Your folder holds a copy of it, made from its last commit. When your work is done, the person is shown every change you made to it and decides whether it goes in, so change its files where they are, never in a second copy beside them, and leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${tools.join(', ') || 'a plain shell'}).${withPackages ? ' The packages the project has installed are in your folder too: node_modules, and the crates its Cargo.lock names. If the work needs one that isn’t there, don’t work around it: say in your record which one, so that the person can install it.' : ''}
 Build small, then run it, then build on it. Look at what a command printed before you decide it worked. Measure when a number is asked for.
-A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.${system === 'mac' && tools.includes('swiftc') ? `\n${SWIFT_SHUT_IN}` : ''}`,
+A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.${system === 'mac' ? `\n${NO_PORTS}` : ''}${system === 'mac' && tools.includes('swiftc') ? `\n${SWIFT_SHUT_IN}` : ''}`,
     tools: toolsFor(longestMs),
     looks: ['list_files', 'search_files', 'read_file'],
     readsOutside: false,
