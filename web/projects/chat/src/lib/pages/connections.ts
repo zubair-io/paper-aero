@@ -2,6 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom, type Observable } from 'rxjs';
+import { describeTime } from '../chat/lines';
 import { Conversation } from '../core/conversation';
 import { Places } from '../core/host';
 import { ModelChoices } from '../core/models';
@@ -57,8 +58,9 @@ export class ConnectionsPage {
     void this.models.load().catch(() => undefined);
   }
 
-  protected about({ system, on }: Computer): string {
-    return `${SYSTEMS[system]}, ${on ? 'on now' : 'off'}`;
+  protected about({ system, on, seen }: Computer): string {
+    const last = seen === null ? '' : `, last on ${describeTime(new Date(seen), new Date())}`;
+    return `${SYSTEMS[system]}, ${on ? 'on now' : `off${last}`}`;
   }
 
   protected nameOf(computer: string): string {
@@ -88,6 +90,14 @@ export class ConnectionsPage {
       this.http.delete<Connected>(this.places.api(`/projects/${id}/places/${computer}`)),
     );
     if (removed && this.toAdd()) await this.look();
+  }
+
+  protected letIn({ id }: Computer): void {
+    void this.take(this.http.post<Connected>(this.places.api(`/computers/${id}/let-in`), {}));
+  }
+
+  protected takeOff({ id }: Computer): void {
+    void this.take(this.http.delete<Connected>(this.places.api(`/computers/${id}`)));
   }
 
   private async take(change: Observable<Connected>): Promise<boolean> {
