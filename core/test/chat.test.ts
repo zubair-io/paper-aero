@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { useTool } from '../src/context.ts';
 import type { Model, Turn } from '../src/model.ts';
 import { ModelError } from '../src/model.ts';
-import { call, cleanUp, folder, gate, openWith, scripted } from './help.ts';
+import { call, cleanUp, folder, gate, given, openWith, scripted } from './help.ts';
 
 afterEach(cleanUp);
 
@@ -67,7 +67,7 @@ describe('sending', () => {
           write('Subject: Trip\n\nThursday is');
           await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped'))));
         }
-        expect(turns[0]!.content).toContain('1. "Book Thursday"');
+        expect(given(turns)).toContain('1. "Book Thursday"');
         write('Subject: Trip\nAlso answers: 1\n\nFriday it is.');
       }),
     );
@@ -200,7 +200,7 @@ describe('finding older things', () => {
     let system = '';
     const { chat, say } = open(
       scripted(async (turns, write) => {
-        system = String(turns[0]!.content);
+        system = given(turns);
         write('Noted.');
       }),
     );

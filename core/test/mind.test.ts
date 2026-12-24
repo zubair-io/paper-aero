@@ -2,11 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { Capability } from '../src/capability.ts';
 import type { InMind } from '../src/mind.ts';
 import type { Turn } from '../src/model.ts';
-import { call, cleanUp, everything, folder, has, openWith, scripted, until } from './help.ts';
+import { call, cleanUp, everything, folder, given, has, openWith, scripted, until } from './help.ts';
 
 afterEach(cleanUp);
 
-const system = (turns: Turn[]) => String(turns[0]!.content);
 const last = (turns: Turn[]) => String(turns.findLast(({ role }) => role === 'user')!.content);
 const device = { id: 'phone', mayConnect: true };
 type Opened = ReturnType<typeof openWith>;
@@ -44,7 +43,7 @@ describe('a question that holds work back', () => {
     expect(await (await ask(home, 'GET', '/open')).json()).toMatchObject({ unanswered: [{ title: 'Birch speed' }] });
     home.say('What else goes with it?');
     await home.idle();
-    expect(system(seen.at(-1)!)).toContain(`and they haven't answered. Nothing has started on it. If their newest message answers one, hand that work off now:\n- "Birch speed": "Is it for the Mac or the iPhone?"`);
+    expect(given(seen.at(-1)!)).toContain(`and they haven't answered. Nothing has started on it. If their newest message answers one, hand that work off now:\n- "Birch speed": "Is it for the Mac or the iPhone?"`);
   });
 
   test('is shown with all of its words, as soon as it shows', async () => {
@@ -141,7 +140,7 @@ describe('what an answer was built from', () => {
           return call('keep_notes', { notes: quote ? [{ do: 'add', about: quote.includes('tea') ? 'Tea' : 'Kitchen', says: `${quote}.`, quote }] : [] });
         }
         if (has(tools, 'follow_up')) return;
-        systems.push(system(turns));
+        systems.push(given(turns));
         write('Subject: Home\n\nGood to know.');
       }),
     );
@@ -198,7 +197,7 @@ describe('what an answer was built from', () => {
             const quote = ['I like green tea', 'The kitchen gets white tiles'].find((words) => last(turns).split('newest message')[1]?.includes(words));
             return call('keep_notes', { notes: quote ? [{ do: 'add', about: quote.includes('tea') ? 'Tea' : 'Kitchen', says: `${quote}.`, quote }] : [] });
           }
-          if (/^The task, "Shelves"/m.test(system(turns))) prompts.push(system(turns));
+          if (/^The task, "Shelves"/m.test(given(turns))) prompts.push(given(turns));
           if (has(tools, 'plan')) return call('plan', { parts: ['Look'] });
           write('All right.');
         }),

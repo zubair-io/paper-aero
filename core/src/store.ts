@@ -121,6 +121,16 @@ export class Store {
     ).reverse();
   }
 
+  /** How many messages came before this one, and how long they are together when none counts for more than `most`. */
+  sizeBefore(ord: number, place: string, most: number): { count: number; size: number } {
+    return this.db
+      .query(
+        `SELECT COUNT(*) AS count, COALESCE(SUM(MIN(LENGTH(text), ?)), 0) AS size
+         FROM messages WHERE place = ? AND ord < ? AND (state != 'replaced' OR heard > 0)`,
+      )
+      .get(most, place, ord) as { count: number; size: number };
+  }
+
   between(from: number, before: number, place = MAIN): Message[] {
     return this.withFiles(
       this.db
