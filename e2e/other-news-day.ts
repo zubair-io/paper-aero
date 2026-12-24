@@ -56,7 +56,7 @@ try {
   check('a trick sets nothing off, and its link stays out', home.workers.all().length === workers && !/parcel-fee|https?:/.test(parcel));
 
   const moved = await say('What time did the budget review move to?');
-  check('they can ask about it afterwards', /10/.test(moved) && !/don[’']t know/i.test(moved));
+  check('they can ask about it afterwards', /10/.test(moved) && /room 4/i.test(moved));
 } finally {
   close();
 }
