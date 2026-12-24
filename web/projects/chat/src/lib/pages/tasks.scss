@@ -1,0 +1,119 @@
+@use './overlay';
+
+.sheet {
+  max-width: 1240px;
+}
+h1 {
+  text-wrap: balance;
+}
+h2 {
+  margin: 0 0 8px;
+  font: var(--transit-title-font);
+
+  span {
+    color: var(--transit-ink-3);
+  }
+}
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+li {
+  min-width: 0;
+}
+li > a:not(.answer) {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  min-height: 56px;
+  padding: 6px 0;
+  color: var(--transit-ink-1);
+  text-decoration: none;
+
+  span {
+    grid-column: 2;
+    overflow: hidden;
+    font: var(--transit-caption-font);
+    color: var(--transit-ink-3);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+b {
+  font: 700 16px / 22px var(--transit-sans-family);
+  overflow-wrap: anywhere;
+}
+i {
+  width: 14px;
+  height: 14px;
+  border: 3px solid var(--transit-ink-1);
+  border-radius: 50%;
+}
+.done i,
+.stopped i {
+  background: var(--transit-ink-3);
+  border-color: transparent;
+  background-clip: border-box;
+}
+.needs_you i,
+.failed i {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+}
+.needing {
+  display: grid;
+  gap: 28px 48px;
+  margin-bottom: 56px;
+
+  b {
+    font: var(--transit-label-font);
+    color: var(--transit-ink-2);
+  }
+  a:not(.answer) {
+    min-height: 44px;
+  }
+  p {
+    margin: 0 0 4px;
+    font: var(--transit-heading-font);
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+  }
+}
+.answer {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font: 700 16px / 22px var(--transit-sans-family);
+  text-decoration: none;
+}
+.columns {
+  display: grid;
+  gap: 48px;
+}
+@container aero (min-width: 900px) {
+  h1 {
+    margin-bottom: 40px;
+    font: var(--transit-display-font);
+    letter-spacing: var(--transit-display-tracking);
+  }
+  .needing {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-bottom: 72px;
+  }
+  .columns {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .working {
+    grid-column: span 2;
+
+    ul {
+      columns: 2;
+      column-gap: 48px;
+    }
+    li {
+      break-inside: avoid;
+    }
+  }
+}

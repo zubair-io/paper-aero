@@ -5,6 +5,15 @@
   <nav aria-label="Paper Aero" [inert]="overlay() !== null">
     <aero-model-picker />
     <i class="space"></i>
+    <a [routerLink]="places.to('tasks')">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M10.5 6H20M10.5 12H20M10.5 18H20" />
+        <circle cx="5.5" cy="6" r="1.8" />
+        <circle cx="5.5" cy="12" r="1.8" />
+        <circle cx="5.5" cy="18" r="1.8" />
+      </svg>
+      <span>Tasks</span>
+    </a>
     <a [routerLink]="places.to('notes')">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4-6 4z" /></svg>
       <span>Notes</span>
@@ -69,13 +78,20 @@
     }
     @if (outOfSight().length) {
       <ul class="going" aria-label="Work going on">
-        @for (worker of outOfSight(); track worker.id) {
+        @for (worker of listed(); track worker.id) {
           <li>
             <a [routerLink]="places.to('work', worker.id)" [class.asks]="worker.state === 'needs_you'">
               <i aria-hidden="true"></i>
               <b>{{ worker.title }}</b>
               <span>{{ worker.asks ?? describe(worker) }}</span>
             </a>
+          </li>
+        }
+        @if (outOfSight().length > listed().length) {
+          <li>
+            <a class="all" [routerLink]="places.to('tasks')"
+              >See all {{ conversation.busyWorkers().length }}</a
+            >
           </li>
         }
       </ul>
@@ -90,6 +106,11 @@
       @for (id of [here.id]; track id) {
         <aero-work [id]="id" [at]="here.query['at']" />
       }
+    }
+  }
+  @case ('tasks') {
+    @defer (on immediate) {
+      <aero-tasks />
     }
   }
   @case ('notes') {

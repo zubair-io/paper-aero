@@ -30,11 +30,14 @@ import { Notes } from '../pages/notes';
 import { PhotoView } from '../pages/photo';
 import { PluginsPage } from '../pages/plugins';
 import { Search } from '../pages/search';
+import { Tasks } from '../pages/tasks';
 import { Work } from '../pages/work';
 import { TalkPage } from '../voice/talk-page';
 import { Said } from './said';
 import { describeState } from './work-state';
 
+/** More than this above the box would push the conversation away. */
+const MOST_LISTED = 3;
 const NEAR_END = 120;
 const NEAR_START = 600;
 /** Wide enough for the conversation to stay next to a worker you opened. */
@@ -42,6 +45,7 @@ const ROOM_FOR_TWO = 1100;
 
 const PAGES: Readonly<Record<string, string>> = {
   work: 'Work',
+  tasks: 'Tasks',
   notes: 'Notes',
   connections: 'Connections',
   models: 'Models',
@@ -69,6 +73,7 @@ const PAGES: Readonly<Record<string, string>> = {
     Said,
     Search,
     TalkPage,
+    Tasks,
     Work,
   ],
   templateUrl: './chat-page.html',
@@ -110,6 +115,12 @@ export class PaperAero {
   protected readonly outOfSight = computed(() =>
     this.conversation.busyWorkers().filter(({ id }) => !this.inSight().has(id)),
   );
+  /** The ones that need you first. */
+  protected readonly listed = computed(() => {
+    const all = this.outOfSight();
+    const needing = all.filter(({ state }) => state === 'needs_you');
+    return [...needing, ...all.filter((worker) => !needing.includes(worker))].slice(0, MOST_LISTED);
+  });
   private readonly inSight = signal<ReadonlySet<string>>(new Set());
   protected readonly marked = signal<string | null>(null);
   /** A page on top of the conversation. */

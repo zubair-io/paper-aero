@@ -277,6 +277,19 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await until('the box is ready to type in', () => box(mac).evaluate((el) => el === document.activeElement));
   });
 
+  await check('every task is on one page, which has its own address', async () => {
+    await mac.getByRole('link', { name: 'Tasks' }).click();
+    await mac.locator('aero-tasks').getByRole('heading', { name: 'One task going' }).waitFor();
+    await mac.reload();
+    await mac.locator('aero-tasks').getByRole('link', { name: /Fast RAW opening/ }).waitFor();
+    await mac.screenshot({ path: join(shots, 'mac-6-tasks.png') });
+    await phone.goto(mac.url());
+    await phone.locator('aero-tasks').getByRole('link', { name: /Fast RAW opening/ }).waitFor();
+    await phone.screenshot({ path: join(shots, 'phone-6-tasks.png') });
+    await mac.getByRole('link', { name: 'Close' }).click();
+    await mac.locator('aero-tasks').waitFor({ state: 'detached' });
+  });
+
   await check('a changed target reaches the worker, and the old one is still known', async () => {
     await say(mac, 'Actually, change the performance target to 200 ms.');
     await mac.getByText('the worker knows').waitFor();
