@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { useTool } from '../src/context.ts';
 import type { Model, Turn } from '../src/model.ts';
 import { ModelError } from '../src/model.ts';
 import { call, cleanUp, folder, gate, openWith, scripted } from './help.ts';
@@ -223,6 +224,15 @@ describe('finding older things', () => {
     const asked = home.say('Which network did I say first?');
     await home.idle();
     expect(home.store.answerTo(asked.id)).toMatchObject({ text: 'It changed twice.\n\nWi-Fi came first.', subject: 'Network' });
+  });
+
+  test('a search with a word too many still finds what shares the others, and says so', () => {
+    const { store, say } = open(null);
+    say('The train back from Ghent broke down near Aalst.');
+    const search = (words: string) => useTool(store, call('search_conversation', { words }).toolCalls![0]!, null);
+    expect(search('train Ghent')).toStartWith('2');
+    expect(search('train breakdown location Ghent')).toMatch(/^Nothing has all of these words\. .*\n.*Aalst/);
+    expect(search('submarine')).toBe('Nothing found.');
   });
 
   test('odd search words are harmless', () => {
