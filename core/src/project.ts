@@ -75,6 +75,20 @@ export class Copy {
     };
   }
 
+  /**
+   * Clears the copy away when it holds nothing beyond `commit`, or beyond what it was made from. Whatever else is in
+   * there keeps it, except what git ignores and what a build makes. The next `open` makes a new one.
+   */
+  async clear(commit?: string): Promise<boolean> {
+    const base = await this.base();
+    const { tree, left } = await this.tree(base);
+    if (left.length || tree !== (await this.git(['rev-parse', `${commit ?? base}^{tree}`]))) return false;
+    // The history goes first, so that a copy cut off halfway is made again and never taken for changes.
+    rmSync(this.history, { recursive: true, force: true });
+    rmSync(this.place, { recursive: true, force: true });
+    return true;
+  }
+
   /** Puts in exactly the commit that was shown, only on top of what it was made from. */
   async merge({ commit, base, branch }: Pick<Offer, 'commit' | 'base' | 'branch'>): Promise<Merged> {
     const theirs = (args: string[]) => git(['-C', this.project.path, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], { own: true });

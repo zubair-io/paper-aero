@@ -67,6 +67,26 @@ describe.skipIf(!probe)('working on a project', () => {
     expect((await yes(asked.input)).said).toContain('on main, as');
   });
 
+  test('the copy goes once all of it is in, stays when something was left behind, and is made anew for more work', async () => {
+    const { at, use, ask, yes, copies, place } = open();
+    const isThere = () => [place, join(copies, '.history/1-fix-adding')].map((path) => existsSync(path));
+    await use('run', { command: 'mkdir out; echo x > out/built' });
+    expect(await ask()).toBeNull();
+    expect(isThere()).toEqual([false, false]);
+    await use('change_file', { path: 'src/add.ts', old: 'a - b', new: 'a + b' });
+    const first = (await ask())!;
+    expect(isThere()).toEqual([true, true]);
+    await yes(first.input);
+    expect(isThere()).toEqual([false, false]);
+    expect((await yes(first.input)).said).toContain('on main, as');
+
+    expect(await use('read_file', { path: 'src/add.ts' })).toContain('a + b');
+    await use('run', { command: 'echo note > notes.txt; ln -s /etc/passwd out-link' });
+    await yes((await ask())!.input);
+    expect(existsSync(join(at, 'notes.txt'))).toBe(true);
+    expect(isThere()).toEqual([true, true]);
+  });
+
   test('what was never committed stays behind, and nothing of the project can be reached from the copy', async () => {
     const { at, use, copies, place } = open();
     expect(await use('list_files', { path: '.' })).not.toContain('.env');
