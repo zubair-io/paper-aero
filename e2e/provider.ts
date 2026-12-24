@@ -64,6 +64,9 @@ function act(tools: string[], words: string, all: string): Call | Words | null {
     return { answer: 'Tea with Ann is on Friday at 15:00, after [the dentist](http://127.0.0.1:8798/events/7).' };
   }
   if (/The task, .{0,2}Put tea with Ann in my calendar/.test(all)) return tools.includes('plan') ? { name: 'plan', input: { parts: ['Tea on Friday'] } } : { answer: 'Tea with Ann is in your calendar, Friday at 15:00.' };
+  if (tools.includes('set_later') && /^Remind me/.test(words)) {
+    return { name: 'set_later', input: /every day/.test(words) ? { kind: 'reminder', what: 'Water the tomatoes', in_seconds: 86_400, repeat: 'daily' } : { kind: 'reminder', what: 'Call the dentist', in_seconds: 4 } };
+  }
   if (tools.includes('hand_off') && /^Put tea/.test(words)) {
     return { name: 'hand_off', input: { title: 'Tea on Friday', task: 'Put tea with Ann in the calendar on Friday, after what is there.', difficulty: 1, needs: ['plugin:calendar'] } };
   }
@@ -102,6 +105,7 @@ function fix(tools: string[], words: string, all: string): Call | Words | null {
 
 function afterwards(name: string): Words {
   if (name === 'hand_off') return { answer: 'Subject: Maple Preview\n\nA worker is on it. It will cover launch, embedded previews, memory and rendering, then the risks and a plan to test them. Transit it is, for all your apps.' };
+  if (name === 'set_later') return { answer: 'Subject: Reminders\n\nIt’s set, and it comes by itself.' };
   if (name === 'tell_worker') return { answer: 'Subject: Maple Preview\n\nThe target is 200 ms now, and the worker knows.' };
   return { answer: 'Subject: Maple Preview\n\nI’ll work the iPad in.' };
 }

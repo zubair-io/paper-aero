@@ -8,6 +8,7 @@ What it does now:
 
 - **One conversation.** Send as many messages as you like. Each is answered on its own, and it carries on where it was after a restart.
 - **Workers.** Longer work goes to a worker beside the conversation. Open one to read along and talk to it. Change a target in the conversation and the worker rewrites only what that touches.
+- **Later.** Ask for a timer, a reminder, or work at a set time, once or every hour, day, weekday, week or month. The Later page shows what is set and cancels it. What came due while Paper Aero was off is said once, when it's back. An open page shows it right away. Nothing notifies a phone by itself: an app around Paper Aero can, from `listen()`, where a message that came by itself is marked `news`.
 - **Notes.** It keeps what you said is true, what was true before, and your own words as proof. Edit or forget any of them.
 - **The web.** Workers can read pages, as plain text, and search Wikipedia, or the whole web if you add a [Brave Search](https://brave.com/search/api/) key as `BRAVE_SEARCH_KEY`. A finished piece is checked before you see it: facts are looked up and linked, and the rest is marked as unchecked. Set `LOOK_UP=no` to keep workers off the web. They only open links they were shown, on the public web.
 - **Building.** Set `BUILD_FOLDER` and workers can write and run code. Each gets a folder of its own in there. The operating system shuts its commands in: no network, no reading your files, no changing anything else. It uses `sandbox-exec` on a Mac and [bubblewrap](https://github.com/containers/bubblewrap) on Linux, and stays off without them. The Docker image has no bubblewrap yet.
@@ -24,7 +25,7 @@ What it does now:
 | `desktop/` | Paper Aero for Mac, Windows and Linux, drawn with GPUI. A client of the same API as the web app. See [desktop/README.md](desktop/README.md) |
 | `e2e/` | Browser checks, and a real conversation with a real model |
 
-An app that hosts Paper Aero uses the first two and brings its own sign-in, address and models. It gives each person a folder, and that folder is the whole of their Paper Aero. An app that already has something that runs its background work can hand in a `runner`, which then decides when workers run. Paper Aero keeps the record of the work either way.
+An app that hosts Paper Aero uses the first two and brings its own sign-in, address and models. It gives each person a folder, and that folder is the whole of their Paper Aero. An app that already has something that runs its background work can hand in a `runner`, which then decides when workers run and keeps the time for what is set for later. Paper Aero keeps the record either way.
 
 ## Try it on this computer
 

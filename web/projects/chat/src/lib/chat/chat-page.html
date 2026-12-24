@@ -9,6 +9,13 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4-6 4z" /></svg>
       <span>Notes</span>
     </a>
+    <a [routerLink]="places.to('later')">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="8.5" />
+        <path d="M12 7v5l3.5 2" />
+      </svg>
+      <span>Later</span>
+    </a>
     <a [routerLink]="places.to('connections')">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M8.3 10.8 15.7 7M8.3 13.2l7.4 3.8" />
@@ -95,6 +102,11 @@
   @case ('notes') {
     @defer (on immediate) {
       <aero-notes />
+    }
+  }
+  @case ('later') {
+    @defer (on immediate) {
+      <aero-later />
     }
   }
   @case ('connections') {

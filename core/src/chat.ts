@@ -6,18 +6,22 @@ import { asksForMore, findFollowUp, findUnsaid, mayNeedMore, namedProjects, name
 import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
+import { describeLater, ringing, type Later, type Laters } from './later.ts';
 import { ModelError, Unreadable, type ToolCall, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
+import { describeTime } from './time.ts';
 import { cleaned } from './web.ts';
 import { plainAnswer, readingFor, SHUT_IN, taskOf, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
 
 export type Update =
-  | { type: 'message'; message: Message }
+  /** `news` is set when it came by itself and isn't an answer, so an app can let them know. */
+  | { type: 'message'; message: Message; news?: true }
   | { type: 'words'; id: string; from: number; text: string }
   | { type: 'draft'; draft: Draft; device: string }
   | { type: 'notes' }
   | { type: 'connected' }
+  | { type: 'laters' }
   | WorkerUpdate;
 
 interface Working {
@@ -44,6 +48,7 @@ const difficultyOf = (input: Record<string, unknown>): number => Math.min(5, Mat
 const CANT_SAY = /\b(i (don['’]t|do not) (know|have|see|recall)|i (can['’]t|cannot|couldn['’]t) (see|find|tell)|(not|never|isn['’]t|wasn['’]t) (been )?(mentioned|included|given|stated)|no .{1,60} (was|were|is) (mentioned|included|given|stated))\b/i;
 const lookAgain = (places: Capability[]): string =>
   `You said you can't tell. A worker's report leaves things out, so what they want may still be where a worker can look: ${places.map(({ name, summary }) => `${name} (${summary})`).join('; ')}. If it could be there, call hand_off now with that in needs and say in one sentence that you're having it looked up. If it couldn't, answer again.`;
+const SET_EARLIER = 'They set this up earlier, for this moment. Do it once, now. Setting the time and any repeating is already done.';
 const RETRY_AFTER_MS = [1_000, 4_000];
 /** A short message that only tells it to do something. Once that is said and done, more words only repeat it. */
 const isOneAsk = (text: string) => !text.includes('?') && text.length < 160 && text.trim().split(/[.!]\s+|\n+/).length <= 2;
@@ -64,6 +69,7 @@ export class Chat {
     private readonly desk: Desk,
     private readonly notes: Notes,
     private readonly workers: Workers,
+    private readonly laters: Laters,
     private readonly able: () => Capability[],
     private readonly announce: (update: Update) => void,
     private readonly retryAfter: number[] = RETRY_AFTER_MS,
@@ -165,6 +171,7 @@ export class Chat {
       notes: this.notes.forText(question.text),
       workers: this.workers.lately(),
       worker: worker && this.workers.withLive(this.workers.get(worker.id)!),
+      laters: this.laters.all(),
       capabilities: this.capabilities,
       context: choice.model.context,
     };
@@ -319,6 +326,27 @@ export class Chat {
     }
   }
 
+  /** What was set for now. Work gets what it would have got if they had asked for it now. False when there is no room for it yet. */
+  happen(later: Later, late: string): boolean {
+    this.announce({ type: 'laters' });
+    if (later.kind !== 'work') {
+      const message = this.store.post({ place: MAIN, author: 'chat', text: ringing(later, late), subject: later.what ? nameOf(later.what) : 'Timer' });
+      this.announce({ type: 'message', message, news: true });
+      return true;
+    }
+    const question = this.store.message(later.question)!;
+    const { difficulty, tz } = later;
+    const can = this.known(later.needs);
+    const { now, after } = this.workers.inTurns(can);
+    const alone = this.workers.carriesOut(now);
+    const [title, words] = alone ? [nameOf(later.own), later.own] : [nameOf(later.what), later.words];
+    const task = `${SET_EARLIER}\n\n${alone ? later.own : later.what}`;
+    const worker = after
+      ? this.workers.startInTurns({ title, task, question, difficulty, tz }, { now, after }, words)
+      : this.workers.start({ title, task: taskOf(task, words), question, difficulty, tz, can: !this.workers.goesTo(now) && this.workers.carriesOut(can) ? [...can, SHUT_IN] : can });
+    return typeof worker !== 'string';
+  }
+
   /** Asked as a separate small form, because a model that is busy handing work off doesn't stop to wonder. */
   private async unsaid(calls: ToolCall[], question: Message, words: string, signal: AbortSignal): Promise<string | null> {
     const starting = calls.find((call) => call.function.name === 'hand_off' && !this.wasAsked(question, asText(readArguments(call)['ask_first'])));
@@ -349,7 +377,7 @@ export class Chat {
 
   /** What was said just before, newest first: every answer that was a question, with the message it was about. */
   private exchange(question: Message): [Message, Message][] {
-    const said = this.store.before(question.ord, 20, question.place).filter(({ worker }) => !worker).toReversed();
+    const said = this.store.before(question.ord, 20, question.place).filter(({ worker, author, replyTo }) => !worker && (author !== 'chat' || replyTo)).toReversed();
     const pairs: [Message, Message][] = [];
     for (let i = 0; i + 1 < said.length; i += 2) {
       const [answer, about] = [said[i]!, said[i + 1]!];
@@ -470,6 +498,18 @@ export class Chat {
           said: `A worker has started on “${title}”.`,
           title,
         };
+      }
+      case 'set_later': {
+        const later = this.laters.set({ ...input, needs: this.known(asList(input['needs']).map(asText)) }, { question: question.id, words, own: this.onlyTheirWords(question), tz });
+        if (typeof later === 'string') return { content: later };
+        this.announce({ type: 'laters' });
+        return { content: `Set. ${describeLater(later)}. Tell them in one sentence, with the time.`, said: `It’s set for ${describeTime(new Date(later.due), later.tz)}.`, title: later.what ? nameOf(later.what) : 'Timer' };
+      }
+      case 'cancel_later': {
+        const gone = this.laters.cancel(Number(input['number']));
+        if (!gone) return { content: 'Nothing with that number is set.' };
+        this.announce({ type: 'laters' });
+        return { content: `Cancelled: ${describeLater(gone)}. Tell them in one sentence.`, said: 'That’s cancelled.', title: gone.what ? nameOf(gone.what) : 'Timer' };
       }
       case 'tell_worker': {
         const worker = this.workers.byNumber(number);

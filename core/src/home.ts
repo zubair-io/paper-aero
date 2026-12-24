@@ -7,6 +7,7 @@ import { openDatabase } from './db.ts';
 import { Desk, type Connect, type HostConnection } from './desk.ts';
 import { FileStore } from './files.ts';
 import { createHandler, type Handler } from './handler.ts';
+import { Laters } from './later.ts';
 import { Lock } from './lock.ts';
 import { Notes } from './notes.ts';
 import { Plugins } from './plugins.ts';
@@ -34,7 +35,7 @@ export interface HomeOptions {
   projects?: ProjectsOptions;
   /** What to call this computer. */
   computer?: string;
-  /** Decides when workers run. Only for an app that already has something that does. */
+  /** Decides when workers run and keeps the time for what is set for later. Only for an app that already has something that does. */
   runner?: Runner;
   /** For tests. */
   connect?: Connect;
@@ -49,6 +50,7 @@ export interface Home extends Handler {
   desk: Desk;
   notes: Notes;
   workers: Workers;
+  laters: Laters;
   plugins: Plugins;
   projects: Projects;
   chat: Chat;
@@ -87,13 +89,15 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
   const able = () => [...capabilities, ...projects.capabilities(), ...plugins.capabilities()];
   const connected = new Connected(plugins, projects, capabilities, computer);
   const workers = new Workers(store, desk, notes, able, announce, retryAfter, runner);
-  const chat = new Chat(store, files, desk, notes, workers, able, announce, retryAfter);
+  const laters: Laters = new Laters(store.db, (later, late) => chat.happen(later, late), runner);
+  const chat: Chat = new Chat(store, files, desk, notes, workers, laters, able, announce, retryAfter);
   const voiceModels = new VoiceModels(folder, download, download ? 0 : 1);
-  const handler = createHandler({ store, chat, files, desk, notes, workers, plugins, projects, connected, voiceModels, announce, listen });
+  const handler = createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, connected, voiceModels, announce, listen });
 
   chat.resume();
   notes.resume();
   workers.resume();
+  laters.resume();
 
   return {
     store,
@@ -101,6 +105,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
     desk,
     notes,
     workers,
+    laters,
     plugins,
     projects,
     chat,
@@ -117,6 +122,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
       chat.close();
       notes.stop();
       workers.close();
+      laters.close();
       desk.close();
       plugins.close();
       store.db.close();

@@ -217,6 +217,23 @@ const MIGRATIONS = [
     at INTEGER NOT NULL
   );
   `,
+  `
+  CREATE TABLE laters (
+    id TEXT PRIMARY KEY,
+    number INTEGER NOT NULL UNIQUE,
+    kind TEXT NOT NULL CHECK (kind IN ('timer', 'reminder', 'work')),
+    what TEXT NOT NULL,
+    repeat TEXT,
+    due INTEGER NOT NULL,
+    first INTEGER NOT NULL,
+    tz TEXT NOT NULL,
+    question TEXT NOT NULL REFERENCES messages(id),
+    words TEXT NOT NULL,
+    own TEXT NOT NULL,
+    needs TEXT NOT NULL,
+    difficulty INTEGER NOT NULL
+  );
+  `,
 ];
 
 export function openDatabase(path: string): Database {

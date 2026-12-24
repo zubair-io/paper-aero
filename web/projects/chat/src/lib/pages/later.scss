@@ -1,0 +1,35 @@
+@use './overlay';
+
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+li {
+  padding-bottom: 20px;
+}
+p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.when {
+  font: var(--transit-title-font);
+}
+.what {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font: var(--transit-caption-font);
+  color: var(--transit-ink-2);
+}
+.actions button {
+  min-height: 44px;
+  font: var(--transit-label-font);
+  color: inherit;
+}

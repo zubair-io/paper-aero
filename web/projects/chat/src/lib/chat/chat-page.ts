@@ -25,6 +25,7 @@ import { toLines } from './lines';
 import { ModelPicker } from './model-picker';
 import { ConnectionsPage } from '../pages/connections';
 import { DocumentView } from '../pages/document';
+import { LaterPage } from '../pages/later';
 import { ModelsPage } from '../pages/models';
 import { Notes } from '../pages/notes';
 import { PhotoView } from '../pages/photo';
@@ -43,6 +44,7 @@ const ROOM_FOR_TWO = 1100;
 const PAGES: Readonly<Record<string, string>> = {
   work: 'Work',
   notes: 'Notes',
+  later: 'Later',
   connections: 'Connections',
   models: 'Models',
   plugins: 'Plug-ins',
@@ -61,6 +63,7 @@ const PAGES: Readonly<Record<string, string>> = {
     DocumentView,
     ModelPicker,
     ConnectionsPage,
+    LaterPage,
     ModelsPage,
     Notes,
     PhotoView,

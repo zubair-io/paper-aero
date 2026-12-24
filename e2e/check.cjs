@@ -391,6 +391,33 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await projects.getByRole('button', { name: `Add ${at}` }).waitFor();
   });
 
+  await check('a reminder comes by itself on every device, and what is set can be seen and cancelled', async () => {
+    const say = async (page, words) => {
+      await box(page).fill(words);
+      await box(page).press('Enter');
+    };
+    await mac.goto(origin);
+    await phone.goto(`${origin}/later`);
+    await phone.getByText('Nothing is set.').waitFor();
+    await say(mac, 'Remind me to call the dentist');
+    await phone.getByText('Call the dentist').waitFor();
+    await mac.getByText('Reminder: Call the dentist.').waitFor();
+    await phone.getByText('Nothing is set.').waitFor();
+    await say(mac, 'Remind me every day to water the tomatoes');
+    await phone.getByText('Reminder, every day').waitFor();
+    await mac.getByRole('link', { name: 'Later' }).click();
+    assert.equal(new URL(mac.url()).pathname, '/later');
+    await mac.reload();
+    await mac.getByText('Water the tomatoes').waitFor();
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-18-later.png') });
+    await phone.screenshot({ path: join(shots, 'phone-18-later.png') });
+    await mac.getByRole('button', { name: 'Cancel Water the tomatoes' }).click();
+    await phone.getByText('Nothing is set.').waitFor();
+    await mac.goBack();
+    await box(mac).waitFor();
+  });
+
   await check('a plug-in can be connected, reads by itself, and asks before it changes anything', async () => {
     const events = () => fetch('http://127.0.0.1:8798').then((r) => r.json());
     await mac.goto(origin);
