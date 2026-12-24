@@ -17,6 +17,8 @@ export interface Offer {
   /** Files that run by themselves once they're in, outside the walls the worker had. */
   runs: string[];
   left: string[];
+  /** Tests that were there before and that this changes or takes away. */
+  tests: string[];
 }
 
 /** How a copy stands, for the same project on another computer. */
@@ -34,6 +36,8 @@ const MOST_KNOWN = 1_000;
 const PACKED = 'refs/heads/paper-aero-now';
 const GENERATED = new Set(['node_modules', '.build', 'dist', 'target']);
 const RUNS_BY_ITSELF = /(^|\/)(\.github\/|\.gitlab-ci|\.husky\/|\.vscode\/|\.idea\/|\.envrc$|\.gitattributes$|\.gitmodules$|package\.json$|Makefile$|Dockerfile|build\.rs$|\.npmrc$|bunfig\.toml$|conftest\.py$|setup\.py$|[^/]+\.(xcodeproj|xcscheme)(\/|$))/i;
+
+const IS_TEST = /(^|\/)(tests?|specs?|__tests__|e2e)\/|[._-](test|spec)s?\.[^/]+$|(^|\/)test_[^/]+$|Tests?\.\w+$/;
 
 interface Entry {
   mode: string;
@@ -77,7 +81,13 @@ export class Copy {
       diff: await this.git(['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--stat', '--patch', base, commit]),
       runs: changed.filter((path) => RUNS_BY_ITSELF.test(path)),
       left,
+      tests: (await this.git(['diff', '--name-only', '--no-renames', '--diff-filter=MD', '-z', base, commit])).split('\0').filter((path) => IS_TEST.test(path)),
     };
+  }
+
+  /** A file as it was before the worker began, or null when it wasn't there. */
+  async before(path: string): Promise<string | null> {
+    return this.git(['show', `${await this.base()}:${path}`]).catch(() => null);
   }
 
   /**
@@ -186,7 +196,8 @@ export class Copy {
     return new Set(out.split('\0').filter(Boolean));
   }
 
-  private base(): Promise<string> {
+  /** The commit the copy was made from. */
+  base(): Promise<string> {
     return this.git(['rev-parse', 'refs/paper-aero/base']);
   }
 
@@ -239,6 +250,11 @@ export class Mirror {
       rmSync(file, { force: true });
     }
     if ((await this.git(['rev-parse', '--verify', PACKED])) !== commit) throw new Error('What came isn’t what was sent.');
+    await this.show(commit);
+  }
+
+  /** Makes the folder the same as a commit there is here. */
+  async show(commit: string): Promise<void> {
     await this.git(['--work-tree', this.place, 'read-tree', '--reset', '-u', commit], { env: { GIT_INDEX_FILE: join(this.history, 'mirrored') } });
   }
 

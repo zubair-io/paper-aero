@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { commandOf, firstError, noteOf, type Checked } from './check.ts';
 import type { After, Ask, Capability, Use } from './capability.ts';
 import type { System, Task } from './computers.ts';
 import { findFiles, sentSize, type FileNow } from './step-files.ts';
@@ -29,6 +30,7 @@ export interface Shop extends Capability {
 type Shut = (inside: string, command: string) => string[];
 
 const TIMEOUT_MS = 120_000;
+const CHECK_TIMEOUT_MS = 600_000;
 const MOST_OUTPUT = 5_000;
 const MOST_READ = 9_000;
 const MOST_FILE = 200_000;
@@ -153,11 +155,54 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
     return new Mirror(project!, join(at, 'history'), place);
   };
 
-  const runIn = async (place: string, command: string, signal: AbortSignal) => {
+  const runIn = async (place: string, command: string, signal: AbortSignal, most = timeoutMs) => {
     if (!command) throw new Refused('There was no command.');
-    const { code, output, late } = await run(shut(place, command), place, timeoutMs, signal);
+    const { code, output, late } = await run(shut(place, command), place, most, signal);
     const how = late ? 'was stopped because it took too long' : code === 0 ? 'worked' : `failed with ${code}`;
-    return { how, said: `It ${how}.\n${output || '(It printed nothing.)'}` };
+    return { how, output, late, said: `It ${how}.\n${output || '(It printed nothing.)'}` };
+  };
+
+  /** What came of each check, by the commit it was run on. */
+  const checks = new Map<string, Checked>();
+  /** Whether a check fails on the project as it was, by the commit it was made from. */
+  const failedBefore = new Map<string, boolean>();
+
+  /**
+   * Runs the project's own check on exactly what would go in, in a folder the worker can't reach. The command is the one
+   * from before the work. When it fails, it's run without the work as well, because only then does it say something.
+   */
+  const checkOf = async (worker: Worker, signal: AbortSignal): Promise<Checked | null> => {
+    const copy = await copyFor(worker);
+    const command = (await commandOf((path) => copy.before(path), systemHere())) ?? '';
+    if (!command) return { how: 'none', command, said: '' };
+    try {
+      const base = await copy.base();
+      const mirror = mirrorFor(worker);
+      const pack = await copy.pack(await mirror.known());
+      if (!pack) return { how: 'unable', command, said: 'The project’s history was changed meanwhile.' };
+      const known = checks.get(`${worker.id} ${pack.commit}`);
+      if (known) return known;
+      await mirror.become(pack);
+      const { how, output, late } = await runIn(mirror.place, command, signal, CHECK_TIMEOUT_MS);
+      const wasBroken = async () => {
+        const key = `${worker.id} ${base}`;
+        if (!failedBefore.has(key)) {
+          await mirror.show(base);
+          failedBefore.set(key, (await runIn(mirror.place, command, signal, CHECK_TIMEOUT_MS)).how !== 'worked');
+        }
+        return failedBefore.get(key)!;
+      };
+      const checked: Checked = how === 'worked'
+        ? { how: 'passed', command, said: '' }
+        : late
+          ? { how: 'unable', command, said: 'It took more than ten minutes.' }
+          : { how: (await wasBroken()) ? 'before' : 'failed', command, said: firstError(output) };
+      checks.set(`${worker.id} ${pack.commit}`, checked);
+      return checked;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return { how: 'unable', command, said: error instanceof Error ? error.message.replaceAll(root, '') : 'unknown reason' };
+    }
   };
 
   /** Tidying up is never a reason for the work to fail. */
@@ -272,6 +317,7 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
       ].join('\n\n');
     },
     ...(project && {
+      check: checkOf,
       known: async (worker: Worker) => mirrorFor(worker).known(),
       pack: async (worker: Worker, known: string[]) => (await copyFor(worker)).pack(known),
       async tryOut(worker: Worker, pack: Pack, command: string, signal: AbortSignal) {
@@ -279,13 +325,15 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
         await mirror.become(pack);
         return (await runIn(mirror.place, command, signal)).said;
       },
-      async whenDone(worker: Worker): Promise<Ask | null> {
+      async whenDone(worker: Worker, signal = new AbortController().signal): Promise<Ask | null> {
         const copy = await copyFor(worker);
         const offer = await copy.offer(worker.title, worker.summary ?? '');
         if (!offer) await clear(worker, copy);
+        if (!offer) return null;
         const wrong = failed.get(worker.id);
-        const ask = offer && asking(project, offer);
-        return ask && { ...ask, mind: [...ask.mind, ...(wrong ? [wrong] : [])] };
+        const checked = await checkOf(worker, signal);
+        const ask = asking(project, offer);
+        return { ...ask, mind: [...ask.mind, ...(checked ? [noteOf(checked)] : []), ...(wrong ? [wrong] : [])] };
       },
       async afterYes(input: Record<string, unknown>, { worker }: Use): Promise<After> {
         const copy = await copyFor(worker);
@@ -318,10 +366,12 @@ export async function carryOut(shop: Shop, task: Task, worker: Worker, signal: A
       return shop.filesFor!(worker, task.texts);
     case 'filesNow':
       return shop.filesNow!(worker, task.paths, task.room);
+    case 'check':
+      return shop.check!(worker, signal);
     case 'receipt':
       return shop.receipt!(worker);
     case 'whenDone':
-      return shop.whenDone!(worker);
+      return shop.whenDone!(worker, signal);
     case 'afterYes':
       return shop.afterYes!(task.input, { worker, signal });
     case 'known':
@@ -337,12 +387,13 @@ export async function carryOut(shop: Shop, task: Task, worker: Worker, signal: A
 
 export const asCode = (command: string): string => `\`${command.replace(/\s+/g, ' ').replaceAll('`', "'").slice(0, 120)}\``;
 
-function asking(project: Project, { commit, base, branch, files, diff, runs, left }: Offer): Ask {
+function asking(project: Project, { commit, base, branch, files, diff, runs, left, tests }: Offer): Ask {
   return {
     question: `Put ${files === 1 ? 'this change to 1 file' : `these changes to ${files} files`} in ${project.name}?`,
     detail: diff,
     mind: [
       ...(runs.length ? [`These can run commands by themselves on this computer once they’re in: ${runs.slice(0, 8).join(', ')}${runs.length > 8 ? ` and ${runs.length - 8} more` : ''}`] : []),
+      ...(tests.length ? [`It changes tests that were there: ${tests.slice(0, 8).join(', ')}${tests.length > 8 ? ` and ${tests.length - 8} more` : ''}`] : []),
       ...(left.length ? [`Left out. ${left.slice(0, 8).join('; ')}`] : []),
     ],
     yes: 'Put it in',

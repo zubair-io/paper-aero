@@ -60,7 +60,7 @@ function other(home: Home, folders: string[], device = program, isOld = false) {
     const url = new URL(`http://home${path}`);
     const answer = await home.handle(new Request(url.href, { ...init, signal: line.signal }), url.pathname, device);
     // One from before a kind of task was there reads its name as nothing it knows.
-    const older = new TransformStream<Uint8Array, Uint8Array>({ transform: (bytes, to) => to.enqueue(new TextEncoder().encode(new TextDecoder().decode(bytes).replaceAll('"filesFor"', '"unheardOf"'))) });
+    const older = new TransformStream<Uint8Array, Uint8Array>({ transform: (bytes, to) => to.enqueue(new TextEncoder().encode(new TextDecoder().decode(bytes).replaceAll(/"do":"(filesFor|check)"/g, '"do":"unheardOf"'))) });
     return isOld && answer.body ? new Response(answer.body.pipeThrough(older), answer) : answer;
   };
   const lent = lend({ call, folders: () => folders, copies: folder(), name: 'Study', retryMs: 20, tell: (state, why) => told.push(why && state === 'ended' ? `${state}: ${why}` : state) });
@@ -174,13 +174,14 @@ describe.skipIf(!canShut())('work on another computer', () => {
     expect(readFileSync(join(at, 'sum.sh'), 'utf8')).toContain('+');
   });
 
-  test('says which files are there, and one that is too old for that only does without', async () => {
+  test('says which files are there and what the project’s own check says, and one that is too old for that only does without', async () => {
     for (const isOld of [false, true]) {
       const here = open();
       const there = other(here.home, [repository('calculator')], program, isOld);
       await letIn(here, there);
       const [build] = here.home.projects.capabilities();
       expect(await build!.filesFor!(worker, ['Fix sum.sh'])).toEqual(isOld ? null : { count: 1, found: [{ path: 'sum.sh', size: 21 }] });
+      expect(await build!.check!(worker, new AbortController().signal)).toEqual(isOld ? null : { how: 'none', command: '', said: '' });
       expect(await build!.filesNow!(worker, ['sum.sh'], 100)).toEqual([{ path: 'sum.sh', size: 21, text: 'echo $(($1 - $2))\n' }]);
     }
   });
@@ -309,7 +310,7 @@ describe.skipIf(!canShut())('a change that is tried on another computer', () => 
     await on('Study', 'exit 1');
     expect(((await shop().whenDone!(worker)) as Ask).mind).toContain('The last thing it ran on Study failed with 1: exit 1');
     await on('Study', 'true');
-    expect(((await shop().whenDone!(worker)) as Ask).mind).toEqual([]);
+    expect(((await shop().whenDone!(worker)) as Ask).mind).toEqual([expect.stringContaining('Nothing was checked by Paper Aero itself')]);
   });
 
   test('says so when that computer is off, wrong or the worker’s own, and the work goes on', async () => {
