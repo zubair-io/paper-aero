@@ -2,7 +2,7 @@ import type { Capability } from './capability.ts';
 import { buildTurns, toolsFor, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
-import { asksForMore, findFollowUp, findUnsaid, mayNeedMore, namedProjects, nameOf, standsAlone } from './follow.ts';
+import { asksForMore, findFollowUp, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone } from './follow.ts';
 import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
@@ -351,7 +351,9 @@ export class Chat {
     const pairs: [Message, Message][] = [];
     for (let i = 0; i + 1 < said.length; i += 2) {
       const [answer, about] = [said[i]!, said[i + 1]!];
+      const reply = i ? said[i - 1]! : question;
       if (answer.author !== 'chat' || about.author !== 'me' || !/\?\W*$/.test(answer.text)) break;
+      if (passesOver(reply.text, lastQuestion(answer.text))) break;
       pairs.push([about, answer]);
     }
     return pairs;

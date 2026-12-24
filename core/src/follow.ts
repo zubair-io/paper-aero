@@ -20,6 +20,10 @@ const NAMED_BEFORE = /^((?:\S+\s+){0,12}?(?:\S*\d\S*|“…”|(?:my|an?)\s+\S+)
 const TELLS_IT_TO = /^\W*((can|could|will|would) you |i want you to )?(search|find|look up|check|show|pin|send|post|book|order|buy|remind|remove|move|create|make|start|tell me|give me|read|open|close|comment|reply|mark|update|fix|cancel|change|rename|schedule|set)\b/i;
 const POINTS_BACK = /\b(it|that|this|them|those|these|they|their|he|him|his|she|her|there|mentioned|same|other one|second one|first one)\b/i;
 const CHANGES = /\b(add|build|change|create|fix|implement|make|move|put|refactor|remove|rename|replace|update|write)\b/i;
+const OFFERS = /\b(want|like) me to\b|\bshall i\b/i;
+const TAKES_IT_UP = /^\W*(yes|yeah|yep|sure|ok(ay)?|please|go ahead|do (it|that)|no|nope|not)\b/i;
+/** Goes on with something else instead of taking up an offer ("Want me to put both in one list?"), so it's no answer to it. */
+export const passesOver = (text: string, asked: string): boolean => OFFERS.test(asked) && !/\bor\b/i.test(asked) && text.trim().split(/\s+/).length >= 5 && !TAKES_IT_UP.test(text);
 /** The projects set up here that they want changed, by the name they gave them: "fix it in my greeter project". */
 export function namedProjects(text: string, capabilities: Capability[]): string[] {
   if (!CHANGES.test(text) || /\b(don['’]?t|do not|without) (\w+ )?(chang|touch)/i.test(text)) return [];

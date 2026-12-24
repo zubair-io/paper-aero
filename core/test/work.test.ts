@@ -427,6 +427,29 @@ describe('workers', () => {
     expect(worker!.task).toEndWith(`Their own words:\nInvestigate why Birch is slow.\n\n(They were asked: ${question})\n\nI make it.`);
   });
 
+  test('something new after an offer goes to a worker alone, and taking the offer up brings it along', async () => {
+    const offer = 'Noted. Want me to put both in one list?';
+    const taskAfter = async (text: string) => {
+      const home = openWith(
+        scripted(async (turns, write, _, tools) => {
+          if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+          if (!has(tools, 'hand_off')) return write('Load less.');
+          if (turns.at(-1)!.role === 'tool') return write('On it.');
+          return last(turns).includes('Miso') ? write(offer) : call('hand_off', { ask_first: '', title: 'Lamps', task: 'Lamps', difficulty: 3 });
+        }),
+      );
+      home.say('Miso eats three times a day.');
+      await home.idle();
+      home.say(text);
+      await home.idle();
+      return home.workers.all()[0]!.task;
+    };
+    const alone = await taskAfter('Compare headlamps with hand torches for hiking.');
+    expect(alone).toContain('Compare headlamps');
+    expect(alone).not.toContain('Miso');
+    expect(await taskAfter('Yes, and compare both with last year.')).toContain('Miso eats three times a day.');
+  });
+
   test('a link to a page it never opened is taken away', () => {
     const read = 'https://en.wikipedia.org/wiki/Wi-Fi_7';
     const unread = 'https://en.wikipedia.org/wiki/RawTherapee';
