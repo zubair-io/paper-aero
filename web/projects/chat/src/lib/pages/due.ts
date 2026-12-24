@@ -1,6 +1,5 @@
 import { HttpClient } from '@angular/common/http';
 import { effect, inject, signal, type Signal } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
 import { Conversation } from '../core/conversation';
 import { Places } from '../core/host';
 import type { Later } from '../core/types';
@@ -42,12 +41,13 @@ export function nameLater({ kind, what }: Later): string {
 export function readLaters(): Signal<Later[]> {
   const [http, places, conversation] = [inject(HttpClient), inject(Places), inject(Conversation)];
   const laters = signal<Later[]>([]);
-  effect(() => {
+  effect((onCleanup) => {
     conversation.latersChanged();
-    void firstValueFrom(http.get<{ laters: Later[] }>(places.api('/laters'))).then(
-      (now) => laters.set(now.laters),
-      () => {},
-    );
+    const reading = http.get<{ laters: Later[] }>(places.api('/laters')).subscribe({
+      next: (now) => laters.set(now.laters),
+      error: () => {},
+    });
+    onCleanup(() => reading.unsubscribe());
   });
   return laters.asReadonly();
 }
