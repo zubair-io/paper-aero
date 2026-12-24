@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Capability } from '../src/capability.ts';
 import { openHome, type Home } from '../src/home.ts';
+import type { Notice } from '../src/notices.ts';
 import type { Runner } from '../src/workers.ts';
 import type { Model, Reply, Tool, Turn } from '../src/model.ts';
 
@@ -50,13 +51,14 @@ export function everything(script: Script): Model {
   };
 }
 
-export function openWith(model: Model | null, at = folder(), more: { slots?: number; capabilities?: Capability[]; runner?: Runner } = {}) {
+export function openWith(model: Model | null, at = folder(), more: { slots?: number; capabilities?: Capability[]; runner?: Runner; notify?: (notice: Notice) => void } = {}) {
   const home = openHome({
     folder: at,
     retryAfter: [1, 1],
     connect: () => model!,
     ...(more.capabilities ? { capabilities: more.capabilities } : {}),
     ...(more.runner ? { runner: more.runner } : {}),
+    ...(more.notify ? { notify: more.notify } : {}),
     ...(model
       ? { connections: [{ id: 'test', name: 'Test', url: 'https://model.example/v1', key: null, slots: more.slots ?? 20, models: ['scripted'] }] }
       : {}),

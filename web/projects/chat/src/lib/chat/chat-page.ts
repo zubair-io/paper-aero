@@ -19,6 +19,7 @@ import { Router, RouterLink } from '@angular/router';
 import { MAIN } from '../core/types';
 import { Conversation } from '../core/conversation';
 import { Places } from '../core/host';
+import { Looking } from '../core/looking';
 import { Answer } from './answer';
 import { Composer } from './composer';
 import { toLines } from './lines';
@@ -28,6 +29,7 @@ import { DocumentView } from '../pages/document';
 import { LaterPage } from '../pages/later';
 import { ModelsPage } from '../pages/models';
 import { Notes } from '../pages/notes';
+import { NotificationsPage } from '../pages/notifications';
 import { PhotoView } from '../pages/photo';
 import { PluginsPage } from '../pages/plugins';
 import { Search } from '../pages/search';
@@ -45,6 +47,7 @@ const PAGES: Readonly<Record<string, string>> = {
   work: 'Work',
   notes: 'Notes',
   later: 'Later',
+  notifications: 'Notifications',
   connections: 'Connections',
   models: 'Models',
   plugins: 'Plug-ins',
@@ -66,6 +69,7 @@ const PAGES: Readonly<Record<string, string>> = {
     LaterPage,
     ModelsPage,
     Notes,
+    NotificationsPage,
     PhotoView,
     PluginsPage,
     RouterLink,
@@ -133,6 +137,8 @@ export class PaperAero {
 
   constructor() {
     this.conversation.start();
+    const stopLooking = inject(Looking).start();
+    inject(DestroyRef).onDestroy(stopLooking);
     const sizes = new ResizeObserver(([entry]) => this.width.set(entry!.contentRect.width));
     sizes.observe(inject<ElementRef<HTMLElement>>(ElementRef).nativeElement);
     inject(DestroyRef).onDestroy(() => sizes.disconnect());

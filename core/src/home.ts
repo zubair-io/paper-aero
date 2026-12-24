@@ -11,11 +11,13 @@ import { createHandler, type Handler } from './handler.ts';
 import { nameHere } from './here.ts';
 import { Laters } from './later.ts';
 import { Lock } from './lock.ts';
+import { News, type Arrival, type NewsOptions } from './news.ts';
 import { Notes } from './notes.ts';
+import { Notices, type Notice, type Why } from './notices.ts';
 import { Plugins } from './plugins.ts';
 import { Projects, type ProjectsOptions } from './projects.ts';
 import type { ProgramOptions } from './program.ts';
-import { Store } from './store.ts';
+import { Store, type Message } from './store.ts';
 import { VoiceModels } from './voice-models.ts';
 import { Workers, type Runner } from './workers.ts';
 
@@ -39,6 +41,10 @@ export interface HomeOptions {
   computer?: string;
   /** Decides when workers run and keeps the time for what is set for later. Only for an app that already has something that does. */
   runner?: Runner;
+  /** Shows the person a notification. Paper Aero decides what is worth one and when. Left out, there are none. */
+  notify?: (notice: Notice) => void;
+  /** What helps to tell whether something that came in matters. Hand what came in to `arrived`. */
+  news?: NewsOptions;
   /** For tests. */
   connect?: Connect;
   /** For tests: how speech model files are downloaded. */
@@ -59,6 +65,10 @@ export interface Home extends Handler {
   projects: Projects;
   computers: Computers;
   chat: Chat;
+  notices: Notices;
+  news: News;
+  /** Things that came in for the person, such as mail. It speaks up by itself when one matters. Without any, it only ever answers. */
+  arrived: (arrivals: Arrival[]) => void;
   listen: (listener: (update: Update) => void) => () => void;
   /** Resolves when nothing is being answered, noted or worked on. */
   idle: () => Promise<void>;
@@ -66,7 +76,7 @@ export interface Home extends Handler {
 }
 
 /** One person's Paper Aero: a conversation, what it knows, and the workers beside it. */
-export function openHome({ folder, connections, secret, capabilities = [], programs, projects: work, computer = nameHere(), connect, download, retryAfter, patienceMs, runner }: HomeOptions): Home {
+export function openHome({ folder, connections, secret, capabilities = [], programs, projects: work, computer = nameHere(), connect, download, retryAfter, patienceMs, runner, notify, news: newsOptions }: HomeOptions): Home {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const store = new Store(openDatabase(join(folder, 'paper-aero.sqlite')));
   const lock = new Lock(secret);
@@ -77,6 +87,12 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
   const listen = (listener: (update: Update) => void) => {
     listeners.add(listener);
     return () => listeners.delete(listener);
+  };
+  const notices = new Notices(store, notify);
+  /** The same, and lets them know when something came by itself. */
+  const telling = (why: (message: Message) => Why) => (update: Update) => {
+    announce(update);
+    if (update.type === 'message' && update.news) notices.about(update.message, why(update.message));
   };
   const desk = new Desk(store, connect, Date.now, lock);
   if (connections) desk.keepInStep(connections);
@@ -97,16 +113,21 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
   const projects: Projects = new Projects(store.db, computers, work ?? null, computer);
   const able = () => [...capabilities, ...projects.capabilities(), ...plugins.capabilities()];
   const connected = new Connected(plugins, projects, computers, capabilities, computer);
-  const workers = new Workers(store, desk, notes, able, announce, retryAfter, runner);
+  const workers = new Workers(store, desk, notes, able, (update) => announceWork(update), retryAfter, runner);
+  const announceWork = telling(({ worker }) => (worker && workers.get(worker)?.state === 'needs_you' ? 'needs_you' : 'finished'));
   const laters: Laters = new Laters(store.db, (later, late) => chat.happen(later, late), runner);
-  const chat: Chat = new Chat(store, files, desk, notes, workers, laters, able, announce, retryAfter);
+  const chat: Chat = new Chat(store, files, desk, notes, workers, laters, able, telling(() => 'set'), retryAfter);
+  const announceNews = telling(() => 'news');
+  const news = new News(store, desk, notes, notices, (message) => announceNews({ type: 'message', message, news: true }), newsOptions);
   const voiceModels = new VoiceModels(folder, download, download ? 0 : 1);
-  const handler = createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, voiceModels, announce, listen });
+  const handler = createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, voiceModels, notices, news, announce, listen });
 
   chat.resume();
   notes.resume();
   workers.resume();
   laters.resume();
+  notices.resume();
+  news.resume();
 
   return {
     store,
@@ -119,12 +140,16 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
     projects,
     computers,
     chat,
+    notices,
+    news,
+    arrived: (arrivals) => news.arrived(arrivals),
     listen,
     ...handler,
     async idle() {
       await chat.idle();
       await notes.idle();
       await workers.idle();
+      await news.idle();
       if (chat.busy || workers.busy) await this.idle();
     },
     close() {
@@ -133,6 +158,8 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
       notes.stop();
       workers.close();
       laters.close();
+      news.close();
+      notices.close();
       computers.close();
       desk.close();
       plugins.close();

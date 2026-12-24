@@ -419,6 +419,39 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await box(mac).waitFor();
   });
 
+  await check('what it may bring up and send, and the quiet hours, can be set where the app around it can notify', async () => {
+    // This server sends no notifications, so the page is told that it does. What is set goes to the real server.
+    const canNotify = async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), canNotify: true, hasNews: true } });
+    };
+    await mac.route('**/api/notices', canNotify);
+    await phone.route('**/api/notices', canNotify);
+    await mac.goto(`${origin}/later`);
+    await mac.getByRole('link', { name: 'Notifications, and speaking up by itself' }).click();
+    const page = mac.locator('aero-notifications');
+    await page.getByLabel('Send to your devices').selectOption('Only questions, timers and reminders');
+    await page.getByLabel('From').fill('23:30');
+    await page.getByLabel('Show what it’s about').uncheck();
+    await until('it is kept', async () => {
+      const kept = await (await phoneContext.request.get(`${origin}/api/notices`)).json();
+      return kept.notify === 'needed' && !kept.details && kept.quiet.from === '23:30' && kept.quiet.to === '07:00';
+    });
+    await phone.goto(`${origin}/notifications`);
+    await phone.getByLabel('Quiet hours').waitFor();
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-19-notifications.png') });
+    await phone.screenshot({ path: join(shots, 'phone-19-notifications.png') });
+    await page.getByLabel('Quiet hours').uncheck();
+    await page.getByLabel('From').waitFor({ state: 'detached' });
+    await mac.unroute('**/api/notices');
+    await phone.unroute('**/api/notices');
+    await phone.goto(`${origin}/notifications`);
+    await phone.getByText('doesn’t send notifications').waitFor();
+    await mac.goto(origin);
+    await phone.goto(origin);
+  });
+
   await check('another computer asks to be used, and works on its own copy of the same project after a yes', async () => {
     const at = join(data, 'elsewhere/calculator');
     execFileSync('git', ['clone', '-q', project, at]);

@@ -258,6 +258,24 @@ const MIGRATIONS = [
     difficulty INTEGER NOT NULL
   );
   `,
+  `
+  CREATE TABLE arrivals (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    text TEXT NOT NULL,
+    mark TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    came INTEGER NOT NULL,
+    thread TEXT NOT NULL,
+    mine INTEGER NOT NULL,
+    known INTEGER NOT NULL,
+    waits INTEGER NOT NULL,
+    verdict TEXT CHECK (verdict IN ('now', 'today', 'unanswered'))
+  );
+  CREATE INDEX arrivals_waiting ON arrivals (waits, at);
+  CREATE INDEX arrivals_thread ON arrivals (thread, at);
+  `,
 ];
 
 export function openDatabase(path: string): Database {

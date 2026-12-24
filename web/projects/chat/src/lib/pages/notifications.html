@@ -1,0 +1,80 @@
+<aero-close />
+<section class="sheet">
+  <h1>Notifications</h1>
+  @if (problem(); as words) {
+    <p role="alert">{{ words }}</p>
+  }
+  @if (settings(); as now) {
+    @if (now.hasNews) {
+      <label class="switch">
+        <input
+          #speaks
+          type="checkbox"
+          [checked]="now.speaksUp"
+          (change)="change({ speaksUp: speaks.checked })"
+        />
+        <span>
+          Speak up by itself
+          <small>
+            When something that came in clashes with your plans, waits for your reply, or is easy to miss.
+          </small>
+        </span>
+      </label>
+    }
+    @if (now.canNotify) {
+      <label class="pick">
+        <span>Send to your devices</span>
+        <select #notify (change)="change({ notify: $any(notify.value) })">
+          @for (choice of choices; track choice.value) {
+            <option [value]="choice.value" [selected]="choice.value === now.notify">{{ choice.name }}</option>
+          }
+        </select>
+      </label>
+      @if (now.notify !== 'none') {
+        <label class="switch">
+          <input
+            #details
+            type="checkbox"
+            [checked]="now.details"
+            (change)="change({ details: details.checked })"
+          />
+          <span>
+            Show what it’s about
+            <small>Off, a notification only says that there is something.</small>
+          </span>
+        </label>
+      }
+    }
+    @if (now.canNotify || now.hasNews) {
+      <label class="switch">
+        <input
+          #quietly
+          type="checkbox"
+          [checked]="now.quiet !== null"
+          (change)="change({ quiet: quietly.checked ? night : null })"
+        />
+        <span>
+          Quiet hours
+          <small>What can wait comes after them. Timers and reminders you set still come.</small>
+        </span>
+      </label>
+      @if (now.quiet; as hours) {
+        <div class="hours">
+          <label>
+            <span>From</span>
+            <input #from type="time" required [value]="hours.from" (change)="quiet(from.value, to.value)" />
+          </label>
+          <label>
+            <span>To</span>
+            <input #to type="time" required [value]="hours.to" (change)="quiet(from.value, to.value)" />
+          </label>
+        </div>
+      }
+    } @else {
+      <p class="quiet">
+        The app Paper Aero runs in doesn’t send notifications. What comes by itself shows up in the
+        conversation.
+      </p>
+    }
+  }
+</section>
