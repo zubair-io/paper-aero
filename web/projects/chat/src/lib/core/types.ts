@@ -188,6 +188,8 @@ export interface Computer {
   works: boolean;
   /** Why workers can't change projects there, as a sentence. */
   why: string | null;
+  /** Set while it waits for your yes: the projects picked on it. */
+  asks: { name: string; folder: string; remote: string | null }[] | null;
 }
 
 export interface KnownProject {

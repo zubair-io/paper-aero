@@ -2,11 +2,13 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Capability } from './capability.ts';
 import { Chat, type Update } from './chat.ts';
+import { Computers } from './computers.ts';
 import { Connected } from './connected.ts';
 import { openDatabase } from './db.ts';
 import { Desk, type Connect, type HostConnection } from './desk.ts';
 import { FileStore } from './files.ts';
 import { createHandler, type Handler } from './handler.ts';
+import { nameHere } from './here.ts';
 import { Laters } from './later.ts';
 import { Lock } from './lock.ts';
 import { Notes } from './notes.ts';
@@ -42,6 +44,8 @@ export interface HomeOptions {
   /** For tests: how speech model files are downloaded. */
   download?: typeof fetch;
   retryAfter?: number[];
+  /** For tests: how long a computer that went off is waited for. */
+  patienceMs?: number;
 }
 
 export interface Home extends Handler {
@@ -53,6 +57,7 @@ export interface Home extends Handler {
   laters: Laters;
   plugins: Plugins;
   projects: Projects;
+  computers: Computers;
   chat: Chat;
   listen: (listener: (update: Update) => void) => () => void;
   /** Resolves when nothing is being answered, noted or worked on. */
@@ -61,7 +66,7 @@ export interface Home extends Handler {
 }
 
 /** One person's Paper Aero: a conversation, what it knows, and the workers beside it. */
-export function openHome({ folder, connections, secret, capabilities = [], programs, projects: work, computer, connect, download, retryAfter, runner }: HomeOptions): Home {
+export function openHome({ folder, connections, secret, capabilities = [], programs, projects: work, computer = nameHere(), connect, download, retryAfter, patienceMs, runner }: HomeOptions): Home {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const store = new Store(openDatabase(join(folder, 'paper-aero.sqlite')));
   const lock = new Lock(secret);
@@ -85,14 +90,18 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
     retryAfter?.[0],
   );
   const plugins = new Plugins(store.db, lock, programs);
-  const projects = new Projects(store.db, work ?? null);
+  const computers: Computers = new Computers(store.db, () => {
+    projects.refresh();
+    announce({ type: 'connected' });
+  }, patienceMs);
+  const projects: Projects = new Projects(store.db, computers, work ?? null, computer);
   const able = () => [...capabilities, ...projects.capabilities(), ...plugins.capabilities()];
-  const connected = new Connected(plugins, projects, capabilities, computer);
+  const connected = new Connected(plugins, projects, computers, capabilities, computer);
   const workers = new Workers(store, desk, notes, able, announce, retryAfter, runner);
   const laters: Laters = new Laters(store.db, (later, late) => chat.happen(later, late), runner);
   const chat: Chat = new Chat(store, files, desk, notes, workers, laters, able, announce, retryAfter);
   const voiceModels = new VoiceModels(folder, download, download ? 0 : 1);
-  const handler = createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, connected, voiceModels, announce, listen });
+  const handler = createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, voiceModels, announce, listen });
 
   chat.resume();
   notes.resume();
@@ -108,6 +117,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
     laters,
     plugins,
     projects,
+    computers,
     chat,
     listen,
     ...handler,
@@ -123,6 +133,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
       notes.stop();
       workers.close();
       laters.close();
+      computers.close();
       desk.close();
       plugins.close();
       store.db.close();

@@ -33,7 +33,7 @@ interface Answer {
 }
 
 function open(projects?: Omit<ProjectsOptions, 'copies'>, at = folder(), capabilities = {}) {
-  const home = openHome({ folder: at, computer: 'Leto', ...(projects ? { projects: { copies: join(at, 'copies'), ...projects } } : {}), ...capabilities });
+  const home = openHome({ folder: at, computer: 'Study', ...(projects ? { projects: { copies: join(at, 'copies'), ...projects } } : {}), ...capabilities });
   const ask = (method: string, path: string, body?: object, device = owner) => home.handle(new Request(`http://home${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }), path, device);
   const all = async (device = owner) => (await (await ask('GET', '/connected', undefined, device)).json()) as Answer;
   return { home, at, ask, all };
@@ -42,7 +42,7 @@ function open(projects?: Omit<ProjectsOptions, 'copies'>, at = folder(), capabil
 describe('what is connected', () => {
   test('without projects, it shows this computer and why nothing can be changed on it', async () => {
     const { all, ask, home } = open();
-    expect(await all()).toMatchObject({ mayAdd: true, computers: [{ id: 'home', name: 'Leto', isHome: true, on: true, works: false, why: 'Projects aren’t switched on here.' }], projects: [], data: [] });
+    expect(await all()).toMatchObject({ mayAdd: true, computers: [{ id: 'home', name: 'Study', isHome: true, on: true, works: false, why: 'Projects aren’t switched on here.' }], projects: [], data: [] });
     expect(await (await ask('GET', '/projects/found')).json()).toEqual({ within: false, found: [] });
     expect((await ask('POST', '/projects', { folder: repository(join(folder(), 'a')) })).status).toBe(422);
     home.close();

@@ -4,6 +4,8 @@ export type { Update } from './chat.ts';
 export { MAX_FILE_BYTES } from './files.ts';
 export type { Device } from './handler.ts';
 export { fenced, web, type WebOptions } from './web.ts';
+export { nameHere } from './here.ts';
+export { lend, offeredFrom, type LendOptions } from './lend.ts';
 export { openHome, type Home, type HomeOptions } from './home.ts';
 export type { ProgramOptions } from './program.ts';
 export { projectAt, type Project } from './project.ts';

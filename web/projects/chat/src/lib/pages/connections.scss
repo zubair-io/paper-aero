@@ -28,6 +28,23 @@ li {
 li div {
   min-width: 0;
 }
+.asks {
+  margin: 8px 0;
+  font: var(--transit-callout-font);
+  color: var(--transit-ink-1);
+}
+.buttons {
+  display: flex;
+  gap: 20px;
+  margin-top: 12px;
+}
+summary {
+  min-height: 44px;
+  font: var(--transit-label-font);
+  line-height: 44px;
+  color: var(--accent);
+  cursor: pointer;
+}
 b {
   display: block;
   font: var(--transit-label-font);
