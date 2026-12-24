@@ -65,7 +65,7 @@ const TOOLS = [
 ];
 
 /** Swift shuts macros and packages in by itself, and that can't be done twice. */
-export const SWIFT_SHUT_IN = 'Swift on a Mac: use `swiftc -disable-sandbox` and `swift build --disable-sandbox --build-system native`. Without those, macros and packages fail here.';
+export const SWIFT_SHUT_IN = 'Swift on a Mac: use `swiftc -disable-sandbox` and `swift build --disable-sandbox --build-system native`. Without those, macros and packages fail here. Warnings about folders in ~/Library, saved copies of the package file or that build system mean nothing.';
 
 /** Whether this computer has a way to shut commands in. */
 export const canShut = (): boolean => findShut() !== null;
