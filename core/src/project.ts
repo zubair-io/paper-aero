@@ -19,6 +19,8 @@ export interface Offer {
   left: string[];
   /** Tests that were there before and that this changes or takes away. */
   tests: string[];
+  /** Pictures and the like that were there before and that this changes or takes away. The diff can't show what became of them. */
+  notText: string[];
 }
 
 /** How a copy stands, for the same project on another computer. */
@@ -84,6 +86,7 @@ export class Copy {
       runs: changed.filter((path) => RUNS_BY_ITSELF.test(path)),
       left,
       tests: (await this.git(['diff', '--name-only', '--no-renames', '--diff-filter=MD', '-z', base, commit])).split('\0').filter((path) => IS_TEST.test(path)),
+      notText: (await this.git(['diff', '--numstat', '--no-ext-diff', '--no-textconv', '--no-renames', '--diff-filter=MD', '-z', base, commit])).split('\0').filter((line) => line.startsWith('-\t-\t')).map((line) => line.slice(4)),
     };
   }
 

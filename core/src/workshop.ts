@@ -462,12 +462,13 @@ export const isSeveral = (command: string): boolean =>
 /** A command and what came of it, for the person. */
 export const asRun = (command: string, how: string): string => `${asCode(command)} ${how === 'worked' && isSeveral(command) ? BY_ITS_END : how}`;
 
-function asking(project: Project, { commit, base, branch, files, diff, runs, left, tests }: Offer): Ask {
+function asking(project: Project, { commit, base, branch, files, diff, runs, left, tests, notText }: Offer): Ask {
   return {
     question: `Put ${files === 1 ? 'this change to 1 file' : `these changes to ${files} files`} in ${project.name}?`,
     detail: diff,
     mind: [
       ...(runs.length ? [`These can run commands by themselves on this computer once they’re in: ${runs.slice(0, 8).join(', ')}${runs.length > 8 ? ` and ${runs.length - 8} more` : ''}`] : []),
+      ...(notText.length ? [`It changes or takes away files that aren’t text, and what is in them now isn’t shown here: ${notText.slice(0, 8).join(', ')}${notText.length > 8 ? ` and ${notText.length - 8} more` : ''}`] : []),
       ...(tests.length ? [`It changes tests that were there: ${tests.slice(0, 8).join(', ')}${tests.length > 8 ? ` and ${tests.length - 8} more` : ''}`] : []),
       ...(left.length ? [`Left out. ${left.slice(0, 8).join('; ')}`] : []),
     ],
@@ -714,7 +715,8 @@ const ON_PATH = [dirname(process.execPath), '/opt/homebrew/bin', '/usr/local/bin
  * outside them, so no folder that a worker can write to may be on this PATH.
  */
 function surroundings(place: string, withPackages = false): Record<string, string> {
-  const common = { ...(withPackages && toolSettings(place)), PATH: ON_PATH.join(':'), HOME: place, TMPDIR: join(place, '.tmp'), LANG: 'en_US.UTF-8', CI: '1' };
+  // Programs keep caches in their home folder, and nothing in `.tmp` is ever part of a change.
+  const common = { ...(withPackages && toolSettings(place)), PATH: ON_PATH.join(':'), HOME: join(place, '.tmp'), TMPDIR: join(place, '.tmp'), LANG: 'en_US.UTF-8', CI: '1' };
   if (process.platform !== 'darwin') return common;
   const { path, sdk } = (xcode ??= findXcode());
   // Swift and clang keep built modules in a system folder otherwise, which is shut to them here.

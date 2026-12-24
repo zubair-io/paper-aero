@@ -118,6 +118,25 @@ describe.skipIf(!probe)('working on a project', () => {
     expect(isThere()).toEqual([true, true]);
   });
 
+  test('what programs keep in their home folder is no part of a change', async () => {
+    const { use, ask } = open();
+    await use('run', { command: 'mkdir -p ~/Library/Caches && echo x > ~/Library/Caches/kept' });
+    expect(await use('run', { command: 'cat ~/Library/Caches/kept' })).toBe('It worked.\nx');
+    expect(await ask()).toBeNull();
+  });
+
+  test('a picture that was written over is named to the person', async () => {
+    const at = project();
+    ['a.raw', 'b.raw', 'c.raw'].forEach((name, i) => writeFileSync(join(at, name), new Uint8Array([i, 0, 1, 2])));
+    git(at, 'add', '-A');
+    git(at, 'commit', '-qm', 'Photos');
+    const { use, ask } = open(at);
+    await use('run', { command: 'echo dump > b.raw; rm c.raw; cp a.raw new.raw; echo x > src/more.ts' });
+    expect((await ask())!.mind).toContain('It changes or takes away files that aren’t text, and what is in them now isn’t shown here: b.raw, c.raw');
+    await use('run', { command: 'git --version; cp a.raw b.raw; printf "\\001\\000\\001\\002" > b.raw; printf "\\002\\000\\001\\002" > c.raw' });
+    expect((await ask())!.mind.join()).not.toContain('aren’t text');
+  });
+
   test('what was never committed stays behind, and nothing of the project can be reached from the copy', async () => {
     const { at, use, copies, place } = open();
     expect(await use('list_files', { path: '.' })).not.toContain('.env');
