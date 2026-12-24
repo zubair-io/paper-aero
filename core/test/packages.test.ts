@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { projectAt } from '../src/project.ts';
@@ -183,6 +183,27 @@ describe.skipIf(!canShut())('installed packages', () => {
     expect(readFileSync(join(trap, 'tools/theirs'), 'utf8')).toBe('theirs');
     expect(existsSync(join(trap, 'tools/bin'))).toBe(false);
     expect(existsSync(join(trap, 'node_modules/inner'))).toBe(false);
+  }, 30_000);
+
+  // Nothing is closed to root.
+  test.skipIf(process.getuid?.() === 0)('that can’t be copied don’t stop the work, and it’s said why', async () => {
+    const { at, shop, worker, signal, step, run, place } = computer();
+    const closed = join(at, 'node_modules/adds/index.js');
+    chmodSync(closed, 0);
+    const noise = spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await step()).toStartWith('The project’s installed packages couldn’t be copied, because one of their files can’t be read. Go on without them');
+      expect(await shop.now!(worker, 1_000)).toContain('because one of their files can’t be read');
+      expect(await run('echo x > new.md; ls node_modules')).toStartWith('It failed');
+      expect(await shop.check!(worker, signal)).toMatchObject({ how: 'unable', said: 'The project’s installed packages couldn’t be copied, because one of their files can’t be read.' });
+      expect((await shop.whenDone!(worker))!.mind.join('\n')).toContain('because one of their files can’t be read');
+      expect(existsSync(join(dirname(place), '.history/1-change/bringing'))).toBe(false);
+    } finally {
+      chmodSync(closed, 0o644);
+      noise.mockRestore();
+    }
+    expect(await step()).not.toContain('couldn’t be copied');
+    expect(await shop.check!(worker, signal)).toMatchObject({ how: 'passed' });
   }, 30_000);
 
   test('stay behind when the folder for them is a link itself or holds committed files', async () => {

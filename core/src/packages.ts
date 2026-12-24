@@ -82,6 +82,22 @@ export const toolsPath = (place: string): string => join(place, TOOLS, 'bin');
  * `beside`, where no worker comes, and nothing is ever written through a link.
  */
 export async function bringPackages(project: Project, place: string, beside: string, onPath: string[]): Promise<void> {
+  try {
+    await bring(project, place, beside, onPath);
+  } finally {
+    await rm(join(beside, STAGE), { recursive: true, force: true });
+  }
+}
+
+/** Why it couldn't be done, without where things are on their computer. */
+export function whyNotCopied(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'ENOSPC' || code === 'EDQUOT') return 'the disk is full';
+  if (code === 'EACCES' || code === 'EPERM') return 'one of their files can’t be read';
+  return typeof code === 'string' ? `the computer said ${code}` : 'something unexpected went wrong';
+}
+
+async function bring(project: Project, place: string, beside: string, onPath: string[]): Promise<void> {
   const compilers = findCompilers(onPath);
   const plan = await planFor(project, compilers);
   const before = recordIn(beside);
@@ -101,7 +117,6 @@ export async function bringPackages(project: Project, place: string, beside: str
   const placed = plan.folders.filter((folder) => isOwnFolder(place, dirname(folder)));
   placed.forEach((folder) => renameSync(join(stage, folder), join(place, folder)));
   writeFileSync(join(beside, PACKAGES), JSON.stringify({ stamp: plan.stamp, folders: placed }));
-  await rm(stage, { recursive: true, force: true });
 }
 
 /** Takes out what was brought, also where the worker changed it. */
@@ -114,7 +129,12 @@ async function takeOut(place: string, beside: string, folders: string[]): Promis
   await rm(away, { recursive: true, force: true });
   mkdirSync(away, { recursive: true, mode: 0o700 });
   for (const [i, folder] of [...new Set(folders)].entries()) {
-    if (isOwnFolder(place, dirname(folder)) && isPresent(join(place, folder))) renameSync(join(place, folder), join(away, String(i)));
+    const [at, moved] = [join(place, folder), join(away, String(i))];
+    const seen = markOf(at);
+    if (!seen || !isOwnFolder(place, dirname(folder))) continue;
+    renameSync(at, moved);
+    // A program that a command left running could have put a link in the way just now. What isn't the worker's goes back.
+    if (markOf(moved) !== seen) renameSync(moved, at);
   }
   await rm(away, { recursive: true, force: true });
   rmSync(join(beside, PACKAGES), { force: true });
@@ -239,11 +259,13 @@ function isOwnFolder(top: string, folder: string): boolean {
   return existsSync(at) && statSync(at).isDirectory() && realpathSync(at) === join(realpathSync(top), folder === '.' ? '' : folder);
 }
 
-function isPresent(path: string): boolean {
+/** Which file or folder this is, whatever it's called. Null when there is none. */
+function markOf(path: string): string | null {
   try {
-    return Boolean(lstatSync(path));
+    const { dev, ino } = lstatSync(path);
+    return `${dev} ${ino}`;
   } catch {
-    return false;
+    return null;
   }
 }
 

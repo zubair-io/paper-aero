@@ -7,7 +7,7 @@ import { findFiles, sentSize, type FileNow } from './step-files.ts';
 import { asText } from './form.ts';
 import { systemHere } from './here.ts';
 import type { Tool } from './model.ts';
-import { bringPackages, compilersAtHome, hasPackages, takePackages, toolSettings, toolsPath } from './packages.ts';
+import { bringPackages, compilersAtHome, hasPackages, takePackages, toolSettings, toolsPath, whyNotCopied } from './packages.ts';
 import { Copy, Mirror, type Offer, type Pack, type Project } from './project.ts';
 import type { Worker } from './workers.ts';
 
@@ -158,12 +158,22 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
     return copy;
   };
 
-  const fitting = new Map<string, Promise<void>>();
-  /** Puts the installed packages in a copy, or takes them out again when they may not be used any more. One at a time for each copy. */
-  const fit = ({ place, history }: Copy | Mirror): Promise<void> => {
-    const next = (fitting.get(place) ?? Promise.resolve()).catch(() => {}).then(async () => {
-      if (withPackages()) await bringPackages(project!, place, history, ON_PATH);
-      else if (hasPackages(history)) await takePackages(place, history);
+  const fitting = new Map<string, Promise<string>>();
+  /**
+   * Puts the installed packages in a copy, or takes them out again when they may not be used any more. One at a time for
+   * each copy. Work can go on without them, so this never fails: it gives what to say about it, or nothing.
+   */
+  const fit = ({ place, history }: Copy | Mirror): Promise<string> => {
+    const next = (fitting.get(place) ?? Promise.resolve('')).then(async () => {
+      const may = withPackages();
+      try {
+        if (may) await bringPackages(project!, place, history, ON_PATH);
+        else if (hasPackages(history)) await takePackages(place, history);
+        return '';
+      } catch (error) {
+        console.error('Installed packages couldn’t be copied or taken out:', error);
+        return may ? `The project’s installed packages couldn’t be copied, because ${whyNotCopied(error)}.` : '';
+      }
     });
     fitting.set(place, next);
     return next;
@@ -210,8 +220,9 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
       const known = checks.get(`${worker.id} ${pack.commit}`);
       if (known) return known;
       await mirror.become(pack);
-      await fit(mirror);
+      const lacks = await fit(mirror);
       const { how, output, late } = await runIn(mirror.place, command, signal, most);
+      if (lacks && how !== 'worked') return { how: 'unable', command, said: lacks };
       // One that only took too long isn't kept, because the person may give it more time.
       if (late) return { how: 'unable', command, said: `It took more than ${inMinutes(most)}.` };
       const key = `${worker.id} ${base}`;
@@ -304,12 +315,13 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
       }
     },
     async now(worker, guide) {
-      if (project) await fit(await copyFor(worker));
+      const lacks = project ? await fit(await copyFor(worker)) : '';
+      const without = lacks && `${lacks} Go on without them where you can, and say in your record what couldn’t be tested.`;
       const place = placeOf(worker);
       before.set(worker.id, versions(place));
-      if (guide !== undefined) return project ? guideIn(place, Math.min(guide, MOST_GUIDE)) : '';
+      if (guide !== undefined) return [without, project ? guideIn(place, Math.min(guide, MOST_GUIDE)) : ''].filter(Boolean).join('\n\n');
       const files = list(place);
-      return [files ? `Your folder now:\n${files}` : 'Your folder is empty.', project ? guideIn(place) : ''].filter(Boolean).join('\n\n');
+      return [without, files ? `Your folder now:\n${files}` : 'Your folder is empty.', project ? guideIn(place) : ''].filter(Boolean).join('\n\n');
     },
     async filesFor(worker, texts) {
       if (project) await copyFor(worker);
@@ -360,8 +372,8 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
       async tryOut(worker: Worker, pack: Pack, command: string, signal: AbortSignal) {
         const mirror = mirrorFor(worker);
         await mirror.become(pack);
-        await fit(mirror);
-        return (await runIn(mirror.place, command, signal)).said;
+        const lacks = await fit(mirror);
+        return [(await runIn(mirror.place, command, signal)).said, lacks].filter(Boolean).join('\n');
       },
       async whenDone(worker: Worker, signal = new AbortController().signal): Promise<Ask | null> {
         const copy = await copyFor(worker);
