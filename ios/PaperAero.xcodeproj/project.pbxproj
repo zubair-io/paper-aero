@@ -1,0 +1,652 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 46;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		003976CA5B3DE40F05E4701E /* HomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 208086816D5B086AA5976F8B /* HomeTests.swift */; };
+		2399DCAD5A1156A30660BB3F /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D8B6CC4569507AFE24DE6962 /* Foundation.framework */; };
+		28DE91FA88F5AFD4CECA39C2 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D8B6CC4569507AFE24DE6962 /* Foundation.framework */; };
+		378EFFC769EEC95C6EAD39DA /* Invitation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28B383D3CA6CCD304B4CBA42 /* Invitation.swift */; };
+		3802C65E822175455590EFF5 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 478E482BF8EEC0EED3FE923D /* AppIcon.icon */; };
+		3CF83A397D3C68791FB2D158 /* ConversationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF3257AE46869B7117724495 /* ConversationUITests.swift */; };
+		4F02CFD7C2B8026CFF38B315 /* Look.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CF7AE624E3A60916A168975 /* Look.swift */; };
+		5127587093AA61352F3427F7 /* HomesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D163D2B90184CCCE5F7BF6B /* HomesView.swift */; };
+		58D10F6C3694F988DB201865 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D8B6CC4569507AFE24DE6962 /* Foundation.framework */; };
+		68700B615E84F91ED437B9F5 /* Asking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 438E53B649A58804499F1C19 /* Asking.swift */; };
+		8C8F6D87E83DA8F09BA201B8 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 87C609E9EFA46FD0DEAC6D3F /* Assets.xcassets */; };
+		A2B26BD1D685A2E4C3AA9BEB /* Lato-Light.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 817E64572F89D71619727D29 /* Lato-Light.ttf */; };
+		A8A6A4626750B307620FE481 /* Lato-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = E1B2BE68723457F67BAD4781 /* Lato-Regular.ttf */; };
+		AEB9B23BFE5779361A542876 /* Door.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1E4459AE2005946DAB06D8 /* Door.swift */; };
+		BC2C869FDA06E571BAF5877C /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 055492838ACBB6A72D4B5690 /* HomeView.swift */; };
+		CC1E873CB5129C430C18F8AC /* Page.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4AA2976992F3CAC3C25A53F /* Page.swift */; };
+		DCDF5C2BC48B3BD94B5E189D /* Homes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 658FA44F5A6CBFCEB87280E1 /* Homes.swift */; };
+		E654FBBCB9C2BCF77BB00CB6 /* Home.swift in Sources */ = {isa = PBXBuildFile; fileRef = D04836D54D2B475BD19B71D0 /* Home.swift */; };
+		F0416811540F48608C155F5A /* Lato-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 15FE8B9F31880B51645D6EEE /* Lato-Bold.ttf */; };
+		F6067093BE0BADC700D6F15D /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = C23F4B1A6139460197789DE5 /* App.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		6E3F692DE61359AD398CF769 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = CC90FFB90D310FDB2F7FA5F5 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1C8305B07869597D3B8D1B2C;
+			remoteInfo = "Paper Aero";
+		};
+		A9CE4BEB4B824955740E0BA3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = CC90FFB90D310FDB2F7FA5F5 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1C8305B07869597D3B8D1B2C;
+			remoteInfo = "Paper Aero";
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		055492838ACBB6A72D4B5690 /* HomeView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		0D163D2B90184CCCE5F7BF6B /* HomesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HomesView.swift; sourceTree = "<group>"; };
+		15FE8B9F31880B51645D6EEE /* Lato-Bold.ttf */ = {isa = PBXFileReference; includeInIndex = 1; path = "Lato-Bold.ttf"; sourceTree = "<group>"; };
+		208086816D5B086AA5976F8B /* HomeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HomeTests.swift; sourceTree = "<group>"; };
+		28B383D3CA6CCD304B4CBA42 /* Invitation.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Invitation.swift; sourceTree = "<group>"; };
+		438E53B649A58804499F1C19 /* Asking.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Asking.swift; sourceTree = "<group>"; };
+		478E482BF8EEC0EED3FE923D /* AppIcon.icon */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		57E0709A39D87C2C9CEFB090 /* Signing.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		658FA44F5A6CBFCEB87280E1 /* Homes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Homes.swift; sourceTree = "<group>"; };
+		817E64572F89D71619727D29 /* Lato-Light.ttf */ = {isa = PBXFileReference; includeInIndex = 1; path = "Lato-Light.ttf"; sourceTree = "<group>"; };
+		87C609E9EFA46FD0DEAC6D3F /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		9CF7AE624E3A60916A168975 /* Look.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Look.swift; sourceTree = "<group>"; };
+		A9B8468505E59BC12FB31698 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		C23F4B1A6139460197789DE5 /* App.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		CB1E4459AE2005946DAB06D8 /* Door.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Door.swift; sourceTree = "<group>"; };
+		CF3257AE46869B7117724495 /* ConversationUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ConversationUITests.swift; sourceTree = "<group>"; };
+		D04836D54D2B475BD19B71D0 /* Home.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Home.swift; sourceTree = "<group>"; };
+		D8B6CC4569507AFE24DE6962 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		E1B2BE68723457F67BAD4781 /* Lato-Regular.ttf */ = {isa = PBXFileReference; includeInIndex = 1; path = "Lato-Regular.ttf"; sourceTree = "<group>"; };
+		E4AA2976992F3CAC3C25A53F /* Page.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Page.swift; sourceTree = "<group>"; };
+		E98EAC871003EFC5DD38F9C1 /* UITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = UITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		FA97398E032DE4F840E8E79A /* Paper Aero.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Paper Aero.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		FC9C459066CE345521D62A46 /* Tests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = Tests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		468423BEF78C5A21861387E2 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				28DE91FA88F5AFD4CECA39C2 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4FECE40946575FFCF30345E2 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2399DCAD5A1156A30660BB3F /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7C7D8105F0A4D6CC6B0CF7DC /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				58D10F6C3694F988DB201865 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		154573B30549840708EBF3FF /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				CF3257AE46869B7117724495 /* ConversationUITests.swift */,
+			);
+			name = UITests;
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		252BC482CE91218A876D9CFA /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				438284EFA00677D05B034408 /* iOS */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		27F5223E6F74936049382B43 /* Fonts */ = {
+			isa = PBXGroup;
+			children = (
+				15FE8B9F31880B51645D6EEE /* Lato-Bold.ttf */,
+				817E64572F89D71619727D29 /* Lato-Light.ttf */,
+				E1B2BE68723457F67BAD4781 /* Lato-Regular.ttf */,
+			);
+			name = Fonts;
+			path = Fonts;
+			sourceTree = "<group>";
+		};
+		438284EFA00677D05B034408 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				D8B6CC4569507AFE24DE6962 /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
+		920365A43409000C3C5444CF /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				208086816D5B086AA5976F8B /* HomeTests.swift */,
+			);
+			name = Tests;
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		A325E535732B4A170C6BFF7C /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				C23F4B1A6139460197789DE5 /* App.swift */,
+				438E53B649A58804499F1C19 /* Asking.swift */,
+				CB1E4459AE2005946DAB06D8 /* Door.swift */,
+				D04836D54D2B475BD19B71D0 /* Home.swift */,
+				055492838ACBB6A72D4B5690 /* HomeView.swift */,
+				658FA44F5A6CBFCEB87280E1 /* Homes.swift */,
+				0D163D2B90184CCCE5F7BF6B /* HomesView.swift */,
+				28B383D3CA6CCD304B4CBA42 /* Invitation.swift */,
+				9CF7AE624E3A60916A168975 /* Look.swift */,
+				E4AA2976992F3CAC3C25A53F /* Page.swift */,
+			);
+			name = Sources;
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		BE24300545AC89A26F968106 = {
+			isa = PBXGroup;
+			children = (
+				C99D58CA45B986BCDDCD140E /* Products */,
+				252BC482CE91218A876D9CFA /* Frameworks */,
+				57E0709A39D87C2C9CEFB090 /* Signing.xcconfig */,
+				A9B8468505E59BC12FB31698 /* Info.plist */,
+				A325E535732B4A170C6BFF7C /* Sources */,
+				27F5223E6F74936049382B43 /* Fonts */,
+				87C609E9EFA46FD0DEAC6D3F /* Assets.xcassets */,
+				478E482BF8EEC0EED3FE923D /* AppIcon.icon */,
+				920365A43409000C3C5444CF /* Tests */,
+				154573B30549840708EBF3FF /* UITests */,
+			);
+			sourceTree = "<group>";
+		};
+		C99D58CA45B986BCDDCD140E /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				FA97398E032DE4F840E8E79A /* Paper Aero.app */,
+				FC9C459066CE345521D62A46 /* Tests.xctest */,
+				E98EAC871003EFC5DD38F9C1 /* UITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		05E71D848B541FFCD0E0CBB4 /* Tests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0D6F055F291924DF4E20F1FA /* Build configuration list for PBXNativeTarget "Tests" */;
+			buildPhases = (
+				CAC04C948C48DB3A1EF8917A /* Sources */,
+				7C7D8105F0A4D6CC6B0CF7DC /* Frameworks */,
+				99B47210B495522772EA955C /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5DE42EF6C98A271FF3E7E6FA /* PBXTargetDependency */,
+			);
+			name = Tests;
+			productName = Tests;
+			productReference = FC9C459066CE345521D62A46 /* Tests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		1C8305B07869597D3B8D1B2C /* Paper Aero */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 198B3DADCB3057C93D482F81 /* Build configuration list for PBXNativeTarget "Paper Aero" */;
+			buildPhases = (
+				02C48654853CB4095FDD229E /* Sources */,
+				468423BEF78C5A21861387E2 /* Frameworks */,
+				C780EAC8A19D7BB13FE6703B /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "Paper Aero";
+			productName = "Paper Aero";
+			productReference = FA97398E032DE4F840E8E79A /* Paper Aero.app */;
+			productType = "com.apple.product-type.application";
+		};
+		C08A38F67EFBD9333E8167A8 /* UITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 297D560215EB22B0E58E9E7E /* Build configuration list for PBXNativeTarget "UITests" */;
+			buildPhases = (
+				B6BBB9F68DBA817D71AB284C /* Sources */,
+				4FECE40946575FFCF30345E2 /* Frameworks */,
+				A29FF0E546EB769A9101710F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				361CA103C0DAAB60807471DE /* PBXTargetDependency */,
+			);
+			name = UITests;
+			productName = UITests;
+			productReference = E98EAC871003EFC5DD38F9C1 /* UITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		CC90FFB90D310FDB2F7FA5F5 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = AF43A755F748AF276DBDE1F6 /* Build configuration list for PBXProject "PaperAero" */;
+			compatibilityVersion = "Xcode 3.2";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = BE24300545AC89A26F968106;
+			minimizedProjectReferenceProxies = 0;
+			preferredProjectObjectVersion = 100;
+			productRefGroup = C99D58CA45B986BCDDCD140E /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				1C8305B07869597D3B8D1B2C /* Paper Aero */,
+				05E71D848B541FFCD0E0CBB4 /* Tests */,
+				C08A38F67EFBD9333E8167A8 /* UITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		99B47210B495522772EA955C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A29FF0E546EB769A9101710F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C780EAC8A19D7BB13FE6703B /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0416811540F48608C155F5A /* Lato-Bold.ttf in Resources */,
+				A2B26BD1D685A2E4C3AA9BEB /* Lato-Light.ttf in Resources */,
+				A8A6A4626750B307620FE481 /* Lato-Regular.ttf in Resources */,
+				8C8F6D87E83DA8F09BA201B8 /* Assets.xcassets in Resources */,
+				3802C65E822175455590EFF5 /* AppIcon.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		02C48654853CB4095FDD229E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F6067093BE0BADC700D6F15D /* App.swift in Sources */,
+				68700B615E84F91ED437B9F5 /* Asking.swift in Sources */,
+				AEB9B23BFE5779361A542876 /* Door.swift in Sources */,
+				E654FBBCB9C2BCF77BB00CB6 /* Home.swift in Sources */,
+				BC2C869FDA06E571BAF5877C /* HomeView.swift in Sources */,
+				DCDF5C2BC48B3BD94B5E189D /* Homes.swift in Sources */,
+				5127587093AA61352F3427F7 /* HomesView.swift in Sources */,
+				378EFFC769EEC95C6EAD39DA /* Invitation.swift in Sources */,
+				4F02CFD7C2B8026CFF38B315 /* Look.swift in Sources */,
+				CC1E873CB5129C430C18F8AC /* Page.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		B6BBB9F68DBA817D71AB284C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3CF83A397D3C68791FB2D158 /* ConversationUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CAC04C948C48DB3A1EF8917A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				003976CA5B3DE40F05E4701E /* HomeTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		361CA103C0DAAB60807471DE /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = "Paper Aero";
+			target = 1C8305B07869597D3B8D1B2C /* Paper Aero */;
+			targetProxy = A9CE4BEB4B824955740E0BA3 /* PBXContainerItemProxy */;
+		};
+		5DE42EF6C98A271FF3E7E6FA /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = "Paper Aero";
+			target = 1C8305B07869597D3B8D1B2C /* Paper Aero */;
+			targetProxy = 6E3F692DE61359AD398CF769 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		01BD83FA147D5DA293A6EC9E /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 57E0709A39D87C2C9CEFB090 /* Signing.xcconfig */;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.4;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = aero.paper.app.tests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Paper Aero.app/Paper Aero";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		2058965E9567600C69234F1E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 57E0709A39D87C2C9CEFB090 /* Signing.xcconfig */;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.4;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = aero.paper.app.tests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Paper Aero.app/Paper Aero";
+			};
+			name = Debug;
+		};
+		28061ED050A6C2AEB01A2453 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 57E0709A39D87C2C9CEFB090 /* Signing.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Paper Aero";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSCameraUsageDescription = "To read the code on your computer, and to take a photo you want to send.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "To reach Paper Aero on your own computer.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "To talk to Paper Aero. What you say goes only to your own Paper Aero.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.4;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = aero.paper.app;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		45490861970ADE22BE692739 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 57E0709A39D87C2C9CEFB090 /* Signing.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Paper Aero";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSCameraUsageDescription = "To read the code on your computer, and to take a photo you want to send.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "To reach Paper Aero on your own computer.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "To talk to Paper Aero. What you say goes only to your own Paper Aero.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.4;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = aero.paper.app;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		4768C0EBE98612D82D4547A0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		48692089FEA77BECD8F67D31 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 57E0709A39D87C2C9CEFB090 /* Signing.xcconfig */;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.4;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = aero.paper.app.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = "Paper Aero";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		6AF08FA933A6BCE6A5712FD5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		6FA8254024A8042D34534F34 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 57E0709A39D87C2C9CEFB090 /* Signing.xcconfig */;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.4;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = aero.paper.app.uitests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = "Paper Aero";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		0D6F055F291924DF4E20F1FA /* Build configuration list for PBXNativeTarget "Tests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				01BD83FA147D5DA293A6EC9E /* Release */,
+				2058965E9567600C69234F1E /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		198B3DADCB3057C93D482F81 /* Build configuration list for PBXNativeTarget "Paper Aero" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				45490861970ADE22BE692739 /* Release */,
+				28061ED050A6C2AEB01A2453 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		297D560215EB22B0E58E9E7E /* Build configuration list for PBXNativeTarget "UITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				48692089FEA77BECD8F67D31 /* Release */,
+				6FA8254024A8042D34534F34 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AF43A755F748AF276DBDE1F6 /* Build configuration list for PBXProject "PaperAero" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4768C0EBE98612D82D4547A0 /* Debug */,
+				6AF08FA933A6BCE6A5712FD5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = CC90FFB90D310FDB2F7FA5F5 /* Project object */;
+}

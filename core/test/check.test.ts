@@ -1,0 +1,158 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { commandOf, firstError } from '../src/check.ts';
+import type { Turn } from '../src/model.ts';
+import { projectAt } from '../src/project.ts';
+import type { Worker } from '../src/workers.ts';
+import { canShut, workshop } from '../src/workshop.ts';
+import { call, cleanUp, folder, has, openWith, scripted } from './help.ts';
+
+afterEach(cleanUp);
+
+const git = (at: string, ...args: string[]) => {
+  const { success, stderr } = Bun.spawnSync(['git', '-C', at, '-c', 'user.name=Ada', '-c', 'user.email=ada@example.com', ...args]);
+  if (!success) throw new Error(stderr.toString());
+};
+
+const FILES = {
+  'package.json': JSON.stringify({ scripts: { test: 'bun tests/run.ts' } }),
+  'add.ts': 'export const add = (a: number, b: number) => a + b;\n',
+  'twice.ts': "import { add } from './add.ts';\nexport const twice = (a: number) => add(a, a);\n",
+  'tests/run.ts': "import { twice } from '../twice.ts';\nif (twice(2) !== 4) throw new Error('add.ts: twice 2 is ' + twice(2));\nconsole.log('0 failed');\n",
+};
+
+function project(files: Record<string, string> = FILES): string {
+  const at = realpathSync(folder());
+  Object.entries(files).forEach(([path, text]) => (mkdirSync(dirname(join(at, path)), { recursive: true }), writeFileSync(join(at, path), text)));
+  git(at, 'init', '-q', '-b', 'main');
+  git(at, 'add', '-A');
+  git(at, 'commit', '-qm', 'Start');
+  return at;
+}
+
+describe('a project’s own check', () => {
+  const of = (files: Record<string, string>, system: 'linux' | 'mac' = 'linux') => commandOf(async (path) => files[path] ?? null, system);
+
+  test('is found in its own files, and what it says itself comes first', async () => {
+    expect(await of({ '.paper-aero/check': 'cd core && bun test\n', 'Cargo.toml': '' })).toBe('cd core && bun test');
+    expect(await of({ 'package.json': '{"scripts":{"typecheck":"tsc --noEmit","test":"bun test"}}' })).toEndWith('(tsc --noEmit) && (bun test)');
+    expect(await of({ 'package.json': '{"scripts":{"test":"echo \\"Error: no test specified\\" && exit 1"}}' })).toBeNull();
+    expect(await of({ 'package.json': 'not json', 'Cargo.toml': '' })).toBe('cargo test --offline --quiet');
+    expect(await of({ 'Package.swift': 'targets: [.testTarget(name: "A")]' }, 'mac')).toBe('swift test --disable-sandbox --build-system native');
+    expect(await of({ 'Package.swift': '' })).toBe('swift build');
+    expect(await of({ Makefile: 'test := 1\ncheck: build\n\ttrue\n' })).toBe('make check');
+    expect(await of({ 'README.md': 'make test' })).toBeNull();
+  });
+
+  test('only the first error is passed on', () => {
+    const output = ['3 errors allowed, 0 failed so far', 'compiling', 'a.ts:3 error: no such name', ...Array.from({ length: 80 }, (_, i) => `later ${i}`)].join('\n');
+    expect(firstError(output)).toContain('a.ts:3 error');
+    expect(firstError(output)).not.toContain('later 40');
+    expect(firstError('0 failed\nall is well')).toBe('0 failed\nall is well');
+  });
+});
+
+describe.skipIf(!canShut())('checking work', () => {
+  const open = (at = project()) => {
+    const shop = workshop({ folder: folder(), project: projectAt(at)! })!;
+    const worker = { id: 'w', number: 1, title: 'Change', summary: 'Changed.' } as Worker;
+    const { signal } = new AbortController();
+    return { use: (tool: string, input: Record<string, unknown>) => shop.use(tool, input, { worker, signal }), check: () => shop.check!(worker, signal), mind: async () => (await shop.whenDone!(worker))!.mind.join('\n') };
+  };
+
+  test('says what passes, what the work broke, and what was broken before', async () => {
+    const { use, check, mind } = open();
+    await use('write_file', { path: 'note.md', text: 'x\n' });
+    expect(await check()).toMatchObject({ how: 'passed' });
+    expect(await mind()).toContain('`(bun tests/run.ts)`, and it passed');
+    await use('change_file', { path: 'add.ts', old: 'a + b', new: 'a - b' });
+    expect(await check()).toMatchObject({ how: 'failed' });
+    expect((await check())!.said).toContain('twice 2 is 0');
+    expect(await mind()).toContain('This breaks the project’s own check');
+
+    const broken = open(project({ ...FILES, 'add.ts': 'export const add = (a: number, b: number) => a - b;\n' }));
+    await broken.use('write_file', { path: 'note.md', text: 'x\n' });
+    expect(await broken.check()).toMatchObject({ how: 'before' });
+    expect(await broken.mind()).toContain('fails without this work too');
+    await broken.use('change_file', { path: 'add.ts', old: 'a - b', new: 'a + b' });
+    expect(await broken.check()).toMatchObject({ how: 'passed' });
+  });
+
+  test('can’t be made easier by the work: not by its command, its ignored files, or quietly by its tests', async () => {
+    const { use, check, mind } = open(project({ ...FILES, '.gitignore': 'extra.ts\n' }));
+    await use('change_file', { path: 'add.ts', old: 'a + b', new: 'a - b' });
+    await use('write_file', { path: 'package.json', text: '{"scripts":{"test":"true"}}' });
+    expect(await check()).toMatchObject({ how: 'failed' });
+    await use('change_file', { path: 'add.ts', old: 'a - b;', new: "a + b;\nexport * from './extra.ts';" });
+    await use('write_file', { path: 'extra.ts', text: 'export const extra = 1;\n' });
+    expect(await check()).toMatchObject({ how: 'failed' });
+    expect((await check())!.said).toContain('extra');
+    await use('write_file', { path: 'tests/run.ts', text: 'console.log(1);\n' });
+    await use('write_file', { path: 'tests/new.ts', text: 'console.log(1);\n' });
+    expect(await check()).toMatchObject({ how: 'passed' });
+    expect(await mind()).toMatch(/It changes tests that were there: tests\/run\.ts$/m);
+    expect(await mind()).toContain('how all later work on this project is checked: `(true)` instead of `(bun tests/run.ts)`');
+    await use('write_file', { path: '.paper-aero/check', text: 'exit 0\n' });
+    expect(await mind()).toContain('is checked: `exit 0` instead of `(bun tests/run.ts)`');
+  });
+
+  test('one without a check says so', async () => {
+    const { use, mind } = open(project({ 'a.md': 'x' }));
+    await use('write_file', { path: 'a.md', text: 'y' });
+    expect(await mind()).toContain('.paper-aero/check');
+  });
+
+  const run = async (plan: string[], act: (step: string, turns: Turn[], n: number) => ReturnType<typeof call> | string, files = FILES) => {
+    const at = project(files);
+    const steps: { step: string; turns: Turn[] }[] = [];
+    const model = scripted(async (turns, write, _, tools) => {
+      if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Adding', task: 'Change adding', difficulty: 2, needs: [`project:${projectAt(at)!.name}`] });
+      if (has(tools, 'plan')) return call('plan', { parts: plan });
+      if (has(tools, 'choose_files')) return call('choose_files', { change: [/"(\w+\.ts)"/.exec(String(turns.at(-1)!.content))?.[1] ?? 'add.ts'], make: [], read: [] });
+      if (!has(tools, 'run')) return write('It is there.');
+      const step = /Do step \d+ now, "([^"]+)"/.exec(JSON.stringify(turns).replaceAll('\\"', '"'))![1]!;
+      steps.push({ step, turns: structuredClone(turns) });
+      const does = act(step, turns, steps.length);
+      return typeof does === 'string' ? write(does) : does;
+    });
+    const home = openWith(model, folder(), { capabilities: [workshop({ folder: folder(), project: projectAt(at)! })!] });
+    home.desk.changeModel(home.desk.models()[0]!.id, { context: 8_192 });
+    home.say('Change how adding works.');
+    await home.idle();
+    return { steps, worker: home.workers.all()[0]! };
+  };
+  const swap = (path: string, old: string, next: string) => call('change_file', { path, old, new: next });
+
+  test('a step that breaks it is done again, with a clean memory and the first error', async () => {
+    const { steps, worker } = await run(['add.ts'], (_, turns, n) => {
+      if (n === 1) return swap('add.ts', 'a + b', 'a - b');
+      if (n === 3) return swap('add.ts', 'a - b', 'b + a');
+      return turns.at(-1)!.role === 'tool' ? 'It works.' : 'Done.';
+    });
+    expect(steps).toHaveLength(4);
+    expect(steps[2]!.turns.map(({ role }) => role)).toEqual(['system', 'user', 'user']);
+    expect(String(steps[2]!.turns[2]!.content)).toContain('twice 2 is 0');
+    expect(worker.parts).toMatchObject([{ state: 'done', fault: '', text: expect.stringContaining('and it passed.') }]);
+    expect(worker.approval!.mind.join()).toContain('and it passed');
+  });
+
+  test('it isn’t sent back for ever, and the person is told', async () => {
+    const { steps, worker } = await run(['add.ts'], (_, _turns, n) => (n === 1 ? swap('add.ts', 'a + b', 'a - b') : 'It works, I am sure.'));
+    expect(steps.length).toBeLessThan(12);
+    expect(worker.state).toBe('needs_you');
+    expect(worker.approval!.mind.join()).toContain('This breaks the project’s own check');
+    expect(worker.parts[0]!.text).toContain('and it failed');
+  });
+
+  test('what a later step still has to change doesn’t send an earlier one back', async () => {
+    const files = { ...FILES, 'tests/run.ts': FILES['tests/run.ts'].replace('add.ts: twice', 'twice.ts: twice') };
+    const { steps, worker } = await run(['add.ts', 'twice.ts'], (step, turns) => {
+      if (turns.at(-1)!.role === 'tool') return 'Changed.';
+      return step === 'add.ts' ? swap('add.ts', '=> a + b', '=> a + b + 1') : swap('twice.ts', 'add(a, a)', 'add(a, a) - 1');
+    }, files);
+    expect(steps.map(({ step }) => step)).toEqual(['add.ts', 'add.ts', 'twice.ts', 'twice.ts']);
+    expect(worker.parts.map(({ state }) => state)).toEqual(['done', 'done']);
+    expect(worker.approval!.mind.join()).toContain('and it passed');
+  });
+});

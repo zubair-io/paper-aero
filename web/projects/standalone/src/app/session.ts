@@ -1,6 +1,7 @@
 import { HttpClient, HttpErrorResponse, type HttpInterceptorFn } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
+import { inPhoneApp } from 'paper-aero-chat';
 import { firstValueFrom, tap } from 'rxjs';
 
 const SIGNED_IN = 'paper-aero.signed-in';
@@ -11,12 +12,18 @@ export class Session {
   /** A device that was signed in opens straight away, so it works before the server answers. */
   readonly state = signal<'checking' | 'in' | 'out'>(localStorage.getItem(SIGNED_IN) ? 'in' : 'checking');
   readonly setUp = signal(true);
+  /** Off where only paired phones come in: a passkey doesn't work at that address. */
+  readonly passkeys = signal(true);
+  readonly problem = signal<string | null>(null);
 
   async check(): Promise<void> {
     for (let wait = 1_000; ; wait = Math.min(wait * 2, 30_000)) {
       try {
-        const me = await firstValueFrom(this.http.get<{ signedIn: boolean; setUp: boolean }>('/api/me'));
+        const me = await firstValueFrom(
+          this.http.get<{ signedIn: boolean; setUp: boolean; passkeys: boolean }>('/api/me'),
+        );
         this.setUp.set(me.setUp);
+        this.passkeys.set(me.passkeys);
         this.enter(me.signedIn);
         return;
       } catch {
@@ -46,6 +53,8 @@ export class Session {
   private enter(signedIn: boolean): void {
     if (signedIn) localStorage.setItem(SIGNED_IN, 'yes');
     else localStorage.removeItem(SIGNED_IN);
+    // A passkey doesn't work inside an app, so the app connects again its own way.
+    if (!signedIn && inPhoneApp) location.href = 'paperaero://connect';
     this.state.set(signedIn ? 'in' : 'out');
   }
 

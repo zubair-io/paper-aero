@@ -2,7 +2,7 @@
 <section class="sheet">
   <h1>Signed in</h1>
   @if (list.error()) {
-    <p class="quiet" role="alert">Sign-in is off on this server, or I couldn’t reach it.</p>
+    <p class="quiet" role="alert">No other devices can come in here, or I couldn’t reach the server.</p>
   } @else if (list.value(); as value) {
     <ul>
       @for (device of value.devices; track device.id) {
@@ -15,6 +15,31 @@
         </li>
       }
     </ul>
+    @if (value.phones) {
+      <h2>Connect a device</h2>
+      @if (invitation(); as link) {
+        <p class="quiet">
+          Point your iPhone’s camera at this, or paste the link in the app on another computer. It works once,
+          for five minutes.
+        </p>
+        @if (code(); as qr) {
+          <svg
+            [attr.viewBox]="'0 0 ' + qr.size + ' ' + qr.size"
+            role="img"
+            aria-label="Code for your phone’s camera"
+            shape-rendering="crispEdges"
+          >
+            <path [attr.d]="qr.path" />
+          </svg>
+        }
+        <button type="button" (click)="copy(link)">
+          {{ copied() ? 'Copied' : 'Copy the link' }}
+        </button>
+      } @else {
+        <p class="quiet">Get the Paper Aero app there first, and be on the same network.</p>
+        <button type="button" class="do" (click)="invite()">Show the code</button>
+      }
+    }
   }
   @if (problem(); as words) {
     <p role="alert">{{ words }}</p>

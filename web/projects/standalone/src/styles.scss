@@ -28,6 +28,14 @@
   color-scheme: light;
 }
 
+// Until main.ts has named the theme. Without this a light phone opens on a dark screen first.
+@media (prefers-color-scheme: light) {
+  :root:not([data-transit-theme]) {
+    --transit-base: #ececec;
+    color-scheme: light;
+  }
+}
+
 html,
 body {
   margin: 0;
