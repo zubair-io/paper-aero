@@ -60,6 +60,7 @@ export class Conversation {
   /** Goes up whenever a note was kept, changed or forgotten. */
   readonly notesChanged = signal(0);
   readonly connectedChanged = signal(0);
+  readonly latersChanged = signal(0);
   /** Goes up whenever an answer was built from something new. */
   readonly mindChanged = signal(0);
   private readonly questions = signal<Unanswered[]>([]);
@@ -414,6 +415,9 @@ export class Conversation {
         break;
       case 'connected':
         this.connectedChanged.update((n) => n + 1);
+        break;
+      case 'laters':
+        this.latersChanged.update((n) => n + 1);
         break;
       case 'now':
         this.rev = update.rev;

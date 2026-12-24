@@ -1,14 +1,16 @@
 import type { Ask, Capability, Use } from './capability.ts';
 import { faultOf, recordOf } from './check.ts';
-import { describeTime, privateTools, useTool } from './context.ts';
+import { privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
 import { describeFiles, namesOf, pathIn, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
 import { asList, asQuestion, asText, fillIn, findObject, fingerprint, readArguments, type Fields } from './form.ts';
 import type { Harness, Held, Outcome, Step, Words } from './harness.ts';
 import { LATER, SteppedAside } from './lane.ts';
+import type { LaterClock } from './later.ts';
 import { ModelError, TooLong, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
 import { describeNote, type Note, type Notes } from './notes.ts';
 import { MAIN, type Message, type Store } from './store.ts';
+import { describeTime } from './time.ts';
 import { fenced } from './web.ts';
 
 export type WorkerState = 'queued' | 'working' | 'needs_you' | 'done' | 'failed' | 'stopped';
@@ -331,8 +333,8 @@ interface Next extends Omit<Start, 'question'> {
   words: string;
 }
 
-/** Decides when workers run, for an app that already has something that does. Without one they start right away. */
-export interface Runner {
+/** Decides when workers run and keeps the time, for an app that already has something that does. Without one, Paper Aero does both itself. */
+export interface Runner extends LaterClock {
   /**
    * This worker has something to do. Answer it with `workers.work(id)`, in the process that has this home open, and
    * again if that says false. It may come more than once, and also while the home is still opening.
@@ -354,7 +356,7 @@ export class Workers {
     private readonly desk: Desk,
     private readonly notes: Notes,
     private readonly able: () => Capability[],
-    private readonly announce: (update: WorkerUpdate | { type: 'message'; message: Message }) => void,
+    private readonly announce: (update: WorkerUpdate | { type: 'message'; message: Message; news?: true }) => void,
     private readonly retryAfter: number[] = RETRY_AFTER_MS,
     private readonly runner?: Runner,
   ) {
@@ -1773,7 +1775,7 @@ export class Workers {
       worker: worker.id,
       ...(worker.modelName ? { model: worker.modelName } : {}),
     });
-    this.announce({ type: 'message', message });
+    this.announce({ type: 'message', message, news: true });
   }
 
   private choice(worker: Worker): Choice {

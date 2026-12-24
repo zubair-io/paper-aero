@@ -25,6 +25,7 @@ import { toLines } from './lines';
 import { ModelPicker } from './model-picker';
 import { ConnectionsPage } from '../pages/connections';
 import { DocumentView } from '../pages/document';
+import { LaterPage } from '../pages/later';
 import { MindPanel } from '../pages/mind-panel';
 import { ModelsPage } from '../pages/models';
 import { Notes } from '../pages/notes';
@@ -49,6 +50,7 @@ const PAGES: Readonly<Record<string, string>> = {
   tasks: 'Tasks',
   mind: 'In mind',
   notes: 'Notes',
+  later: 'Later',
   connections: 'Connections',
   models: 'Models',
   plugins: 'Plug-ins',
@@ -67,6 +69,7 @@ const PAGES: Readonly<Record<string, string>> = {
     DocumentView,
     ModelPicker,
     ConnectionsPage,
+    LaterPage,
     MindPanel,
     ModelsPage,
     Notes,

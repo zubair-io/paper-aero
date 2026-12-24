@@ -113,7 +113,17 @@ export type Update =
   | { type: 'mind' }
   | { type: 'notes' }
   | { type: 'connected' }
+  | { type: 'laters' }
   | { type: 'now'; rev: number };
+
+/** A timer, a reminder or work that waits for its time. */
+export interface Later {
+  number: number;
+  kind: 'timer' | 'reminder' | 'work';
+  what: string;
+  repeat: 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'monthly' | null;
+  due: number;
+}
 
 export interface Hit {
   message: string;

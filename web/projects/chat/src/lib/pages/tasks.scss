@@ -17,6 +17,13 @@ h2 {
     color: var(--transit-ink-3);
   }
 }
+.later {
+  display: inline-block;
+  margin-top: 24px;
+  color: var(--transit-ink-1);
+  font: 700 16px / 44px var(--transit-sans-family);
+  text-decoration: none;
+}
 ul {
   margin: 0;
   padding: 0;
