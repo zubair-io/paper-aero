@@ -1080,6 +1080,27 @@ describe('one easy question about something of theirs', () => {
     for (const fine of ['It used find_texts (twice) and found two.', 'Run `find_texts` first.', '{Draft} Hello Ann', '[Ann](https://a.example) wrote.']) expect([fine, looksLikeCall(fine, ['find_texts'])]).toEqual([fine, false]);
   });
 
+  test('sees nothing of the web, and is told why instead of calling it broken', async () => {
+    const page = { ...texts, name: 'web', summary: 'search the web', tools: [{ ...tool, function: { ...tool.function, name: 'web_search' } }], readsOutside: true, isPrivate: false };
+    const told: string[] = [];
+    const offered: string[] = [];
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Parcel', task: 'Read the text and look the sender up', difficulty: 3, needs: ['texts', 'web'] });
+        if (has(tools, 'plan')) return call('plan', { parts: ['All'] });
+        told.push(String(turns[0]!.content));
+        offered.push(...tools.map((each) => each.function.name));
+        return write('Read.');
+      }),
+      folder(),
+      { capabilities: [texts, page] },
+    );
+    home.say('Read the text about my parcel and look the sender up.');
+    await home.idle();
+    expect(told[0]).toContain('waits for their OK');
+    expect(offered).not.toContain('web_search');
+  });
+
   test('a question that ends by pointing back is still one question', () => {
     const one = ['What is my latest text message, and what is it about?', 'What was my latest text and who sent it?', 'Find the last note I wrote, and when was that?', 'What did Ann write and when?', 'Who texted me last, and what did they say'];
     const two = [
@@ -1095,7 +1116,7 @@ describe('one easy question about something of theirs', () => {
   });
 
   test('anything bigger keeps its plan', async () => {
-    const planned = (asked: string[]) => asked.includes('plan') && asked.includes('before_start');
+    const planned = (asked: string[]) => asked.includes('plan');
     expect(planned((await costs('What was my latest text?', 3)).asked)).toBe(true);
     expect(planned((await costs('What was my latest text? And who writes to me most?', 1)).asked)).toBe(true);
     expect(planned((await costs('What is on my calendar tomorrow and how many steps did I take yesterday?', 1)).asked)).toBe(true);

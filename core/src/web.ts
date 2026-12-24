@@ -28,6 +28,8 @@ interface Page {
 /** What one worker has seen and used, so it only opens links that really exist. */
 interface Visit {
   links: Set<string>;
+  /** What came of each search, however its words were put. */
+  found: Map<string, string>;
   searches: number;
   pages: number;
 }
@@ -79,13 +81,14 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
     about: `You can search ${searchKey ? 'the web' : 'Wikipedia'} and read pages. Do it whenever facts could have changed or you are not sure of them. Link each page once in a part, beside the most important thing you took from it.`,
     tools: [search, open],
     readsOutside: true,
+    spent: ({ id }) => ((visits.get(id)?.searches ?? 0) >= MOST_SEARCHES ? ['web_search'] : []),
     doing: (input) => {
       const link = asText(input['link']);
       const words = asText(input['words']).replace(/\s+/g, ' ').slice(0, 60);
       return URL.canParse(link) ? `Reading ${new URL(link).hostname}` : `Searching ${searchKey ? 'the web' : 'Wikipedia'}${words && ` for “${words}”`}`;
     },
     async use(tool, input, { worker, signal, opened }) {
-      const visit = visits.get(worker.id) ?? { links: new Set(), searches: 0, pages: 0 };
+      const visit = visits.get(worker.id) ?? { links: new Set(), found: new Map(), searches: 0, pages: 0 };
       visits.set(worker.id, visit);
       (worker.task.match(URLS) ?? []).forEach((link) => visit.links.add(tidy(link)));
       try {
@@ -119,17 +122,28 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
   async function find(words: string, visit: Visit, signal: AbortSignal): Promise<{ said: string; first?: string }> {
     if (!words) throw new Refused('Say what to search for.');
     if (PERSONAL.test(words)) throw new Refused('That search has personal details in it. Leave them out.');
+    const same = [...new Set(words.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])].sort().join(' ');
+    const before = visit.found.get(same);
+    if (before) return { said: `You searched for that already, and this is all it gives. Work with it, or search for something else.\n\n${before}` };
     if (++visit.searches > MOST_SEARCHES) throw new Refused('No searches left. Work with what you have.');
-    if (maySearch && !(await maySearch())) throw new Refused('No searches left for today. Work with what you have.');
+    if (maySearch && !(await maySearch())) {
+      visit.searches = MOST_SEARCHES;
+      throw new Refused('No searches left for today. Work with what you have.');
+    }
     const results = (searchKey ? await askBrave(words, searchKey, signal) : await askWikipedia(words, signal)).filter(({ url }) => url && URL.canParse(url));
-    if (!results.length) return { said: 'Nothing found.' };
+    if (!results.length) {
+      visit.found.set(same, 'Nothing found.');
+      return { said: 'Nothing found.' };
+    }
     results.forEach(({ url: link }) => visit.links.add(tidy(link!)));
     const lines = results.map(
       ({ title, url: link, description, page_age: age }) =>
         `${link}\n${plain(title ?? '')}${age ? ` (${age.slice(0, 10)})` : ''}\n${plain(description ?? '')}`,
     );
     const best = results.find(({ title }) => words.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((word) => word.length > 2 && plain(title ?? '').toLowerCase().includes(word)));
-    return { said: fenced(`Search results for ${JSON.stringify(words)}`, lines.join('\n\n')), ...(best ? { first: best.url! } : {}) };
+    const said = fenced(`Search results for ${JSON.stringify(words)}`, lines.join('\n\n'));
+    visit.found.set(same, said);
+    return { said, ...(best ? { first: best.url! } : {}) };
   }
 
   async function askBrave(words: string, key: string, signal: AbortSignal): Promise<Result[]> {

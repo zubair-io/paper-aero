@@ -317,6 +317,8 @@ export class Chat {
     // Someone who has the project's code here makes it.
     if (asList(readArguments(starting)['needs']).some((need) => asText(need).startsWith('project:'))) return null;
     const input = readArguments(starting);
+    // What their mail or messages name isn't something they make.
+    if (this.capabilities.some(({ name, isPrivate }) => isPrivate && asList(input['needs']).includes(name))) return null;
     if (!asText(input['ask_first']) && this.workers.isLookup({ can: this.known(asList(input['needs']).map(asText)), difficulty: difficultyOf(input), words })) return null;
     const title = asText(input['title']);
     const notes = this.notes.forText(`${title} ${words}`).map((note) => describeNote(note));

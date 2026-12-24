@@ -102,6 +102,8 @@ const THEN = 'then ';
 const READ_FIRST =
   'Read up on what the request below needs, for another worker who does it after you and can’t look there. Change nothing. Give every detail that work needs, and quote exact names, values and wording. Where something isn’t said or is left to the person, say so.';
 export const readingFor = (title: string): string => `Read up: ${title}`.slice(0, 80);
+const KEPT_IN =
+  'You see something private, so you can’t use the web in this work. That is on purpose, and nothing is broken. If the task has something to look up on the web, do the rest, and say in one sentence that the web part is separate and waits for their OK. Never say that the web is missing or not available.';
 const MOST_HANDED_ON = 6_000;
 const MOST_UNREAD = 4;
 /** How often it tries again with half as much to read. */
@@ -896,6 +898,11 @@ export class Workers {
     return this.capabilities.some(({ name, isPrivate }) => isPrivate && worker.can.includes(name));
   }
 
+  /** It would find the web where others do. It sees something private, so for this work the web is shut. */
+  private keptIn(worker: Worker): boolean {
+    return !this.handsOn(worker) && !this.having(worker).some(({ readsOutside }) => readsOutside) && (this.usesPrivate(worker) || worker.can.includes(SHUT_IN)) && this.capabilities.some(({ readsOutside, isPrivate }) => readsOutside && !isPrivate);
+  }
+
   /** What it may look things up with on its own accord. Someone who sees something private mustn't put it in a search. */
   private outside(worker: Pick<Worker, 'can'>): Capability[] {
     if (this.usesPrivate(worker) || worker.can.includes(SHUT_IN)) return [];
@@ -1038,7 +1045,7 @@ export class Workers {
           effort: 'medium',
           turns: fitted(turns, room),
           // Without tools there is no call that can break.
-          tools: inPlainWords ? [] : last ? [form] : [...outside.flatMap(({ tools }) => tools), form],
+          tools: inPlainWords ? [] : last ? [form] : [...this.leftOf(outside.flatMap(({ tools }) => tools), outside, worker), form],
           onText: (words) => (raw += words),
         }).catch((error: unknown) => {
           // Making room for an answer is no reason to forget what was read, or to stop reading.
@@ -1177,7 +1184,7 @@ export class Workers {
           signal,
           effort: 'medium',
           turns: fitted(turns, room),
-          tools: round < most && !recording ? tools : [],
+          tools: round < most && !recording ? this.leftOf(tools, web, worker) : [],
           onText: (words) => {
             raw += words;
             if (/^\s*D?o?n?e?\.?\s*$/.test(raw) && carryingOn) return;
@@ -1410,6 +1417,11 @@ export class Workers {
     return this.capabilities.filter((each) => given.includes(each) || (builds && each.readsOutside && !each.isPrivate));
   }
 
+  private leftOf(tools: Tool[], given: Capability[], worker: Worker): Tool[] {
+    const spent = given.flatMap((each) => each.spent?.(worker) ?? []);
+    return tools.filter((tool) => !spent.includes(tool.function.name));
+  }
+
   private handsOn(worker: Pick<Worker, 'can'>): boolean {
     return this.capabilities.some(({ name, handsOn }) => handsOn && worker.can.includes(name));
   }
@@ -1427,6 +1439,7 @@ export class Workers {
     return [
       RULES,
       web.length ? web.map(({ about }) => about).join('\n') : "You can't open web pages or run anything. You work from what you know and what is in the conversation.",
+      this.keptIn(worker) ? KEPT_IN : '',
       `It is ${describeTime(new Date(), worker.tz)}.`,
       worker.facts?.length
         ? `Read on real pages for this work. Build on these. Where you remember something else, these are right. A number for one of these things that isn't here is a guess. Put the page's link beside the first fact you use from it, as ([source](link)).\n${describeFacts(worker.facts, this.room(worker) / 4)}`

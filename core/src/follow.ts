@@ -125,8 +125,8 @@ export async function findUnsaid(desk: Desk, work: { title: string; words: strin
         thing: { type: 'string', description: 'The name of the app, device, place or other thing the work is about' },
         kind: {
           type: 'string',
-          enum: ['own_product', 'well_known', 'not_a_product'],
-          description: '"own_product": an app, site, device or tool they call theirs, or that you have never heard of. "well_known": a product anyone can read about. "not_a_product": a subject, an event, a place, a choice, or something still to be made',
+          enum: ['own_product', 'well_known', 'company', 'not_a_product'],
+          description: '"own_product": an app, site, device or tool they call theirs, or that you have never heard of. "well_known": a product anyone can read about. "company": a company, shop, service or person, known or not. "not_a_product": a subject, an event, a place, a choice, or something still to be made',
         },
         role: { type: 'string', enum: ['makes_it', 'uses_it', 'not_said'], description: 'What they said. "My app" doesn’t say: it can be one they make or one they use' },
       },
@@ -147,6 +147,8 @@ export async function findUnsaid(desk: Desk, work: { title: string; words: strin
   );
   const thing = asText(fields?.['thing']);
   if (fields?.['kind'] !== 'own_product' || fields['role'] !== 'not_said' || !thing || thing.length > 60) return null;
+  // Someone who only came across a name didn't say it.
+  if (![work.words, ...work.said].some((text) => text.toLowerCase().includes(thing.toLowerCase()))) return null;
   return `Do you make ${thing} yourself, or only use it?`;
 }
 
