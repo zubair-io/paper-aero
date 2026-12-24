@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Unreadable, type Turn } from '../src/model.ts';
-import { fitted, wholePiece, type Worker } from '../src/workers.ts';
+import { fitted, inRoom, wholePiece, type Worker } from '../src/workers.ts';
 import { filesIn, workshop } from '../src/workshop.ts';
 import { call, cleanUp, folder, has, openWith, scripted } from './help.ts';
 
@@ -246,6 +246,23 @@ test('old files and output are left out first when a model can take in little', 
   expect(JSON.stringify(latest).length).toBeLessThan(6_300);
   expect(latest.at(-2)).toEqual(turns.at(-2)!);
   expect(JSON.stringify(latest.at(-4))).toContain('Left out to save space');
+  const kept = [...turns];
+  expect(inRoom(kept, 1_000_000)).toEqual(turns);
+  inRoom(kept, 15_000);
+  expect(JSON.stringify(kept).length).toBeLessThan(10_500);
+  const next = [...kept, ...step(5)];
+  expect(inRoom([...next], 15_000)).toEqual(next);
+  const asked: Turn[] = [
+    { role: 'assistant', content: '', tool_calls: [{ id: 'q', type: 'function', function: { name: 'ask_person', arguments: '{"question":"Which?"}' } }] },
+    { role: 'tool', tool_call_id: 'q', content: 'The blue one.' },
+  ];
+  const many: Turn[] = [turns[0]!, turns[1]!];
+  for (let i = 0; i < 80; i++) inRoom(many.push(...(i === 5 ? asked : step(i))) ? many : [], 12_000);
+  expect(JSON.stringify(many).length).toBeLessThan(12_500);
+  expect(JSON.stringify(many)).toContain('The blue one.');
+  expect(String(many[3]!.content)).toMatch(/^\[\d+ later steps were left out/);
+  expect(Number(/\d+/.exec(String(many[3]!.content))![0]) + many.filter(({ role }) => role === 'assistant').length).toBe(80);
+  many.forEach((turn, i) => turn.role === 'tool' && expect(many[i - 1]!.role).toBe('assistant'));
   const page: Turn = { role: 'tool', tool_call_id: 'p', content: `start ${'x'.repeat(9_000)} the passage` };
   const [, , clipped] = fitted([turns[0]!, turns[1]!, page], 4_000);
   expect(clipped!.content).toMatch(/^start .*shortened.* the passage$/);

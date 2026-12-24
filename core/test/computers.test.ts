@@ -48,7 +48,7 @@ function open(listed: string[] = [], at = folder()) {
 }
 
 /** Another computer, as far as the home can tell. `cut` breaks its line and keeps it off until `mend`. */
-function other(home: Home, folders: string[], device = program) {
+function other(home: Home, folders: string[], device = program, isOld = false) {
   let isOff = false;
   const lines = new Set<AbortController>();
   const told: string[] = [];
@@ -58,7 +58,10 @@ function other(home: Home, folders: string[], device = program) {
     lines.add(line);
     init.signal?.addEventListener('abort', () => line.abort());
     const url = new URL(`http://home${path}`);
-    return home.handle(new Request(url.href, { ...init, signal: line.signal }), url.pathname, device);
+    const answer = await home.handle(new Request(url.href, { ...init, signal: line.signal }), url.pathname, device);
+    // One from before a kind of task was there reads its name as nothing it knows.
+    const older = new TransformStream<Uint8Array, Uint8Array>({ transform: (bytes, to) => to.enqueue(new TextEncoder().encode(new TextDecoder().decode(bytes).replaceAll('"filesFor"', '"unheardOf"'))) });
+    return isOld && answer.body ? new Response(answer.body.pipeThrough(older), answer) : answer;
   };
   const lent = lend({ call, folders: () => folders, copies: folder(), name: 'Study', retryMs: 20, tell: (state, why) => told.push(why && state === 'ended' ? `${state}: ${why}` : state) });
   lending.push(lent);
@@ -169,6 +172,17 @@ describe.skipIf(!canShut())('work on another computer', () => {
     const after = (await shop!.afterYes!(ask.input, context())) as After;
     expect(after.said).toContain('It’s in calculator, on main');
     expect(readFileSync(join(at, 'sum.sh'), 'utf8')).toContain('+');
+  });
+
+  test('says which files are there, and one that is too old for that only does without', async () => {
+    for (const isOld of [false, true]) {
+      const here = open();
+      const there = other(here.home, [repository('calculator')], program, isOld);
+      await letIn(here, there);
+      const [build] = here.home.projects.capabilities();
+      expect(await build!.filesFor!(worker, ['Fix sum.sh'])).toEqual(isOld ? null : { count: 1, found: [{ path: 'sum.sh', size: 21 }] });
+      expect(await build!.filesNow!(worker, ['sum.sh'], 100)).toEqual([{ path: 'sum.sh', size: 21, text: 'echo $(($1 - $2))\n' }]);
+    }
   });
 
   test('goes on when the line drops halfway, once', async () => {

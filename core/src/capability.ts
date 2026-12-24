@@ -1,3 +1,4 @@
+import type { FileNow, Files } from './step-files.ts';
 import type { Tool } from './model.ts';
 import type { Worker } from './workers.ts';
 
@@ -24,8 +25,15 @@ export interface Capability {
   doing(input: Record<string, unknown>): string;
   /** True when it makes things instead of writing about them, so its words are a record of what it did. */
   handsOn?: boolean;
-  /** How things stand before a part begins, so it doesn't have to go and look. */
-  now?(worker: Worker): string | Promise<string>;
+  /**
+   * How things stand before a part begins, so it doesn't have to go and look. With `guide`, only what its folder says
+   * about working on it, in at most that many characters.
+   */
+  now?(worker: Worker, guide?: number): string | Promise<string>;
+  /** The files that these texts point to, the most important text first. Null where that can't be looked up. */
+  filesFor?(worker: Worker, texts: string[]): Promise<Files | null>;
+  /** These files as they are now, with the text of those that take no more than `room`. */
+  filesNow?(worker: Worker, paths: string[], room: number): Promise<FileNow[]>;
   /** What really happened since the last time this was called, as this program saw it. Added to the worker's own words. */
   receipt?(worker: Worker): string | Promise<string>;
   /** Everything it was used for in this work, from the record, so the work can say so. Empty when it wasn't. */

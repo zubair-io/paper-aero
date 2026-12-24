@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import type { After, Ask, Capability, Use } from './capability.ts';
 import type { System, Task } from './computers.ts';
+import { findFiles, sentSize, type FileNow } from './step-files.ts';
 import { asText } from './form.ts';
 import { systemHere } from './here.ts';
 import type { Tool } from './model.ts';
@@ -225,12 +226,32 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
         return `That didn’t work: ${error instanceof Error ? error.message.replaceAll(root, '') : 'unknown reason'}`;
       }
     },
-    async now(worker) {
+    async now(worker, guide) {
       if (project) await copyFor(worker);
       const place = placeOf(worker);
       before.set(worker.id, versions(place));
+      if (guide !== undefined) return project ? guideIn(place, Math.min(guide, MOST_GUIDE)) : '';
       const files = list(place);
       return [files ? `Your folder now:\n${files}` : 'Your folder is empty.', project ? guideIn(place) : ''].filter(Boolean).join('\n\n');
+    },
+    async filesFor(worker, texts) {
+      if (project) await copyFor(worker);
+      const place = placeOf(worker);
+      return findFiles(place, seen(place), texts);
+    },
+    async filesNow(worker, paths, room) {
+      if (project) await copyFor(worker);
+      const place = placeOf(worker);
+      return paths.map((path): FileNow => {
+        try {
+          const words = read(within(place, path));
+          const size = sentSize(words);
+          return { path, size, text: size <= room ? words : null };
+        } catch {
+          // Too big or not text is still there. Leading out of the folder counts as not there.
+          return { path, size: sizeIn(place, path), text: null };
+        }
+      });
     },
     receipt(worker) {
       const lines = ran.get(worker.id) ?? [];
@@ -283,13 +304,20 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
   };
 }
 
+/** What a computer answers to a kind of task that was made after it. Older ones say exactly this. */
+export const TOO_OLD = 'This computer’s Paper Aero is too old for that.';
+
 /** Does a task that came for a worker, whether it's on this computer or not. */
 export async function carryOut(shop: Shop, task: Task, worker: Worker, signal: AbortSignal): Promise<unknown> {
   switch (task.do) {
     case 'use':
       return shop.use(task.tool, task.input, { worker, signal });
     case 'now':
-      return shop.now!(worker);
+      return shop.now!(worker, task.guide);
+    case 'filesFor':
+      return shop.filesFor!(worker, task.texts);
+    case 'filesNow':
+      return shop.filesNow!(worker, task.paths, task.room);
     case 'receipt':
       return shop.receipt!(worker);
     case 'whenDone':
@@ -303,7 +331,7 @@ export async function carryOut(shop: Shop, task: Task, worker: Worker, signal: A
     case 'try':
       return shop.tryOut(worker, task.pack, task.command, signal);
     default:
-      throw new Error('This computer’s Paper Aero is too old for that.');
+      throw new Error(TOO_OLD);
   }
 }
 
@@ -362,6 +390,15 @@ function read(path: string): string {
   const words = readFileSync(path, 'utf8');
   if (words.includes('\0')) throw new Refused(`It isn’t text. It’s ${about.size} bytes.`);
   return words;
+}
+
+function sizeIn(place: string, path: string): number | null {
+  try {
+    const about = statSync(within(place, path));
+    return about.isFile() ? about.size : null;
+  } catch {
+    return null;
+  }
 }
 
 function save(path: string, words: string): void {
@@ -423,13 +460,13 @@ function list(place: string, under = ''): string {
 }
 
 /** What the project itself says about working on it. */
-function guideIn(place: string): string {
+function guideIn(place: string, most = MOST_GUIDE): string {
   const name = GUIDES.find((each) => existsSync(join(place, each)));
   if (!name) return '';
   try {
     const words = read(within(place, name)).trim();
-    const start = words.slice(0, MOST_GUIDE);
-    const shown = words.length > MOST_GUIDE ? `${start.slice(0, start.lastIndexOf('\n') + 1 || MOST_GUIDE).trimEnd()}\n[It goes on. Read the rest with read_file where it matters for this.]` : words;
+    const start = words.slice(0, most);
+    const shown = words.length > most ? `${start.slice(0, start.lastIndexOf('\n') + 1 || most).trimEnd()}\n[It goes on. Read the rest with read_file where it matters for this.]` : words;
     return words && `What the project's own ${name} says about working on it. Follow it where you can here:\n"""\n${shown}\n"""`;
   } catch {
     return '';
