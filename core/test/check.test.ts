@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { commandOf, firstError } from '../src/check.ts';
+import { commandOf, firstError, isNamedIn } from '../src/check.ts';
 import type { Turn } from '../src/model.ts';
 import { projectAt } from '../src/project.ts';
 import type { Worker } from '../src/workers.ts';
@@ -60,6 +60,13 @@ describe.skipIf(!canShut())('checking work', () => {
     const { signal } = new AbortController();
     return { use: (tool: string, input: Record<string, unknown>) => shop.use(tool, input, { worker, signal }), check: () => shop.check!(worker, signal), mind: async () => (await shop.whenDone!(worker))!.mind.join('\n') };
   };
+
+  test('a file is known by its last folder and its name', () => {
+    expect(isNamedIn('Tests/main.swift', 'tests/main.swift:200: Fatal error')).toBe(true);
+    expect(isNamedIn('Sources/Loader/Raw.swift', 'Loader/Raw.swift:3: Fatal error')).toBe(true);
+    expect(isNamedIn('core/test/pack.test.ts', 'test/pack.test.ts:3: error')).toBe(true);
+    expect(isNamedIn('core/test/pack.test.ts', 'test/other.test.ts:3: error')).toBe(false);
+  });
 
   test('one that only took too long is run again when it gets more time', async () => {
     const slow = { ...FILES, '.paper-aero/check': 'test ! -f note.md && sleep 2; test ! -f wrong.md && sleep 2; test ! -f wrong.md' };

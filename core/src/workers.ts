@@ -1,5 +1,5 @@
 import type { Ask, Capability, Use } from './capability.ts';
-import { faultOf, recordOf } from './check.ts';
+import { faultOf, isNamedIn, recordOf } from './check.ts';
 import { privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
 import { describeFiles, namesOf, pathIn, pathsIn, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
@@ -1758,9 +1758,7 @@ export class Workers {
     const own = [...(files?.change ?? []), ...(files?.make ?? [])];
     // While there are steps to come, what is broken in the files of another step is for that step.
     const isLast = worker.parts.every(({ state }, i) => i === position || state === 'done');
-    // Swift names a file after its module, so Tests/main.swift is tests/main.swift there.
-    const said = checked.said.toLowerCase();
-    const isIts = isLast || !own.length || own.some((path) => said.includes(path.toLowerCase()));
+    const isIts = isLast || !own.length || own.some((path) => isNamedIn(path, checked.said));
     const tries = JSON.parse(this.store.setting(REPAIRS + worker.id) ?? '{}') as Record<string, number>;
     const again = checked.how === 'failed' && isIts && (tries[title] ?? 0) < MOST_REPAIRS;
     this.store.saveSetting(REPAIRS + worker.id, JSON.stringify({ ...tries, [title]: again ? (tries[title] ?? 0) + 1 : 0 }));
