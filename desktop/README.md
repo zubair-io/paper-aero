@@ -1,8 +1,8 @@
 # Paper Aero for the desktop
 
-The one conversation as a desktop app for Mac, Windows and Linux, drawn with [GPUI](https://gpui.rs), the UI framework Maple's desktop app uses. iPhone and iPad get a Swift app around the web screens instead.
+The one conversation as a desktop app for Mac, Windows and Linux, drawn with [GPUI](https://gpui.rs). iPhone and iPad get a Swift app around the web screens instead.
 
-It is a client of a home, the same `core/` API the web app talks to. Nothing of the conversation lives in the app.
+It is a client of a home, the same `core/` API the web app talks to. Nothing of the conversation lives in the app. A home is a Paper Aero of its own, on this computer or another one, or one inside another app that hosts it. The desktop app doesn't know which: it gets an address, and the home says the rest ([CONNECTING.md](../CONNECTING.md)).
 
 What it does today:
 
@@ -15,7 +15,10 @@ What it does today:
 - Fetches earlier messages as you scroll up (or press Page Up), and goes to one message when another page asks for it.
 - Stops or tries again what you asked.
 - Notes: what is kept from the conversation, which you can correct or forget.
+- Connections: the computers, projects and data the home has, whether they work, and adding a project by picking its folder. When another computer asks to be used, you say yes or no there.
+- This computer: lets a home on another computer work on projects here, in the folders you pick, while the app is open (below).
 - Models: which ones answer, your ratings and limits, and connecting another. The one the conversation uses can be changed from the top of the window.
+- Home: opens another home, keeps the ones you know, and signs in to them (below).
 - Search with Cmd/Ctrl-F, which takes you to what it found.
 
 Plug-ins and talking out loud are only in the web app so far.
@@ -36,7 +39,31 @@ Start the standalone server without sign-in on this computer, then the app:
 (cd desktop && cargo run -- --home http://localhost:8787)
 ```
 
-`--home` (or `PAPER_AERO_HOME`) names the home; it defaults to `http://localhost:8787`. A home that asks for a passkey can't be opened from the desktop app yet.
+Without `--home` the app asks where your Paper Aero is, and remembers it.
+
+## Homes and signing in
+
+The app asks for an address the first time, and opens the home it last had after that. `--home <address>` or `PAPER_AERO_HOME` opens a home without asking or remembering anything, which only works for one that is open to this computer.
+
+| Home | How this computer gets in |
+| --- | --- |
+| Open to this computer | Nothing to do |
+| Has a page that lets apps in | The app opens it in the browser. You sign in there and say yes, and the browser comes back to the app |
+| Has none, or signed its own certificate | Paste the link that a signed-in device makes. It works once and names the certificate to expect |
+
+The key for a home is kept in the system's keychain: Keychain, Credential Manager or the Secret Service. Without one it is only held until the app closes. Some homes change the key each time it is used, so only one copy of the app can be open. **Forget** also ends the sign-in at the home. Addresses other than this computer have to be https. `src/access.rs` has the connection and the keys, `src/sign_in.rs` the ways in.
+
+## Lending this computer
+
+Under **Connections**, **Use this computer** lets the home that is open work on projects on this one. The work is done by a program of its own, `standalone/src/computer.ts`, which the app starts and stops. It has its own key, so it can be taken off by itself. `src/lending.rs` runs it. It sees only the folders picked here, and keeps its files in a folder for each home next to the app's settings.
+
+The app looks for the program next to itself as `paper-aero-computer`, or where `PAPER_AERO_COMPUTER` says. Without it, the page doesn't offer this. To try it while you work on the app:
+
+```bash
+(cd standalone && bun build --compile src/computer.ts --outfile ../desktop/target/debug/paper-aero-computer)
+```
+
+The Linux packages hold it (`packaging/computer.sh` builds it). It needs [bubblewrap](https://github.com/containers/bubblewrap) there to shut in a worker's commands. It isn't in the Windows ones, where nothing can do that yet.
 
 ## Work on it
 
@@ -48,7 +75,7 @@ Colours, type and fonts come from Transit in the Maple repo: `scripts/pull-trans
 
 ## Packages
 
-`.github/workflows/desktop.yml` checks and builds all of these when `desktop/` changes, starts the Linux and Windows ones, and keeps them as artifacts of the run. On macOS it only builds and tests. Nothing is published, and **nothing is signed**: Windows SmartScreen warns before it opens the installer or the app.
+`.github/workflows/desktop.yml` checks and builds all of these when `desktop/`, `core/` or `standalone/` changes, starts the Linux and Windows ones, and keeps them as artifacts of the run. On macOS it only builds and tests. Nothing is published, and **nothing is signed**: Windows SmartScreen warns before it opens the installer or the app.
 
 | System | Files | Made by |
 | --- | --- | --- |
@@ -58,5 +85,4 @@ Colours, type and fonts come from Transit in the Maple repo: `scripts/pull-trans
 Build with `cargo build --release` from this folder first; each script says what else it needs and writes to `target/packages/`. `smoke.sh` and `smoke.ps1` next to them start the result and check that its window opens and it stays up.
 
 - The Linux packages need glibc 2.39 (Ubuntu 24.04, Debian 13) or later, because they are built on Ubuntu 24.04, and a Vulkan driver.
-- Opened from a menu, the app goes to `http://localhost:8787`. Set `PAPER_AERO_HOME` for another home.
 - The icon is the web app's; `packaging/icon.sh` copies it again when that changes.

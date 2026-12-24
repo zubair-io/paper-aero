@@ -1,4 +1,5 @@
-//! Pages that open on top of the conversation: a worker's work, notes, models and search.
+//! Pages that open on top of the conversation: a worker's work, notes, connections, models and search.
+mod connections;
 mod models;
 mod notes;
 mod search;
@@ -6,6 +7,7 @@ mod work;
 
 use crate::chat::Chat;
 use crate::exchange::Exchange;
+use crate::lending::Lending;
 use crate::models::ModelChoices;
 use crate::theme::{LIGHT, Theme};
 use gpui::{
@@ -22,12 +24,14 @@ pub enum Page {
     /// A worker, by its id.
     Work(String),
     Notes,
+    Connections,
     Models,
     Search,
 }
 
-pub const NAV: [(&str, Page); 3] = [
+pub const NAV: [(&str, Page); 4] = [
     ("Notes", Page::Notes),
+    ("Connections", Page::Connections),
     ("Models", Page::Models),
     ("Search", Page::Search),
 ];
@@ -88,6 +92,7 @@ pub fn open(
     page: Page,
     at: Option<i64>,
     exchange: Entity<Exchange>,
+    lending: Entity<Lending>,
     models: Entity<ModelChoices>,
     window: &mut Window,
     cx: &mut Context<Chat>,
@@ -103,6 +108,12 @@ pub fn open(
         }
         Page::Notes => {
             let view = cx.new(|cx| notes::NotesPage::new(client, conversation, window, cx));
+            opened(page, view, window, cx)
+        }
+        Page::Connections => {
+            let view = cx.new(|cx| {
+                connections::ConnectionsPage::new(client, conversation, lending, window, cx)
+            });
             opened(page, view, window, cx)
         }
         Page::Models => {
@@ -156,40 +167,47 @@ pub fn scrolled_sheet<V: Render + EventEmitter<Go>>(
     div()
         .size_full()
         .relative()
-        .child(
-            div()
-                .id("sheet")
-                .size_full()
-                .overflow_y_scroll()
-                .when_some(scroll, |sheet, scroll| sheet.track_scroll(scroll))
-                .flex()
-                .flex_col()
-                .items_center()
-                .child(
-                    div()
-                        .w_full()
-                        .max_w(px(COLUMN + 48.0))
-                        .px(px(24.0))
-                        .pt(px(72.0))
-                        .pb(px(80.0))
-                        .flex()
-                        .flex_col()
-                        .children(title.map(|title| {
-                            div()
-                                .id("page-title")
-                                .role(Role::Heading)
-                                .aria_level(1)
-                                .mb(px(28.0))
-                                .font_family(LIGHT)
-                                .text_size(px(40.0))
-                                .line_height(px(46.0))
-                                .child(title)
-                        }))
-                        .child(body),
-                ),
-        )
+        .child(column(title, body, scroll))
         .child(close_button(theme, cx))
         .into_any_element()
+}
+
+/// One scrolling column under a title.
+pub fn column(
+    title: Option<SharedString>,
+    body: impl IntoElement,
+    scroll: Option<&ScrollHandle>,
+) -> impl IntoElement {
+    div()
+        .id("sheet")
+        .size_full()
+        .overflow_y_scroll()
+        .when_some(scroll, |sheet, scroll| sheet.track_scroll(scroll))
+        .flex()
+        .flex_col()
+        .items_center()
+        .child(
+            div()
+                .w_full()
+                .max_w(px(COLUMN + 48.0))
+                .px(px(24.0))
+                .pt(px(72.0))
+                .pb(px(80.0))
+                .flex()
+                .flex_col()
+                .children(title.map(|title| {
+                    div()
+                        .id("page-title")
+                        .role(Role::Heading)
+                        .aria_level(1)
+                        .mb(px(28.0))
+                        .font_family(LIGHT)
+                        .text_size(px(40.0))
+                        .line_height(px(46.0))
+                        .child(title)
+                }))
+                .child(body),
+        )
 }
 
 /// The × at a page's top right.

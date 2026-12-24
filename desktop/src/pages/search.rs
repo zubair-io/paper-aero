@@ -1,6 +1,6 @@
 //! Words found anywhere in the conversation, the work and the files.
 use super::{Go, OpenSearch, scrolled_sheet};
-use crate::home::{Author, Client};
+use crate::home::{Author, Client, encoded};
 use crate::text_box::{Down, SelectAll, TextBox, TextBoxEvent, Up};
 use crate::theme::{LIGHT, Theme};
 use crate::when::describe_time;
@@ -194,14 +194,7 @@ fn heading_mark(rest: &str, at_start: bool) -> Option<usize> {
 }
 
 fn search_path(words: &str) -> String {
-    let encoded: String = words
-        .bytes()
-        .map(|byte| match byte {
-            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' => char::from(byte).to_string(),
-            _ => format!("%{byte:02X}"),
-        })
-        .collect();
-    format!("/search?words={encoded}")
+    format!("/search?words={}", encoded(words))
 }
 
 pub struct SearchPage {

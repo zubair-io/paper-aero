@@ -1,10 +1,10 @@
 name: desktop
 on:
   pull_request:
-    paths: ['desktop/**', '.github/workflows/desktop.yml']
+    paths: &paths ['desktop/**', 'core/src/**', 'standalone/src/**', '.github/workflows/desktop.yml']
   push:
     branches: [main]
-    paths: ['desktop/**', '.github/workflows/desktop.yml']
+    paths: *paths
 permissions:
   contents: read
 concurrency:
@@ -22,6 +22,9 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
@@ -44,6 +47,7 @@ jobs:
       - name: Install the .deb and start it
         run: |
           sudo apt-get install -yq "$RUNNER_TEMP"/packages/*.deb
+          DATA="$RUNNER_TEMP/lent" paper-aero-computer list --json | grep -F '{"home":null,"folders":[]}'
           mkdir "$RUNNER_TEMP/shots"
           xvfb-run -a -s '-screen 0 1280x900x24' packaging/linux/smoke.sh /usr/bin/paper-aero-desktop "$RUNNER_TEMP/shots/deb.png"
           sudo apt-get remove -yq paper-aero-desktop
