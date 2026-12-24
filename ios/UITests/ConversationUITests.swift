@@ -2,7 +2,7 @@ import XCTest
 
 /// Runs against a real home on this Mac, started by check.sh, which hands over the links.
 final class ConversationUITests: XCTestCase {
-  private let app = XCUIApplication()
+  @MainActor private var app: XCUIApplication { XCUIApplication() }
 
   override func setUp() {
     continueAfterFailure = false
@@ -13,6 +13,7 @@ final class ConversationUITests: XCTestCase {
     return try XCTUnwrap(URL(string: text))
   }
 
+  @MainActor
   private func keep(_ name: String) {
     let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
     picture.name = name
@@ -20,6 +21,7 @@ final class ConversationUITests: XCTestCase {
     add(picture)
   }
 
+  @MainActor
   private func connect(_ url: URL) {
     app.open(url)
     let yes = app.alerts.buttons["Connect"]
