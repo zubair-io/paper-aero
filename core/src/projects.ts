@@ -8,7 +8,7 @@ import { systemHere } from './here.ts';
 import { ModelError, type Tool } from './model.ts';
 import { projectAt, remoteOf } from './project.ts';
 import type { Worker } from './workers.ts';
-import { asCode, canShut, carryOut, describeShop, SWIFT_SHUT_IN, toolsHere, TOO_OLD, workshop, type Shop } from './workshop.ts';
+import { asRun, canShut, carryOut, describeShop, SWIFT_SHUT_IN, toolsHere, TOO_OLD, workshop, type Shop } from './workshop.ts';
 
 export interface ProjectsOptions {
   /** Where workers' copies are kept. */
@@ -270,7 +270,7 @@ export class Projects {
       receipt: async (worker) => {
         const own = await this.have(at(worker), worker, { do: 'receipt' });
         const tried = this.tried.get(worker.id)?.splice(0) ?? [];
-        return tried.length ? `${own}\n\n<details>\n<summary>What it ran on other computers</summary>\n\n${tried.map(({ on, command, how }) => `- ${on}: ${asCode(command)} ${how}`).join('\n')}\n\n</details>` : own;
+        return tried.length ? `${own.replace('It ran nothing in this part', 'It ran nothing else in this part')}\n\n<details>\n<summary>What it ran on other computers</summary>\n\n${tried.map(({ on, command, how }) => `- ${on}: ${asRun(command, how)}`).join('\n')}\n\n</details>` : own;
       },
       whenDone: async (worker, signal) => {
         const ask = await this.have(at(worker), worker, { do: 'whenDone' }, signal);

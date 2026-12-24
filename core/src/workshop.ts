@@ -139,7 +139,7 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
   const noteRun = (worker: Worker, command: string, how: string) => {
     if (how === 'worked') failed.delete(worker.id);
     else failed.set(worker.id, `The last command it ran ${how}: ${command.replace(/\s+/g, ' ').slice(0, 120)}`);
-    ran.set(worker.id, [...(ran.get(worker.id) ?? []), `- ${asCode(command)} ${how}`]);
+    ran.set(worker.id, [...(ran.get(worker.id) ?? []), `- ${asRun(command, how)}`]);
   };
 
   const placeOf = (worker: Worker) => {
@@ -360,7 +360,7 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
       const changes = whatChanged(before.get(worker.id), versions(placeOf(worker)));
       before.delete(worker.id);
       const shown = lines.slice(-8);
-      const failed = lines.filter((line) => !line.endsWith(' worked')).length;
+      const failed = lines.filter((line) => !SAYS_IT_WORKED.test(line)).length;
       const count = `${lines.length} ${lines.length === 1 ? 'command' : 'commands'}${failed ? `, ${failed} failed` : ''}`;
       return [
         `<details>\n<summary>${lines.length ? `What it ran: ${count}` : 'It ran nothing in this part'}</summary>`,
@@ -443,6 +443,15 @@ export async function carryOut(shop: Shop, task: Task, worker: Worker, signal: A
 }
 
 export const asCode = (command: string): string => `\`${command.replace(/\s+/g, ' ').replaceAll('`', "'").slice(0, 120)}\``;
+
+const BY_ITS_END = 'worked, going by its last command';
+const SAYS_IT_WORKED = new RegExp(` (?:worked|${BY_ITS_END})$`);
+/** Whether it is more than one command, so that an earlier one can fail without the whole of it failing. */
+const isSeveral = (command: string): boolean =>
+  /[;|\n]|(?<![&>])&(?![&>])/.test(command.trim().replace(/<<-?\s*(['"]?)(\w+)\1(.*)\n[^]*?\n\s*\2(?=\n|$)/g, '$3').replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""').trim());
+
+/** A command and what came of it, for the person. */
+export const asRun = (command: string, how: string): string => `${asCode(command)} ${how === 'worked' && isSeveral(command) ? BY_ITS_END : how}`;
 
 function asking(project: Project, { commit, base, branch, files, diff, runs, left, tests }: Offer): Ask {
   return {

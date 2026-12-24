@@ -294,6 +294,9 @@ describe.skipIf(!canShut())('a change that is tried on another computer', () => 
     expect(await shop().now!(worker)).not.toContain('made.txt');
     const receipt = await shop().receipt!(worker);
     expect(receipt).toContain('- Study: `ls; exit 3` failed with 3');
+    expect(receipt).toContain('echo built > made.txt` worked, going by its last command');
+    await on('Study', 'ls');
+    expect(await shop().receipt!(worker)).toContain('It ran nothing else in this part');
     expect(await shop().receipt!(worker)).not.toContain('Study');
     expect(place.home.store.db.query('SELECT count(*) AS n FROM worker_places').get()).toEqual({ n: 1 });
   });

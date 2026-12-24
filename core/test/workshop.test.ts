@@ -40,6 +40,16 @@ describe.skipIf(!canShut)('building', () => {
     expect(build.receipt!(worker)).toContain('It ran nothing in this part');
   });
 
+  test('says when only the end of several commands is known to have worked', async () => {
+    const { build, worker, use } = open();
+    const several = ['false; true', 'false | cat', 'false\ntrue', 'false || true', "cat > a.txt <<'END' | cat\nx\nEND", "cat > a.txt <<'END'\nx\nEND\nls"];
+    const one = ['echo "a; b"', "echo 'a|b'", 'true && ls 2>&1', "cat > a.txt <<'END'\nx; y | z\nEND", 'ls &> /dev/null\n'];
+    for (const command of [...several, ...one]) await use('run', { command });
+    const lines = [...(await build.receipt!(worker)).matchAll(/^- .*$/gm)].map(([line]) => line.endsWith('worked, going by its last command'));
+    expect(lines).toEqual([...several, ...one].slice(-8).map((command) => several.includes(command)));
+    expect(build.receipt!(worker)).not.toContain('failed');
+  });
+
   test('nothing outside its folder can be read, changed or reached', async () => {
     const { use, at } = open();
     const secret = join(at, 'secret.txt');
