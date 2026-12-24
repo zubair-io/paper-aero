@@ -111,6 +111,8 @@ const NOT_DONE_YET =
 export const readingFor = (title: string): string => `Read up: ${title}`.slice(0, 80);
 const KEPT_IN =
   'You see something private, so you can’t use the web in this work. That is on purpose, and nothing is broken. If the task has something to look up on the web, do the rest, and say in one sentence that the web part is separate and waits for their OK. Never say that the web is missing or not available.';
+const ONLY_THEIR_WORDS =
+  'You were given only words the person typed or said yes to. What the assistant they talk to found out before isn’t passed on to you, on purpose. If the task rests on something that was found earlier, look it up with what you have. If you can’t, ask the person for it before you do anything, and say what you can’t see from here. Never guess it, and never take more than they asked for in its place.';
 const MOST_HANDED_ON = 6_000;
 const MOST_UNREAD = 4;
 /** How often it tries again with half as much to read. */
@@ -1496,12 +1498,14 @@ export class Workers {
   private background(worker: Worker, more: Capability[] = []): string {
     const said = this.store.before(Number.MAX_SAFE_INTEGER, 40, worker.id).filter(({ author }) => author !== 'chat').slice(1);
     const topic = `${worker.title} ${worker.task}`;
-    const notes = this.carriesOut(worker.can) ? this.notes.inTheirWords(topic) : this.notes.forText(topic).map((note) => describeNote(note));
+    const alone = this.carriesOut(worker.can);
+    const notes = alone ? this.notes.inTheirWords(topic) : this.notes.forText(topic).map((note) => describeNote(note));
     const web = [...new Set([...this.having(worker), ...more])];
     return [
       RULES,
       web.length ? web.map(({ about }) => about).join('\n') : "You can't open web pages or run anything. You work from what you know and what is in the conversation.",
       this.keptIn(worker) ? KEPT_IN : '',
+      alone ? ONLY_THEIR_WORDS : '',
       `It is ${describeTime(new Date(), worker.tz)}.`,
       worker.facts?.length
         ? `Read on real pages for this work. Build on these. Where you remember something else, these are right. A number for one of these things that isn't here is a guess. Put the page's link beside the first fact you use from it, as ([source](link)).\n${describeFacts(worker.facts, this.room(worker) / 4)}`
