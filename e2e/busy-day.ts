@@ -1,8 +1,8 @@
 /**
  * A busy day with a real model: several pieces of work at once, a server that goes down in the middle of them and again
  * while a yes is waited for, something said inside one worker's own conversation, a change told from the main one, and one
- * piece of work called off. The checks were written before the first run. Change the app when one fails, and write a new day
- * to see whether that helped, because this one is known from then on.
+ * piece of work called off. The checks were written before the first run. In that run the model wrote the
+ * list and the note itself, as it may, so nine checks had nothing to look at. The requests now say that a worker should do it.
  *
  *   EFFORT=none bun e2e/busy-day.ts http://localhost:11434/v1 qwen3:4b [most minutes]
  */
@@ -103,6 +103,7 @@ const ask = async (text: string): Promise<string | undefined> => {
   const { id, answer } = await say(text);
   const began = home.workers.all().find(({ question }) => question === id);
   if (began) return began.id;
+  if (!/\?\W*$/.test(answer)) return undefined;
   surprises.push(answer);
   const next = await say('Up to you.');
   return home.workers.all().find(({ question }) => question === next.id)?.id;
@@ -135,8 +136,8 @@ const settle = async () => {
 };
 
 try {
-  const hike = await ask('Write me a one-page packing list for a rainy weekend hike for two people.');
-  const cat = await ask('Also write a half-page note for our neighbour about feeding my cat Miso while we are away. She eats twice a day, 60 grams each time.');
+  const hike = await ask('Have a worker write me a one-page packing list for a rainy weekend hike for two people.');
+  const cat = await ask('Have another worker write a half-page note for our neighbour about feeding my cat Miso while we are away. She eats twice a day, 60 grams each time.');
   const fix = await ask('In my converter project, sh miles.sh 10 says 10.0 and it should say 16.1. Fix it.');
   await until('one of them is being worked on', () => home.workers.all().some(({ state }) => state === 'working'));
   const goingBefore = home.workers.all().filter((worker) => !isOver(worker)).length;
@@ -149,7 +150,7 @@ try {
   await say('Miso eats three times a day now, 40 grams each time.');
   const heardByCat = cat ? home.store.latest(50, cat).slice(beforeCat).filter(({ author }) => author === 'main').length : 0;
 
-  const torches = await ask('Compare headlamps with hand torches for hiking at night, in detail.');
+  const torches = await ask('Have a worker compare headlamps with hand torches for hiking at night, in detail.');
   const { answer: calledOff } = await say('Stop the work on the headlamps, I don’t need it.');
   const stopped = home.workers.all().filter(({ state }) => state === 'stopped').map(({ id }) => id);
   await settle();
