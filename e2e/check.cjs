@@ -434,10 +434,11 @@ Investigate how we could achieve this. While you're working, I want to continue 
     const page = mac.locator('aero-notifications');
     await page.getByLabel('Send to your devices').selectOption('Only questions, timers and reminders');
     await page.getByLabel('From').fill('23:30');
-    await page.getByLabel('Show what it’s about').uncheck();
+    assert.equal(await page.getByLabel('Show what it’s about').isChecked(), false);
+    await page.getByLabel('Show what it’s about').check();
     await until('it is kept', async () => {
       const kept = await (await phoneContext.request.get(`${origin}/api/notices`)).json();
-      return kept.notify === 'needed' && !kept.details && kept.quiet.from === '23:30' && kept.quiet.to === '07:00';
+      return kept.notify === 'needed' && kept.details && kept.quiet.from === '23:30' && kept.quiet.to === '07:00';
     });
     await phone.goto(`${origin}/notifications`);
     await phone.getByLabel('Quiet hours').waitFor();

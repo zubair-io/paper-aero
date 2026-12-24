@@ -20,13 +20,13 @@ export interface NoticeSettings {
   speaksUp: boolean;
   /** `needed` is only what they set for a time and what can't go on without them. */
   notify: 'all' | 'needed' | 'none';
-  /** Whether a notification says what it's about, where others may see the screen. */
+  /** Whether a notification says what it's about. Off until they choose it, because others may see the screen. */
   details: boolean;
   /** No notifications between these times on their clock, such as 22:00 and 07:00. Null for none. */
   quiet: { from: string; to: string } | null;
 }
 
-const DEFAULTS: NoticeSettings = { speaksUp: true, notify: 'all', details: true, quiet: { from: '22:00', to: '07:00' } };
+const DEFAULTS: NoticeSettings = { speaksUp: true, notify: 'all', details: false, quiet: { from: '22:00', to: '07:00' } };
 const SETTINGS = 'notices';
 const HELD = 'notices held';
 const DAY = 24 * 3_600_000;

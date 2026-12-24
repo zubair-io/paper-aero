@@ -15,6 +15,7 @@ function setup(start = '2030-07-01T16:00Z') {
   const open = () => new Notices(store, (notice) => sent.push(notice), (places) => seen.push(places), () => clock.now);
   const notices = open();
   const tell = (why: Why, text = 'It’s **done**. See [the list](https://a.example).', subject = 'Trip to Rome') => notices.about(store.post({ place: 'main', author: 'chat', text, subject }), why);
+  notices.change({ details: true });
   return { notices, clock, sent, seen, tell, open };
 }
 
@@ -95,7 +96,7 @@ test('a home lets them know about a worker’s question and report, and never ab
     say('All right.');
   });
   const home = openWith(model, folder(), { notify: (notice) => void sent.push(notice) });
-  home.notices.change({ quiet: null });
+  home.notices.change({ quiet: null, details: true });
   home.say('Plan a trip to Rome');
   await home.idle();
   const [worker] = home.workers.all();
@@ -110,7 +111,7 @@ test('is changed over the wire, and only with something that makes sense', async
     return { status: response.status, body: response.status === 204 ? null : await response.json() };
   };
   expect((await ask('GET', '/notices')).body).toMatchObject({ speaksUp: true, notify: 'all', canNotify: true, hasNews: false });
-  expect((await ask('PUT', '/notices', { notify: 'needed', quiet: null })).body).toMatchObject({ notify: 'needed', quiet: null, details: true });
+  expect((await ask('PUT', '/notices', { notify: 'needed', quiet: null })).body).toMatchObject({ notify: 'needed', quiet: null, details: false });
   expect((await ask('PUT', '/notices', { quiet: 'always' })).status).toBe(400);
   expect((await ask('PUT', '/looking', { window: crypto.randomUUID(), yes: true })).status).toBe(204);
   expect((await ask('PUT', '/looking', { window: crypto.randomUUID(), yes: true, places: ['main'] })).status).toBe(204);
