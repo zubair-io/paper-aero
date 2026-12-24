@@ -7,6 +7,8 @@ import WebKit
 final class Homes {
   private(set) var known: [Home]
   private(set) var page: Page?
+  /// The home that was open last time, until its page is made.
+  private(set) var last: Home?
   /// The name of the home it's connecting to right now.
   private(set) var connecting: String?
   var problem: Problem?
@@ -17,14 +19,22 @@ final class Homes {
     self.kept = kept
     let known = kept.data(forKey: "homes").flatMap { try? JSONDecoder().decode([Home].self, from: $0) } ?? []
     self.known = known
-    let last = kept.string(forKey: "open")
-    page = known.first { $0.id == last }.map { Page($0) }
+    let id = kept.string(forKey: "open")
+    last = known.first { $0.id == id }
+  }
+
+  /// Called once there is a screen: iOS 26 stops the app at the first tap in a web view made before that.
+  func openLast() {
+    guard let last else { return }
+    page = Page(last)
+    self.last = nil
   }
 
   func open(_ home: Home) {
     known.removeAll { $0.id == home.id }
     known.insert(home, at: 0)
     page = Page(home)
+    last = nil
     save()
   }
 

@@ -101,6 +101,8 @@ private func home(_ address: String, page: String = "/") throws -> Home {
     homes.open(mac)
     let again = Homes(kept: kept)
     #expect(again.known == [mac, other])
+    #expect(again.page == nil)
+    again.openLast()
     #expect(again.page?.home == mac)
   }
 }
