@@ -88,7 +88,7 @@ struct SignInView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       Text("Sign in").font(Look.display).foregroundStyle(Look.ink)
-      Text("Use your passkey for \(home.name), then approve this phone.").font(Look.body).foregroundStyle(Look.quiet)
+      Text("Use your passkey for \(home.name).").font(Look.body).foregroundStyle(Look.quiet)
       if let problem { Text(problem).font(Look.body).foregroundStyle(Look.ink) }
       Button("Sign in to Just Maple") {
         Task {

@@ -53,7 +53,7 @@ struct HomesView: View {
           } label: {
             VStack(alignment: .leading, spacing: 2) {
               Text(home.kind == .justMaple ? "Just Maple" : home.name).font(Look.heading).foregroundStyle(Look.ink)
-              Text(home.id == homes.page?.home.id ? "Open now" : home.name).font(Look.callout).foregroundStyle(Look.quiet)
+              Text(home.id == homes.page?.home.id ? "Open now" : home.kind == .justMaple ? home.name : "A computer of yours").font(Look.callout).foregroundStyle(Look.quiet)
             }
             .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
             .contentShape(.rect)
