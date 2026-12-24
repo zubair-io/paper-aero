@@ -32,6 +32,7 @@ const MOST_OUTPUT = 5_000;
 const MOST_READ = 9_000;
 const MOST_FILE = 200_000;
 const MOST_LISTED = 200;
+const MOST_NAMED = 8;
 const TRIED_FOR_MS = 7 * 24 * 60 * 60 * 1000;
 const NOT_LISTED = new Set(['node_modules', '.git', '.build', '.tmp', 'dist', 'target']);
 
@@ -107,6 +108,8 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const root = realpathSync(folder);
   const ran = new Map<string, string[]>();
+  /** How its files were when a step began. */
+  const before = new Map<string, Map<string, string>>();
 
   const placeOf = (worker: Worker) => {
     const place = join(root, `${worker.number}-${slug(worker.title)}`);
@@ -205,12 +208,15 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
     async now(worker) {
       if (project) await copyFor(worker);
       const files = list(placeOf(worker));
+      before.set(worker.id, versions(placeOf(worker)));
       return files.length ? `Your folder now:\n${files.join('\n')}` : 'Your folder is empty.';
     },
     receipt(worker) {
       const lines = ran.get(worker.id) ?? [];
       ran.delete(worker.id);
       const files = list(placeOf(worker)).length;
+      const changes = whatChanged(before.get(worker.id), versions(placeOf(worker)));
+      before.delete(worker.id);
       const shown = lines.slice(-8);
       const failed = lines.filter((line) => !line.endsWith(' worked')).length;
       const count = `${lines.length} ${lines.length === 1 ? 'command' : 'commands'}${failed ? `, ${failed} failed` : ''}`;
@@ -218,6 +224,7 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
         `<details>\n<summary>${lines.length ? `What it ran: ${count}` : 'It ran nothing in this part'}</summary>`,
         ...(shown.length < lines.length ? [`The last ${shown.length}:`] : []),
         ...(shown.length ? [shown.join('\n')] : []),
+        ...(changes ? [changes] : []),
         project ? `Its copy of ${project.name} is cleared away once the change is in.` : `${files} ${files === 1 ? 'file' : 'files'} in \`${placeOf(worker)}\`.`,
         '</details>',
       ].join('\n\n');
@@ -353,7 +360,28 @@ function numbered(words: string, from: number): string {
   return out || 'It ends before that line.';
 }
 
-function list(place: string): string[] {
+/** Each file it can see, and when and how it was last saved. */
+function versions(place: string): Map<string, string> {
+  return new Map(
+    seen(place).map((path) => {
+      const { size, mtimeMs } = statSync(join(place, path));
+      return [path, `${size} ${mtimeMs}`];
+    }),
+  );
+}
+
+/** Empty when that can't be known: after a restart, or with more files than are looked at. */
+function whatChanged(before: Map<string, string> | undefined, after: Map<string, string>): string {
+  if (!before || Math.max(before.size, after.size) >= MOST_LISTED) return '';
+  const changed = [...new Set([...before.keys(), ...after.keys()])].filter((path) => before.get(path) !== after.get(path));
+  if (!changed.length) return 'No file changed in this part.';
+  const more = changed.length - MOST_NAMED;
+  return `Files that changed: ${changed.slice(0, MOST_NAMED).map(asCode).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`;
+}
+
+const list = (place: string): string[] => seen(place).map((path) => `${path} (${statSync(join(place, path)).size} bytes)`);
+
+function seen(place: string): string[] {
   const found: string[] = [];
   const look = (folder: string) => {
     for (const entry of readdirSync(folder, { withFileTypes: true }).toSorted((a, b) => a.name.localeCompare(b.name))) {
@@ -361,7 +389,7 @@ function list(place: string): string[] {
       const path = join(folder, entry.name);
       if (NOT_LISTED.has(entry.name)) continue;
       if (entry.isDirectory()) look(path);
-      else if (entry.isFile()) found.push(`${relative(place, path)} (${statSync(path).size} bytes)`);
+      else if (entry.isFile()) found.push(relative(place, path));
     }
   };
   look(place);
