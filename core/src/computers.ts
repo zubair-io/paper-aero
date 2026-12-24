@@ -1,6 +1,7 @@
 import type { Database } from 'bun:sqlite';
 import type { After, Ask } from './capability.ts';
 import { ModelError } from './model.ts';
+import type { Pack } from './project.ts';
 import type { Worker } from './workers.ts';
 
 export type System = 'mac' | 'linux' | 'windows' | 'other';
@@ -40,7 +41,10 @@ export type Task =
   | { do: 'now' }
   | { do: 'receipt' }
   | { do: 'whenDone' }
-  | { do: 'afterYes'; input: Record<string, unknown> };
+  | { do: 'afterYes'; input: Record<string, unknown> }
+  | { do: 'known' }
+  | { do: 'pack'; known: string[] }
+  | { do: 'try'; pack: Pack; command: string };
 
 export type Job = Task & { id: string; folder: string; worker: WorkerThere };
 
@@ -53,6 +57,9 @@ export interface Answers {
   receipt: string;
   whenDone: Ask | null;
   afterYes: After;
+  known: string[];
+  pack: Pack | null;
+  try: string;
 }
 
 interface Row {
@@ -126,6 +133,12 @@ export class Computers {
     this.lines.delete(id);
     this.dropAll(id, 'was taken off');
     this.changed();
+  }
+
+  /** Its key is gone, so it can't come back as the same one. */
+  left(device: string): void {
+    const known = this.of(device);
+    if (known && known.state !== 'out') this.takeOff(known.id);
   }
 
   /** The line orders go out on. `doing` is what the computer still has in hand, so what got lost there isn't waited for. */
@@ -238,9 +251,11 @@ const nameFrom = (value: unknown): string => (typeof value === 'string' ? value.
 const sentence = (value: unknown): string => (typeof value === 'string' && value.trim() ? value.replace(/\s+/g, ' ').trim().slice(0, 300) : 'It can’t be used there now.');
 
 function fits(what: Task['do'], said: unknown): boolean {
-  const { question, detail, mind, yes, no, input, said: words } = (said ?? {}) as Record<string, unknown>;
+  const { question, detail, mind, yes, no, input, commit, bundle, said: words } = (said ?? {}) as Record<string, unknown>;
   const areWords = (...all: unknown[]) => all.every((each) => typeof each === 'string');
   if (what === 'whenDone') return said === null || (areWords(question, detail, yes, no) && Array.isArray(mind) && mind.every((each) => typeof each === 'string') && typeof input === 'object' && input !== null);
+  if (what === 'known') return Array.isArray(said) && said.every((each) => typeof each === 'string');
+  if (what === 'pack') return said === null || areWords(commit, bundle);
   if (what === 'afterYes') return areWords(words);
   return typeof said === 'string';
 }

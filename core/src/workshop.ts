@@ -1,9 +1,10 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import type { After, Ask, Capability, Use } from './capability.ts';
+import type { Task } from './computers.ts';
 import { asText } from './form.ts';
 import type { Tool } from './model.ts';
-import { Copy, type Offer, type Project } from './project.ts';
+import { Copy, Mirror, type Offer, type Pack, type Project } from './project.ts';
 import type { Worker } from './workers.ts';
 
 export interface WorkshopOptions {
@@ -14,6 +15,14 @@ export interface WorkshopOptions {
   project?: Project;
 }
 
+/** What a project's folder can do for workers, also for one whose own copy is on another computer. */
+export interface Shop extends Capability {
+  known(worker: Worker): Promise<string[]>;
+  pack(worker: Worker, known: string[]): Promise<Pack | null>;
+  /** Runs a command on what is in the pack, in a folder kept for that. */
+  tryOut(worker: Worker, pack: Pack, command: string, signal: AbortSignal): Promise<string>;
+}
+
 /** The command line that runs `command` shut in to one folder. */
 type Shut = (inside: string, command: string) => string[];
 
@@ -22,6 +31,7 @@ const MOST_OUTPUT = 5_000;
 const MOST_READ = 9_000;
 const MOST_FILE = 200_000;
 const MOST_LISTED = 200;
+const TRIED_FOR_MS = 7 * 24 * 60 * 60 * 1000;
 const NOT_LISTED = new Set(['node_modules', '.git', '.build', '.tmp', 'dist', 'target']);
 
 /** Some models can't write a long file inside a tool call: the call comes out broken, every time. In plain words it always works. */
@@ -84,6 +94,8 @@ A test you made with the same numbers and beliefs as the code proves nothing, be
  * Lets a worker write and run code. Commands are shut in by the operating system: they can change only
  * the worker's folder, can't read the person's files, and have no network. Null where there's no way to do that.
  */
+export function workshop(options: WorkshopOptions & { project: Project }): Shop | null;
+export function workshop(options: WorkshopOptions): Capability | null;
 export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOptions): Capability | null {
   const shut = findShut();
   if (!shut) return null;
@@ -111,6 +123,24 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
       throw error;
     });
     return copy;
+  };
+
+  /** Kept apart from workers' own copies, and cleared away when it wasn't used for a week. */
+  const mirrorFor = (worker: Worker): Mirror => {
+    const all = join(root, '.elsewhere');
+    const at = join(all, new Bun.CryptoHasher('sha256').update(worker.id).digest('hex').slice(0, 16));
+    const place = join(at, 'files');
+    mkdirSync(join(place, '.tmp'), { recursive: true, mode: 0o700 });
+    utimesSync(at, new Date(), new Date());
+    readdirSync(all).map((name) => join(all, name)).filter((each) => Date.now() - statSync(each).mtimeMs > TRIED_FOR_MS).forEach((each) => rmSync(each, { recursive: true, force: true }));
+    return new Mirror(project!, join(at, 'history'), place);
+  };
+
+  const runIn = async (place: string, command: string, signal: AbortSignal) => {
+    if (!command) throw new Refused('There was no command.');
+    const { code, output, late } = await run(shut(place, command), place, timeoutMs, signal);
+    const how = late ? 'was stopped because it took too long' : code === 0 ? 'worked' : `failed with ${code}`;
+    return { how, said: `It ${how}.\n${output || '(It printed nothing.)'}` };
   };
 
   /** Tidying up is never a reason for the work to fail. */
@@ -147,11 +177,9 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
       }
       case 'run': {
         const command = asText(input['command']);
-        if (!command) throw new Refused('There was no command.');
-        const { code, output, late } = await run(shut(place, command), place, timeoutMs, signal);
-        const how = late ? 'was stopped because it took too long' : code === 0 ? 'worked' : `failed with ${code}`;
-        ran.set(worker.id, [...(ran.get(worker.id) ?? []), `- \`${command.replace(/\s+/g, ' ').replaceAll('`', "'").slice(0, 120)}\` ${how}`]);
-        return `It ${how}.\n${output || '(It printed nothing.)'}`;
+        const { how, said } = await runIn(place, command, signal);
+        ran.set(worker.id, [...(ran.get(worker.id) ?? []), `- ${asCode(command)} ${how}`]);
+        return said;
       }
       default:
         throw new Refused('There is no such tool.');
@@ -190,6 +218,13 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
       ].join('\n\n');
     },
     ...(project && {
+      known: async (worker: Worker) => mirrorFor(worker).known(),
+      pack: async (worker: Worker, known: string[]) => (await copyFor(worker)).pack(known),
+      async tryOut(worker: Worker, pack: Pack, command: string, signal: AbortSignal) {
+        const mirror = mirrorFor(worker);
+        await mirror.become(pack);
+        return (await runIn(mirror.place, command, signal)).said;
+      },
       async whenDone(worker: Worker): Promise<Ask | null> {
         const copy = await copyFor(worker);
         const offer = await copy.offer(worker.title, worker.summary ?? '');
@@ -212,6 +247,32 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
     }),
   };
 }
+
+/** Does a task that came for a worker, whether it's on this computer or not. */
+export async function carryOut(shop: Shop, task: Task, worker: Worker, signal: AbortSignal): Promise<unknown> {
+  switch (task.do) {
+    case 'use':
+      return shop.use(task.tool, task.input, { worker, signal });
+    case 'now':
+      return shop.now!(worker);
+    case 'receipt':
+      return shop.receipt!(worker);
+    case 'whenDone':
+      return shop.whenDone!(worker);
+    case 'afterYes':
+      return shop.afterYes!(task.input, { worker, signal });
+    case 'known':
+      return shop.known(worker);
+    case 'pack':
+      return shop.pack(worker, task.known);
+    case 'try':
+      return shop.tryOut(worker, task.pack, task.command, signal);
+    default:
+      throw new Error('This computer’s Paper Aero is too old for that.');
+  }
+}
+
+export const asCode = (command: string): string => `\`${command.replace(/\s+/g, ' ').replaceAll('`', "'").slice(0, 120)}\``;
 
 function asking(project: Project, { commit, base, branch, files, diff, runs, left }: Offer): Ask {
   return {

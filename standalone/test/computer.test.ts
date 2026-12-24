@@ -141,7 +141,7 @@ describe('the program on another computer', () => {
 
     keys.token = 'something else';
     const { said, code } = await run('disconnect');
-    expect({ code, wasTold: !said.includes('couldn’t be told'), key: keys.token }).toEqual({ code: 0, wasTold: true, key: 'gone' });
+    expect({ code, said, key: keys.token }).toEqual({ code: 0, said: 'This computer is disconnected.\n', key: 'gone' });
     expect(JSON.parse((await run('list', '--json')).said)).toEqual({ home: null, folders: [] });
     expect(statSync(data).isDirectory()).toBe(true);
   }, 20_000);

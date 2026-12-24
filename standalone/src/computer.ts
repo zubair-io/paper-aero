@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { lend, nameHere, offeredFrom, projectAt } from '../../core/src/index.ts';
@@ -29,7 +30,7 @@ async function main([what, ...rest]: string[]): Promise<void> {
       const { origin } = lending.key;
       const wasTold = await leave(lending);
       lending.forget();
-      return console.log(`This computer is disconnected.${wasTold ? '' : ` ${origin} couldn’t be told, so remove it there too, under Devices.`} The copies workers made are still in ${copies}.`);
+      return console.log(`This computer is disconnected.${wasTold ? '' : ` ${origin} couldn’t be told, so remove it there too, under Devices.`}${existsSync(copies) ? ` The copies workers made are still in ${copies}.` : ''}`);
     }
     case 'add': {
       const project = given ? projectAt(resolve(given)) : null;
