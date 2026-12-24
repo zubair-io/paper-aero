@@ -22,6 +22,8 @@ result="$data/result.xcresult"
 xcode=(-project PaperAero.xcodeproj -scheme "Paper Aero" -destination "id=$device" CODE_SIGNING_ALLOWED=NO -quiet)
 xcodebuild build-for-testing "${xcode[@]}"
 xcrun simctl bootstatus "$device" -b >/dev/null
+# A new simulator covers the keys with a tip about sliding.
+xcrun simctl spawn "$device" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 # The first screen only shows where the app has never been.
 xcrun simctl uninstall "$device" aero.paper.app
 # A code lasts five minutes, and a first build can take longer.
