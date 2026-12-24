@@ -17,7 +17,7 @@ export const asksForMore = (text: string): boolean => ASKS_FOR_WORK.test(text) |
 export const standsAlone = (text: string): boolean => text.trim().split(/\s+/).length >= 5 && (asksForMore(text) || TELLS_IT_TO.test(text)) && !POINTS_BACK.test(text.replace(/“[^”]*”|"[^"]*"/g, '“…”').replace(NAMED_BEFORE, '$1'));
 /** "Read ticket 14 and fix it": what “it” is stands in the same message. */
 const NAMED_BEFORE = /^((?:\S+\s+){0,12}?(?:\S*\d\S*|“…”|(?:my|an?)\s+\S+)[^?]*?\b(?:and|then)\s(?:then\s)?\w+\s)(?:it|them)\b/i;
-const TELLS_IT_TO = /^\W*((can|could|will|would) you |i want you to )?(search|find|look up|check|show|pin|send|post|book|order|buy|remind|remove|move|create|make|start|tell me|give me|read|open|close|comment|reply|mark|update|fix)\b/i;
+const TELLS_IT_TO = /^\W*((can|could|will|would) you |i want you to )?(search|find|look up|check|show|pin|send|post|book|order|buy|remind|remove|move|create|make|start|tell me|give me|read|open|close|comment|reply|mark|update|fix|cancel|change|rename|schedule|set)\b/i;
 const POINTS_BACK = /\b(it|that|this|them|those|these|they|their|he|him|his|she|her|there|mentioned|same|other one|second one|first one)\b/i;
 const CHANGES = /\b(add|build|change|create|fix|implement|make|move|put|refactor|remove|rename|replace|update|write)\b/i;
 /** The projects set up here that they want changed, by the name they gave them: "fix it in my greeter project". */
