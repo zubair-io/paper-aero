@@ -16,8 +16,10 @@ export const asksForMore = (text: string): boolean => ASKS_FOR_WORK.test(text) |
 /** Says by itself what is wanted, so a worker needs no more than these words. */
 export const standsAlone = (text: string): boolean => {
   const asks = asksForMore(text) || text.split(/(?<=[.!?])\s+|\n+/).some((sentence) => TELLS_IT_TO.test(sentence) || ASKS_SOMETHING.test(sentence));
-  return asks && text.trim().split(/\s+/).length >= 5 && !POINTS_BACK.test(withoutNamed(text));
+  return asks && text.trim().split(/\s+/).length >= 5 && !POINTS_BACK.test(withoutNamed(text)) && !RESTS_ON_FOUND.test(text);
 };
+/** "Put what I still have to buy in a file": what goes in was found out before, so these words alone don't say it. */
+const RESTS_ON_FOUND = /\b(put|add|write|save|send|post|note|copy|e-?mail|make|create)\b[^.?!\n]*\b(what(['’]s| is| are| was| were| i| we| you)|which ones)\b/i;
 /** "Read ticket 14 and fix it", "Take 2 eggs from my list, I used them": what the word stands for is in the same message. */
 function withoutNamed(text: string): string {
   const plain = text.replace(/“[^”]*”|"[^"]*"/g, '“…”').replace(/\b(is|are|was|were) there\b|\bthere(?= (is|are|was|were)\b)/gi, '…');
@@ -187,6 +189,9 @@ export function nameOf(text: string): string {
   const asks = text.split(/(?<=[.!?])\s+|\n{2,}/).find((sentence) => ASKS_FOR_WORK.test(sentence)) ?? text;
   const about = asks.trim().replace(HOW_IT_WAS_ASKED, '') || asks.trim();
   // A target in a title is out of date as soon as it changes.
-  const name = about.split(/\s+/).slice(0, 8).join(' ').replace(/^((?:\S+\s+){3,}?)\S*\d.*$/, '$1').trim().replace(LEFT_HANGING, '').replace(/[.!?,:;]+$/, '').slice(0, 80);
+  const all = about.split(/\s+/);
+  const first = all.slice(0, 8).join(' ');
+  const whole = all.length > 8 ? first.replace(/^((?:\S+\s+){2,}\S+),\s.*$/, '$1') : first;
+  const name = whole.replace(/^((?:\S+\s+){3,}?)\S*\d.*$/, '$1').trim().replace(LEFT_HANGING, '').replace(/[.!?,:;]+$/, '').slice(0, 80);
   return name.charAt(0).toUpperCase() + name.slice(1);
 }

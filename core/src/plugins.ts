@@ -279,9 +279,9 @@ export class Plugins {
         if (before && !this.told.get(worker)?.has(before)) return null;
         if (await this.shutOut(row)) return null;
         const what = plainName(tool.name).replace(/[_-]+/g, ' ');
-        const brief = Object.entries(input).flatMap(([name, value]) => (value && typeof value !== 'object' ? [`${name}: ${visible(String(value)).slice(0, 80)}`] : []));
+        const brief = Object.entries(input).flatMap(([name, value]) => (value && typeof value !== 'object' ? [`${name}: ${shorter(visible(String(value)), 80)}`] : []));
         return {
-          question: `May I use ${row.name} to do “${what}”?${brief.length ? ` With ${brief.join(', ').slice(0, 240)}.` : ''}`,
+          question: `May I use ${row.name} to do “${what}”?${brief.length ? ` With ${shorter(brief.join(', '), 240)}.`.replace('….', '…') : ''}`,
           detail: `${row.name}: ${visible(tool.name)}\n\n${visible(JSON.stringify(input, null, 2))}${tool.description ? `\n\nWhat ${row.name} says this does:\n${visible(tool.description).slice(0, 1_500)}` : ''}`,
           mind: [
             ...(before ? ['Exactly this was already done once in this work, so it would happen a second time.'] : []),
@@ -422,6 +422,11 @@ function checkAddress(url: string): void {
 }
 
 /** Some services put the key in the address. */
+/** Ends at a word, and shows that there is more. */
+function shorter(text: string, most: number): string {
+  return text.length > most ? `${text.slice(0, most).replace(/\s+\S*$/, '')}…` : text;
+}
+
 function withoutSecrets(url: string): string {
   if (!url) return '';
   if (url.startsWith(PROGRAM)) return 'A program on the computer Paper Aero runs on';
