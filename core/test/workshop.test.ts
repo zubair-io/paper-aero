@@ -114,7 +114,7 @@ describe.skipIf(!canShut)('building', () => {
     expect(worker!.state).toBe('done');
     expect(quiet).toBe(5);
     expect(heard[1]).toStartWith('Nothing came from you.');
-    expect(worker!.parts.map(({ text }) => text.split('\n')[0])).toEqual(['This step isn’t finished. The model stopped answering part-way through it.', 'Two is there. Run it with bun.']);
+    expect(worker!.parts.map(({ text }) => text.split('\n')[0])).toEqual(['This step isn’t finished. The model stopped answering part-way through it.', 'Nothing was changed or run in this step.']);
     expect(short).toContain('Some steps were never finished');
   });
 
@@ -136,6 +136,62 @@ describe.skipIf(!canShut)('building', () => {
     await home.idle();
     expect(taught).toContain('END FILE');
     expect(home.workers.all()[0]!.parts[0]!.text).toContain('`sh hello.sh` worked');
+  });
+
+  test('a call written out in words isn’t work, and a step where nothing was made says so', async () => {
+    const said: string[] = [];
+    let short = '';
+    let recorded = 0;
+    const model = scripted(async (turns: Turn[], write, _, tools) => {
+      if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Hello', task: 'Build hello', difficulty: 2, needs: ['build'] });
+      if (has(tools, 'plan')) return call('plan', { parts: ['Write it', 'Test it', 'Look at it'] });
+      const now = last(turns);
+      if (now.startsWith('Now write the record')) return write(recorded++ === 0 ? '<atem:invoke name="run"><atem:parameter name="command">ls</atem:parameter></atem:invoke>' : 'It works very well.');
+      if (now.startsWith('Your tools are put away')) return write('It works very well.');
+      if (!has(tools, 'run')) {
+        short = now;
+        return write('It says hello.');
+      }
+      said.push(now);
+      const [step] = /Do step \d/.exec(turns.filter(({ role }) => role === 'user').map(({ content }) => content).join('\n'))!;
+      const did = turns.at(-1)!.role === 'tool';
+      if (step === 'Do step 1') return did ? write('Written.') : now.startsWith('Your last tool call') ? call('write_file', { path: 'hello.sh', text: 'echo hello\n' }) : write('write_file({"path": "hello.sh", "text": "echo hello"})');
+      if (step === 'Do step 2') return write('run({"command": "sh hello.sh"})');
+      return did ? write('It looks right.') : call('read_file', { path: 'hello.sh' });
+    });
+    const home = openWith(model, folder(), { capabilities: [workshop({ folder: folder() })!] });
+    home.say('Build something that says hello.');
+    await home.idle();
+    const parts = home.workers.all()[0]!.parts.map(({ text }) => text.split('\n')[0]);
+    expect(parts).toEqual(['It works very well.', 'Nothing was changed or run in this step.', 'Nothing was changed or run in this step.']);
+    expect(said.some((each) => each.includes('Words alone do nothing'))).toBe(true);
+    expect(recorded).toBe(3);
+    const [wrote, , looked] = home.workers.all()[0]!.parts;
+    expect(wrote!.text).toContain('Files that changed: `hello.sh`.');
+    expect(looked!.text).toContain('No file changed in this part.');
+    expect(short).toContain('changed and ran nothing');
+  });
+
+  test('a file that was cut off is asked for again in pieces, and a record that was cut off again in fewer words', async () => {
+    const heard: string[] = [];
+    const model = scripted(async (turns: Turn[], write, _, tools) => {
+      if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Hello', task: 'Build hello', difficulty: 2, needs: ['build'] });
+      if (has(tools, 'plan')) return call('plan', { parts: ['Write it'] });
+      if (turns.at(-1)!.role === 'tool') return write('Written.');
+      const now = last(turns);
+      heard.push(now);
+      if (now.startsWith('Do step') || now.includes('Do step 1')) return { cut: true };
+      if (now.startsWith('You ran out of room before')) return call('write_file', { path: 'hello.sh', text: 'echo hello\n' });
+      if (now.startsWith('Now write the record')) return (write('It says hel'), { cut: true });
+      return write('It says hello.');
+    });
+    const home = openWith(model, folder(), { capabilities: [workshop({ folder: folder() })!] });
+    home.say('Build something that says hello.');
+    await home.idle();
+    const [part] = home.workers.all()[0]!.parts;
+    expect(part!.text).toStartWith('It says hello.\n');
+    expect(part!.text).toContain('`hello.sh`');
+    expect(heard.some((each) => each.includes('Use fewer words'))).toBe(true);
   });
 
   test('files in words are read whole, with or without a fence', () => {
@@ -186,6 +242,10 @@ test('old files and output are left out first when a model can take in little', 
   expect(short[1]).toEqual(turns[1]!);
   expect(JSON.stringify(short[2])).toContain('Left out to save space');
   expect(fitted(turns, 1_000_000)).toEqual(turns);
+  const latest = fitted(turns, 5_500);
+  expect(JSON.stringify(latest).length).toBeLessThan(6_300);
+  expect(latest.at(-2)).toEqual(turns.at(-2)!);
+  expect(JSON.stringify(latest.at(-4))).toContain('Left out to save space');
   const page: Turn = { role: 'tool', tool_call_id: 'p', content: `start ${'x'.repeat(9_000)} the passage` };
   const [, , clipped] = fitted([turns[0]!, turns[1]!, page], 4_000);
   expect(clipped!.content).toMatch(/^start .*shortened.* the passage$/);

@@ -1,8 +1,9 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import type { After, Ask, Capability, Use } from './capability.ts';
-import type { Task } from './computers.ts';
+import type { System, Task } from './computers.ts';
 import { asText } from './form.ts';
+import { systemHere } from './here.ts';
 import type { Tool } from './model.ts';
 import { Copy, Mirror, type Offer, type Pack, type Project } from './project.ts';
 import type { Worker } from './workers.ts';
@@ -30,7 +31,12 @@ const TIMEOUT_MS = 120_000;
 const MOST_OUTPUT = 5_000;
 const MOST_READ = 9_000;
 const MOST_FILE = 200_000;
-const MOST_LISTED = 200;
+const MOST_LISTED = 3_000;
+const MOST_SEEN = 50_000;
+const MOST_FOUND = 60;
+const MOST_GUIDE = 3_000;
+const GUIDES = ['AGENTS.md', 'CLAUDE.md'];
+const MOST_NAMED = 8;
 const TRIED_FOR_MS = 7 * 24 * 60 * 60 * 1000;
 const NOT_LISTED = new Set(['node_modules', '.git', '.build', '.tmp', 'dist', 'target']);
 
@@ -52,6 +58,7 @@ const PATH_IN = 'Where it is in your folder, such as src/main.ts';
 const TOOLS = [
   // Some models can't write a call that takes nothing, so this one always takes something.
   tool('list_files', 'See the files in your folder.', { path: text('Which folder in it. "." for all of it.') }, ['path']),
+  tool('search_files', 'Find words in the files of your folder. Gives each file, line number and line.', { words: text('The exact words, not a pattern'), path: text('Which folder or file to look in. "." for all of it.') }, ['words']),
   tool('read_file', 'Read a file, with line numbers.', { path: text(PATH_IN), from_line: { type: 'integer' } }, ['path']),
   tool('write_file', 'Create a file, or replace all of it.', { path: text(PATH_IN), text: text('All of the file') }, ['path', 'text']),
   tool(
@@ -63,11 +70,14 @@ const TOOLS = [
   tool('run', 'Run a shell command in your folder and see what it prints. It has no network and is stopped after two minutes.', { command: text('One command line') }, ['command']),
 ];
 
+/** Swift shuts macros and packages in by itself, and that can't be done twice. */
+export const SWIFT_SHUT_IN = 'Swift on a Mac: use `swiftc -disable-sandbox` and `swift build --disable-sandbox --build-system native`. Without those, macros and packages fail here. Warnings about folders in ~/Library, saved copies of the package file or that build system mean nothing.';
+
 /** Whether this computer has a way to shut commands in. */
 export const canShut = (): boolean => findShut() !== null;
 
 /** What a worker is told of a folder to work in. It's the same for one on another computer, with the tools that are there. */
-export function describeShop(project: string | undefined, tools: string[]): Omit<Capability, 'use'> {
+export function describeShop(project: string | undefined, tools: string[], system: System): Omit<Capability, 'use'> {
   return {
     name: project ? `project:${project}` : 'build',
     summary: project
@@ -75,13 +85,15 @@ export function describeShop(project: string | undefined, tools: string[]): Omit
       : 'write and run code in a folder of its own, to build and test an app, a tool or a script',
     about: `${project ? `You work on ${project}. Your folder holds a copy of it, made from its last commit. When your work is done, the person is shown every change you made to it and decides whether it goes in, so change its files where they are, never in a second copy beside them, and leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${tools.join(', ') || 'a plain shell'}).
 Build small, then run it, then build on it. Look at what a command printed before you decide it worked. Measure when a number is asked for.
-A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.`,
+A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.${system === 'mac' && tools.includes('swiftc') ? `\n${SWIFT_SHUT_IN}` : ''}`,
     tools: TOOLS,
+    looks: ['list_files', 'search_files', 'read_file'],
     readsOutside: false,
     handsOn: true,
     isPrivate: project !== undefined,
     doing: (input) => {
       if (typeof input['command'] === 'string') return `Running ${input['command'].replace(/\s+/g, ' ').slice(0, 60)}`;
+      if (typeof input['words'] === 'string') return `Looking for ${input['words'].replace(/\s+/g, ' ').slice(0, 60)}`;
       if (typeof input['path'] !== 'string' || input['path'] === '.') return 'Looking at its files';
       return `${'text' in input || 'new' in input ? 'Writing' : 'Reading'} ${input['path'].slice(0, 60)}`;
     },
@@ -102,6 +114,10 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const root = realpathSync(folder);
   const ran = new Map<string, string[]>();
+  /** How its files were when a step began. */
+  const before = new Map<string, Map<string, string>>();
+  /** The last command of each, when it didn’t work. */
+  const failed = new Map<string, string>();
 
   const placeOf = (worker: Worker) => {
     const place = join(root, `${worker.number}-${slug(worker.title)}`);
@@ -153,9 +169,19 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
     const place = placeOf(worker);
     switch (name) {
       case 'list_files': {
-        const under = relative(place, resolve(place, asText(input['path']) || '.'));
-        const files = list(place).filter((file) => !under || file.startsWith(under + sep));
-        return files.length ? files.join('\n') : under ? 'There are no files in there.' : 'Your folder is empty.';
+        const under = folderIn(place, input['path']);
+        return list(place, under) || (under ? 'There are no files in there.' : 'Your folder is empty.');
+      }
+      case 'search_files': {
+        const words = asText(input['words']);
+        if (!words || words.includes('\n')) throw new Refused('Send the words to look for, all from one line.');
+        const under = folderIn(place, input['path']) || '.';
+        if (!existsSync(join(place, under))) throw new Refused('There is no such folder or file.');
+        const line = `grep -rHnIiF ${[...NOT_LISTED].map((name) => `--exclude-dir=${name}`).join(' ')} -e ${quoted(words)} -- ${quoted(under)} | cut -c1-240 | head -${MOST_FOUND + 1}`;
+        const { output, late } = await run(shut(place, line), place, timeoutMs, signal);
+        const found = output.split('\n').filter(Boolean).map((line) => line.replace(/^\.\//, ''));
+        const more = found.length > MOST_FOUND ? '\n[There is more. Look for longer words, or in one folder.]' : late ? '\n[It took too long, so there may be more.]' : '';
+        return `${found.slice(0, MOST_FOUND).join('\n') || 'Those words aren’t in there.'}${more}`;
       }
       case 'read_file':
         return numbered(read(within(place, input['path'])), Number(input['from_line']) || 1);
@@ -178,6 +204,8 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
       case 'run': {
         const command = asText(input['command']);
         const { how, said } = await runIn(place, command, signal);
+        if (how === 'worked') failed.delete(worker.id);
+        else failed.set(worker.id, `The last command it ran ${how}: ${command.replace(/\s+/g, ' ').slice(0, 120)}`);
         ran.set(worker.id, [...(ran.get(worker.id) ?? []), `- ${asCode(command)} ${how}`]);
         return said;
       }
@@ -187,7 +215,7 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
   };
 
   return {
-    ...describeShop(project?.name, toolsHere()),
+    ...describeShop(project?.name, toolsHere(), systemHere()),
     async use(name, input, { worker, signal }) {
       try {
         return await act(name, input, worker, signal);
@@ -199,13 +227,17 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
     },
     async now(worker) {
       if (project) await copyFor(worker);
-      const files = list(placeOf(worker));
-      return files.length ? `Your folder now:\n${files.join('\n')}` : 'Your folder is empty.';
+      const place = placeOf(worker);
+      before.set(worker.id, versions(place));
+      const files = list(place);
+      return [files ? `Your folder now:\n${files}` : 'Your folder is empty.', project ? guideIn(place) : ''].filter(Boolean).join('\n\n');
     },
     receipt(worker) {
       const lines = ran.get(worker.id) ?? [];
       ran.delete(worker.id);
-      const files = list(placeOf(worker)).length;
+      const files = seen(placeOf(worker)).length;
+      const changes = whatChanged(before.get(worker.id), versions(placeOf(worker)));
+      before.delete(worker.id);
       const shown = lines.slice(-8);
       const failed = lines.filter((line) => !line.endsWith(' worked')).length;
       const count = `${lines.length} ${lines.length === 1 ? 'command' : 'commands'}${failed ? `, ${failed} failed` : ''}`;
@@ -213,6 +245,7 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
         `<details>\n<summary>${lines.length ? `What it ran: ${count}` : 'It ran nothing in this part'}</summary>`,
         ...(shown.length < lines.length ? [`The last ${shown.length}:`] : []),
         ...(shown.length ? [shown.join('\n')] : []),
+        ...(changes ? [changes] : []),
         project ? `Its copy of ${project.name} is cleared away once the change is in.` : `${files} ${files === 1 ? 'file' : 'files'} in \`${placeOf(worker)}\`.`,
         '</details>',
       ].join('\n\n');
@@ -229,7 +262,9 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
         const copy = await copyFor(worker);
         const offer = await copy.offer(worker.title, worker.summary ?? '');
         if (!offer) await clear(worker, copy);
-        return offer && asking(project, offer);
+        const wrong = failed.get(worker.id);
+        const ask = offer && asking(project, offer);
+        return ask && { ...ask, mind: [...ask.mind, ...(wrong ? [wrong] : [])] };
       },
       async afterYes(input: Record<string, unknown>, { worker }: Use): Promise<After> {
         const copy = await copyFor(worker);
@@ -348,18 +383,80 @@ function numbered(words: string, from: number): string {
   return out || 'It ends before that line.';
 }
 
-function list(place: string): string[] {
+/** Each file it can see, and when and how it was last saved. */
+function versions(place: string): Map<string, string> {
+  return new Map(
+    seen(place).map((path) => {
+      const { size, mtimeMs } = statSync(join(place, path));
+      return [path, `${size} ${mtimeMs}`];
+    }),
+  );
+}
+
+/** Empty when that can't be known: after a restart, or with more files than are looked at. */
+function whatChanged(before: Map<string, string> | undefined, after: Map<string, string>): string {
+  if (!before || Math.max(before.size, after.size) >= MOST_SEEN) return '';
+  const changed = [...new Set([...before.keys(), ...after.keys()])].filter((path) => before.get(path) !== after.get(path));
+  if (!changed.length) return 'No file changed in this part.';
+  const more = changed.length - MOST_NAMED;
+  return `Files that changed: ${changed.slice(0, MOST_NAMED).map(asCode).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`;
+}
+
+/** Every file, or only the first level of it when that would be too long to read. */
+function list(place: string, under = ''): string {
+  const paths = seen(place, under);
+  const inside = under ? `${under}${sep}` : '';
+  const all = paths.map((path) => `${path} (${statSync(join(place, path)).size} bytes)`);
+  if (all.join('\n').length <= MOST_LISTED) return all.join('\n');
+  const folders = new Map<string, number>();
+  const level = paths.flatMap((path, i) => {
+    const [first, ...rest] = path.slice(inside.length).split(sep);
+    if (!rest.length) return [all[i]!];
+    folders.set(first!, (folders.get(first!) ?? 0) + 1);
+    return [];
+  });
+  const lines = [...[...folders].map(([name, count]) => `${inside}${name}${sep} (${count} ${count === 1 ? 'file' : 'files'})`), ...level];
+  let room = MOST_LISTED;
+  const shown = lines.filter((line) => (room -= line.length + 1) >= 0);
+  const left = lines.length - shown.length;
+  return `${shown.join('\n')}\n[There are ${paths.length}${paths.length >= MOST_SEEN ? ' or more' : ''} files, so this is only the first level${left ? `, without the last ${left} names` : ''}. list_files shows what is in one folder, and search_files finds words in all of them.]`;
+}
+
+/** What the project itself says about working on it. */
+function guideIn(place: string): string {
+  const name = GUIDES.find((each) => existsSync(join(place, each)));
+  if (!name) return '';
+  try {
+    const words = read(within(place, name)).trim();
+    const start = words.slice(0, MOST_GUIDE);
+    const shown = words.length > MOST_GUIDE ? `${start.slice(0, start.lastIndexOf('\n') + 1 || MOST_GUIDE).trimEnd()}\n[It goes on. Read the rest with read_file where it matters for this.]` : words;
+    return words && `What the project's own ${name} says about working on it. Follow it where you can here:\n"""\n${shown}\n"""`;
+  } catch {
+    return '';
+  }
+}
+
+const quoted = (words: string): string => `'${words.replaceAll("'", "'\\''")}'`;
+
+/** Empty for all of it. */
+const folderIn = (place: string, given: unknown): string => {
+  const path = asText(given).replace(/^\/+/, '');
+  return resolve(place, path || '.') === place ? '' : relative(place, within(place, path));
+};
+
+function seen(place: string, under = ''): string[] {
   const found: string[] = [];
   const look = (folder: string) => {
     for (const entry of readdirSync(folder, { withFileTypes: true }).toSorted((a, b) => a.name.localeCompare(b.name))) {
-      if (found.length >= MOST_LISTED) return;
+      if (found.length >= MOST_SEEN) return;
       const path = join(folder, entry.name);
       if (NOT_LISTED.has(entry.name)) continue;
       if (entry.isDirectory()) look(path);
-      else if (entry.isFile()) found.push(`${relative(place, path)} (${statSync(path).size} bytes)`);
+      else if (entry.isFile()) found.push(relative(place, path));
     }
   };
-  look(place);
+  const from = join(place, under);
+  if (existsSync(from) && statSync(from).isDirectory()) look(from);
   return found;
 }
 
@@ -414,7 +511,27 @@ const ON_PATH = [dirname(process.execPath), '/opt/homebrew/bin', '/usr/local/bin
 
 /** Nothing of the server's own surroundings, where keys and secrets live. */
 function surroundings(place: string): Record<string, string> {
-  return { PATH: ON_PATH.join(':'), HOME: place, TMPDIR: join(place, '.tmp'), LANG: 'en_US.UTF-8', CI: '1' };
+  const common = { PATH: ON_PATH.join(':'), HOME: place, TMPDIR: join(place, '.tmp'), LANG: 'en_US.UTF-8', CI: '1' };
+  if (process.platform !== 'darwin') return common;
+  const { path, sdk } = (xcode ??= findXcode());
+  // Swift and clang keep built modules in a system folder otherwise, which is shut to them here.
+  return { ...common, CLANG_MODULE_CACHE_PATH: join(place, '.tmp', 'modules'), ...(path && sdk ? { PATH: `${path}:${common.PATH}`, SDKROOT: sdk } : {}) };
+}
+
+let xcode: { path: string; sdk: string } | null = null;
+
+/** Where Xcode's own programs are. Without this they're looked up again for each command, which prints errors when shut in. */
+function findXcode(): { path: string; sdk: string } {
+  const ask = (...line: string[]) => {
+    try {
+      const { success, stdout } = Bun.spawnSync(line, { stderr: 'ignore' });
+      return success ? stdout.toString().trim() : '';
+    } catch {
+      return '';
+    }
+  };
+  const path = join(ask('/usr/bin/xcode-select', '-p'), 'Toolchains/XcodeDefault.xctoolchain/usr/bin');
+  return existsSync(path) ? { path, sdk: ask('/usr/bin/xcrun', '--show-sdk-path') } : { path: '', sdk: '' };
 }
 
 export function toolsHere(): string[] {

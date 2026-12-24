@@ -20,6 +20,8 @@ export interface Reply {
   toolCalls: ToolCall[];
   tokensIn: number;
   tokensOut: number;
+  /** It ran out of room before it was done. Half a tool call is worth nothing, so there are none then. */
+  cut?: boolean;
 }
 
 /** How much a model that reasons should think before it speaks. Only sent where it's understood. */
@@ -184,6 +186,7 @@ export class CompatibleModel implements Model {
     const words = withoutCalls(tools.map(({ function: { name } }) => name), onText);
     let usage = { tokensIn: 0, tokensOut: 0 };
     let finished = false;
+    let cut = false;
     for await (const data of serverEvents(body)) {
       heard();
       if (data === '[DONE]') {
@@ -203,6 +206,7 @@ export class CompatibleModel implements Model {
       }
       const choice = chunk.choices?.[0];
       if (choice?.finish_reason) finished = true;
+      cut ||= choice?.finish_reason === 'length';
       if (choice?.delta?.content) words.write(choice.delta.content);
       for (const part of choice?.delta?.tool_calls ?? []) {
         const call = (calls[part.index] ??= { id: '', type: 'function', function: { name: '', arguments: '' } });
@@ -212,8 +216,10 @@ export class CompatibleModel implements Model {
       }
     }
     if (!finished) throw new ModelError('The answer was cut off.', true);
+    const leaked = words.end();
+    if (cut) return { toolCalls: [], ...usage, cut };
     const toolCalls = calls.filter(Boolean);
-    if (words.end() && !toolCalls.length) throw new Unreadable();
+    if (leaked && !toolCalls.length) throw new Unreadable();
     return { toolCalls, ...usage };
   }
 }
