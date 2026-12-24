@@ -347,7 +347,18 @@ describe('a worker with one', () => {
 
   test('a no means nothing happens', async () => {
     const server = calendar();
-    const home = withCalendar((turns, _, write) => (turns.at(-1)!.role === 'tool' ? write('Left it.') : call('calendar__add_event', { title: 'Tea' })));
+    const short: string[] = [];
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        const last = turns.at(-1)!;
+        if (has(tools, 'plan')) return call('plan', { parts: ['Look', 'Add tea'] });
+        if (String(last.content).includes('The work is finished')) return short.push(String(last.content)), write('Not added, as you said no.');
+        if (has(tools, 'hand_off')) return last.role === 'tool' ? write('A worker has it.') : call('hand_off', { title: 'My day', task: 'Look after the day', difficulty: 3, needs: ['plugin:calendar'] });
+        if (last.role === 'tool' || !String(last.content).includes('Add tea')) return write('Left it.');
+        return call('calendar__add_event', { title: 'Tea' });
+      }),
+      folder(),
+    );
     await connect(home, server.url);
     home.say('Put tea in my calendar');
     await until('it asks', () => home.workers.all()[0]?.approval);
@@ -357,6 +368,8 @@ describe('a worker with one', () => {
     await home.idle();
     expect(server.events).toEqual([]);
     expect(home.workers.get(id)!.state).toBe('done');
+    expect(short.at(-1)).toContain('it is settled');
+    expect(home.store.latest(20).filter(({ text }) => text.startsWith('May I use Calendar'))).toHaveLength(1);
   });
 
   test('a yes can’t end up with another plug-in, or with one that was switched off meanwhile', async () => {

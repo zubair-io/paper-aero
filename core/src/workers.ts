@@ -1,7 +1,7 @@
 import type { Ask, Capability, Use } from './capability.ts';
 import { describeTime, privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
-import { asList, asQuestion, asText, fillIn, findObject, readArguments, type Fields } from './form.ts';
+import { asList, asQuestion, asText, fillIn, findObject, fingerprint, readArguments, type Fields } from './form.ts';
 import { LATER, SteppedAside } from './lane.ts';
 import { ModelError, TooLong, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
 import { describeNote, type Note, type Notes } from './notes.ts';
@@ -99,8 +99,11 @@ const LONGEST_ANSWER = 1_200;
 const THEIR_WORDS = '\n\nTheir own words:\n';
 /** Work that starts by itself once the worker with this id is done. */
 const THEN = 'then ';
+/** What a worker was told no to, until they say something new to it. */
+const REFUSED = 'refused ';
+const SAID_NO = 'They said no, so it didn’t happen. Don’t ask for the same thing again. Go on without it, and say in your work that it wasn’t done.';
 const READ_FIRST =
-  'Read up on what the request below needs, for another worker who does it after you and can’t look there. Change nothing. Give every detail that work needs, and quote exact names, values and wording. Where something isn’t said or is left to the person, say so.';
+  'Read up on what the request below needs, for another worker who does it after you and can’t look there. Change nothing. Give every detail that work needs, and quote exact names, values and wording. Where something isn’t said or is left to the person, say so. The other worker has the project and its files, so don’t ask where they are or say that you can’t reach them.';
 /** Something to be done, and not only read or written about. */
 const ORDERS = /\b(add|assign|book|cancel|change|close|comment|create|delete|edit|invite|mark|move|pin|post|put|remove|rename|reopen|reply|schedule|send|set|update)\b/i;
 const NOT_DONE_YET =
@@ -125,6 +128,9 @@ const SHORT_BUILT = `Write what the person reads first, in under 100 words and w
 2. A line starting "**Doesn’t yet:**" with each thing they asked for that isn't there, failed or was never tried.
 3. A line starting "**Do first:**" with the one next step you suggest.
 Leave out a line that has nothing to say.`;
+const SHORT_READ = `Write what the person reads first, in under 60 words and with no heading: what you found that the work needs, and anything left for them to decide. The other worker starts by itself with your report, so don't give them anything to do or say that the work isn't done.`;
+const TURNED_DOWN =
+  'They said no to something you asked for in this work. That is their decision, and it is settled: say in a few words that it wasn’t done because they said no. Don’t ask for it again or suggest it as the next step.';
 const NOT_ALL = 'Some steps were never finished, so say so.';
 const UNFINISHED = 'This step isn’t finished. The model stopped answering part-way through it.';
 /** Building something takes many small steps. */
@@ -411,6 +417,7 @@ export class Workers {
   /** Passes something on to a worker. It stops what it's writing, works out what that changes, and carries on. */
   tell(id: string, message: Message): void {
     const { asks } = this.get(id)!;
+    this.store.saveSetting(REFUSED + id, null);
     this.db.query('INSERT OR IGNORE INTO changes (message, worker, at, asked) VALUES (?, ?, ?, ?)').run(message.id, id, Date.now(), asks);
     this.set(id, { state: 'queued', doing: asks ? 'Reading your answer' : 'Reading what changed', asks: null, replies: '[]', approval: null, error: null, ended: null });
     const current = this.working.get(id);
@@ -425,6 +432,7 @@ export class Workers {
     if (worker?.state !== 'needs_you' || !pending || pending.id !== approval || pending.answer) return false;
     this.db.transaction(() => {
       this.saveApproval(id, { ...pending, answer: yes ? 'yes' : 'no' });
+      if (!yes && pending.tool) this.store.saveSetting(REFUSED + id, JSON.stringify([...this.refusals(id), sameCall(pending.tool, pending.input)]));
       const message = this.store.post({ place: id, author: 'main', text: `They said “${yes ? pending.yes : pending.no}” to: ${pending.question}` });
       this.announce({ type: 'message', message });
       this.set(id, { state: 'queued', doing: yes ? 'Doing what you said yes to' : 'Leaving that out', asks: null });
@@ -583,7 +591,7 @@ export class Workers {
     this.set(id, { state: 'working' });
     if (tool) {
       const held = this.heldBy(id)!;
-      let result = 'They said no, so it didn’t happen. Don’t ask for the same thing again. Go on without it, and say in your work that it wasn’t done.';
+      let result = SAID_NO;
       if (answer === 'doing') result = 'They said yes, but this was cut off while it was being done. It may have happened or not. Look before you ask for it again.';
       if (answer === 'yes') {
         this.saveApproval(id, { ...approval, answer: 'doing' });
@@ -1271,6 +1279,10 @@ export class Workers {
         for (const call of reply.toolCalls) {
           const capability = web.find((c) => c.tools.some((tool) => tool.function.name === call.function.name));
           const ask = await capability?.needsYes?.(call.function.name, readArguments(call), worker);
+          if (ask && this.refusals(worker.id).includes(sameCall(call.function.name, readArguments(call)))) {
+            results.push({ role: 'tool', tool_call_id: call.id, content: SAID_NO });
+            continue;
+          }
           if (capability && ask) {
             signal.throwIfAborted();
             this.savePart(worker.id, position, { text });
@@ -1349,6 +1361,8 @@ export class Workers {
     const uses = this.usesOf(worker);
     const really = uses.length ? ` What was really used, from the record: ${uses.join(' and ')}. The record counts over anything else, so say the same. Your tools are put away now because only the short version is left, not because they were missing.` : '';
     const unfinished = worker.parts.some(({ text }) => text.startsWith(UNFINISHED)) ? ` ${NOT_ALL}` : '';
+    const refused = this.refusals(worker.id).length ? ` ${TURNED_DOWN}` : '';
+    const form = worker.task.startsWith(READ_FIRST) ? SHORT_READ : this.handsOn(worker) ? SHORT_BUILT : SHORT;
     const choice = this.choice(worker);
     await this.desk.ask(choice, {
       purpose: 'worker',
@@ -1359,12 +1373,17 @@ export class Workers {
         { role: 'system', content: this.background(worker) },
         {
           role: 'user',
-          content: `${this.written(worker, -1)}\n\nThe work is finished. ${this.handsOn(worker) ? SHORT_BUILT : SHORT}${really}${unfinished}${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
+          content: `${this.written(worker, -1)}\n\nThe work is finished. ${form}${really}${refused}${unfinished}${worker.summary ? ` They already read this version, so start with what changed: ${JSON.stringify(worker.summary)}` : ''}`,
         },
       ],
       onText: (text) => (summary += text),
     });
     return this.isCall(worker, summary) ? '' : summary;
+  }
+
+  /** The calls they said no to in this work. */
+  private refusals(id: string): string[] {
+    return JSON.parse(this.store.setting(REFUSED + id) ?? '[]') as string[];
   }
 
   /** "Calendar (list_events; add_event, with your yes)", for everything of theirs it really used. */
@@ -1386,6 +1405,7 @@ export class Workers {
     // What came of a yes or a no goes under the work. Its short version stays what it was.
     const uses = state === 'done' ? [] : this.usesOf(this.get(id)!);
     const said = says ? (basis === undefined ? { summary: says } : { basis }) : uses.length ? { basis: `Before it stopped, it used ${uses.join(' and ')}.` } : {};
+    this.store.saveSetting(REFUSED + id, null);
     this.set(id, { state, error, asks: null, replies: '[]', approval: null, doing: '', ended: Date.now(), ...said });
     abort?.abort();
     const worker = this.get(id)!;
@@ -1571,6 +1591,7 @@ function shown({ id, question, mind, yes, no }: Pending): Approval {
 }
 
 /** What a worker is told: the model's account of it, and what they really said. */
+const sameCall = (tool: string, input: Record<string, unknown>): string => `${tool} ${fingerprint(input)}`;
 export const taskOf = (task: string, words: string): string => `${task}${THEIR_WORDS}${words}`;
 const theirPart = (task: string): string => task.split(THEIR_WORDS).at(-1)!;
 

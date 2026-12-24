@@ -1,10 +1,10 @@
 import type { Database } from 'bun:sqlite';
 import type { Capability } from './capability.ts';
+import { fingerprint } from './form.ts';
 import { Lock } from './lock.ts';
 import { Mcp, McpError, type McpTool } from './mcp.ts';
 import type { Worker } from './workers.ts';
 import { cleaned, fenced, isPublic, URLS } from './web.ts';
-import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 
 /** Whether a worker may just do it, has to ask each time, or can't at all. */
@@ -307,14 +307,6 @@ function withoutSecrets(url: string): string {
 function missing({ schema }: ToolRow, input: Record<string, unknown>): string[] {
   const { required } = JSON.parse(schema) as { required?: unknown };
   return Array.isArray(required) ? required.map(String).filter((name) => input[name] === undefined || input[name] === null) : [];
-}
-
-/** The same for the same input, in whatever order a model wrote it. */
-function fingerprint(input: Record<string, unknown>): string {
-  const sorted = JSON.stringify(input, (_, value: unknown) =>
-    value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value,
-  );
-  return createHash('sha256').update(sorted).digest('hex');
 }
 
 function plainName(name: string): string {
