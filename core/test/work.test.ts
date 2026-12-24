@@ -149,6 +149,28 @@ describe('workers', () => {
     expect(home.store.latest(10, done.id).map(({ author }) => author)).toEqual(['main']);
   });
 
+  test('a worker hears one message of theirs once, also when the model passes it on again', async () => {
+    const answers: string[] = [];
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'plan')) return call('plan', { parts: ['Launch'] });
+        if (has(tools, 'revise')) return call('revise', { rewrite: [1] });
+        const asked = turns.findLast(({ role }) => role === 'user')!;
+        if (String(asked.content).startsWith('Investigate') && turns.at(-1)!.role !== 'tool') return call('hand_off', { title: 'Fast opening', task: 'Open in 250 ms', difficulty: 4 });
+        if (!has(tools, 'tell_worker') || !turns.some(({ content }) => String(content).startsWith('Actually'))) return write('Done.');
+        if (turns.at(-1)!.role === 'tool') answers.push(String(turns.at(-1)!.content));
+        if (answers.length === 2) return write('Passed on.');
+        return call('tell_worker', { worker: 1, message: answers.length ? 'Make it 200 ms now.' : 'The target is now 200 ms.' });
+      }),
+    );
+    home.say('Investigate fast opening');
+    await home.idle();
+    home.say('Actually, make it 200 ms.');
+    await home.idle();
+    expect(answers).toEqual([expect.stringContaining('Worker 1 has it'), expect.stringContaining('already has this')]);
+    expect(home.store.latest(20, home.workers.byNumber(1)!.id).map(({ text }) => text).filter((text) => text.includes('200 ms'))).toEqual(['The target is now 200 ms.']);
+  });
+
   test('what it said before using a tool is not said twice', async () => {
     let heard = '';
     const home = openWith(
