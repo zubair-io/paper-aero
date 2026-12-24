@@ -8,7 +8,7 @@ import { systemHere } from './here.ts';
 import { ModelError, type Tool } from './model.ts';
 import { projectAt, remoteOf } from './project.ts';
 import type { Worker } from './workers.ts';
-import { asCode, canShut, carryOut, describeShop, SWIFT_SHUT_IN, toolsHere, workshop, type Shop } from './workshop.ts';
+import { asCode, canShut, carryOut, describeShop, SWIFT_SHUT_IN, toolsHere, TOO_OLD, workshop, type Shop } from './workshop.ts';
 
 export interface ProjectsOptions {
   /** Where workers' copies are kept. */
@@ -198,7 +198,13 @@ export class Projects {
       doing: (input) => `${doing(input)}${typeof input['computer'] === 'string' && typeof input['command'] === 'string' ? ` on ${input['computer'].slice(0, 60)}` : ''}`,
       use: async (tool, input, { worker, signal }) =>
         tool === RUN_ON ? this.tryOn(also.find(({ computer }) => names.get(computer) === input['computer']), names, at(worker), worker, asText(input['command']), signal) : this.have(at(worker), worker, { do: 'use', tool, input }, signal),
-      now: async (worker) => this.have(at(worker), worker, { do: 'now' }),
+      now: async (worker, guide) => this.have(at(worker), worker, { do: 'now', ...(guide !== undefined && { guide }) }),
+      filesFor: async (worker, texts) =>
+        this.have(at(worker), worker, { do: 'filesFor', texts }).catch((error: unknown) => {
+          if (error instanceof ModelError && error.message === TOO_OLD) return null;
+          throw error;
+        }),
+      filesNow: async (worker, paths, room) => this.have(at(worker), worker, { do: 'filesNow', paths, room }),
       receipt: async (worker) => {
         const own = await this.have(at(worker), worker, { do: 'receipt' });
         const tried = this.tried.get(worker.id)?.splice(0) ?? [];

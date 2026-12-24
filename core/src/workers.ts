@@ -1,10 +1,11 @@
 import type { Ask, Capability, Use } from './capability.ts';
 import { privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
+import { asFile, describeFiles, namesOf, pathIn, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
 import { asList, asQuestion, asText, fillIn, findObject, fingerprint, readArguments, type Fields } from './form.ts';
 import { LATER, SteppedAside } from './lane.ts';
 import type { LaterClock } from './later.ts';
-import { ModelError, TooLong, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
+import { ModelError, TooLong, Unreadable, type Reply, type Tool, type ToolCall, type Turn } from './model.ts';
 import { describeNote, type Note, type Notes } from './notes.ts';
 import { MAIN, type Message, type Store } from './store.ts';
 import { describeTime } from './time.ts';
@@ -104,6 +105,8 @@ const THEN = 'then ';
 /** What a worker was told no to, until they say something new to it. */
 const REFUSED = 'refused ';
 const SAID_NO = 'They said no, so it didn’t happen. Don’t ask for the same thing again. Go on without it, and say in your work that it wasn’t done.';
+/** Which files each step of this work is for, by the name of the step. */
+const FILES = 'files ';
 const READ_FIRST =
   'Read up on what the request below needs, for another worker who does it after you and can’t look there. Change nothing. Give every detail that work needs, and quote exact names, values and wording. Where something isn’t said or is left to the person, say so. The other worker has the project and its files, so don’t ask where they are or say that you can’t reach them.';
 /** Something to be done, and not only read or written about. */
@@ -149,6 +152,22 @@ const cameToNothing = ({ text }: { text: string }): boolean => text.startsWith(U
 /** How often it is told that words do nothing. */
 const MOST_REMINDED = 2;
 const UNFINISHED = 'This step isn’t finished. The model stopped answering part-way through it.';
+const MOST_STEPS = 12;
+/** How much of the space that is left at the start of a step goes to its files. The rest is for what it does. */
+const FILES_SHARE = 0.6;
+/** One file that has to be changed may take more, because the step is for nothing else. */
+const ONE_FILE_SHARE = 0.8;
+const LEAST_ROOM = 1_500;
+/** Around 30,000 tokens. More than that at once makes any model slower and less exact. */
+const MOST_TOGETHER = 100_000;
+/** With this much room and few files, handing over all of them costs less than choosing. */
+const PLENTY = 20_000;
+const MOST_CHOSEN = 20;
+const MOST_OFFERED = 2_500;
+/** Fuller than this after old copies went, and old results go too. */
+const STILL_FULL = 0.75;
+const COPIES = '\n\nAs it is now, instead of any copy further up:\n\n';
+const OTHER_FILES = 'That choice can be wrong. If you need another file, find it with search_files and read it.';
 /** Building something takes many small steps. */
 const HANDS_ON_ROUNDS = 40;
 const CHECK_ROUNDS = 30;
@@ -633,7 +652,7 @@ export class Workers {
     else if (changes.length) await this.reconsider(worker, changes, signal);
     else {
       const position = worker.parts.findIndex(({ state }) => state !== 'done');
-      if (position !== -1) return this.writePart(worker, position, signal);
+      if (position !== -1) return (await this.chooseFiles(worker, position, signal)) ? false : this.writePart(worker, position, signal);
       if (this.isChecked(worker)) return this.summarise(worker, signal);
       await this.check(worker, signal);
     }
@@ -746,6 +765,10 @@ export class Workers {
     if (!this.pending(worker.id).length && this.isLookup({ ...worker, words: theirPart(worker.task) })) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]);
     const seen = this.pending(worker.id);
     this.set(worker.id, { state: 'working', doing: 'Planning the work' });
+    const shop = this.filesOf(worker);
+    const files = await shop?.filesFor?.(worker, [theirPart(worker.task), worker.title, worker.task]);
+    const room = Math.floor(this.spaceFor(worker, -1) * FILES_SHARE);
+    const about = files?.count ? `\n\nThe files this most likely touches, out of ${files.count}:\n${listed(files.found, MOST_OFFERED)}\n\nWhoever does a step can keep about ${room.toLocaleString('en-US')} characters of files in mind at once, with the new ones, so a step touches few of them.` : '';
     const fields = await fillIn(
       this.desk,
       this.choice(worker),
@@ -765,7 +788,7 @@ export class Workers {
           {
             role: 'user',
             content: this.handsOn(worker)
-              ? `Split this work into steps by calling plan. Use one step if it changes one file or is small in another way, and at most 5. Each step leaves something that runs, and the next one builds on it. Make the smallest thing that does the job first, and end with a step that tests the whole thing against what was asked, with something you didn't make yourself where there is any. Title each step in two to five words, by what it makes.`
+              ? `Split this work into steps by calling plan. Use one step if it changes one file or is small in another way, and at most 5. Each step leaves something that runs, and the next one builds on it. Make the smallest thing that does the job first, and end with a step that tests the whole thing against what was asked, with something you didn't make yourself where there is any. Title each step in two to five words, by what it makes.${about}`
               : `Split this work into parts by calling plan. ${length ? `They want about ${length} words in all, so use at most ${most} ${most === 1 ? 'part' : 'parts'}.` : "Use one part if it's small, and at most 5."} Each part is a different question that the task needs answered, titled in two to five words. Don't add an introduction, a summary or a conclusion: those are written for you.`,
           },
         ],
@@ -778,6 +801,124 @@ export class Workers {
       .slice(0, most);
     this.savePlan(worker.id, (titles.length ? titles : [worker.title]).map((title) => ({ title, text: '', state: 'waiting', fault: '' })));
     this.applied(seen);
+  }
+
+  /** Where its files can be looked up, for one that makes things. */
+  private filesOf(worker: Worker): Capability | undefined {
+    return this.having(worker).find(({ handsOn, filesFor, filesNow }) => handsOn && filesFor && filesNow);
+  }
+
+  private toolsOf(worker: Worker): Tool[] {
+    const given = this.having(worker);
+    return [...(given.some(({ readsOutside }) => readsOutside) ? [] : privateTools), ...given.flatMap(({ tools }) => tools), ASK_PERSON];
+  }
+
+  /** The characters left for this step once it was told everything else, at the size its model has right now. */
+  private spaceFor(worker: Worker, position: number): number {
+    return Math.max(LEAST_ROOM, this.room(worker) - sizeOf(this.toolsOf(worker)) - JSON.stringify(this.background(worker) + this.written(worker, position)).length - 800);
+  }
+
+  private filesOfStep(worker: Worker, title: string): StepFiles | null | undefined {
+    return (JSON.parse(this.store.setting(FILES + worker.id) ?? '{}') as Record<string, StepFiles | null>)[title];
+  }
+
+  private saveFiles(worker: Worker, more: Record<string, StepFiles | null>): void {
+    const all = JSON.parse(this.store.setting(FILES + worker.id) ?? '{}') as Record<string, StepFiles | null>;
+    this.store.saveSetting(FILES + worker.id, JSON.stringify({ ...all, ...more }));
+  }
+
+  /**
+   * Works out which files a step needs before it starts, so its model only has those in mind. What it has to change and
+   * doesn't fit together becomes steps of its own. True when that changed the plan. The model only names files: what is
+   * there, how big it is and what fits is counted here.
+   */
+  private async chooseFiles(worker: Worker, position: number, signal: AbortSignal): Promise<boolean> {
+    const shop = this.filesOf(worker);
+    const { title, text } = worker.parts[position]!;
+    if (!shop || this.filesOfStep(worker, title) !== undefined) return false;
+    this.set(worker.id, { state: 'working', doing: `Choosing the files for ${title}` });
+    const records = worker.parts.filter(({ state }) => state === 'done').map((part) => part.text);
+    const about = [title, `${theirPart(worker.task)}\n${worker.title}`, worker.task, ...records];
+    const files = await shop.filesFor!(worker, about);
+    signal.throwIfAborted();
+    const space = this.spaceFor(worker, position);
+    const room = Math.min(MOST_TOGETHER, Math.floor(space * FILES_SHARE));
+    if (!files) return this.saveFiles(worker, { [title]: null }), false;
+    const total = files.found.reduce((sum, { size }) => sum + size, 0);
+    if (files.found.length === files.count && files.count <= MOST_CHOSEN && room >= PLENTY && total * 3 <= room) {
+      this.saveFiles(worker, { [title]: files.count ? { change: [], make: [], read: files.found.map(({ path }) => path), apart: [] } : null });
+      return false;
+    }
+
+    const chosen = await this.askForFiles(worker, position, files.found, files.count, room, signal);
+    const now = await shop.filesNow!(worker, [...chosen.change, ...chosen.make, ...chosen.read], 0);
+    signal.throwIfAborted();
+    const sizes = new Map(now.flatMap(({ path, size }) => (size === null ? [] : [[path, size] as const])));
+    const change = [...new Set([...chosen.change, ...chosen.make.filter((path) => sizes.has(path))])].filter((path) => sizes.has(path));
+    const make = [...new Set([...chosen.make, ...chosen.change])].filter((path) => !sizes.has(path));
+    const read = [...new Set(chosen.read)].filter((path) => sizes.has(path) && !change.includes(path));
+    // What was done before is put right in one go, and how many steps there can be has an end.
+    const most = text ? 1 : Math.max(1, MOST_STEPS - worker.parts.length + 1);
+    const steps = splitUp({ change, make, read }, (path) => sizes.get(path) ?? 0, room, most);
+    if (!change.length && !make.length && !read.length) return this.saveFiles(worker, { [title]: null }), false;
+    if (steps.length === 1) return this.saveFiles(worker, { [title]: steps[0]! }), false;
+    const names = namesOf(title, steps);
+    this.db.transaction(() => {
+      this.saveFiles(worker, Object.fromEntries(names.map((name, i) => [name, steps[i]!])));
+      this.savePlan(worker.id, worker.parts.flatMap((part, i): Part[] => (i === position ? names.map((name) => ({ title: name, text: '', state: 'waiting', fault: '' })) : [part])));
+    })();
+    return true;
+  }
+
+  private async askForFiles(worker: Worker, position: number, found: Sized[], count: number, room: number, signal: AbortSignal): Promise<Omit<StepFiles, 'apart'>> {
+    const { title, text } = worker.parts[position]!;
+    const shop = this.filesOf(worker)!;
+    const paths = (value: unknown) => [...new Set(asList(value).map((each) => pathIn(asText(each))).filter(Boolean))].slice(0, MOST_CHOSEN);
+    let list = found;
+    for (let looks = 0; ; looks++) {
+      const fields = await fillIn(
+        this.desk,
+        this.choice(worker),
+        {
+          name: 'choose_files',
+          description: 'The files that one step needs.',
+          required: ['change', 'make', 'read'],
+          fields: {
+            change: { type: 'array', items: { type: 'string' }, description: 'Files that are there and that this step has to change' },
+            make: { type: 'array', items: { type: 'string' }, description: 'Files that this step has to create, in the order to write them' },
+            read: { type: 'array', items: { type: 'string' }, description: 'Files it must see to get that right and doesn’t change, the most needed first. Few' },
+            ...(looks ? {} : { look_for: { type: 'string', description: 'If a file it needs isn’t in the list: words that are in that file or its name. Otherwise empty' } }),
+          },
+        },
+        {
+          purpose: 'worker',
+          priority: LATER,
+          signal,
+          effort: 'low',
+          turns: [
+            { role: 'system', content: this.background(worker) },
+            {
+              role: 'user',
+              content: [
+                this.written(worker, position),
+                count ? `The likeliest files for step ${position + 1}, "${title}", out of ${count} in your folder:\n${listed(list, Math.max(LEAST_ROOM, room / 2))}` : 'Your folder has no files yet.',
+                text ? 'That step was done before, and has to be brought in line with what they said last.' : '',
+                `Which files does step ${position + 1} need? Nothing else, and nothing that belongs to another step. About ${room.toLocaleString('en-US')} characters of files fit in your memory at once. What doesn’t fit together is done one after the other, so name all that has to change. Use the paths exactly as they are in the list. Call choose_files.`,
+              ].filter(Boolean).join('\n\n'),
+            },
+          ],
+        },
+      ).catch((error: unknown) => {
+        if (error instanceof Unreadable || error instanceof TooLong) return null;
+        throw error;
+      });
+      const lookFor = asText(fields?.['look_for']);
+      const more = lookFor && !looks ? await shop.filesFor!(worker, [lookFor]) : null;
+      if (!more?.found.some(({ path }) => !list.some((other) => other.path === path))) return { change: paths(fields?.['change']), make: paths(fields?.['make']), read: paths(fields?.['read']) };
+      const chosen = new Set([...paths(fields?.['change']), ...paths(fields?.['read'])]);
+      const first = [...list.filter(({ path }) => chosen.has(path)), ...more.found];
+      list = [...first, ...list.filter(({ path }) => !first.some((other) => other.path === path))].filter(({ path }, i, all) => all.findIndex((other) => other.path === path) === i);
+    }
   }
 
   private async reconsider(worker: Worker, changes: Message[], signal: AbortSignal): Promise<void> {
@@ -839,6 +980,8 @@ export class Workers {
       .filter((_, i) => !remove.has(i));
     const next = [...kept, ...added.map((title): Part => ({ title, text: '', state: 'waiting', fault: '' }))].slice(0, MOST_PARTS + 4);
     this.savePlan(worker.id, next.length ? next : worker.parts);
+    // What they said may need other files.
+    this.store.saveSetting(FILES + worker.id, null);
     const title = asText(fields?.['title']).slice(0, 80);
     this.set(worker.id, { checked: 0, ...(title ? { title } : {}) });
     this.renumber(worker.id);
@@ -1192,9 +1335,18 @@ export class Workers {
     const length = handsOn ? null : lengthAsked(theirPart(worker.task));
     const ordered = !handsOn && !onlyReads && acts.length > 0 && ORDERS.test(theirPart(worker.task)) && (worker.parts.length === 1 || ORDERS.test(part.title));
     const outside = web.some(({ readsOutside }) => readsOutside);
-    const tools = [...(outside ? [] : privateTools), ...web.flatMap((capability) => capability.tools), ASK_PERSON].filter(({ function: { name } }) => !onlyReads || !acts.includes(name));
-    const task = handsOn
-      ? `Do step ${position + 1} now, "${part.title}", with your tools. ${(await Promise.all(web.map((each) => each.now?.(worker) ?? ''))).join('')}\n\nRun what you make. When the step really works, or you have tried hard and it doesn't, stop using tools.`
+    const tools = this.toolsOf(worker).filter(({ function: { name } }) => !onlyReads || !acts.includes(name));
+    const shop = this.filesOf(worker);
+    const chosen = (shop && this.filesOfStep(worker, part.title)) ?? null;
+    const space = this.spaceFor(worker, position);
+    const alone = chosen !== null && chosen.change.length + chosen.make.length === 1;
+    const forFiles = Math.min(MOST_TOGETHER, Math.floor(space * (alone ? ONE_FILE_SHARE : FILES_SHARE)));
+    const look = async (): Promise<FileNow[]> => (chosen ? shop!.filesNow!(worker, [...new Set([...chosen.change, ...chosen.make, ...chosen.read])], forFiles) : []);
+    let filesNow = await look();
+    const stand = (await Promise.all(web.map((each) => each.now?.(worker, chosen && each === shop ? Math.floor(space / 5) : undefined) ?? ''))).filter(Boolean).join('\n\n');
+    const standing = (room: number) => (chosen ? [stand, describeFiles(chosen, filesNow, room), OTHER_FILES].filter(Boolean).join('\n\n') : stand);
+    const taskWith = (room: number) => handsOn
+      ? `Do step ${position + 1} now, "${part.title}", with your tools. ${standing(room)}\n\nRun what you make. When the step really works, or you have tried hard and it doesn't, stop using tools.`
       : ordered && worker.parts.length > 1
         ? `Do part ${position + 1} now, "${part.title}", with your tools. Then write in a sentence or two what you did and what came of it, without a title.`
       : worker.parts.length > 1
@@ -1202,12 +1354,32 @@ export class Workers {
         : this.isLookup({ ...worker, words: theirPart(worker.task) })
           ? 'Look it up now, and stop looking as soon as you have it. If you find nothing, look once more across every kind of thing you can search, and leave out any dates you limited it to. Then write only the answer, to the person, as short as says it, with who it is from, when, and where you found it. If it isn’t there, name what you searched, and never say more is missing than that. If you can’t tell part of what they asked, such as what an unreadable message is about, say so.'
           : `Do the work now. Write only the finished piece.${length ? ` They want about ${length} words at most.` : ''}`;
+    const opening = (room: number): Turn => ({ role: 'user', content: [this.written(worker, position), taskWith(room)].filter(Boolean).join('\n\n') });
     const turns: Turn[] = held
-      ? [{ role: 'system', content: this.background(worker) }, ...held.turns.slice(1), { role: 'tool', tool_call_id: held.call, content: this.answerFor(held, answers) }]
+      ? [{ role: 'system', content: this.background(worker) }, ...(chosen ? [opening(forFiles), ...held.turns.slice(2).map(withoutCopies)] : held.turns.slice(1)), { role: 'tool', tool_call_id: held.call, content: this.answerFor(held, answers) }]
       : [
           { role: 'system', content: this.background(worker) },
-          { role: 'user', content: [this.written(worker, position), task].filter(Boolean).join('\n\n') },
+          opening(forFiles),
         ];
+    let forShown = forFiles;
+    const taken = () => turns.reduce((sum, turn) => sum + sizeOf(turn), 0);
+    /**
+     * A model reads everything after the first changed word again, which takes longer than most steps. So nothing sent
+     * before is touched until it's full, and then a lot goes at once: old copies of its files, old results, and only
+     * after that its files.
+     */
+    const fitting = (space: number): Turn[] => {
+      if (!chosen || taken() <= space) return fitted(turns, space);
+      turns.splice(1, turns.length, opening(forShown), ...turns.slice(2).map(withoutCopies));
+      if (taken() > space * STILL_FULL) turns.splice(0, turns.length, ...shortenedTo(turns, space / 2));
+      const over = taken() - space;
+      if (over > 0) {
+        const files = filesNow.reduce((sum, { text, size }) => sum + (text === null ? 0 : size!), 0);
+        forShown = Math.max(0, Math.floor(Math.min(files, forShown) - over - space * (1 - STILL_FULL) / 2));
+        turns[1] = opening(forShown);
+      }
+      return fitted(turns, space);
+    };
     if (held) {
       // It has all of that in mind already.
     } else if (carryingOn) {
@@ -1227,6 +1399,16 @@ export class Workers {
       });
     }
 
+    /** So it sees its files as they are, and never has to read one again. What it has just written whole it knows. */
+    const refresh = async (calls: ToolCall[]) => {
+      if (!chosen) return;
+      const wrote = calls.flatMap((call) => Object.values(readArguments(call)));
+      const before = new Map(filesNow.map(({ path, text }) => [path, text]));
+      filesNow = await look();
+      const copies = filesNow.filter(({ path, text }) => text !== null && text !== before.get(path) && !wrote.includes(text));
+      const last = turns.at(-1)!;
+      if (copies.length) turns[turns.length - 1] = { ...last, content: `${last.content}${COPIES}${copies.map(asFile).join('\n\n')}` } as Turn;
+    };
     let text = already;
     let saved = 0;
     const write = (words: string) => {
@@ -1267,7 +1449,7 @@ export class Workers {
           priority: LATER,
           signal,
           effort: 'medium',
-          turns: fitted(turns, room - sizeOf(offered)),
+          turns: fitting(room - sizeOf(offered)),
           tools: offered,
           onText: (words) => {
             raw += words;
@@ -1332,6 +1514,7 @@ export class Workers {
             did.push(await capability.use(tool, input, { worker, signal, opened, linked: this.linking(worker.id) }));
           }
           turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `${did.join('\n')}\n\nGo on with this step.` });
+          await refresh(reply.toolCalls);
           this.set(worker.id, { doing });
           continue;
         }
@@ -1393,6 +1576,7 @@ export class Workers {
           results.push({ role: 'tool', tool_call_id: call.id, content });
         }
         turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...results);
+        if (reply.toolCalls.some(({ function: { name } }) => shop?.tools.some((tool) => tool.function.name === name) && !shop.looks?.includes(name))) await refresh(reply.toolCalls);
         this.set(worker.id, { doing });
       }
       if (!text.trim()) throw new ModelError('The model stopped answering.', true);
@@ -1509,6 +1693,7 @@ export class Workers {
     const uses = state === 'done' ? [] : this.usesOf(this.get(id)!);
     const said = says ? (basis === undefined ? { summary: says } : { basis }) : uses.length ? { basis: `Before it stopped, it used ${uses.join(' and ')}.` } : {};
     this.store.saveSetting(REFUSED + id, null);
+    this.store.saveSetting(FILES + id, null);
     this.set(id, { state, error, asks: null, replies: '[]', approval: null, doing: '', ended: Date.now(), ...said });
     abort?.abort();
     const worker = this.get(id)!;
@@ -1730,6 +1915,13 @@ export function isOneQuestion(text: string): boolean {
 const SAME_THING =
   /\b(and|also)\b[\s,]+(also )?(how|what|when|who|whom|whose|where|which|why|is|are|was|were|do|does|did|has|have)\b((?=[^,;]*\b(it|that|this|they|them|he|she|him|her)\b)(\s+[\w’']+){1,5}|(\s+(from|for|about|with|to))?)[\s?.!]*$/i;
 const AND_ANOTHER = /;|\b(and|then|also|plus)\b[\s,]+(also |then |please )?(how|what|when|who|whom|whose|where|which|why|is|are|was|were|do|does|did|has|have|can|could|will|would|tell|show|give|find|check|look|list|compare|write|add|send)\b/i;
+
+/** The likeliest files, as many as fit in `room`. */
+function listed(files: Sized[], room: number): string {
+  const lines = files.map(({ path, size }) => `- ${path} (${size.toLocaleString('en-US')} characters)`);
+  let left = room;
+  return lines.filter((line) => (left -= line.length + 1) >= 0).join('\n');
+}
 
 /** Some of the piece itself, for when there is no short version of it. */
 function inShort({ parts }: Worker): string {
@@ -2033,9 +2225,24 @@ const sizeOf = (sent: Turn | Tool[]): number => JSON.stringify(sent).length;
 
 /** Shortens the oldest things it read and wrote until everything fits. The latest few only get clipped, and only when that wasn't enough. */
 export function fitted(turns: Turn[], room: number): Turn[] {
+  const shorter = shortenedTo(turns, room);
+  let over = shorter.reduce((sum, turn) => sum + sizeOf(turn), 0) - room;
+  return shorter
+    .reverse()
+    .map((turn) => {
+      if (over <= 0 || turn.role !== 'tool' || turn.content.length <= WORTH_CLIPPING) return turn;
+      const content = clipped(turn.content, turn.content.length - over);
+      over -= turn.content.length - content.length;
+      return { ...turn, content };
+    })
+    .reverse();
+}
+
+/** Without the oldest things it read and wrote, as far as that is needed and helps. */
+function shortenedTo(turns: Turn[], room: number): Turn[] {
   const lastSaid = turns.findLastIndex(({ role }) => role === 'assistant');
   let over = turns.reduce((sum, turn) => sum + sizeOf(turn), 0) - room;
-  const shorter = turns.map((turn, i) => {
+  return turns.map((turn, i) => {
     if (over <= 0 || i >= turns.length - 4) return turn;
     const short = shortened(turn);
     over -= sizeOf(turn) - sizeOf(short);
@@ -2047,16 +2254,9 @@ export function fitted(turns: Turn[], room: number): Turn[] {
     over -= sizeOf(turn) - sizeOf(short);
     return short;
   });
-  return shorter
-    .reverse()
-    .map((turn) => {
-      if (over <= 0 || turn.role !== 'tool' || turn.content.length <= WORTH_CLIPPING) return turn;
-      const content = clipped(turn.content, turn.content.length - over);
-      over -= turn.content.length - content.length;
-      return { ...turn, content };
-    })
-    .reverse();
 }
+
+const withoutCopies = (turn: Turn): Turn => (turn.role !== 'assistant' && typeof turn.content === 'string' && turn.content.includes(COPIES) ? { ...turn, content: turn.content.slice(0, turn.content.indexOf(COPIES)) } : turn);
 
 function shortened(turn: Turn): Turn {
   if (turn.role === 'tool') return turn.content.length > WORTH_SHORTENING ? { ...turn, content: FORGOTTEN } : turn;
