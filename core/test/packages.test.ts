@@ -23,6 +23,9 @@ const git = (at: string, ...args: string[]) => {
   return stdout.toString().trim();
 };
 
+/** As cargo keeps what it knows of a crate. */
+const entry = (...versions: { vers: string; deps: { name: string; package?: string }[] }[]) => `\u0003\u0002etag: "x"\0${versions.map((each) => `${each.vers}\0${JSON.stringify(each)}\0`).join('')}`;
+
 /** A project that needs a package, a crate and a repository, on a computer that has them, with secrets next to all of them. */
 function computer() {
   const top = realpathSync(folder());
@@ -65,7 +68,9 @@ function computer() {
     '.cargo/config.toml': SECRET,
     '.cargo/bin/rustup': '#!/bin/sh\necho "rustup as $(basename "$0")"\n',
     [`.cargo/registry/index/${INDEX}/config.json`]: '{}',
-    [`.cargo/registry/index/${INDEX}/.cache/it/oa/itoa`]: 'itoa',
+    [`.cargo/registry/index/${INDEX}/.cache/it/oa/itoa`]: entry({ vers: '1.0.18', deps: [] }, { vers: '1.0.19', deps: [{ name: 'other', package: 'no-panic' }, { name: 'not-here' }, { name: '../../../../../credentials' }] }),
+    [`.cargo/registry/index/${INDEX}/.cache/no/-p/no-panic`]: entry({ vers: '0.1.0', deps: [{ name: 'itoa' }] }),
+    [`.cargo/registry/cache/${INDEX}/itoa-1.0.18.crate`]: 'older',
     [`.cargo/registry/index/${INDEX}/.cache/se/cr/secret`]: SECRET,
     [`.cargo/registry/cache/${INDEX}/itoa-1.0.19.crate`]: 'itoa',
     [`.cargo/registry/cache/${INDEX}/secret-1.0.0.crate`]: SECRET,
@@ -142,7 +147,7 @@ describe.skipIf(!canShut())('installed packages', () => {
     expect(await run('echo x >> .tmp/tools/bin/cargo')).toStartWith('It failed');
     expect(existsSync(join(tools, 'rustup/toolchains/linked'))).toBe(false);
     expect(await run('echo $CARGO_HOME; find .tmp/tools/cargo -type f | sort; cat .tmp/tools/rustup/settings.toml')).toBe(
-      `It worked.\n${tools}/cargo\n.tmp/tools/cargo/registry/cache/${INDEX}/itoa-1.0.19.crate\n.tmp/tools/cargo/registry/index/${INDEX}/.cache/it/oa/itoa\n.tmp/tools/cargo/registry/index/${INDEX}/config.json\nversion = "12"\ndefault_toolchain = "stable-here"`,
+      `It worked.\n${tools}/cargo\n.tmp/tools/cargo/registry/cache/${INDEX}/itoa-1.0.18.crate\n.tmp/tools/cargo/registry/cache/${INDEX}/itoa-1.0.19.crate\n.tmp/tools/cargo/registry/index/${INDEX}/.cache/it/oa/itoa\n.tmp/tools/cargo/registry/index/${INDEX}/.cache/no/-p/no-panic\n.tmp/tools/cargo/registry/index/${INDEX}/config.json\nversion = "12"\ndefault_toolchain = "stable-here"`,
     );
   }, 30_000);
 

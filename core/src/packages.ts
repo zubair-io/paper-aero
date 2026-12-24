@@ -176,7 +176,11 @@ function marksOf(folder: string): string[] {
     .map((path) => `${path} ${lstatSync(path).ino} ${lstatSync(path).mtimeMs}`);
 }
 
-/** The crates that are named in a lock file and already on this computer, as cargo keeps them. Its sign-ins and settings stay behind. */
+/**
+ * The crates that are named in a lock file and those that they can depend on, as far as they are on this computer, as
+ * cargo keeps them. A build can ask for more than the lock file names: some look themselves up with cargo while they
+ * are built, without it. Cargo's sign-ins and settings stay behind.
+ */
 async function cratesIn(locks: string[]): Promise<Item[]> {
   const crates = locks.flatMap((lock) =>
     lock.split('[[package]]').slice(1).map((each) => {
@@ -188,11 +192,22 @@ async function cratesIn(locks: string[]): Promise<Item[]> {
   const to = `${TOOLS}/cargo`;
   const isName = (text: string) => /^[\w.+-]+$/.test(text) && !text.startsWith('.');
   const published = crates.filter(({ name, version, source }) => source.startsWith('registry+') && /\/\/(github\.com\/rust-lang|index)[./]crates\.io/.test(source) && isName(name) && isName(version));
-  const fromIndex = foldersIn(join(home, 'registry/index')).filter((each) => CRATES_IO.test(each)).flatMap((index) => [
-    `registry/index/${index}/config.json`,
-    ...published.flatMap(({ name, version }) => [`registry/cache/${index}/${name}-${version}.crate`, `registry/index/${index}/.cache/${inIndex(name.toLowerCase())}`]),
-  ]);
-  const files = [...new Set(fromIndex)].filter((path) => isFile(join(home, path)));
+  const files = foldersIn(join(home, 'registry/index')).filter((each) => CRATES_IO.test(each)).flatMap((index) => {
+    const kept = new Set(filesIn(join(home, 'registry/cache', index)));
+    const crateFiles = published.map(({ name, version }) => `${name}-${version}.crate`);
+    const entries: string[] = [];
+    // A set can grow while it's walked, so this ends when nothing new is named.
+    const names = new Set(published.map(({ name }) => name));
+    for (const name of names) {
+      const entry = `registry/index/${index}/.cache/${inIndex(name.toLowerCase())}`;
+      const known = isFile(join(home, entry)) ? versionsIn(readFileSync(join(home, entry), 'utf8')) : null;
+      if (!known) continue;
+      entries.push(entry);
+      crateFiles.push(...known.versions.map((version) => `${name}-${version}.crate`));
+      known.needs.filter(isName).forEach((each) => names.add(each));
+    }
+    return [`registry/index/${index}/config.json`, ...entries, ...[...new Set(crateFiles)].filter((file) => kept.has(file)).map((file) => `registry/cache/${index}/${file}`)];
+  }).filter((path) => isFile(join(home, path)));
   const repositories = new Set<string>();
   for (const source of new Set(crates.map(({ source }) => source).filter((source) => source.startsWith('git+')))) {
     const [address, commit = ''] = source.slice(4).split('#');
@@ -205,6 +220,23 @@ async function cratesIn(locks: string[]): Promise<Item[]> {
     ...files.map((path): Item => ({ from: join(home, path), to: `${to}/${path}`, as: 'file' })),
     ...[...repositories].map((path): Item => ({ from: join(home, path), to: `${to}/${path}`, as: 'repository' })),
   ];
+}
+
+/** What cargo knows of a crate: each version, and the names of all that any of them can depend on. */
+function versionsIn(entry: string): { versions: string[]; needs: string[] } {
+  const versions: string[] = [];
+  const needs = new Set<string>();
+  for (const piece of entry.split('\0')) {
+    if (!piece.startsWith('{')) continue;
+    try {
+      const { vers, deps } = JSON.parse(piece) as { vers: string; deps: { name: string; package?: string | null }[] };
+      versions.push(vers);
+      deps.forEach(({ name, package: real }) => needs.add(real ?? name));
+    } catch {
+      // Cargo may keep these in another way one day. What the lock file names still comes along.
+    }
+  }
+  return { versions, needs: [...needs] };
 }
 
 /** Where cargo keeps what it knows of a crate. */
@@ -277,6 +309,10 @@ function foldersIn(path: string): string[] {
   } catch {
     return [];
   }
+}
+
+function filesIn(path: string): string[] {
+  return existsSync(path) ? readdirSync(path) : [];
 }
 
 async function output(args: string[]): Promise<string> {
