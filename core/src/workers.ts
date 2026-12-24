@@ -4,6 +4,7 @@ import { describeTime, privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
 import { describeFiles, namesOf, pathIn, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
 import { asList, asQuestion, asText, fillIn, findObject, fingerprint, readArguments, type Fields } from './form.ts';
+import type { Harness, Held, Outcome, Step, Words } from './harness.ts';
 import { LATER, SteppedAside } from './lane.ts';
 import { ModelError, TooLong, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
 import { describeNote, type Note, type Notes } from './notes.ts';
@@ -65,16 +66,6 @@ interface Pending extends Approval, Pick<Ask, 'detail' | 'input'> {
   /** The call that waits for it, or null when it's about finished work. */
   tool: string | null;
   answer?: 'yes' | 'no' | 'doing';
-}
-
-/** A part that stopped for an answer, with everything it had in mind. */
-interface Held {
-  position: number;
-  turns: Turn[];
-  call: string;
-  /** What happened with what it asked for, once that's known. */
-  result: string | null;
-  replies: string[];
 }
 
 export interface Fact {
@@ -353,6 +344,7 @@ export interface Runner {
 export class Workers {
   private readonly working = new Map<string, AbortController>();
   private readonly live = new Map<string, string>();
+  private readonly harness: Harness = { take: (step) => this.ownWay(step) };
   private readonly inLine = new Set<string>();
   private readonly going = new Map<string, Promise<void>>();
   private closed = false;
@@ -714,13 +706,12 @@ export class Workers {
     return false;
   }
 
-  /** Stops for something only the person can answer. What it had in mind is kept, so it goes on from here. */
-  private hold(worker: Worker, position: number, turns: Turn[], reply: Reply, raw: string, call: string, results: Turn[], replies: string[]): void {
+  /** All it had in mind when it stopped for something only the person can answer, so it can go on from here. */
+  private heldAt(position: number, turns: Turn[], reply: Reply, raw: string, call: string, results: Turn[], replies: string[]): Held {
     const others = reply.toolCalls
       .filter((each) => each.id !== call && !results.some((turn) => turn.role === 'tool' && turn.tool_call_id === each.id))
       .map((each): Turn => ({ role: 'tool', tool_call_id: each.id, content: 'Not done, because you asked something first. Call it again if you still want it.' }));
-    const held: Held = { position, turns: [...turns, { role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...results, ...others], call, result: null, replies };
-    this.set(worker.id, { held: JSON.stringify(held) });
+    return { position, turns: [...turns, { role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...results, ...others], call, result: null, replies };
   }
 
   private askFor(worker: Worker, capability: Capability, tool: string | null, { question, detail, mind, yes, no, input }: Ask): void {
@@ -1331,18 +1322,81 @@ export class Workers {
     const part = worker.parts[position]!;
     const key = `${worker.id}/${position}`;
     const handsOn = this.handsOn(worker);
-    const carryingOn = !handsOn && part.state === 'writing' && part.text !== '';
+    const already = !handsOn && part.state === 'writing' ? part.text : '';
     const doing = part.fault
       ? `Putting right part ${position + 1} of ${worker.parts.length}: ${part.title}`
       : worker.parts.length > 1 ? `Part ${position + 1} of ${worker.parts.length}: ${part.title}` : part.title;
-    const already = carryingOn ? part.text : '';
     this.savePart(worker.id, position, { state: 'writing', text: already });
     this.live.set(key, already);
     this.set(worker.id, { state: 'working', doing });
 
+    const given = this.having(worker);
+    const shop = this.filesOf(worker);
+    let text = already;
+    let saved = 0;
+    const add = (words: string) => {
+      const from = text.length;
+      text += from ? words : words.trimStart();
+      if (text.length === from) return;
+      this.live.set(key, text);
+      this.announce({ type: 'part', worker: worker.id, position, from, text: text.slice(from) });
+      if (Date.now() - saved > SAVE_EVERY_MS) {
+        this.savePart(worker.id, position, { text });
+        saved = Date.now();
+      }
+    };
+    const words: Words = {
+      get text() {
+        return text;
+      },
+      add,
+      backTo: (before) => {
+        text = before;
+        this.live.set(key, text);
+      },
+    };
+    try {
+      const outcome = await this.harness.take({ worker, position, doing, given, files: (shop && this.filesOfStep(worker, part.title)) ?? null, held: held ?? null, answers, words, signal });
+      if (outcome.how !== 'finished') {
+        this.savePart(worker.id, position, { text });
+        this.applied(answers);
+        this.set(worker.id, { held: JSON.stringify(outcome.held) });
+        if (outcome.how === 'asks') this.askPerson(worker, outcome.question, outcome.held.replies);
+        else {
+          this.askFor(worker, outcome.capability, outcome.tool, outcome.ask);
+          this.post(this.get(worker.id)!, outcome.ask.question);
+        }
+        return true;
+      }
+      if (!text.trim()) throw new ModelError('The model stopped answering.', true);
+      const nothing = handsOn && !outcome.made && !text.startsWith(UNFINISHED);
+      const checked = nothing ? null : await this.checkedBy(worker, given, position, doing, signal);
+      const title = checked?.fault ? part.title : titleNow(text, part.title);
+      this.savePart(worker.id, position, { title, text: [...(nothing ? [NOTHING_MADE] : []), notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), ...(await Promise.all(given.map((each) => each.receipt?.(worker) ?? ''))), checked?.record ?? ''].filter(Boolean).join('\n\n'), state: checked?.fault ? 'waiting' : 'done', fault: checked?.fault ?? '' });
+      if (held) {
+        // An answer they picked from the list was for this part. Anything else may matter to the parts before it.
+        const alone = !worker.parts.some(({ state }, i) => i !== position && state === 'done');
+        this.applied(answers.filter((answer) => alone || held.replies.includes(answer.text.trim())));
+      }
+      this.set(worker.id, { held: null });
+      return false;
+    } catch (error) {
+      this.savePart(worker.id, position, { text: wholeParagraphs(text), state: 'writing' });
+      throw error;
+    } finally {
+      this.live.delete(key);
+    }
+  }
+
+  /** Paper Aero's own way to do a step. */
+  private async ownWay({ worker, position, doing, given: web, files: chosen, held, answers, words, signal }: Step): Promise<Outcome> {
+    const part = worker.parts[position]!;
+    const handsOn = this.handsOn(worker);
+    const already = words.text;
+    const carryingOn = already !== '';
+
     // Whoever builds from a page needs all of it.
     const opened: Use['opened'] = async (link, page, more) => (handsOn ? (this.opened(worker.id, link), page) : this.takeNotes(worker, link, page, more, signal));
-    const web = this.having(worker);
     const acts = web.flatMap((each) => each.acts ?? []);
     const onlyReads = worker.task.startsWith(READ_FIRST);
     const length = handsOn ? null : lengthAsked(theirPart(worker.task));
@@ -1350,7 +1404,6 @@ export class Workers {
     const outside = web.some(({ readsOutside }) => readsOutside);
     const tools = this.toolsOf(worker).filter(({ function: { name } }) => !onlyReads || !acts.includes(name));
     const shop = this.filesOf(worker);
-    const chosen = (shop && this.filesOfStep(worker, part.title)) ?? null;
     const space = this.spaceFor(worker, position);
     const alone = chosen !== null && chosen.change.length + chosen.make.length === 1;
     const forFiles = Math.min(MOST_TOGETHER, Math.floor(space * (alone ? ONE_FILE_SHARE : FILES_SHARE)));
@@ -1423,19 +1476,6 @@ export class Workers {
       filesNow = next;
       return other.length ? `\n\nThat changed ${other.join(', ')}. Read ${other.length > 1 ? 'them' : 'it'} again before you change ${other.length > 1 ? 'them' : 'it'}.` : '';
     };
-    let text = already;
-    let saved = 0;
-    const write = (words: string) => {
-      const from = text.length;
-      text += from ? words : words.trimStart();
-      if (text.length === from) return;
-      this.live.set(key, text);
-      this.announce({ type: 'part', worker: worker.id, position, from, text: text.slice(from) });
-      if (Date.now() - saved > SAVE_EVERY_MS) {
-        this.savePart(worker.id, position, { text });
-        saved = Date.now();
-      }
-    };
     const most = handsOn ? HANDS_ON_ROUNDS : TOOL_ROUNDS;
     let unread = 0;
     let recording = false;
@@ -1447,173 +1487,141 @@ export class Workers {
     let made = !!held || (part.text !== '' && !cameToNothing(part));
     let reminded = 0;
     let room = this.room(worker);
-    try {
-      for (let round = 0; ; round++) {
-        if (handsOn) {
-          // What it says between steps is thinking aloud. Only the last words are the record.
-          text = '';
-          this.live.set(key, '');
-        }
-        let raw = '';
-        let begun = false;
-        const before = text;
-        const offered = round < most && !recording ? this.leftOf(tools, web, worker) : [];
-        const fit = await fitting(room - sizeOf(offered));
-        const asking = this.desk.ask(this.choice(worker), {
-          purpose: 'worker',
-          priority: LATER,
-          signal,
-          effort: 'medium',
-          turns: fit,
-          tools: offered,
-          onText: (words) => {
-            raw += words;
-            if (/^\s*D?o?n?e?\.?\s*$/.test(raw) && carryingOn) return;
-            write(begun || goingOn ? words : `${text ? '\n\n' : ''}${raw.trimStart()}`);
-            begun = true;
-          },
-        });
-        const reply = await asking.catch((error: unknown): Reply | null => {
-          if (error instanceof TooLong && ++squeezed <= MOST_SQUEEZES) {
-            room /= 2;
-            return null;
-          }
-          if (!(error instanceof Unreadable) || ++unread > MOST_UNREAD || round >= most) throw error;
-          turns.push({ role: 'user', content: [UNREAD, ...web.flatMap(({ inWords }) => (inWords ? [`If the call was for a long file: ${inWords}`] : []))].join('\n\n') });
-          return null;
-        });
-        if (!reply) {
-          text = before;
-          this.live.set(key, text);
-          continue;
-        }
-        goingOn = false;
-        if (reply.cut) {
-          const context = this.contextOf(worker);
-          if (!reply.tokensIn || reply.tokensIn + reply.tokensOut > context * 0.8) room /= 2;
-          if (++cuts <= MOST_CUTS && round < most) {
-            goingOn = !handsOn && raw.trim() !== '';
-            if (raw.trim()) turns.push({ role: 'assistant', content: raw });
-            turns.push({ role: 'user', content: goingOn ? GO_ON : recording ? `You ran out of room. Use fewer words. ${RECORD}` : RAN_OUT });
-            continue;
-          }
-          if (raw.trim()) write(`…\n\n${CUT_SHORT}`);
-        }
-        const question = reply.toolCalls.find(({ function: { name } }) => name === 'ask_person');
-        const input = question ? readArguments(question) : {};
-        const asked = asText(input['question']);
-        if (asked) {
-          this.savePart(worker.id, position, { text });
-          const replies = shortReplies(input['replies'], asked);
-          this.applied(answers);
-          this.hold(worker, position, turns, reply, raw, question!.id, [], replies);
-          this.askPerson(worker, asked, replies);
-          return true;
-        }
-        if (handsOn && !reply.toolCalls.length && !raw.trim()) {
-          // Often there was too much to read. It's also how some models get stuck on one thing.
-          if (++unread > MOST_UNREAD || round >= most) {
-            write((recording && spoken) || UNFINISHED);
-            break;
-          }
+    for (let round = 0; ; round++) {
+      if (handsOn) {
+        // What it says between steps is thinking aloud. Only the last words are the record.
+        words.backTo('');
+      }
+      let raw = '';
+      let begun = false;
+      const before = words.text;
+      const offered = round < most && !recording ? this.leftOf(tools, web, worker) : [];
+      const fit = await fitting(room - sizeOf(offered));
+      const asking = this.desk.ask(this.choice(worker), {
+        purpose: 'worker',
+        priority: LATER,
+        signal,
+        effort: 'medium',
+        turns: fit,
+        tools: offered,
+        onText: (said) => {
+          raw += said;
+          if (/^\s*D?o?n?e?\.?\s*$/.test(raw) && carryingOn) return;
+          words.add(begun || goingOn ? said : `${words.text ? '\n\n' : ''}${raw.trimStart()}`);
+          begun = true;
+        },
+      });
+      const reply = await asking.catch((error: unknown): Reply | null => {
+        if (error instanceof TooLong && ++squeezed <= MOST_SQUEEZES) {
           room /= 2;
-          turns.push({ role: 'user', content: NOTHING_CAME });
+          return null;
+        }
+        if (!(error instanceof Unreadable) || ++unread > MOST_UNREAD || round >= most) throw error;
+        turns.push({ role: 'user', content: [UNREAD, ...web.flatMap(({ inWords }) => (inWords ? [`If the call was for a long file: ${inWords}`] : []))].join('\n\n') });
+        return null;
+      });
+      if (!reply) {
+        words.backTo(before);
+        continue;
+      }
+      goingOn = false;
+      if (reply.cut) {
+        const context = this.contextOf(worker);
+        if (!reply.tokensIn || reply.tokensIn + reply.tokensOut > context * 0.8) room /= 2;
+        if (++cuts <= MOST_CUTS && round < most) {
+          goingOn = !handsOn && raw.trim() !== '';
+          if (raw.trim()) turns.push({ role: 'assistant', content: raw });
+          turns.push({ role: 'user', content: goingOn ? GO_ON : recording ? `You ran out of room. Use fewer words. ${RECORD}` : RAN_OUT });
           continue;
         }
-        const inWords = recording ? [] : web.flatMap((capability) => (capability.fromWords?.(raw) ?? []).map((step) => ({ capability, ...step })));
-        if (inWords.length && !reply.toolCalls.length) {
-          const did: string[] = [];
-          made = true;
-          for (const { capability, tool, input } of inWords) {
-            this.set(worker.id, { doing: `${doing}. ${capability.doing(input)}` });
-            did.push(await capability.use(tool, input, { worker, signal, opened, linked: this.linking(worker.id) }));
-          }
-          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `${did.join('\n')}${await changedBeside(inWords.map(({ input }) => input))}\n\nGo on with this step.` });
-          this.set(worker.id, { doing });
-          continue;
+        if (raw.trim()) words.add(`…\n\n${CUT_SHORT}`);
+      }
+      const question = reply.toolCalls.find(({ function: { name } }) => name === 'ask_person');
+      const input = question ? readArguments(question) : {};
+      const asked = asText(input['question']);
+      if (asked) {
+        return { how: 'asks', held: this.heldAt(position, turns, reply, raw, question!.id, [], shortReplies(input['replies'], asked)), question: asked };
+      }
+      if (handsOn && !reply.toolCalls.length && !raw.trim()) {
+        // Often there was too much to read. It's also how some models get stuck on one thing.
+        if (++unread > MOST_UNREAD || round >= most) {
+          words.add((recording && spoken) || UNFINISHED);
+          break;
         }
-        if (recording && this.isCall(worker, raw) && reminded < MOST_REMINDED && round < most) {
-          reminded++;
-          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `Your tools are put away, so that call did nothing. Only words now. ${RECORD}` });
-          continue;
+        room /= 2;
+        turns.push({ role: 'user', content: NOTHING_CAME });
+        continue;
+      }
+      const inWords = recording ? [] : web.flatMap((capability) => (capability.fromWords?.(raw) ?? []).map((step) => ({ capability, ...step })));
+      if (inWords.length && !reply.toolCalls.length) {
+        const did: string[] = [];
+        made = true;
+        for (const { capability, tool, input } of inWords) {
+          this.set(worker.id, { doing: `${doing}. ${capability.doing(input)}` });
+          did.push(await capability.use(tool, input, { worker, signal, opened, linked: this.linking(worker.id) }));
         }
-        if (!reply.toolCalls.length && handsOn && !recording) {
-          const isCall = this.isCall(worker, raw);
-          if ((isCall || !made) && reminded < MOST_REMINDED && round < most) {
-            reminded++;
-            turns.push({ role: 'assistant', content: raw }, { role: 'user', content: isCall ? [UNREAD, ...web.flatMap(({ inWords }) => inWords ?? [])].join('\n\n') : NOTHING_YET });
-            continue;
-          }
-          recording = true;
-          reminded = 0;
-          spoken = isCall ? '' : raw;
-          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: RECORD });
-          continue;
-        }
-        if (!reply.toolCalls.length && ordered && !acted && round < most) {
-          acted = true;
-          text = already;
-          this.live.set(key, text);
-          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: NOT_DONE_YET });
-          continue;
-        }
-        if (!reply.toolCalls.length) break;
-        made ||= reply.toolCalls.some(({ function: { name } }) => web.some(({ tools, looks }) => tools.some((tool) => tool.function.name === name) && !looks?.includes(name)));
-        acted ||= reply.toolCalls.some((call) => acts.includes(call.function.name));
-        if (!handsOn && raw.trim().length < ASIDE_CHARS) {
-          text = before;
-          this.live.set(key, text);
-        }
-        const results: Turn[] = [];
-        for (const call of reply.toolCalls) {
-          const capability = web.find((c) => c.tools.some((tool) => tool.function.name === call.function.name));
-          const ask = await capability?.needsYes?.(call.function.name, readArguments(call), worker);
-          if (ask && this.refusals(worker.id).includes(sameCall(call.function.name, readArguments(call)))) {
-            results.push({ role: 'tool', tool_call_id: call.id, content: SAID_NO });
-            continue;
-          }
-          if (capability && ask) {
-            signal.throwIfAborted();
-            this.savePart(worker.id, position, { text });
-            this.applied(answers);
-            this.hold(worker, position, turns, reply, raw, call.id, results, []);
-            this.askFor(worker, capability, call.function.name, ask);
-            this.post(this.get(worker.id)!, ask.question);
-            return true;
-          }
-          if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(readArguments(call))}` });
-          const content = capability
-            ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened, linked: this.linking(worker.id) })
-            : outside
-              ? 'You can’t use that here.'
-              : useTool(this.store, call, null);
-          results.push({ role: 'tool', tool_call_id: call.id, content });
-        }
-        const isWork = reply.toolCalls.some(({ function: { name } }) => shop?.tools.some((tool) => tool.function.name === name) && !shop.looks?.includes(name));
-        const last = results.at(-1);
-        if (isWork && last?.role === 'tool') last.content += await changedBeside(reply.toolCalls.map(readArguments));
-        turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...results);
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `${did.join('\n')}${await changedBeside(inWords.map(({ input }) => input))}\n\nGo on with this step.` });
         this.set(worker.id, { doing });
+        continue;
       }
-      if (!text.trim()) throw new ModelError('The model stopped answering.', true);
-      if (handsOn && this.isCall(worker, text)) text = UNFINISHED;
-      const nothing = handsOn && !made && !text.startsWith(UNFINISHED);
-      const checked = nothing ? null : await this.checkedBy(worker, web, position, doing, signal);
-      const title = checked?.fault ? part.title : titleNow(text, part.title);
-      this.savePart(worker.id, position, { title, text: [...(nothing ? [NOTHING_MADE] : []), notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), ...(await Promise.all(web.map((each) => each.receipt?.(worker) ?? ''))), checked?.record ?? ''].filter(Boolean).join('\n\n'), state: checked?.fault ? 'waiting' : 'done', fault: checked?.fault ?? '' });
-      if (held) {
-        // An answer they picked from the list was for this part. Anything else may matter to the parts before it.
-        const alone = !worker.parts.some(({ state }, i) => i !== position && state === 'done');
-        this.applied(answers.filter((answer) => alone || held.replies.includes(answer.text.trim())));
+      if (recording && this.isCall(worker, raw) && reminded < MOST_REMINDED && round < most) {
+        reminded++;
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `Your tools are put away, so that call did nothing. Only words now. ${RECORD}` });
+        continue;
       }
-      this.set(worker.id, { held: null });
-      return false;
-    } catch (error) {
-      this.savePart(worker.id, position, { text: wholeParagraphs(text), state: 'writing' });
-      throw error;
-    } finally {
-      this.live.delete(key);
+      if (!reply.toolCalls.length && handsOn && !recording) {
+        const isCall = this.isCall(worker, raw);
+        if ((isCall || !made) && reminded < MOST_REMINDED && round < most) {
+          reminded++;
+          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: isCall ? [UNREAD, ...web.flatMap(({ inWords }) => inWords ?? [])].join('\n\n') : NOTHING_YET });
+          continue;
+        }
+        recording = true;
+        reminded = 0;
+        spoken = isCall ? '' : raw;
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: RECORD });
+        continue;
+      }
+      if (!reply.toolCalls.length && ordered && !acted && round < most) {
+        acted = true;
+        words.backTo(already);
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: NOT_DONE_YET });
+        continue;
+      }
+      if (!reply.toolCalls.length) break;
+      made ||= reply.toolCalls.some(({ function: { name } }) => web.some(({ tools, looks }) => tools.some((tool) => tool.function.name === name) && !looks?.includes(name)));
+      acted ||= reply.toolCalls.some((call) => acts.includes(call.function.name));
+      if (!handsOn && raw.trim().length < ASIDE_CHARS) {
+        words.backTo(before);
+      }
+      const results: Turn[] = [];
+      for (const call of reply.toolCalls) {
+        const capability = web.find((c) => c.tools.some((tool) => tool.function.name === call.function.name));
+        const ask = await capability?.needsYes?.(call.function.name, readArguments(call), worker);
+        if (ask && this.refusals(worker.id).includes(sameCall(call.function.name, readArguments(call)))) {
+          results.push({ role: 'tool', tool_call_id: call.id, content: SAID_NO });
+          continue;
+        }
+        if (capability && ask) {
+          signal.throwIfAborted();
+          return { how: 'needs_yes', held: this.heldAt(position, turns, reply, raw, call.id, results, []), capability, tool: call.function.name, ask };
+        }
+        if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(readArguments(call))}` });
+        const content = capability
+          ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened, linked: this.linking(worker.id) })
+          : outside
+            ? 'You can’t use that here.'
+            : useTool(this.store, call, null);
+        results.push({ role: 'tool', tool_call_id: call.id, content });
+      }
+      const isWork = reply.toolCalls.some(({ function: { name } }) => shop?.tools.some((tool) => tool.function.name === name) && !shop.looks?.includes(name));
+      const last = results.at(-1);
+      if (isWork && last?.role === 'tool') last.content += await changedBeside(reply.toolCalls.map(readArguments));
+      turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...results);
+      this.set(worker.id, { doing });
     }
+    if (handsOn && this.isCall(worker, words.text)) words.backTo(UNFINISHED);
+    return { how: 'finished', made };
   }
 
   /** Whether a step really works, by the project's own check. With a fault, the step has to be done again. */
