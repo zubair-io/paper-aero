@@ -15,6 +15,8 @@ export interface WorkshopOptions {
   folder: string;
   /** How long a command may run, asked for again each time. */
   longestMs?: () => number;
+  /** The least time a project's own check gets. For tests. */
+  checkMs?: number;
   /** Work on this project, in a copy of its own, instead of starting from nothing. */
   project?: Project;
 }
@@ -114,7 +116,7 @@ A test you made with the same numbers and beliefs as the code proves nothing, be
  */
 export function workshop(options: WorkshopOptions & { project: Project }): Shop | null;
 export function workshop(options: WorkshopOptions): Capability | null;
-export function workshop({ folder, longestMs = () => TIMEOUT_MS, project }: WorkshopOptions): Capability | null {
+export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK_TIMEOUT_MS, project }: WorkshopOptions): Capability | null {
   const shut = findShut();
   if (!shut) return null;
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -184,7 +186,7 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, project }: Work
     const copy = await copyFor(worker);
     const command = (await commandOf((path) => copy.fileIn(path), systemHere())) ?? '';
     if (!command) return { how: 'none', command, said: '' };
-    const most = Math.max(CHECK_TIMEOUT_MS, longestMs());
+    const most = Math.max(checkMs, longestMs());
     try {
       const base = await copy.base();
       const mirror = mirrorFor(worker);
@@ -194,19 +196,18 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, project }: Work
       if (known) return known;
       await mirror.become(pack);
       const { how, output, late } = await runIn(mirror.place, command, signal, most);
-      const wasBroken = async () => {
-        const key = `${worker.id} ${base}`;
-        if (!failedBefore.has(key)) {
-          await mirror.show(base);
-          failedBefore.set(key, (await runIn(mirror.place, command, signal, most)).how !== 'worked');
-        }
-        return failedBefore.get(key)!;
-      };
+      // One that only took too long isn't kept, because the person may give it more time.
+      if (late) return { how: 'unable', command, said: `It took more than ${inMinutes(most)}.` };
+      const key = `${worker.id} ${base}`;
+      if (how !== 'worked' && !failedBefore.has(key)) {
+        await mirror.show(base);
+        const without = await runIn(mirror.place, command, signal, most);
+        if (without.late) return { how: 'unable', command, said: `It fails, but without this work it took more than ${inMinutes(most)}, so it can’t be told whether this work broke it.` };
+        failedBefore.set(key, without.how !== 'worked');
+      }
       const checked: Checked = how === 'worked'
         ? { how: 'passed', command, said: '' }
-        : late
-          ? { how: 'unable', command, said: `It took more than ${inMinutes(most)}.` }
-          : { how: (await wasBroken()) ? 'before' : 'failed', command, said: firstError(output) };
+        : { how: failedBefore.get(key) ? 'before' : 'failed', command, said: firstError(output) };
       checks.set(`${worker.id} ${pack.commit}`, checked);
       return checked;
     } catch (error) {

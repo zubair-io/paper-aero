@@ -54,12 +54,30 @@ describe('a project’s own check', () => {
 });
 
 describe.skipIf(!canShut())('checking work', () => {
-  const open = (at = project()) => {
-    const shop = workshop({ folder: folder(), project: projectAt(at)! })!;
+  const open = (at = project(), longestMs = () => 60_000, checkMs?: number) => {
+    const shop = workshop({ folder: folder(), project: projectAt(at)!, longestMs, ...(checkMs ? { checkMs } : {}) })!;
     const worker = { id: 'w', number: 1, title: 'Change', summary: 'Changed.' } as Worker;
     const { signal } = new AbortController();
     return { use: (tool: string, input: Record<string, unknown>) => shop.use(tool, input, { worker, signal }), check: () => shop.check!(worker, signal), mind: async () => (await shop.whenDone!(worker))!.mind.join('\n') };
   };
+
+  test('one that only took too long is run again when it gets more time', async () => {
+    const slow = { ...FILES, '.paper-aero/check': 'test ! -f note.md && sleep 2; test ! -f wrong.md && sleep 2; test ! -f wrong.md' };
+    let longest = 500;
+    const right = open(project(slow), () => longest, 500);
+    await right.use('write_file', { path: 'note.md', text: 'x\n' });
+    expect(await right.check()).toMatchObject({ how: 'unable', said: expect.stringContaining('It took more than') });
+    longest = 20_000;
+    expect(await right.check()).toMatchObject({ how: 'passed' });
+
+    longest = 500;
+    const wrong = open(project(slow), () => longest, 500);
+    await wrong.use('write_file', { path: 'note.md', text: 'x\n' });
+    await wrong.use('write_file', { path: 'wrong.md', text: 'x\n' });
+    expect(await wrong.check()).toMatchObject({ how: 'unable', said: expect.stringContaining('can’t be told whether this work broke it') });
+    longest = 20_000;
+    expect(await wrong.check()).toMatchObject({ how: 'failed' });
+  }, 30_000);
 
   test('says what passes, what the work broke, and what was broken before', async () => {
     const { use, check, mind } = open();
