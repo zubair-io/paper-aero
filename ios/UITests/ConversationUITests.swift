@@ -68,6 +68,7 @@ final class ConversationUITests: XCTestCase {
     app.webViews.links["Switch"].tap()
     let isListed = app.staticTexts["Open now"].waitForExistence(timeout: 10)
     keep("6-homes")
+    XCTAssertTrue(isListed, "The app is in state \(app.state.rawValue)")
 
     // The same home by its address. Only the code says which certificate it has.
     let home = try XCTUnwrap(URLComponents(url: link("LINK"), resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "home" }?.value)
@@ -77,6 +78,5 @@ final class ConversationUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["I can’t tell if this is 127.0.0.1"].waitForExistence(timeout: 20))
     keep("7-unproven")
     app.alerts.buttons["OK"].tap()
-    XCTAssertTrue(isListed, "The app is in state \(app.state.rawValue)")
   }
 }
