@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
 import { MAX_FILE_BYTES, openHome, projectAt, web, workshop } from '../../core/src/index.ts';
 import { Auth, newSetupCode } from './auth.ts';
+import { certificateFor } from './certificate.ts';
 import { programsIn } from './programs.ts';
 import { createServer } from './server.ts';
 
@@ -15,6 +16,11 @@ const hostname = withoutSignIn ? '127.0.0.1' : (env['HOST'] ?? '127.0.0.1');
 
 if (withoutSignIn && new URL(origin).hostname !== 'localhost') {
   throw new Error('WITHOUT_SIGN_IN only works on this computer, at http://localhost.');
+}
+
+const phonesAt = env['PHONES_AT'] ? new URL(env['PHONES_AT']) : null;
+if (phonesAt && (phonesAt.protocol !== 'https:' || phonesAt.hostname === 'localhost' || Number(phonesAt.port || 443) === port)) {
+  throw new Error(`PHONES_AT is where a phone finds this computer: https://, its name on your network, and a port other than ${port}.`);
 }
 
 const { MODEL_URL: url, MODEL_NAME: model, MODEL_KEY: key } = env;
@@ -34,24 +40,27 @@ const home = openHome({
   connections: url && model ? [{ id: 'env', name: env['MODEL_FROM'] ?? providerAt(url), url, key: key || null, slots: Number(env['MODEL_SLOTS']) || undefined, models: [model] }] : [],
 });
 const setupCode = newSetupCode();
-const auth = withoutSignIn ? null : new Auth(join(folder, 'sign-in.sqlite'), origin, setupCode);
+const auth = withoutSignIn && !phonesAt ? null : new Auth(join(folder, 'sign-in.sqlite'), origin, setupCode);
+const certificate = phonesAt && (await certificateFor(phonesAt.hostname, join(folder, 'phones.json')));
+const phones = phonesAt && certificate ? { origin: phonesAt.origin, fingerprint: certificate.fingerprint } : origin.startsWith('https:') ? { origin } : null;
+const parts = { home, auth, phones, webFolder: resolve(env['WEB'] ?? join(here, '../../web/dist/standalone/browser')) };
+const listening = { idleTimeout: 60, maxRequestBodySize: MAX_FILE_BYTES + 1024 };
 
-const server = Bun.serve({
-  port,
-  hostname,
-  idleTimeout: 60,
-  maxRequestBodySize: MAX_FILE_BYTES + 1024,
-  fetch: createServer({
-    home,
-    auth,
-    origin,
-    webFolder: resolve(env['WEB'] ?? join(here, '../../web/dist/standalone/browser')),
-  }),
-});
+const server = Bun.serve({ ...listening, port, hostname, fetch: createServer({ ...parts, origin, entry: withoutSignIn ? 'anyone' : 'passkey' }) });
+if (phonesAt && certificate) {
+  Bun.serve({
+    ...listening,
+    port: Number(phonesAt.port || 443),
+    hostname: '0.0.0.0',
+    tls: { key: certificate.key, cert: certificate.cert },
+    fetch: createServer({ ...parts, origin: phonesAt.origin, entry: 'paired' }),
+  });
+  console.log(`Phones come in at ${phonesAt.origin}, once you let them in under Devices.`);
+}
 
 console.log(`Paper Aero is at ${origin} (listening on ${server.hostname}:${server.port})`);
 home.projects.all().forEach(({ name, places }) => places.forEach(({ why }) => why && console.log(`${name}: ${why}`)));
-if (auth && !auth.isSetUp) console.log(`Setup code: ${setupCode}`);
+if (auth && !withoutSignIn && !auth.isSetUp) console.log(`Setup code: ${setupCode}`);
 if (!home.desk.models().some(({ inUse }) => inUse)) console.log('No model is connected yet. Add one under Models.');
 
 function providerAt(url: string): string {

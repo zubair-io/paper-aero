@@ -22,6 +22,7 @@ What it does now:
 | `web/projects/chat/` | The screens, as an Angular library |
 | `standalone/`, `web/projects/standalone/` | Paper Aero as an app of its own: sign-in with a passkey, and one server |
 | `desktop/` | Paper Aero for Mac, Windows and Linux, drawn with GPUI. A client of the same API as the web app. See [desktop/README.md](desktop/README.md) |
+| `ios/` | Paper Aero for iPhone and iPad: these same screens in an app. See [ios/README.md](ios/README.md) |
 | `e2e/` | Browser checks, and a real conversation with a real model |
 
 An app that hosts Paper Aero uses the first two and brings its own sign-in, address and models. It gives each person a folder, and that folder is the whole of their Paper Aero. To let the desktop and phone apps in, it answers as [CONNECTING.md](CONNECTING.md) says. An app that already has something that runs its background work can hand in a `runner`, which then decides when workers run. Paper Aero keeps the record of the work either way.
@@ -48,14 +49,14 @@ docker run -d --name paper-aero --restart unless-stopped \
 docker logs paper-aero             # the setup code
 ```
 
-Put it behind HTTPS and set `ORIGIN` to that address first. A passkey belongs to the address it was made at. On the phone, use **Share → Add to Home Screen**.
+Put it behind HTTPS and set `ORIGIN` to that address first. A passkey belongs to the address it was made at. On the phone, use the [iPhone app](ios/README.md), or **Share → Add to Home Screen**.
 
 Everything is in the `/data` volume: the conversation, the sign-in, and a `files` folder. Back up all of it.
 
 ## Work on it
 
 ```bash
-(cd core && bun run typecheck && bun test) && (cd standalone && bun run typecheck)
+(cd core && bun run typecheck && bun test) && (cd standalone && bun run typecheck && bun test)
 (cd web && bun run build) && node e2e/check.cjs   # real browser, real server, scripted model
 ```
 

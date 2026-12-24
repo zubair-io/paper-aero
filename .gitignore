@@ -24,7 +24,7 @@ dist/
 /runtime/host-shim
 /runtime/packages/
 /app/initial-workspace
-/apple/Signing.local.xcconfig
+/ios/Signing.local.xcconfig
 xcuserdata/
 .ruff_cache/
 /desktop/target/

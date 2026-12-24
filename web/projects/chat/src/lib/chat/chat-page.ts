@@ -18,7 +18,7 @@ import {
 import { Router, RouterLink } from '@angular/router';
 import { MAIN } from '../core/types';
 import { Conversation } from '../core/conversation';
-import { Places } from '../core/host';
+import { inPhoneApp, Places } from '../core/host';
 import { Answer } from './answer';
 import { Composer } from './composer';
 import { toLines } from './lines';
@@ -81,6 +81,7 @@ const PAGES: Readonly<Record<string, string>> = {
   },
 })
 export class PaperAero {
+  protected readonly inPhoneApp = inPhoneApp;
   protected readonly places = inject(Places);
   protected readonly describe = describeState;
   private readonly router = inject(Router);

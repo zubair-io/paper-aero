@@ -1,6 +1,6 @@
 import { join, normalize } from 'node:path';
 import type { Home } from '../../core/src/index.ts';
-import { Refused, type Auth } from './auth.ts';
+import { bearer, Refused, type Auth } from './auth.ts';
 
 const SAFETY_HEADERS = {
   'content-security-policy':
@@ -9,44 +9,90 @@ const SAFETY_HEADERS = {
   'referrer-policy': 'no-referrer',
 };
 const API = '/api/';
+/** Tells an app where everything is, as in CONNECTING.md. */
+const PLACES = { version: 1, page: '/', api: '/api', pair: '/api/pair', leave: '/api/leave' };
+const CHALLENGE = /^[\w-]{43}$/;
 
 export interface Parts {
   home: Home;
-  /** Null turns sign-in off, which main.ts only allows on this computer. */
+  /** Null when there's nobody to let in: no sign-in, and no phones. */
   auth: Auth | null;
+  /**
+   * Who may come in here. `anyone` turns sign-in off, which main.ts only allows on this computer.
+   * `paired` knows only devices that were let in with a code from a device that was already in.
+   */
+  entry: 'passkey' | 'paired' | 'anyone';
   origin: string;
+  /** Where phones come in, and the fingerprint of the certificate there when it's one we made. */
+  phones: { origin: string; fingerprint?: string } | null;
   webFolder: string;
 }
 
 /** Paper Aero as an app of its own: one owner, passkeys, and its own pages around the core. */
-export function createServer({ home, auth, origin, webFolder }: Parts) {
+export function createServer({ home, auth, entry, origin, phones, webFolder }: Parts) {
+  const remove = (id: string, current: string): Response => {
+    auth!.remove(id);
+    home.disconnect(id);
+    return new Response(null, { status: 204, headers: id === current ? { 'set-cookie': auth!.cookie(null) } : {} });
+  };
   return async (request: Request): Promise<Response> => {
     const { pathname } = new URL(request.url);
+    if (pathname === '/.well-known/paper-aero.json') return Response.json(entry === 'passkey' ? { ...PLACES, connect: '/connect' } : PLACES);
     if (!pathname.startsWith(API)) return page(webFolder, pathname);
-    if (request.method !== 'GET' && request.headers.get('origin') !== origin) {
+    if (request.method !== 'GET' && request.headers.get('origin') !== origin && !isFromAnApp(request)) {
       return refusal("That request didn't come from Paper Aero.", 403);
     }
     const path = pathname.slice(API.length - 1);
-    const device = auth ? auth.device(request) : { id: 'local', name: 'This computer' };
+    const device = entry === 'anyone' ? { id: 'local', name: 'This computer', paired: false } : (auth?.device(request) ?? null);
     const key = `${request.method} ${path}`;
     if (key === 'GET /me') {
       return Response.json(
-        { signedIn: device !== null, setUp: auth?.isSetUp ?? true, device: device?.id ?? null, passkeys: auth !== null },
+        { signedIn: device !== null, setUp: entry !== 'passkey' || auth?.isSetUp === true, device: device?.id ?? null, passkeys: entry === 'passkey' },
         { headers: { 'cache-control': 'no-store' } },
       );
     }
-    if (auth && path.startsWith('/passkey/')) return passkeys(auth, request, key, device !== null);
+    if (auth && entry === 'passkey' && path.startsWith('/passkey/')) return passkeys(auth, request, key, device !== null);
+    if (auth && key === 'POST /pair') return pair(auth, request);
     if (!device) return refusal('Sign in first.', 401);
-    if (auth && key === 'GET /devices') return Response.json({ devices: auth.devices(), current: device.id });
-    const removal = auth && /^DELETE \/devices\/([0-9a-f-]{36})$/.exec(key);
-    if (removal) {
-      const id = removal[1]!;
-      auth.remove(id);
-      home.disconnect(id);
-      return new Response(null, { status: 204, headers: id === device.id ? { 'set-cookie': auth.cookie(null) } : {} });
+    if (auth && key === 'GET /devices') return Response.json({ devices: auth.devices(), current: device.id, phones: phones !== null && !device.paired });
+    if (auth && phones && !device.paired && key === 'POST /phones/new') {
+      const { code, until } = auth.newPairing();
+      return Response.json({ link: pairingLink(phones, code), until }, { headers: { 'cache-control': 'no-store' } });
     }
-    return home.handle(request, path, { id: device.id, mayConnect: true });
+    if (auth && entry === 'passkey' && !device.paired && key === 'POST /connect') {
+      const { challenge } = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+      if (typeof challenge !== 'string' || !CHALLENGE.test(challenge)) return refusal('That app didn’t ask in a way I know.', 400);
+      return Response.json(auth.newPairing(challenge), { headers: { 'cache-control': 'no-store' } });
+    }
+    if (auth && key === 'POST /leave') return remove(device.id, device.id);
+    const removal = auth && /^DELETE \/devices\/([0-9a-f-]{36})$/.exec(key);
+    if (removal) return remove(removal[1]!, device.id);
+    return home.handle(request, path, { id: device.id, mayConnect: !device.paired });
   };
+}
+
+/** What the phone's camera reads. The app opens the address, and only if the certificate there is the one in here. */
+function pairingLink({ origin, fingerprint }: NonNullable<Parts['phones']>, code: string): string {
+  return `paperaero://pair?${new URLSearchParams({ home: origin, code, ...(fingerprint ? { print: fingerprint } : {}) })}`;
+}
+
+/** A page always says where it's from, so a request that doesn't, and signs itself, wasn't sent by one. */
+function isFromAnApp(request: Request): boolean {
+  if (request.headers.has('origin') || request.headers.has('cookie')) return false;
+  return bearer(request) !== null || new URL(request.url).pathname === `${API}pair`;
+}
+
+async function pair(auth: Auth, request: Request): Promise<Response> {
+  const { code, proof, name, token: asToken } = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  const deviceName = typeof name === 'string' && name.trim() ? name.trim() : describeDevice(request.headers.get('user-agent') ?? '');
+  try {
+    const token = auth.pair(typeof code === 'string' ? code : '', typeof proof === 'string' ? proof : '', deviceName);
+    const headers = { 'cache-control': 'no-store' };
+    return asToken === true ? Response.json({ token }, { headers }) : Response.json({ ok: true }, { headers: { ...headers, 'set-cookie': auth.cookie(token) } });
+  } catch (error) {
+    if (error instanceof Refused) return refusal(error.message, 403);
+    throw error;
+  }
 }
 
 async function passkeys(auth: Auth, request: Request, key: string, signedIn: boolean): Promise<Response> {
