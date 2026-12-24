@@ -24,7 +24,7 @@ What it does now:
 | `desktop/` | Paper Aero for Mac, Windows and Linux, drawn with GPUI. A client of the same API as the web app. See [desktop/README.md](desktop/README.md) |
 | `e2e/` | Browser checks, and a real conversation with a real model |
 
-An app that hosts Paper Aero uses the first two and brings its own sign-in, address and models. It gives each person a folder, and that folder is the whole of their Paper Aero. To let the desktop and phone apps in, it answers as [CONNECTING.md](CONNECTING.md) says.
+An app that hosts Paper Aero uses the first two and brings its own sign-in, address and models. It gives each person a folder, and that folder is the whole of their Paper Aero. To let the desktop and phone apps in, it answers as [CONNECTING.md](CONNECTING.md) says. An app that already has something that runs its background work can hand in a `runner`, which then decides when workers run. Paper Aero keeps the record of the work either way.
 
 ## Try it on this computer
 

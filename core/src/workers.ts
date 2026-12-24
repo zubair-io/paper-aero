@@ -331,11 +331,22 @@ interface Next extends Omit<Start, 'question'> {
   words: string;
 }
 
+/** Decides when workers run, for an app that already has something that does. Without one they start right away. */
+export interface Runner {
+  /**
+   * This worker has something to do. Answer it with `workers.work(id)`, in the process that has this home open, and
+   * again if that says false. It may come more than once, and also while the home is still opening.
+   */
+  wake(id: string): void;
+}
+
 /** Longer work, done beside the conversation. Everything about it is saved as it goes, so a restart carries on. */
 export class Workers {
   private readonly working = new Map<string, AbortController>();
   private readonly live = new Map<string, string>();
   private readonly inLine = new Set<string>();
+  private readonly going = new Map<string, Promise<void>>();
+  private closed = false;
 
   constructor(
     private readonly store: Store,
@@ -344,6 +355,7 @@ export class Workers {
     private readonly able: () => Capability[],
     private readonly announce: (update: WorkerUpdate | { type: 'message'; message: Message }) => void,
     private readonly retryAfter: number[] = RETRY_AFTER_MS,
+    private readonly runner?: Runner,
   ) {
     desk.onWait = (signal) => this.waitsFor(signal);
   }
@@ -528,9 +540,23 @@ export class Workers {
       const worker = this.get(name.slice(THEN.length));
       if (worker?.state === 'done') this.handOn(worker);
     });
-    this.all()
-      .filter(({ state }) => state === 'queued' || state === 'working')
-      .forEach(({ id }) => this.run(id));
+    this.waiting().forEach((id) => this.run(id));
+  }
+
+  /** Every worker with something to do, for a runner to compare with what it holds. */
+  waiting(): string[] {
+    return (this.db.query("SELECT id FROM workers WHERE state IN ('queued', 'working') ORDER BY number").all() as { id: string }[]).map(({ id }) => id);
+  }
+
+  /** Works on it until it rests. Asked again meanwhile, it's still done once. False when the home closed before that. */
+  async work(id: string): Promise<boolean> {
+    if (this.closed) return false;
+    const going = this.working.has(id) ? this.going.get(id)! : this.carryOn(id);
+    this.going.set(id, going);
+    await going;
+    // Stopped and started again at once, there is already a newer one.
+    if (this.going.get(id) === going) this.going.delete(id);
+    return !this.closed;
   }
 
   get busy(): boolean {
@@ -538,6 +564,7 @@ export class Workers {
   }
 
   close(): void {
+    this.closed = true;
     const working = [...this.working.values()];
     this.working.clear();
     working.forEach((abort) => abort.abort());
@@ -571,6 +598,12 @@ export class Workers {
 
   private run(id: string): void {
     if (this.working.has(id)) return;
+    if (this.runner) this.runner.wake(id);
+    else void this.work(id);
+  }
+
+  private async carryOn(id: string): Promise<void> {
+    if (!this.waiting().includes(id)) return;
     let abort = new AbortController();
     const loop = async () => {
       for (let tries = 0; ; ) {
@@ -590,7 +623,7 @@ export class Workers {
         }
       }
     };
-    loop()
+    await loop()
       .catch((error: unknown) => {
         if (!(error instanceof ModelError)) console.error('Worker failed:', error);
         this.finish(id, 'failed', error instanceof ModelError ? error.message : 'Something went wrong on the server.');
