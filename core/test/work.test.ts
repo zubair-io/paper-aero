@@ -1038,6 +1038,42 @@ describe('workers', () => {
     expect(home.workers.byNumber(1)!.state).toBe('done');
   });
 
+  test('an app with its own runner decides when a worker starts, and asking twice does the work once', async () => {
+    const asked: string[] = [];
+    let parts = 0;
+    const home = openWith(worker({ part: async () => void parts++ }), folder(), { runner: { wake: (id) => void asked.push(id) } });
+    home.say('Investigate fast opening');
+    await home.idle();
+    const { id } = home.workers.byNumber(1)!;
+    expect(asked).toEqual([id]);
+    expect(home.workers.waiting()).toEqual([id]);
+    expect(home.workers.byNumber(1)!.state).toBe('queued');
+    expect(await Promise.all([home.workers.work(id), home.workers.work(id)])).toEqual([true, true]);
+    expect(home.workers.byNumber(1)!.state).toBe('done');
+    expect(await home.workers.work(id)).toBe(true);
+    expect(parts).toBe(2);
+    expect(home.workers.waiting()).toEqual([]);
+  });
+
+  test('a runner hears that a restart cut its work off, and is asked again', async () => {
+    const at = folder();
+    const asked: string[] = [];
+    const runner = { wake: (id: string) => void asked.push(id) };
+    const before = openWith(worker({ part: (turns) => (last(turns).includes('Write part 2') ? new Promise(() => {}) : Promise.resolve()) }), at, { runner });
+    before.say('Investigate fast opening');
+    await before.idle();
+    const { id } = before.workers.byNumber(1)!;
+    const working = before.workers.work(id);
+    await until('part 2 starts', () => before.workers.byNumber(1)?.doing.startsWith('Part 2'));
+    before.close();
+    const after = openWith(worker(), at, { runner });
+    expect(asked).toEqual([id, id]);
+    expect(await after.workers.work(id)).toBe(true);
+    expect(after.workers.byNumber(1)).toMatchObject({ state: 'done', parts: [{ text: 'About 1, for 250 ms.' }, { text: 'About 2, for 250 ms.' }] });
+    expect(await before.workers.work(id)).toBe(false);
+    void working;
+  });
+
   test('a model that says nothing after handing off still leaves you with an answer', async () => {
     const home = openWith(
       scripted(async (turns, write, _, tools) => {

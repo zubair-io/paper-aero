@@ -14,7 +14,7 @@ import { Projects, type ProjectsOptions } from './projects.ts';
 import type { ProgramOptions } from './program.ts';
 import { Store } from './store.ts';
 import { VoiceModels } from './voice-models.ts';
-import { Workers } from './workers.ts';
+import { Workers, type Runner } from './workers.ts';
 
 export interface HomeOptions {
   /** A folder of its own. Everything this home knows is in here, so moving the folder moves the home. */
@@ -34,6 +34,8 @@ export interface HomeOptions {
   projects?: ProjectsOptions;
   /** What to call this computer. */
   computer?: string;
+  /** Decides when workers run. Only for an app that already has something that does. */
+  runner?: Runner;
   /** For tests. */
   connect?: Connect;
   /** For tests: how speech model files are downloaded. */
@@ -57,7 +59,7 @@ export interface Home extends Handler {
 }
 
 /** One person's Paper Aero: a conversation, what it knows, and the workers beside it. */
-export function openHome({ folder, connections, secret, capabilities = [], programs, projects: work, computer, connect, download, retryAfter }: HomeOptions): Home {
+export function openHome({ folder, connections, secret, capabilities = [], programs, projects: work, computer, connect, download, retryAfter, runner }: HomeOptions): Home {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const store = new Store(openDatabase(join(folder, 'paper-aero.sqlite')));
   const lock = new Lock(secret);
@@ -84,7 +86,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
   const projects = new Projects(store.db, work ?? null);
   const able = () => [...capabilities, ...projects.capabilities(), ...plugins.capabilities()];
   const connected = new Connected(plugins, projects, capabilities, computer);
-  const workers = new Workers(store, desk, notes, able, announce, retryAfter);
+  const workers = new Workers(store, desk, notes, able, announce, retryAfter, runner);
   const chat = new Chat(store, files, desk, notes, workers, able, announce, retryAfter);
   const voiceModels = new VoiceModels(folder, download, download ? 0 : 1);
   const handler = createHandler({ store, chat, files, desk, notes, workers, plugins, projects, connected, voiceModels, announce, listen });

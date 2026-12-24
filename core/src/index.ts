@@ -8,3 +8,4 @@ export type { ProgramOptions } from './program.ts';
 export { projectAt, type Project } from './project.ts';
 export type { ProjectsOptions } from './projects.ts';
 export { workshop, type WorkshopOptions } from './workshop.ts';
+export type { Runner } from './workers.ts';
