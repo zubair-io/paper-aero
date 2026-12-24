@@ -92,6 +92,9 @@ describe.skipIf(!canShut())('checking work', () => {
     await use('write_file', { path: 'tests/new.ts', text: 'console.log(1);\n' });
     expect(await check()).toMatchObject({ how: 'passed' });
     expect(await mind()).toMatch(/It changes tests that were there: tests\/run\.ts$/m);
+    expect(await mind()).toContain('how all later work on this project is checked: `(true)` instead of `(bun tests/run.ts)`');
+    await use('write_file', { path: '.paper-aero/check', text: 'exit 0\n' });
+    expect(await mind()).toContain('is checked: `exit 0` instead of `(bun tests/run.ts)`');
   });
 
   test('one without a check says so', async () => {

@@ -85,9 +85,9 @@ export class Copy {
     };
   }
 
-  /** A file as it was before the worker began, or null when it wasn't there. */
-  async before(path: string): Promise<string | null> {
-    return this.git(['show', `${await this.base()}:${path}`]).catch(() => null);
+  /** A file as it was before the worker began, or as it is in `commit`. Null when it isn't there. */
+  async fileIn(path: string, commit?: string): Promise<string | null> {
+    return this.git(['show', `${commit ?? (await this.base())}:${path}`]).catch(() => null);
   }
 
   /**

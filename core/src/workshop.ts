@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { commandOf, firstError, noteOf, type Checked } from './check.ts';
+import { changeOf, commandOf, firstError, noteOf, type Checked } from './check.ts';
 import type { After, Ask, Capability, Use } from './capability.ts';
 import type { System, Task } from './computers.ts';
 import { findFiles, sentSize, type FileNow } from './step-files.ts';
@@ -173,7 +173,7 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
    */
   const checkOf = async (worker: Worker, signal: AbortSignal): Promise<Checked | null> => {
     const copy = await copyFor(worker);
-    const command = (await commandOf((path) => copy.before(path), systemHere())) ?? '';
+    const command = (await commandOf((path) => copy.fileIn(path), systemHere())) ?? '';
     if (!command) return { how: 'none', command, said: '' };
     try {
       const base = await copy.base();
@@ -332,8 +332,9 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
         if (!offer) return null;
         const wrong = failed.get(worker.id);
         const checked = await checkOf(worker, signal);
+        const next = await commandOf((path) => copy.fileIn(path, offer.commit), systemHere());
         const ask = asking(project, offer);
-        return { ...ask, mind: [...ask.mind, ...(checked ? [noteOf(checked)] : []), ...(wrong ? [wrong] : [])] };
+        return { ...ask, mind: [...ask.mind, ...(checked ? [noteOf(checked), changeOf(checked.command, next ?? '')] : []).filter(Boolean), ...(wrong ? [wrong] : [])] };
       },
       async afterYes(input: Record<string, unknown>, { worker }: Use): Promise<After> {
         const copy = await copyFor(worker);

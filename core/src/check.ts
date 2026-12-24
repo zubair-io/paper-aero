@@ -84,6 +84,13 @@ export function noteOf(checked: Checked): string {
   return recordOf(checked);
 }
 
+/** For the person, when the work changes what every later piece of work is judged by. */
+export function changeOf(before: string, after: string): string {
+  if (before === after) return '';
+  const now = after ? inCode(after) : 'nothing';
+  return `It changes how all later work on this project is checked: ${now} instead of ${before ? inCode(before) : 'nothing'}.`;
+}
+
 /** For the worker, to put it right. */
 export const faultOf = ({ command, said }: Checked): string =>
   `Paper Aero ran the project's own check on your folder: ${inCode(command)}. It fails with your changes and passes without them. This came first:\n"""\n${said}\n"""`;
