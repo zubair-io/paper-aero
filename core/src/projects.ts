@@ -61,6 +61,12 @@ const MOST_LOOKED_AT = 3_000;
 const MOST_FOUND = 300;
 const NOT_LOOKED_IN = new Set(['node_modules', 'dist', 'target', 'build', 'Library']);
 
+/** A computer that doesn't know this yet does without. */
+const unlessTooOld = (error: unknown): null => {
+  if (error instanceof ModelError && error.message === TOO_OLD) return null;
+  throw error;
+};
+
 /**
  * Which projects there are, and which folder each one is in on each computer. Workers can change those, each in a copy
  * of its own on the computer it began on.
@@ -199,19 +205,16 @@ export class Projects {
       use: async (tool, input, { worker, signal }) =>
         tool === RUN_ON ? this.tryOn(also.find(({ computer }) => names.get(computer) === input['computer']), names, at(worker), worker, asText(input['command']), signal) : this.have(at(worker), worker, { do: 'use', tool, input }, signal),
       now: async (worker, guide) => this.have(at(worker), worker, { do: 'now', ...(guide !== undefined && { guide }) }),
-      filesFor: async (worker, texts) =>
-        this.have(at(worker), worker, { do: 'filesFor', texts }).catch((error: unknown) => {
-          if (error instanceof ModelError && error.message === TOO_OLD) return null;
-          throw error;
-        }),
+      filesFor: async (worker, texts) => this.have(at(worker), worker, { do: 'filesFor', texts }).catch(unlessTooOld),
       filesNow: async (worker, paths, room) => this.have(at(worker), worker, { do: 'filesNow', paths, room }),
+      check: async (worker, signal) => this.have(at(worker), worker, { do: 'check' }, signal).catch(unlessTooOld),
       receipt: async (worker) => {
         const own = await this.have(at(worker), worker, { do: 'receipt' });
         const tried = this.tried.get(worker.id)?.splice(0) ?? [];
         return tried.length ? `${own}\n\n<details>\n<summary>What it ran on other computers</summary>\n\n${tried.map(({ on, command, how }) => `- ${on}: ${asCode(command)} ${how}`).join('\n')}\n\n</details>` : own;
       },
-      whenDone: async (worker) => {
-        const ask = await this.have(at(worker), worker, { do: 'whenDone' });
+      whenDone: async (worker, signal) => {
+        const ask = await this.have(at(worker), worker, { do: 'whenDone' }, signal);
         const failed = [...(this.last.get(worker.id)?.values() ?? [])].filter(({ how }) => how !== 'worked');
         return ask && { ...ask, mind: [...ask.mind, ...failed.map(({ on, command, how }) => `The last thing it ran on ${on} ${how}: ${command.replace(/\s+/g, ' ').slice(0, 120)}`)] };
       },

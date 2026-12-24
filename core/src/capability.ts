@@ -1,3 +1,4 @@
+import type { Checked } from './check.ts';
 import type { FileNow, Files } from './step-files.ts';
 import type { Tool } from './model.ts';
 import type { Worker } from './workers.ts';
@@ -34,6 +35,8 @@ export interface Capability {
   filesFor?(worker: Worker, texts: string[]): Promise<Files | null>;
   /** These files as they are now, with the text of those that take no more than `room`. */
   filesNow?(worker: Worker, paths: string[], room: number): Promise<FileNow[]>;
+  /** Runs the project's own check on what the worker made, by this program and not by the model. Null when there is nothing to check. */
+  check?(worker: Worker, signal: AbortSignal): Promise<Checked | null>;
   /** What really happened since the last time this was called, as this program saw it. Added to the worker's own words. */
   receipt?(worker: Worker): string | Promise<string>;
   /** Everything it was used for in this work, from the record, so the work can say so. Empty when it wasn't. */
@@ -53,7 +56,7 @@ export interface Capability {
   /** What to ask before this call may happen, or null when it's free to. */
   needsYes?(tool: string, input: Record<string, unknown>, worker: Worker): Promise<Ask | null>;
   /** What to ask when the work is finished, such as whether it may go in. */
-  whenDone?(worker: Worker): Promise<Ask | null>;
+  whenDone?(worker: Worker, signal?: AbortSignal): Promise<Ask | null>;
   /** Does what they said yes to. Only ever called by this program, with the input that was in the question. */
   afterYes?(input: Record<string, unknown>, context: Use): Promise<After>;
 }

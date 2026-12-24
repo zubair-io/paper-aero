@@ -3,6 +3,7 @@ const { execFileSync, spawn } = require('node:child_process');
 const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
+const { createHash } = require('node:crypto');
 const assert = require('node:assert/strict');
 const { chromium, devices } = require('playwright');
 
@@ -10,6 +11,7 @@ const root = join(__dirname, '..');
 const shots = join(root, 'shots');
 const data = mkdtempSync(join(tmpdir(), 'paper-aero-e2e-'));
 const origin = 'http://localhost:8790';
+const phonesAt = 'https://my-mac.local:8791';
 mkdirSync(shots, { recursive: true });
 
 /** A small project with a mistake in it, for a worker to put right. */
@@ -57,6 +59,7 @@ const startServer = async () => {
     PROJECTS_IN: join(data, 'more'),
     COMPUTER_NAME: 'Workshop',
     PROGRAMS: programs,
+    PHONES_AT: phonesAt,
   });
   await until('server starts', () => server.log.includes('Paper Aero is at'));
   return server;
@@ -72,7 +75,7 @@ async function check(name, act) {
   run(__dirname, ['provider.ts'], { PORT: '8799' });
   run(__dirname, ['calendar.ts'], { PORT: '8798' });
   let server = await startServer();
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP my-mac.local 127.0.0.1'] });
   const phoneContext = await browser.newContext({ ...devices['iPhone 15 Pro'], colorScheme: 'dark' });
   phoneContext.setDefaultTimeout(8000);
   const phone = await phoneContext.newPage();
@@ -277,6 +280,31 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await until('the box is ready to type in', () => box(mac).evaluate((el) => el === document.activeElement));
   });
 
+  await check('every task is on one page, which has its own address', async () => {
+    await mac.getByRole('link', { name: 'Tasks' }).click();
+    const panel = mac.locator('aero-mind-panel');
+    await panel.getByRole('heading', { name: 'One task' }).waitFor();
+    await mac.reload();
+    const note = 'All their applications use the Transit design system.';
+    await panel.getByRole('button', { name: `Let go: ${note}` }).click();
+    await panel.getByRole('button', { name: `Bring back: ${note}` }).waitFor();
+    await mac.screenshot({ path: join(shots, 'mac-6-mind.png') });
+    await phone.goto(mac.url());
+    await phone.locator('aero-mind-panel').getByRole('button', { name: `Bring back: ${note}` }).click();
+    await panel.getByRole('button', { name: `Bring back: ${note}` }).waitFor({ state: 'detached' });
+    await phone.screenshot({ path: join(shots, 'phone-6-mind.png') });
+    await panel.getByRole('link', { name: 'See all tasks' }).click();
+    await mac.locator('aero-tasks').getByRole('heading', { name: 'One task going' }).waitFor();
+    await mac.reload();
+    await mac.locator('aero-tasks').getByRole('link', { name: /Fast RAW opening/ }).waitFor();
+    await mac.screenshot({ path: join(shots, 'mac-6-tasks.png') });
+    await phone.goto(mac.url());
+    await phone.locator('aero-tasks').getByRole('link', { name: /Fast RAW opening/ }).waitFor();
+    await phone.screenshot({ path: join(shots, 'phone-6-tasks.png') });
+    await mac.getByRole('link', { name: 'Close' }).click();
+    await mac.locator('aero-tasks').waitFor({ state: 'detached' });
+  });
+
   await check('a changed target reaches the worker, and the old one is still known', async () => {
     await say(mac, 'Actually, change the performance target to 200 ms.');
     await mac.getByText('the worker knows').waitFor();
@@ -334,6 +362,19 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.locator('aero-fork').filter({ hasText: 'Done' }).last().waitFor({ timeout: 60000 });
   });
 
+  await check('a question that was passed over stays with the tasks, and can be answered there', async () => {
+    await say(mac, 'Compare bike racks');
+    await mac.getByText('Is it for the car or the wall?').first().waitFor();
+    await say(mac, 'What can I cook in twenty minutes?');
+    await going(mac).getByRole('link', { name: /Bike racks/ }).click();
+    await mac.screenshot({ path: join(shots, 'mac-8-asked.png') });
+    await mac.getByRole('textbox', { name: 'Is it for the car or the wall?' }).fill('The wall');
+    await mac.getByRole('button', { name: 'Send' }).last().click();
+    await mac.getByRole('textbox', { name: 'Is it for the car or the wall?' }).waitFor({ state: 'detached' });
+    await mac.locator('aero-tasks').getByRole('link', { name: /Bike racks/ }).waitFor();
+    await mac.getByRole('link', { name: 'Close' }).click();
+  });
+
   await check('a worker changes a project in a copy, and only a yes to those changes puts them in', async () => {
     const before = git('rev-parse', 'HEAD');
     await mac.goto(origin);
@@ -343,13 +384,13 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-15-may-it-go-in.png') });
     assert.equal(git('rev-parse', 'HEAD'), before);
-    await asked.getByRole('button', { name: 'Show the details' }).click();
+    await asked.getByRole('button', { name: 'Details' }).click();
     await asked.getByText('+echo $(($1 + $2))').waitFor();
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-16-the-changes.png') });
     await phone.goto(origin);
     const onPhone = phone.getByRole('group', { name: 'Asked by Fix adding' });
-    await onPhone.getByRole('button', { name: 'Show the details' }).click();
+    await onPhone.getByRole('button', { name: 'Details' }).click();
     await onPhone.getByText('+echo $(($1 + $2))').waitFor();
     await phone.waitForTimeout(800);
     await phone.screenshot({ path: join(shots, 'phone-16-the-changes.png') });
@@ -406,7 +447,8 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await onPhone.getByText('Nothing is set.').waitFor();
     await say(mac, 'Remind me every day to water the tomatoes');
     await onPhone.getByText('Reminder, every day').waitFor();
-    await mac.getByRole('link', { name: 'Later' }).click();
+    await mac.getByRole('link', { name: 'Tasks' }).click();
+    await mac.getByRole('link', { name: 'Set for later' }).click();
     assert.equal(new URL(mac.url()).pathname, '/later');
     await mac.reload();
     await onMac.getByText('Water the tomatoes').waitFor();
@@ -501,7 +543,7 @@ Investigate how we could achieve this. While you're working, I want to continue 
     const asked = phone.getByRole('group', { name: 'Asked by Put tea with Ann in my calendar' });
     await phone.getByText(/May I use Calendar to do “add event”/).first().waitFor({ timeout: 20000 });
     assert.equal((await events()).length, 1);
-    await asked.getByRole('button', { name: 'Show the details' }).click();
+    await asked.getByRole('button', { name: 'Details' }).click();
     await asked.getByText('"title": "Tea with Ann"').waitFor();
     await phone.waitForTimeout(800);
     await phone.screenshot({ path: join(shots, 'phone-19-may-it-add.png') });
@@ -561,6 +603,81 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.goto(`${origin}/devices`);
     await mac.getByRole('listitem').filter({ hasText: 'iPhone' }).getByRole('button', { name: 'Sign out' }).click();
     await phone.getByRole('button', { name: 'Sign in with a passkey' }).waitFor();
+  });
+
+  await check('a code from the Mac lets the iPhone app in, and only once', async () => {
+    const answer = mac.waitForResponse((r) => r.url().endsWith('/api/phones/new'));
+    await mac.getByRole('button', { name: 'Show the code' }).click();
+    const link = new URL((await (await answer).json()).link);
+    assert.equal(link.searchParams.get('home'), phonesAt);
+    await mac.getByRole('img', { name: 'Code for your phone’s camera' }).waitFor();
+    await mac.screenshot({ path: join(shots, 'mac-20-connect-a-phone.png') });
+    const appContext = await browser.newContext({ ...devices['iPhone 15 Pro'], colorScheme: 'dark', ignoreHTTPSErrors: true });
+    appContext.setDefaultTimeout(8000);
+    const app = await appContext.newPage();
+    pages.push(app);
+    watch(app, 'app');
+    await app.goto(phonesAt);
+    await app.getByText('This device isn’t let in.').waitFor();
+    const pair = () =>
+      app.evaluate(async (code) => {
+        const places = await (await fetch('/.well-known/paper-aero.json')).json();
+        return (await fetch(places.pair, { method: 'POST', body: JSON.stringify({ code, name: 'Paper Aero on iPhone' }) })).status;
+      }, link.searchParams.get('code'));
+    assert.equal(await pair(), 200);
+    await app.goto(phonesAt);
+    await app.getByText('line60').waitFor();
+    assert.equal(app.url(), `${phonesAt}/`);
+    await mac.getByRole('button', { name: 'Show the code' }).waitFor();
+    await mac.getByRole('listitem').filter({ hasText: 'iPhone' }).waitFor();
+    await app.context().clearCookies();
+    assert.equal(await pair(), 403);
+    await app.goto(`${phonesAt}/devices`);
+    await app.getByText('This device isn’t let in.').waitFor();
+    await app.screenshot({ path: join(shots, 'phone-20-not-let-in.png') });
+  });
+
+  await check('an app that asks in the browser is let in by the person, and only that app', async () => {
+    const proof = 'x'.repeat(43);
+    const asks = new URLSearchParams({
+      name: 'Paper Aero on Leto',
+      state: 'mine',
+      challenge: createHash('sha256').update(proof).digest('base64url'),
+      back: 'http://127.0.0.1:8792/pair',
+    });
+    const places = await (await mac.context().request.get(`${origin}/.well-known/paper-aero.json`)).json();
+    const page = await mac.context().newPage();
+    pages.push(page);
+    let answer;
+    await page.route('http://127.0.0.1:8792/**', (route) => {
+      answer = new URL(route.request().url()).searchParams;
+      return route.fulfill({ body: 'Back in the app' });
+    });
+    const ask = async (button) => {
+      await page.goto(`${origin}${places.connect}?${asks}`);
+      await page.getByRole('heading', { name: 'Let Paper Aero on Leto in?' }).waitFor();
+      await page.screenshot({ path: join(shots, 'mac-21-let-an-app-in.png') });
+      await page.getByRole('button', { name: button, exact: true }).click();
+      await page.getByText('Back in the app').waitFor();
+      assert.equal(answer.get('state'), 'mine');
+    };
+    await ask('No');
+    assert.equal(answer.get('error'), 'denied');
+    await ask('Let it in');
+    assert.equal(answer.get('home'), origin);
+    const send = (path, data, token) =>
+      fetch(`${origin}${path}`, { method: 'POST', headers: token ? { authorization: `Bearer ${token}` } : {}, body: JSON.stringify(data) });
+    const code = answer.get('code');
+    assert.equal((await send(places.pair, { code, token: true })).status, 403, 'a stolen code is no use');
+    const { token } = await (await send(places.pair, { code, proof, name: 'Paper Aero on Leto', token: true })).json();
+    const open = () => fetch(`${origin}${places.api}/open`, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal((await open()).status, 200);
+    assert.equal((await send('/api/connect', { challenge: asks.get('challenge') }, token)).status, 404, 'it can’t let others in');
+    assert.equal((await send(places.leave, {}, token)).status, 204);
+    assert.equal((await open()).status, 401);
+    await page.goto(`${origin}${places.connect}?${new URLSearchParams({ ...Object.fromEntries(asks), back: 'https://evil.example/pair' })}`);
+    await page.getByText('That didn’t come from an app I know').waitFor();
+    await page.close();
   });
 
   await check('light follows the system', async () => {

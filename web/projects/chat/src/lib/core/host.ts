@@ -21,6 +21,9 @@ export interface Host {
   voice?: Voice;
 }
 
+/** The iPhone app says so in its web view. It opens `paperaero://` links itself. */
+export const inPhoneApp = /\bPaperAero\//.test(navigator.userAgent);
+
 export const PAPER_AERO = new InjectionToken<Host>('PAPER_AERO');
 
 export interface Here {

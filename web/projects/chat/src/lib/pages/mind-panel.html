@@ -1,0 +1,39 @@
+<a class="scrim" [routerLink]="places.to()" tabindex="-1" aria-hidden="true"></a>
+<section aria-label="In mind">
+  <aero-close />
+  <div class="sheet">
+    <aero-memory />
+    <div class="tasks">
+      <h2>
+        {{
+          tasks().length === 1 ? 'One task' : tasks().length ? tasks().length + ' tasks' : 'No tasks going'
+        }}
+        @if (needing()) {
+          <a [routerLink]="places.to('tasks')">{{ needing() === 1 ? '1 needs' : needing() + ' need' }} you</a>
+        }
+      </h2>
+      @if (tasks().length > 1) {
+        <p class="dots" aria-hidden="true">
+          @for (task of tasks(); track task.id) {
+            <i [class]="task.state"></i>
+          }
+        </p>
+      }
+      <ul>
+        @for (task of shown(); track task.id) {
+          <li>
+            <a [routerLink]="task.to" [queryParams]="task.query">
+              <i [class]="task.state" aria-hidden="true"></i>
+              <b>{{ task.title }}</b>
+              <span>{{ task.about }}</span>
+            </a>
+          </li>
+        }
+      </ul>
+      <a class="all" [routerLink]="places.to('tasks')">{{
+        tasks().length > shown().length ? 'See all ' + tasks().length : 'See all tasks'
+      }}</a>
+      <a class="all" [routerLink]="places.to('later')">Set for later</a>
+    </div>
+  </div>
+</section>

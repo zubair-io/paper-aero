@@ -1,4 +1,5 @@
 import type { Ask, Capability, Use } from './capability.ts';
+import { faultOf, recordOf } from './check.ts';
 import { privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
 import { describeFiles, namesOf, pathIn, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
@@ -113,6 +114,9 @@ const REFUSED = 'refused ';
 const SAID_NO = 'They said no, so it didn’t happen. Don’t ask for the same thing again. Go on without it, and say in your work that it wasn’t done.';
 /** Which files each step of this work is for, by the name of the step. */
 const FILES = 'files ';
+/** How often each step was sent back because the project's own check failed, by the name of the step. */
+const REPAIRS = 'repairs ';
+const MOST_REPAIRS = 2;
 const READ_FIRST =
   'Read up on what the request below needs, for another worker who does it after you and can’t look there. Change nothing. Give every detail that work needs, and quote exact names, values and wording. Where something isn’t said or is left to the person, say so. The other worker has the project and its files, so don’t ask where they are or say that you can’t reach them.';
 /** Something to be done, and not only read or written about. */
@@ -1394,6 +1398,11 @@ export class Workers {
         { role: 'assistant', content: already },
         { role: 'user', content: 'You were interrupted there. Carry on with the next paragraph. Repeat nothing. If it was already complete, send only "Done."' },
       );
+    } else if (handsOn && part.fault) {
+      turns.push({
+        role: 'user',
+        content: `You did this step already.${part.text ? ` Your record of it:\n"""\n${part.text}\n"""` : ''}\n\n${part.fault}\n\nFind the cause in the files, put it right and run it again. The check is there to find mistakes, so don't change it or take a test away to make it pass, unless they asked for what it tests to be different. Then write the record of this step again.`,
+      });
     } else if (part.text && part.fault) {
       turns.push({
         role: 'user',
@@ -1591,8 +1600,9 @@ export class Workers {
       if (!text.trim()) throw new ModelError('The model stopped answering.', true);
       if (handsOn && this.isCall(worker, text)) text = UNFINISHED;
       const nothing = handsOn && !made && !text.startsWith(UNFINISHED);
-      const title = titleNow(text, part.title);
-      this.savePart(worker.id, position, { title, text: [...(nothing ? [NOTHING_MADE] : []), notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), ...(await Promise.all(web.map((each) => each.receipt?.(worker) ?? ''))).filter(Boolean)].join('\n\n'), state: 'done', fault: '' });
+      const checked = nothing ? null : await this.checkedBy(worker, web, position, doing, signal);
+      const title = checked?.fault ? part.title : titleNow(text, part.title);
+      this.savePart(worker.id, position, { title, text: [...(nothing ? [NOTHING_MADE] : []), notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), ...(await Promise.all(web.map((each) => each.receipt?.(worker) ?? ''))), checked?.record ?? ''].filter(Boolean).join('\n\n'), state: checked?.fault ? 'waiting' : 'done', fault: checked?.fault ?? '' });
       if (held) {
         // An answer they picked from the list was for this part. Anything else may matter to the parts before it.
         const alone = !worker.parts.some(({ state }, i) => i !== position && state === 'done');
@@ -1608,6 +1618,26 @@ export class Workers {
     }
   }
 
+  /** Whether a step really works, by the project's own check. With a fault, the step has to be done again. */
+  private async checkedBy(worker: Worker, given: Capability[], position: number, doing: string, signal: AbortSignal): Promise<{ record: string; fault: string } | null> {
+    const shop = given.find(({ check }) => check);
+    if (!shop) return null;
+    this.set(worker.id, { doing: `${doing}. Running the project’s own check` });
+    const checked = await shop.check!(worker, signal);
+    signal.throwIfAborted();
+    if (!checked) return null;
+    const { title } = worker.parts[position]!;
+    const files = this.filesOfStep(worker, title);
+    const own = [...(files?.change ?? []), ...(files?.make ?? [])];
+    // While there are steps to come, what is broken in the files of another step is for that step.
+    const isLast = worker.parts.every(({ state }, i) => i === position || state === 'done');
+    const isIts = isLast || !own.length || own.some((path) => checked.said.includes(path));
+    const tries = JSON.parse(this.store.setting(REPAIRS + worker.id) ?? '{}') as Record<string, number>;
+    const again = checked.how === 'failed' && isIts && (tries[title] ?? 0) < MOST_REPAIRS;
+    this.store.saveSetting(REPAIRS + worker.id, JSON.stringify({ ...tries, [title]: again ? (tries[title] ?? 0) + 1 : 0 }));
+    return { record: recordOf(checked), fault: again ? faultOf(checked) : '' };
+  }
+
   private async summarise({ id }: Worker, signal: AbortSignal): Promise<boolean> {
     this.renumber(id);
     const worker = this.get(id)!;
@@ -1617,7 +1647,7 @@ export class Workers {
     if (!this.handsOn(worker)) this.set(worker.id, { basis: [describeBasis(this.get(worker.id)!, this.usesOf(worker)), this.timesChecked(worker) === UNCHECKED && NOT_CHECKED].filter(Boolean).join(' ') });
     const finished = { ...this.get(worker.id)!, summary: text };
     for (const capability of this.having(worker)) {
-      const ask = await capability.whenDone?.(finished);
+      const ask = await capability.whenDone?.(finished, signal);
       signal.throwIfAborted();
       if (!ask) continue;
       this.set(worker.id, { summary: text });
@@ -1703,6 +1733,7 @@ export class Workers {
     const said = says ? (basis === undefined ? { summary: says } : { basis }) : uses.length ? { basis: `Before it stopped, it used ${uses.join(' and ')}.` } : {};
     this.store.saveSetting(REFUSED + id, null);
     this.store.saveSetting(FILES + id, null);
+    this.store.saveSetting(REPAIRS + id, null);
     this.set(id, { state, error, asks: null, replies: '[]', approval: null, doing: '', ended: Date.now(), ...said });
     abort?.abort();
     const worker = this.get(id)!;
@@ -1783,7 +1814,7 @@ export class Workers {
     const said = this.store.before(Number.MAX_SAFE_INTEGER, 40, worker.id).filter(({ author }) => author !== 'chat').slice(1);
     const topic = `${worker.title} ${worker.task}`;
     const alone = this.carriesOut(worker.can);
-    const notes = alone ? this.notes.inTheirWords(topic) : this.notes.forText(topic).map((note) => describeNote(note));
+    const notes = alone ? this.notes.inTheirWords(topic) : this.notes.inMind(topic).map((note) => describeNote(note));
     const web = [...new Set([...this.having(worker), ...more])];
     return [
       RULES,

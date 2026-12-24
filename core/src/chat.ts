@@ -1,5 +1,5 @@
 import type { Capability } from './capability.ts';
-import { buildTurns, toolsFor, useTool, type Situation } from './context.ts';
+import { buildTurns, sizeOf, toolsFor, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
 import { asksForMore, findFollowUp, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone } from './follow.ts';
@@ -7,10 +7,12 @@ import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
 import { describeLater, ringing, type Later, type Laters } from './later.ts';
+import { saveMind } from './mind.ts';
 import { ModelError, type Reply, Unreadable, type ToolCall, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
 import { describeTime } from './time.ts';
+import { UnansweredQuestions, type Unanswered } from './unanswered.ts';
 import { cleaned } from './web.ts';
 import { plainAnswer, readingFor, SHUT_IN, taskOf, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
 
@@ -22,6 +24,8 @@ export type Update =
   | { type: 'notes' }
   | { type: 'connected' }
   | { type: 'laters' }
+  | { type: 'unanswered'; questions: Unanswered[] }
+  | { type: 'mind' }
   | WorkerUpdate;
 
 interface Working {
@@ -67,6 +71,7 @@ const TO_FOLLOW = 'to follow ';
 export class Chat {
   private readonly working = new Map<string, Working>();
   private readonly following = new Set<AbortController>();
+  readonly unanswered: UnansweredQuestions;
 
   constructor(
     readonly store: Store,
@@ -78,7 +83,9 @@ export class Chat {
     private readonly able: () => Capability[],
     private readonly announce: (update: Update) => void,
     private readonly retryAfter: number[] = RETRY_AFTER_MS,
-  ) {}
+  ) {
+    this.unanswered = new UnansweredQuestions(store, () => announce({ type: 'unanswered', questions: this.unanswered.all() }));
+  }
 
   private get capabilities(): Capability[] {
     return this.able();
@@ -101,6 +108,8 @@ export class Chat {
   say(input: Parameters<Store['say']>[0]): Message {
     const { message, run } = this.store.say(input);
     if (run) {
+      if (input.answers) this.unanswered.settle(input.answers, 'answered');
+      if (message.place === MAIN) this.notes.mentioned(message.text);
       this.announce({ type: 'message', message });
       // A word can be misheard, so a yes that was spoken doesn't allow anything.
       if (!input.spoken) this.answersApproval(message);
@@ -173,14 +182,15 @@ export class Chat {
       question,
       tz: run.tz,
       now: new Date(),
-      notes: this.notes.forText(question.text),
+      notes: this.notes.inMind(question.text),
       workers: this.workers.lately(),
+      unanswered: this.unanswered.all(),
       worker: worker && this.workers.withLive(this.workers.get(worker.id)!),
       laters: this.laters.all(),
       capabilities: this.capabilities,
       context: choice.model.context,
     };
-    const turns = buildTurns(situation);
+    const { turns, mind } = buildTurns(situation);
     const tools = toolsFor(situation);
     const known = [...new Set([...this.store.before(question.ord, 80, question.place).flatMap(({ subject }) => subject ?? []), ...situation.notes.map(({ about }) => about)])];
     const used = { model: choice.model.name, tokensIn: 0, tokensOut: 0 };
@@ -190,6 +200,7 @@ export class Chat {
     let settled = false;
     let lookingUp = '';
     let asks = '';
+    let holdsBack = '';
     let repeated = false;
     const words = this.theirWords(question);
     const told = new Set<string>();
@@ -260,11 +271,16 @@ export class Chat {
         if (telling && heard.has(telling.id)) return { role: 'tool', tool_call_id: call.id, content: `Worker ${telling.number} already has this from you. Don’t pass it on again, and don’t say that you did.` };
         const { said, content, title, asked } = this.act(call, question, run.tz, words, asks, unsaid);
         asks ||= asked ?? '';
+        if (asked) holdsBack ||= title ?? '';
         about ??= title;
         failed ||= title === undefined;
         fallback ||= said ?? '';
         acted ||= said !== undefined;
         if (telling && title) told.add(telling.id);
+        if (call.function.name === 'read_document') {
+          const id = asText(readArguments(call)['id']);
+          if (this.store.file(id) && !mind.items.some((item) => item.id === id)) mind.items.push({ kind: 'file', id });
+        }
         return { role: 'tool', tool_call_id: call.id, content };
       });
       if ((failed && !acted) || asks) lookingUp = working.text;
@@ -288,12 +304,30 @@ export class Chat {
     if (about && working.answer) this.store.nameAnswer(working.answer, about);
     const follow = !acted && !worker && mayNeedMore(words, working.text, this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
+    if (!worker) this.settle(question);
+    if (asks && working.answer) this.unanswered.add(working.answer, holdsBack);
     this.end(run, 'done', used);
+    if (asks) this.unanswered.changed();
+    if (working.answer) {
+      saveMind(this.store, working.answer, { ...mind, used: sizeOf(turns) });
+      this.announce({ type: 'mind' });
+    }
     if (follow) void this.followUp(question, working.text, run.tz);
+  }
+
+  /** What they were asked just before is answered once work started from it, or when they said something that isn't a request of its own. */
+  private settle(question: Message): void {
+    const waiting = this.exchange(question).filter(([, asked]) => this.unanswered.isOpen(asked.id));
+    if (!waiting.length) return;
+    const started = this.workers.all().some((worker) => worker.question === question.id);
+    if (!started && (question.text.includes('?') || asksForMore(question.text))) return;
+    waiting.forEach(([, asked]) => this.unanswered.settle(asked.id, 'answered'));
   }
 
   /** Their own plain yes counts as a press, where it can only mean one thing. No model takes part in this. */
   private answersApproval(question: Message): void {
+    // It says itself what it answers, and that's something else.
+    if (question.answers) return;
     const worker = question.place === MAIN ? null : this.workers.get(question.place);
     const waiting = worker ? [worker] : this.workers.all().filter(({ approval }) => approval);
     const [one] = waiting;
@@ -368,7 +402,7 @@ export class Chat {
     if (this.capabilities.some(({ name, isPrivate }) => isPrivate && asList(input['needs']).includes(name))) return null;
     if (!asText(input['ask_first']) && this.workers.isLookup({ can: this.known(asList(input['needs']).map(asText)), difficulty: difficultyOf(input), words })) return null;
     const title = asText(input['title']);
-    const notes = this.notes.forText(`${title} ${words}`).map((note) => describeNote(note));
+    const notes = this.notes.inMind(`${title} ${words}`).map((note) => describeNote(note));
     const before = this.store.before(question.ord, 80, question.place);
     const said = before.filter(({ author }) => author === 'me').slice(-10).map(({ text }) => text.slice(0, 400));
     const ask = await findUnsaid(this.desk, { title, words, notes, said }, signal).catch((error: unknown) => {
@@ -387,16 +421,17 @@ export class Chat {
 
   /** What was said just before, newest first: every answer that was a question, with the message it was about. */
   private exchange(question: Message): [Message, Message][] {
-    const said = this.store.before(question.ord, 20, question.place).filter(({ worker, author, replyTo }) => !worker && (author !== 'chat' || replyTo)).toReversed();
-    const pairs: [Message, Message][] = [];
-    for (let i = 0; i + 1 < said.length; i += 2) {
-      const [answer, about] = [said[i]!, said[i + 1]!];
-      const reply = i ? said[i - 1]! : question;
-      if (answer.author !== 'chat' || about.author !== 'me' || !/\?\W*$/.test(answer.text)) break;
-      if (passesOver(reply.text, lastQuestion(answer.text))) break;
-      pairs.push([about, answer]);
-    }
-    return pairs;
+    const [answer, about] = this.askedBefore(question);
+    if (answer?.author !== 'chat' || about?.author !== 'me' || !/\?\W*$/.test(answer.text)) return [];
+    if (!question.answers && passesOver(question.text, lastQuestion(answer.text))) return [];
+    return [[about, answer], ...this.exchange(about)];
+  }
+
+  /** What they say it answers, or else what was said last, and the message that was about. */
+  private askedBefore(question: Message): (Message | null | undefined)[] {
+    const answer = question.answers && this.store.message(question.answers);
+    if (answer) return [answer, answer.replyTo ? this.store.message(answer.replyTo) : null];
+    return this.store.before(question.ord, 20, question.place).filter(({ worker, author, replyTo }) => !worker && (author !== 'chat' || replyTo)).toReversed();
   }
 
   private questionsInARow(question: Message): number {

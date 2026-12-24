@@ -1,0 +1,103 @@
+<aero-close />
+<div class="sheet">
+  <section class="board">
+    @if (conversation.opened()) {
+      <h1>{{ headline() }}</h1>
+      @if (needing().length || conversation.unanswered().length) {
+        <ul class="needing" [class.list]="asList()" aria-label="Needs you">
+          @for (question of conversation.unanswered(); track question.id) {
+            <li class="needs_you">
+              <a [routerLink]="places.to()" [queryParams]="{ at: question.ord }">
+                <i aria-hidden="true"></i>
+                <b>{{ question.title }}</b>
+              </a>
+              <p>{{ question.asks }}</p>
+              <aero-asked [question]="question" />
+            </li>
+          }
+          @for (worker of needing(); track worker.id) {
+            <li class="needs_you">
+              <a [routerLink]="places.to('work', worker.id)">
+                <i aria-hidden="true"></i>
+                <b>{{ worker.title }}</b>
+              </a>
+              <p>{{ worker.asks }}</p>
+              @if (worker.approval) {
+                <aero-approval [worker]="worker" />
+              } @else if (worker.replies.length) {
+                <aero-replies [worker]="worker" />
+              } @else {
+                <a class="answer" [routerLink]="places.to('work', worker.id)">Answer</a>
+              }
+            </li>
+          }
+        </ul>
+      }
+      <div class="columns">
+        @if (working().length) {
+          <section [class.wide]="!waiting().length">
+            <h2>
+              Working <span>{{ working().length }}</span>
+            </h2>
+            <ul>
+              @for (worker of working(); track worker.id) {
+                <li>
+                  <a [routerLink]="places.to('work', worker.id)">
+                    <i aria-hidden="true"></i>
+                    <b>{{ worker.title }}</b>
+                    <span>{{ worker.doing }}</span>
+                  </a>
+                </li>
+              }
+            </ul>
+          </section>
+        }
+        @if (waiting().length) {
+          <section>
+            <h2>
+              Waiting <span>{{ waiting().length }}</span>
+            </h2>
+            <ul>
+              @for (worker of waiting(); track worker.id) {
+                <li class="queued">
+                  <a [routerLink]="places.to('work', worker.id)">
+                    <i aria-hidden="true"></i>
+                    <b>{{ worker.title }}</b>
+                    <span>{{ worker.doing }}</span>
+                  </a>
+                </li>
+              }
+            </ul>
+          </section>
+        }
+        @if (over().length) {
+          <section>
+            <h2>Finished lately</h2>
+            <ul>
+              @for (worker of over(); track worker.id) {
+                <li [class]="worker.state">
+                  <a [routerLink]="places.to('work', worker.id)">
+                    <i aria-hidden="true"></i>
+                    <b>{{ worker.title }}</b>
+                    <span>{{ ended(worker) }}</span>
+                  </a>
+                </li>
+              }
+            </ul>
+          </section>
+        }
+      </div>
+      @if (
+        !needing().length &&
+        !conversation.unanswered().length &&
+        !working().length &&
+        !waiting().length &&
+        !over().length
+      ) {
+        <p class="quiet">When you ask for something that takes longer, it shows here until it’s done.</p>
+      }
+      <a class="later" [routerLink]="places.to('later')">Set for later</a>
+    }
+  </section>
+  <aside aria-label="In mind"><aero-memory /></aside>
+</div>
