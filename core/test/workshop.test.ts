@@ -3,7 +3,7 @@ import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Unreadable, type Turn } from '../src/model.ts';
 import { fitted, inRoom, wholePiece, type Worker } from '../src/workers.ts';
-import { describeShop, filesIn, workshop } from '../src/workshop.ts';
+import { asRun, describeShop, filesIn, workshop } from '../src/workshop.ts';
 import { call, cleanUp, folder, has, openWith, scripted } from './help.ts';
 
 afterEach(cleanUp);
@@ -42,12 +42,15 @@ describe.skipIf(!canShut)('building', () => {
 
   test('says when only the end of several commands is known to have worked', async () => {
     const { build, worker, use } = open();
-    const several = ['false; true', 'false | cat', 'false\ntrue', 'false || true', "cat > a.txt <<'END' | cat\nx\nEND", "cat > a.txt <<'END'\nx\nEND\nls"];
-    const one = ['echo "a; b"', "echo 'a|b'", 'true && ls 2>&1', "cat > a.txt <<'END'\nx; y | z\nEND", 'ls &> /dev/null\n'];
-    for (const command of [...several, ...one]) await use('run', { command });
-    const lines = [...(await build.receipt!(worker)).matchAll(/^- .*$/gm)].map(([line]) => line.endsWith('worked, going by its last command'));
-    expect(lines).toEqual([...several, ...one].slice(-8).map((command) => several.includes(command)));
-    expect(build.receipt!(worker)).not.toContain('failed');
+    const several = [
+      'false; true', 'false | cat', 'false\ntrue', 'false || true', "cat > a.txt <<'END' | cat\nx\nEND", "cat > a.txt <<'END'\nx\nEND\nls",
+      "# don't stop\nfalse\necho 'done'", "echo it\\'s\nfalse\necho 'done'", "sh -c 'false; true'", "/bin/bash -lc 'false | cat'", "sh <<'END'\nfalse\ntrue\nEND", 'echo "$(false | cat)"', 'echo `false`', '! false', 'sleep 0 & true',
+    ];
+    const one = ['echo "a; b"', "echo 'a|b'", 'true && ls 2>&1', "cat > a.txt <<'END'\nx; y | z\nEND", 'ls &> /dev/null\n', 'sh test.sh # not; this', 'bun test'];
+    several.forEach((command) => expect([command, asRun(command, 'worked')]).toEqual([command, expect.stringMatching(/` worked, going by its last command$/)]));
+    one.forEach((command) => expect([command, asRun(command, 'worked')]).toEqual([command, expect.stringMatching(/` worked$/)]));
+    await use('run', { command: 'false; true' });
+    expect(await build.receipt!(worker)).toContain('What it ran: 1 command</summary>\n\n- `false; true` worked, going by its last command');
   });
 
   test('nothing outside its folder can be read, changed or reached', async () => {

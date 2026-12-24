@@ -313,6 +313,8 @@ describe.skipIf(!canShut())('a change that is tried on another computer', () => 
     await shop().use('change_file', { path: 'sum.sh', old: '-', new: '+' }, context());
     await on('Study', 'exit 1');
     expect(((await shop().whenDone!(worker)) as Ask).mind).toContain('The last thing it ran on Study failed with 1: exit 1');
+    await on('Study', 'false; true');
+    expect(((await shop().whenDone!(worker)) as Ask).mind).toContain('One of the last things it ran on Study failed with 1: exit 1');
     await on('Study', 'true');
     expect(((await shop().whenDone!(worker)) as Ask).mind).toEqual([expect.stringContaining('Nothing was checked by Paper Aero itself')]);
   });
