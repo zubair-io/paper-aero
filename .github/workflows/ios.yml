@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        probe: [norecognizer, preview, heading, otherlink, plain]
+        probe: [heading, heading2, heading3, plain, plain2]
     env:
       TEST_RUNNER_PROBE: ${{ matrix.probe }}
     timeout-minutes: 45

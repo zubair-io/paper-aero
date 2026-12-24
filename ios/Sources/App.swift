@@ -25,7 +25,7 @@ struct RootView: View {
       Group {
         if let page = homes.page {
           HomeView(page: page) { isChoosing = true }.id(ObjectIdentifier(page))
-        } else {
+        } else if homes.last == nil {
           HomesView(ask: { asked = $0 }, connect: connect)
         }
       }
@@ -48,6 +48,7 @@ struct RootView: View {
         isChoosing = false
       }, close: { isChoosing = false })
     }
+    .onAppear(perform: homes.openLast)
     .onOpenURL { url in
       if AppLink(url) != nil {
         isChoosing = homes.page != nil

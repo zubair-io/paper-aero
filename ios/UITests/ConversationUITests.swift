@@ -67,7 +67,7 @@ final class ConversationUITests: XCTestCase {
     app.launchEnvironment["PROBE"] = probe
     app.launch()
     XCTAssertTrue(app.webViews.staticTexts["Hello from the phone"].waitForExistence(timeout: 90))
-    if probe == "heading" { app.webViews.staticTexts["Hello from the phone"].tap() }
+    if probe.hasPrefix("heading") { app.webViews.staticTexts["Hello from the phone"].tap() }
     else { app.webViews.links[probe == "otherlink" ? "Models" : "Switch"].tap() }
     sleep(4)
     XCTFail("\(probe)=\(app.state.rawValue)")

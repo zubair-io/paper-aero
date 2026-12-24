@@ -20,8 +20,8 @@ struct HomeView: View {
         // Its frame ends above the keyboard, so the page's box to type in does too.
         PageView(page: page)
           .ignoresSafeArea(.container, edges: page.isElsewhere ? .bottom : .all)
-          .opacity(isShown || probe == "steady" ? 1 : 0)
-          .accessibilityHidden(!isShown && probe != "steady")
+          .opacity(isShown ? 1 : 0)
+          .accessibilityHidden(!isShown)
         if page.isSignedOut {
           Trouble(
             title: "You’re signed out", words: "Connect this phone to \(page.home.name) again.",
@@ -29,7 +29,7 @@ struct HomeView: View {
         } else {
           switch page.state {
           case .shown: EmptyView()
-          case .opening: if probe != "steady" { ProgressView().accessibilityLabel("Opening Paper Aero") }
+          case .opening: ProgressView().accessibilityLabel("Opening Paper Aero")
           case .unreachable: trouble(.unreachable(page.home.name))
           case .notTheSame: trouble(.notTheSame(page.home.name))
           }
