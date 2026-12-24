@@ -38,6 +38,8 @@ interface Plan {
   items: Item[];
   /** The folders in the copy that are replaced as a whole. */
   folders: string[];
+  /** Null where xcrun needs no stand-in. */
+  metal: string | null;
   stamp: string;
 }
 
@@ -100,8 +102,7 @@ export function whyNotCopied(error: unknown): string {
 
 async function bring(project: Project, place: string, beside: string, onPath: string[]): Promise<void> {
   const compilers = findCompilers(onPath);
-  const metal = await findMetal();
-  const plan = await planFor(project, compilers, metal);
+  const plan = await planFor(project, compilers);
   const before = recordIn(beside);
   if (before?.stamp === plan.stamp && before.folders.every((folder) => existsSync(join(place, folder)))) return;
   await takeOut(place, beside, [...plan.folders, ...(before?.folders ?? [])]);
@@ -115,9 +116,9 @@ async function bring(project: Project, place: string, beside: string, onPath: st
     if (as === 'repository') writeFileSync(join(there, 'config'), '[core]\n\trepositoryformatversion = 0\n\tbare = true\n');
   }
   layOutTools(join(stage, TOOLS), compilers);
-  if (metal) {
+  if (plan.metal) {
     mkdirSync(join(stage, TOOLS, 'first'), { mode: 0o700 });
-    writeFileSync(join(stage, TOOLS, 'first/xcrun'), xcrunWith(metal), { mode: 0o700 });
+    writeFileSync(join(stage, TOOLS, 'first/xcrun'), xcrunWith(plan.metal), { mode: 0o700 });
   }
   // The worker may have taken away the folder it belongs in.
   const placed = plan.folders.filter((folder) => isOwnFolder(place, dirname(folder)));
@@ -156,7 +157,7 @@ function recordIn(beside: string): { stamp: string; folders: string[] } | null {
   }
 }
 
-async function planFor(project: Project, compilers: Found, metal: string | null): Promise<Plan> {
+async function planFor(project: Project, compilers: Found): Promise<Plan> {
   const paths = (await output(['-C', project.path, 'ls-tree', '-r', '-z', '--name-only', 'HEAD'])).split('\0').filter(Boolean);
   const inCommit = (folder: string) => paths.some((path) => path.startsWith(`${folder}/`));
   const folders = paths
@@ -165,8 +166,9 @@ async function planFor(project: Project, compilers: Found, metal: string | null)
     .filter((folder) => !inCommit(folder) && isOwnFolder(project.path, folder));
   const locks = await Promise.all(paths.filter((path) => basename(path) === 'Cargo.lock').map((path) => output(['-C', project.path, 'show', `HEAD:${path}`])));
   const items: Item[] = [...folders.map((folder): Item => ({ from: join(project.path, folder), to: folder, as: 'packages' })), ...(await cratesIn(locks))];
+  const metal = locks.length ? await findMetal() : null;
   const parts = [items.map(({ from }) => from), folders.map((folder) => marksOf(join(project.path, folder))), compilers, metal];
-  return { items, folders: [...folders, TOOLS], stamp: new Bun.CryptoHasher('sha256').update(JSON.stringify(parts)).digest('hex') };
+  return { items, folders: [...folders, TOOLS], metal, stamp: new Bun.CryptoHasher('sha256').update(JSON.stringify(parts)).digest('hex') };
 }
 
 /** Changes when a package is added, taken away or replaced. */

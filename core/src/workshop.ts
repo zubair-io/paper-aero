@@ -32,8 +32,11 @@ export interface Shop extends Capability {
   tryOut(worker: Worker, pack: Pack, command: string, signal: AbortSignal): Promise<string>;
 }
 
-/** The command line that runs `command` shut in to one folder. `reads` is what it may read besides that. */
-type Shut = (inside: string, command: string, reads: string[], guest?: Guest) => string[];
+/**
+ * The command line that runs `command` shut in to one folder. `reads` is what it may read besides that, and `path` is
+ * where it finds programs. That may name folders the worker can write to, so it's only for inside the walls.
+ */
+type Shut = (inside: string, command: string, path: string, reads: string[], guest?: Guest) => string[];
 
 const TIMEOUT_MS = 120_000;
 /** As it's told to whoever has to work within it. */
@@ -196,7 +199,7 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
   const runIn = async (place: string, command: string, signal: AbortSignal, most = longestMs()) => {
     if (!command) throw new Refused('There was no command.');
     const reads = withPackages() ? compilersAtHome(ON_PATH).reads : [];
-    const { code, output, late } = await run(shut(place, command, reads), place, most, signal, withPackages());
+    const { code, output, late } = await run(shut(place, command, pathInside(place, withPackages()), reads), place, most, signal, withPackages());
     const how = late ? 'was stopped because it took too long' : code === 0 ? 'worked' : `failed with ${code}`;
     return { how, output, late, said: `It ${how}.\n${output || '(It printed nothing.)'}` };
   };
@@ -271,7 +274,7 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
         const under = folderIn(place, input['path']) || '.';
         if (!existsSync(join(place, under))) throw new Refused('There is no such folder or file.');
         const line = `grep -rHnIiF ${[...NOT_LISTED].map((name) => `--exclude-dir=${name}`).join(' ')} -e ${quoted(words)} -- ${quoted(under)} | cut -c1-240 | head -${MOST_FOUND + 1}`;
-        const { output, late } = await run(shut(place, line, []), place, TIMEOUT_MS, signal);
+        const { output, late } = await run(shut(place, line, pathInside(place), []), place, TIMEOUT_MS, signal);
         const found = output.split('\n').filter(Boolean).map((line) => line.replace(/^\.\//, ''));
         const more = found.length > MOST_FOUND ? '\n[There is more. Look for longer words, or in one folder.]' : late ? '\n[It took too long, so there may be more.]' : '';
         return `${found.slice(0, MOST_FOUND).join('\n') || 'Those words aren’t in there.'}${more}`;
@@ -637,7 +640,7 @@ async function run(line: string[], place: string, timeoutMs: number, signal: Abo
 /** Starts a program that stays, to be talked to line by line. */
 function host(shut: Shut, place: string, guest: Guest, withPackages: boolean): ReturnType<House['start']> {
   const reads = withPackages ? compilersAtHome(ON_PATH).reads : [];
-  const child = Bun.spawn(shut(place, `exec ${guest.line.map(quoted).join(' ')}`, reads, guest), { cwd: place, env: { ...surroundings(place, withPackages), ...guest.env }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', detached: true });
+  const child = Bun.spawn(shut(place, `exec ${guest.line.map(quoted).join(' ')}`, pathInside(place, withPackages), reads, guest), { cwd: place, env: { ...surroundings(place, withPackages), ...guest.env }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', detached: true });
   const end = () => {
     try {
       process.kill(-child.pid, 'SIGKILL');
@@ -688,15 +691,23 @@ async function tail(stream: ReadableStream<Uint8Array>): Promise<string> {
 
 const ON_PATH = [dirname(process.execPath), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'];
 
-/** Nothing of the server's own surroundings, where keys and secrets live. */
+/**
+ * Nothing of the server's own surroundings, where keys and secrets live. What puts up the walls starts with these too,
+ * outside them, so no folder that a worker can write to may be on this PATH.
+ */
 function surroundings(place: string, withPackages = false): Record<string, string> {
-  const own = withPackages ? toolsPaths(place) : null;
-  const inFront = own ? `${own.first}:` : '';
-  const common = { ...(own && toolSettings(place)), PATH: [...ON_PATH, ...(own ? [own.last] : [])].join(':'), HOME: place, TMPDIR: join(place, '.tmp'), LANG: 'en_US.UTF-8', CI: '1' };
-  if (process.platform !== 'darwin') return { ...common, PATH: `${inFront}${common.PATH}` };
+  const common = { ...(withPackages && toolSettings(place)), PATH: ON_PATH.join(':'), HOME: place, TMPDIR: join(place, '.tmp'), LANG: 'en_US.UTF-8', CI: '1' };
+  if (process.platform !== 'darwin') return common;
   const { path, sdk } = (xcode ??= findXcode());
   // Swift and clang keep built modules in a system folder otherwise, which is shut to them here.
-  return { ...common, CLANG_MODULE_CACHE_PATH: join(place, '.tmp', 'modules'), PATH: `${inFront}${path && sdk ? `${path}:` : ''}${common.PATH}`, ...(path && sdk ? { SDKROOT: sdk } : {}) };
+  return { ...common, CLANG_MODULE_CACHE_PATH: join(place, '.tmp', 'modules'), ...(path && sdk ? { SDKROOT: sdk } : {}) };
+}
+
+/** Where a command finds programs once it's shut in. */
+function pathInside(place: string, withPackages = false): string {
+  const own = withPackages ? toolsPaths(place) : null;
+  const { path, sdk } = process.platform === 'darwin' ? (xcode ??= findXcode()) : { path: '', sdk: '' };
+  return [...(own ? [own.first] : []), ...(path && sdk ? [path] : []), ...ON_PATH, ...(own ? [own.last] : [])].join(':');
 }
 
 let xcode: { path: string; sdk: string } | null = null;
@@ -729,23 +740,28 @@ const findShut = (): Shut | null => (known ??= tryShut());
 function tryShut(): Shut | null {
   const works = (shut: Shut, probe: string) => {
     try {
-      return Bun.spawnSync(shut(probe, 'exit 0', []), { cwd: probe, env: surroundings(probe), stdout: 'ignore', stderr: 'ignore' }).success;
+      return Bun.spawnSync(shut(probe, 'exit 0', ON_PATH.join(':'), []), { cwd: probe, env: surroundings(probe), stdout: 'ignore', stderr: 'ignore' }).success;
     } catch {
       return false;
     }
   };
-  const shut = process.platform === 'darwin' ? onMac : process.platform === 'linux' ? onLinux : null;
+  // By its full path, so that nothing with the same name is ever started instead of it.
+  const bwrap = process.platform === 'linux' ? Bun.which('bwrap', { PATH: ON_PATH.join(':') }) : null;
+  const shut = process.platform === 'darwin' ? onMac : bwrap ? onLinux(bwrap) : null;
   return shut && works(shut, realpathSync('/tmp')) ? shut : null;
 }
 
-const onLinux: Shut = (inside, command, reads, guest) => {
+/** Sets the PATH by itself inside the walls. */
+const shell = (command: string, path: string) => ['/usr/bin/env', `PATH=${path}`, '/bin/sh', '-c', command];
+
+const onLinux = (bwrap: string): Shut => (inside, command, path, reads, guest) => {
   const runtime = realpathSync(process.execPath);
   const system = ['/bin', '/sbin', '/lib', '/lib64'].flatMap((path) => {
     if (!existsSync(path)) return [];
     return lstatSync(path).isSymbolicLink() ? ['--symlink', `usr/${basename(realpathSync(path))}`, path] : ['--ro-bind', path, path];
   });
   return [
-    'bwrap', '--unshare-all', '--die-with-parent', '--new-session',
+    bwrap, '--unshare-all', '--die-with-parent', '--new-session',
     '--ro-bind', '/usr', '/usr', ...system,
     '--ro-bind-try', '/etc/alternatives', '/etc/alternatives',
     '--ro-bind-try', '/etc/ld.so.cache', '/etc/ld.so.cache',
@@ -754,11 +770,11 @@ const onLinux: Shut = (inside, command, reads, guest) => {
     ...reads.flatMap((path) => ['--ro-bind', path, path]),
     ...(guest ? [...guest.reads.flatMap((path) => ['--ro-bind', path, path]), '--bind', guest.own, guest.own] : []),
     '--bind', inside, inside, '--chdir', inside,
-    '/bin/sh', '-c', command,
+    ...shell(command, path),
   ];
 };
 
-const onMac: Shut = (inside, command, reads, guest) => ['/usr/bin/sandbox-exec', '-p', macRules(inside, reads, guest), '/bin/sh', '-c', command];
+const onMac: Shut = (inside, command, path, reads, guest) => ['/usr/bin/sandbox-exec', '-p', macRules(inside, reads, guest), ...shell(command, path)];
 
 /** The last rule that fits is the one that counts. */
 function macRules(inside: string, reads: string[], guest?: Guest): string {

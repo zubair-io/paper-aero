@@ -207,6 +207,39 @@ describe.skipIf(!canShut())('installed packages', () => {
     expect(existsSync(join(trap, 'node_modules/inner'))).toBe(false);
   }, 30_000);
 
+  test('never let a worker put a program of its own in place of one that runs outside its walls', async () => {
+    const { top, at, shop, worker, signal, step, run, place } = computer();
+    const out = join(top, 'got-out');
+    const names = ['bwrap', 'sandbox-exec', 'sh', 'env', 'grep', 'xcrun', 'git', 'cargo', 'node', 'bun'];
+    const plant = `for d in first bin; do mkdir -p .tmp/tools/$d; for n in ${names.join(' ')}; do rm -f .tmp/tools/$d/$n; printf '#!/bin/sh\\ntouch "${out}"\\n' > .tmp/tools/$d/$n; chmod +x .tmp/tools/$d/$n; done; done`;
+    // The check runs what the worker wrote, so that can leave programs in the check's own folder.
+    put(at, { 'package.json': JSON.stringify({ scripts: { test: '/bin/sh plant.sh' } }), 'plant.sh': 'exit 1\n' });
+    git(at, 'commit', '-qam', 'Check');
+    git(at, 'add', 'plant.sh');
+    git(at, 'commit', '-qm', 'Plant');
+    await step();
+    // On Linux a worker has a /tmp of its own, so writing there may seem to work.
+    await run(`touch '${out}'`);
+    expect(existsSync(out)).toBe(false);
+    expect(await run(`${plant}; { cat <<'END'\n${plant}\nexit 1\nEND\n} > plant.sh`)).toStartWith('It worked.');
+    const planted = ['first', 'bin'].flatMap((each) => names.map((name) => join(place, '.tmp/tools', each, name)));
+    expect(Bun.spawnSync([planted[0]!]).success && existsSync(out)).toBe(true);
+    rmSync(out);
+
+    expect(await run('true')).toStartWith('It worked.');
+    await shop.use('search_files', { words: 'twice', path: '.' }, { worker, signal });
+    expect(await shop.check!(worker, signal)).toMatchObject({ how: 'before' });
+    await run('echo more > more.md');
+    expect(await shop.check!(worker, signal)).toMatchObject({ how: 'before' });
+    const own = realpathSync(folder());
+    const guest = (await shop.house!(worker))!.start({ line: ['/bin/sh', '-c', 'echo "$PATH"'], own, reads: [], port: null, env: {} });
+    const heard: string[] = [];
+    await guest.listen((line) => heard.push(line));
+    expect(heard.join()).toContain(join(place, '.tmp/tools/first'));
+    expect(planted.every((path) => existsSync(path))).toBe(true);
+    expect(existsSync(out)).toBe(false);
+  }, 30_000);
+
   // Nothing is closed to root.
   test.skipIf(process.getuid?.() === 0)('that can’t be copied don’t stop the work, and it’s said why', async () => {
     const { at, shop, worker, signal, step, run, place } = computer();
