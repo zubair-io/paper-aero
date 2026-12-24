@@ -249,6 +249,7 @@ export function workshop({ folder, timeoutMs = TIMEOUT_MS, project }: WorkshopOp
       }
       case 'run': {
         const command = asText(input['command']);
+        if (!command.trim()) throw new Refused('Nothing was run: the command is missing. Send all of it.');
         const { how, said } = await runIn(place, command, signal);
         if (how === 'worked') failed.delete(worker.id);
         else failed.set(worker.id, `The last command it ran ${how}: ${command.replace(/\s+/g, ' ').slice(0, 120)}`);

@@ -240,12 +240,13 @@ test('old files and output are left out first when a model can take in little', 
   expect(JSON.stringify(short).length).toBeLessThan(10_500);
   expect(short.slice(-4)).toEqual(turns.slice(-4));
   expect(short[1]).toEqual(turns[1]!);
-  expect(JSON.stringify(short[2])).toContain('Left out to save space');
+  expect(short[2]).toMatchObject({ tool_calls: [{ id: '1', function: { name: 'write_file', arguments: '{"path":"a"}' } }] });
+  expect(short[3]!.content).toContain('Left out to save space');
   expect(fitted(turns, 1_000_000)).toEqual(turns);
   const latest = fitted(turns, 5_500);
   expect(JSON.stringify(latest).length).toBeLessThan(6_300);
   expect(latest.at(-2)).toEqual(turns.at(-2)!);
-  expect(JSON.stringify(latest.at(-4))).toContain('Left out to save space');
+  expect(latest.at(-4)).toMatchObject({ tool_calls: [{ function: { arguments: '{"path":"a"}' } }] });
   const kept = [...turns];
   expect(inRoom(kept, 1_000_000)).toEqual(turns);
   inRoom(kept, 15_000);
