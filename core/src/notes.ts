@@ -40,7 +40,7 @@ const READER = `You keep notes for one person, from a conversation they have wit
 Keep only what will still matter in a month and what they said themselves: names and renames, decisions, targets and numbers, preferences, rules, facts about them, their people and their projects. What they tell you to assume for a piece of work is a fact about it. Don't keep questions, passing requests, feelings of the moment, or things the assistant said.
 
 For each thing worth keeping:
-- "about" is the thing it's about, by its current name: "Transit", "Maple Preview", "You" for the person.
+- "about" is the thing it's about, by its current name: "Kitchen", "Trip to Rome", "You" for the person.
 - "says" is one short, complete sentence that makes sense on its own later. Say exactly what they said and nothing more. They read these notes themselves, so write to them: "You live in Paris.", "All your apps are written in Swift."
 - "quote" is copied word for word from their message.
 - If it changes or contradicts a note you have, use "replace" with that note's number. Never keep two notes that disagree.

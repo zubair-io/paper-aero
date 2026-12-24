@@ -1,12 +1,4 @@
 // Copied from Maple bf8e7f35 by scripts/pull-transit.sh. Do not edit.
-//! Transit 2 design tokens: the one design system Maple and the new Just
-//! Maple client share (docs/design/transit/README.md).
-//!
-//! Values come from the One app prototype of 27 November 2026 and match
-//! `Transit 2.sketch`. `tools/codegen.sh` emits them to Swift (MapleUI),
-//! TypeScript and SCSS custom properties. The older `ui_tokens` set stays
-//! as it is until each screen moves to Transit.
-
 pub struct TransitTheme {
     pub name: &'static str,
     pub base: &'static str,

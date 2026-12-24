@@ -16,7 +16,7 @@ done
 desktop="$(cd "$(dirname "$0")/../desktop" && pwd)"
 {
   echo "// Copied from Maple $commit by scripts/pull-transit.sh. Do not edit."
-  sed '/^#\[cfg(test)\]/,$d' "$maple/src/raw-pipeline/raw-core/src/transit_tokens.rs"
+  sed '/^#\[cfg(test)\]/,$d; /^\/\/!/d' "$maple/src/raw-pipeline/raw-core/src/transit_tokens.rs" | sed '1{/^$/d}'
 } > "$desktop/src/transit_tokens.rs"
 mkdir -p "$desktop/assets/fonts"
 for font in Lato-Regular.ttf Lato-Light.ttf Lato-Bold.ttf LATO-OFL.txt; do
