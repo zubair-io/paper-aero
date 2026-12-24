@@ -137,6 +137,10 @@ export class SignedIn implements Access {
     return this.saved.ended ? 'ended' : this.saved.needsMore ? 'more' : 'in';
   }
 
+  get whyNot(): string | null {
+    return this.saved.ended ? ENDED : null;
+  }
+
   async token(): Promise<string> {
     if (this.saved.ended) throw new McpError(ENDED);
     if (this.saved.refresh && this.saved.until !== null && this.saved.until - EARLY_MS < Date.now()) await this.renew(this.saved.access);

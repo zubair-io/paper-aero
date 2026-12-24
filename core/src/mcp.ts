@@ -72,6 +72,11 @@ export class Mcp {
     private readonly callMs = CALL_MS,
   ) {}
 
+  /** Makes sure of the way in without asking for anything. */
+  async signedIn(): Promise<void> {
+    if (this.key !== null && typeof this.key !== 'string') await this.key.token();
+  }
+
   /** What it offers. Tools whose description breaks the protocol's rules are left out. */
   async tools(signal?: AbortSignal): Promise<McpTool[]> {
     const found: McpTool[] = [];

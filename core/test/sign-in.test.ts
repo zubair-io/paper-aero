@@ -190,6 +190,21 @@ describe('signing in to a plug-in', () => {
     expect(await use(home)).toContain('Water the plants.');
   });
 
+  test('nobody is asked to allow something that can’t be done without signing in again', async () => {
+    const server = tasks({ lasts: 1 });
+    const home = openWith(null);
+    const { plugins } = await signIn(home, server);
+    home.plugins.setRule(plugins[0]!.id, 'list_tasks', 'ask');
+    const [library] = home.plugins.capabilities();
+    const tool = library!.tools[0]!.function.name;
+    const worker = { id: 'w' } as never;
+    expect((await library!.needsYes!(tool, {}, worker))?.question).toContain('May I use Tasks');
+    server.state.refuses = 'invalid_grant';
+    expect(await library!.needsYes!(tool, {}, worker)).toBeNull();
+    expect(await use(home)).toBe('Nothing was done. Your sign-in there has ended. Sign in again under Plug-ins.');
+    expect(home.plugins.all()[0]!.signIn).toBe('ended');
+  });
+
   test('when it needs to be allowed more, signing in again asks for all of it', async () => {
     const server = tasks();
     const home = openWith(null);

@@ -246,6 +246,7 @@ export class Plugins {
         const before = this.doneBefore(row, worker, tool, input);
         // Nothing will happen, so there is nothing to allow.
         if (before && !this.told.get(worker)?.has(before)) return null;
+        if (await this.shutOut(row)) return null;
         const what = plainName(tool.name).replace(/[_-]+/g, ' ');
         const brief = Object.entries(input).flatMap(([name, value]) => (value && typeof value !== 'object' ? [`${name}: ${visible(String(value)).slice(0, 80)}`] : []));
         return {
@@ -270,6 +271,8 @@ export class Plugins {
           this.told.set(worker, new Set(this.told.get(worker)).add(before));
           return 'You already did exactly this earlier in this work, and it worked, so it was not done again. Go on as it is. Only if it really has to happen a second time, call it once more.';
         }
+        const shutOut = tool.rule !== 'free' && !approved && (await this.shutOut(row));
+        if (shutOut) return `Nothing was done. ${shutOut}`;
         // Whoever calls this has asked already. If something forgot to, it stops here.
         if (tool.rule !== 'free' && !approved) return 'That needs the person’s yes, so nothing was done.';
         const note = (outcome: string) => this.db.query('INSERT INTO plugin_calls (plugin, worker, tool, approved, outcome, at, given) VALUES (?, ?, ?, ?, ?, ?, ?)').run(row.id, worker.id, tool.name, approved ? 1 : 0, outcome, Date.now(), fingerprint(input));
@@ -348,6 +351,16 @@ export class Plugins {
     if (!tools.length) throw new PluginProblem('It answered, but it has no tools that can be used here.');
     if (tools.length > MOST_TOOLS) throw new PluginProblem(`It has ${tools.length} tools, which is more than a model can choose from. The most is ${MOST_TOOLS}.`);
     return tools;
+  }
+
+  /** Why nothing can be done with it until they sign in again, or null. Found out before they are asked to allow something. */
+  private async shutOut(row: Row): Promise<string | null> {
+    if (!row.key || !isSignIn(row.key)) return null;
+    await this.client(row)
+      .signedIn()
+      .catch(() => {});
+    const { key } = this.row(row.id);
+    return key && isSignIn(key) ? new SignedIn(key, row.url, () => {}).whyNot : null;
   }
 
   private client(row: Row): Mcp {

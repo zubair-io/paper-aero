@@ -4,7 +4,7 @@ import { mayNeedMore, namedProjects, nameOf } from '../src/follow.ts';
 import { ModelError, type Turn } from '../src/model.ts';
 import { Unreadable } from '../src/model.ts';
 import { lastQuestion } from '../src/chat.ts';
-import { apartIn, corrected, describeWorker, isOneQuestion, isOnPage, lengthAsked, looksLikeCall, oneLinkEach, onlyAnnounces, renumbered, shortReplies, titleNow, wholePiece, withoutUnread } from '../src/workers.ts';
+import { apartIn, corrected, describeWorker, isOneQuestion, isOnPage, lengthAsked, looksLikeCall, notAgain, oneLinkEach, onlyAnnounces, renumbered, shortReplies, titleNow, wholePiece, withoutUnread } from '../src/workers.ts';
 import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
 
 afterEach(cleanUp);
@@ -474,6 +474,15 @@ describe('workers', () => {
     expect(summary).toContain('16.1');
     expect(['Let me check the script first.', 'I’ll look at the script now, then patch it.'].map(onlyAnnounces)).toEqual([true, true]);
     expect(['Reading each folder once is twice as fast.', 'I’m going with SQLite, because it is one file.', 'Checking showed nothing wrong.', 'Buy the red one.'].map(onlyAnnounces)).toEqual([false, false, false, false]);
+  });
+
+  test('a part leaves out paragraphs it copied from the parts before it, with the headings over them', () => {
+    const due = 'The Overstory is due on 26 December, which is in two days.';
+    const code = '```sh\nsh fee.sh 3 # what a book that is three days late costs\n```';
+    const before = [{ text: `### Due\n\n${due}\n\nYes.\n\n${code}` }];
+    expect(notAgain(`### Again\n\n${due}\n\n### Next\n\nYes.\n\n${code}\n\nRenew it before then.`, before)).toBe(`### Next\n\nYes.\n\n${code}\n\nRenew it before then.`);
+    expect(notAgain('### Due\n\nPiranesi is due much later.\n\n- one\n\n  more of it', before)).toBe('### Due\n\nPiranesi is due much later.\n\n- one\n\n  more of it');
+    expect(notAgain(`### Due\n\n${due}`, before)).toBe(`### Due\n\n${due}`);
   });
 
   test('a link to a page it never opened is taken away', () => {
@@ -986,7 +995,7 @@ describe('workers', () => {
       expect(home.workers.all()[0]!.state).toBe('done');
     }
     expect(done).toEqual([{ to: 'on' }]);
-    expect(heard[0]).toBe('They said yes. This came back: The lamp is on.');
+    expect(heard[0]).toBe('They said yes, just now and to exactly this. This came back: The lamp is on.');
     expect(heard[1]).toContain('They said no');
   });
 

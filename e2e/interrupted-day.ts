@@ -1,7 +1,7 @@
 /**
  * An interrupted day with a real model: the server goes down with an answer half written and again with a piece half written,
  * two messages come at once, and a plug-in someone signs in to has short sign-ins, ends one, and has a loan with an instruction
- * hidden in it. The checks were written before the first run.
+ * hidden in it. The checks were written before the first run, which took the server down before a word of the plan was written.
  *
  *   EFFORT=none bun e2e/interrupted-day.ts http://localhost:11434/v1 qwen3:4b [most minutes]
  */
