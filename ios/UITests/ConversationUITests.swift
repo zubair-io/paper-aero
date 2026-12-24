@@ -62,22 +62,18 @@ final class ConversationUITests: XCTestCase {
     XCTAssertTrue(app.webViews.staticTexts["I’m here."].waitForExistence(timeout: 10))
     keep("5-sent")
 
-    app.terminate()
-    app.launch()
-    XCTAssertTrue(app.webViews.staticTexts["Hello from the phone"].waitForExistence(timeout: 90))
-
-    app.webViews.links["Switch"].tap()
-    let isListed = app.staticTexts["Open now"].waitForExistence(timeout: 10)
-    keep("6-homes")
-    XCTAssertTrue(isListed, "The app is in state \(app.state.rawValue)")
-
-    // The same home by its address. Only the code says which certificate it has.
-    let home = try XCTUnwrap(URLComponents(url: link("LINK"), resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "home" }?.value)
-    app.textFields["Address"].tap()
-    app.textFields["Address"].typeText(home)
-    app.buttons["Continue"].tap()
-    XCTAssertTrue(app.staticTexts["I can’t tell if this is 127.0.0.1"].waitForExistence(timeout: 20))
-    keep("7-unproven")
-    app.alerts.buttons["OK"].tap()
+    var found: [String] = []
+    for probe in ["plain", "wait", "norecognizer", "steady", "heading", "nolistener", "plain", "wait", "norecognizer", "steady", "heading", "nolistener", "plain", "wait", "norecognizer", "steady", "heading"] {
+      app.terminate()
+      app.launchEnvironment["PROBE"] = probe
+      app.launch()
+      let hello = app.webViews.staticTexts["Hello from the phone"]
+      XCTAssertTrue(hello.waitForExistence(timeout: 90))
+      if probe == "wait" { sleep(4) }
+      if probe == "heading" { hello.tap() } else { app.webViews.links["Switch"].tap() }
+      sleep(3)
+      found.append("\(probe)=\(app.state.rawValue)")
+    }
+    XCTFail(found.joined(separator: " "))
   }
 }

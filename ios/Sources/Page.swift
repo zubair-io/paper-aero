@@ -3,6 +3,8 @@ import SwiftUI
 import UIKit
 import WebKit
 
+let probe = ProcessInfo.processInfo.environment["PROBE"] ?? ""
+
 /// The web view that shows a home, and the rules for what it may open.
 @MainActor @Observable
 final class Page: NSObject {
@@ -45,9 +47,9 @@ final class Page: NSObject {
     #if DEBUG
       web.isInspectable = true
     #endif
-    address = web.observe(\.url) { [weak self] _, _ in
+    if probe != "nolistener" { address = web.observe(\.url) { [weak self] _, _ in
       Task { @MainActor in self?.moved() }
-    }
+    } }
   }
 
   func load() {
@@ -153,7 +155,7 @@ private final class PageWebView: WKWebView, UIGestureRecognizerDelegate {
     // iOS 26 stops the app when it holds back the end of a touch whose view is gone by then.
     tap.delaysTouchesEnded = false
     tap.delegate = self
-    addGestureRecognizer(tap)
+    if probe != "norecognizer" { addGestureRecognizer(tap) }
   }
 
   @available(*, unavailable)
