@@ -56,6 +56,8 @@ const startServer = async () => {
     MODEL_FROM: 'At home',
     MODEL_SLOTS: '6',
     PROJECTS: project,
+    PROJECTS_IN: join(data, 'more'),
+    COMPUTER_NAME: 'Workshop',
     PROGRAMS: programs,
     PHONES_AT: phonesAt,
   });
@@ -363,11 +365,40 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.screenshot({ path: join(shots, 'mac-17-in.png') });
   });
 
+  await check('one page shows computers, projects and data, and a project can be added and removed there', async () => {
+    const at = join(data, 'more/work/garden');
+    execFileSync('git', ['clone', '-q', project, at]);
+    execFileSync('git', ['-C', at, 'remote', 'set-url', 'origin', 'https://ada:fake-token@github.com/ada/garden.git']);
+    await mac.goto(origin);
+    await mac.getByRole('link', { name: 'Connections' }).click();
+    const page = mac.locator('aero-connections');
+    const [computers, projects, sources] = ['Computers', 'Projects', 'Data'].map((name) => page.getByRole('region', { name }));
+    await computers.getByText('Workshop').waitFor();
+    await projects.getByText(project).waitFor();
+    assert.equal(await projects.getByRole('button', { name: /Remove/ }).count(), 0);
+    await sources.getByText('Web', { exact: true }).waitFor();
+    await phone.goto(`${origin}/connections`);
+    await projects.getByRole('button', { name: 'Add a project' }).click();
+    await projects.getByRole('button', { name: `Add ${at}` }).click();
+    await projects.getByText('github.com/ada/garden').waitFor();
+    assert.doesNotMatch(await page.innerText(), /fake-token/);
+    // The other device hears of it by itself.
+    await phone.getByText('github.com/ada/garden').waitFor();
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-17-connections.png') });
+    await phone.screenshot({ path: join(shots, 'phone-17-connections.png') });
+    await phone.goto(origin);
+    await box(phone).waitFor();
+    await phone.screenshot({ path: join(shots, 'phone-17-bar.png') });
+    await projects.getByRole('button', { name: 'Remove garden from Workshop' }).click();
+    await projects.getByRole('button', { name: `Add ${at}` }).waitFor();
+  });
+
   await check('a plug-in can be connected, reads by itself, and asks before it changes anything', async () => {
     const events = () => fetch('http://127.0.0.1:8798').then((r) => r.json());
     await mac.goto(origin);
-    await mac.getByRole('link', { name: 'Models' }).click();
-    await mac.getByRole('link', { name: /^Plug-ins/ }).click();
+    await mac.getByRole('link', { name: 'Connections' }).click();
+    await mac.getByRole('link', { name: 'Connect more with a plug-in' }).click();
     const page = mac.locator('aero-plugins');
     await page.getByLabel('What to call it').fill('Calendar');
     await page.getByLabel('What it’s for').fill('what I have planned');

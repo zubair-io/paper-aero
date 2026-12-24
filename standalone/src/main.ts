@@ -1,5 +1,5 @@
 import { mkdirSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { MAX_FILE_BYTES, openHome, projectAt, web, workshop } from '../../core/src/index.ts';
 import { Auth, newSetupCode } from './auth.ts';
 import { certificateFor } from './certificate.ts';
@@ -27,17 +27,15 @@ const { MODEL_URL: url, MODEL_NAME: model, MODEL_KEY: key } = env;
 mkdirSync(folder, { recursive: true, mode: 0o700 });
 const build = env['BUILD_FOLDER'] ? workshop({ folder: resolve(env['BUILD_FOLDER']) }) : null;
 if (env['BUILD_FOLDER'] && !build) console.log('Workers can’t build here: there is no way to shut their commands in. Linux needs bubblewrap.');
-const projects = (env['PROJECTS'] ?? '').split(':').filter(Boolean).flatMap((path) => {
-  const project = projectAt(resolve(path));
-  if (!project) console.log(`${path} isn’t the top folder of a git repository with a commit in it, so workers can’t change it.`);
-  const shop = project && workshop({ folder: resolve(env['BUILD_FOLDER'] ?? join(folder, 'copies')), project });
-  if (project && !shop) console.log(`Workers can’t work on ${project.name} here: there is no way to shut their commands in.`);
-  return shop ? [shop] : [];
-});
+const folders = (names?: string) => (names ?? '').split(delimiter).filter(Boolean).map((path) => resolve(path));
+const listed = folders(env['PROJECTS']);
+listed.filter((path) => !projectAt(path)).forEach((path) => console.log(`${path} isn’t the top folder of a git repository with a commit in it, so workers can’t change it.`));
 const home = openHome({
   folder,
   ...(env['SECRET'] ? { secret: env['SECRET'] } : {}),
-  capabilities: [...(env['LOOK_UP'] === 'no' ? [] : [web({ searchKey: env['BRAVE_SEARCH_KEY'] })]), ...(build ? [build] : []), ...projects],
+  capabilities: [...(env['LOOK_UP'] === 'no' ? [] : [web({ searchKey: env['BRAVE_SEARCH_KEY'] })]), ...(build ? [build] : [])],
+  projects: { copies: resolve(env['BUILD_FOLDER'] ?? join(folder, 'copies')), listed, within: folders(env['PROJECTS_IN']) },
+  ...(env['COMPUTER_NAME'] ? { computer: env['COMPUTER_NAME'] } : {}),
   programs: env['PROGRAMS'] ? programsIn(resolve(env['PROGRAMS'])) : [],
   connections: url && model ? [{ id: 'env', name: env['MODEL_FROM'] ?? providerAt(url), url, key: key || null, slots: Number(env['MODEL_SLOTS']) || undefined, models: [model] }] : [],
 });
@@ -61,6 +59,7 @@ if (phonesAt && certificate) {
 }
 
 console.log(`Paper Aero is at ${origin} (listening on ${server.hostname}:${server.port})`);
+home.projects.all().forEach(({ name, places }) => places.forEach(({ why }) => why && console.log(`${name}: ${why}`)));
 if (auth && !withoutSignIn && !auth.isSetUp) console.log(`Setup code: ${setupCode}`);
 if (!home.desk.models().some(({ inUse }) => inUse)) console.log('No model is connected yet. Add one under Models.');
 
