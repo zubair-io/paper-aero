@@ -25,16 +25,20 @@ import { toLines } from './lines';
 import { ModelPicker } from './model-picker';
 import { ConnectionsPage } from '../pages/connections';
 import { DocumentView } from '../pages/document';
+import { MindPanel } from '../pages/mind-panel';
 import { ModelsPage } from '../pages/models';
 import { Notes } from '../pages/notes';
 import { PhotoView } from '../pages/photo';
 import { PluginsPage } from '../pages/plugins';
 import { Search } from '../pages/search';
+import { Tasks } from '../pages/tasks';
 import { Work } from '../pages/work';
 import { TalkPage } from '../voice/talk-page';
 import { Said } from './said';
 import { describeState } from './work-state';
 
+/** More than this above the box would push the conversation away. */
+const MOST_LISTED = 3;
 const NEAR_END = 120;
 const NEAR_START = 600;
 /** Wide enough for the conversation to stay next to a worker you opened. */
@@ -42,6 +46,8 @@ const ROOM_FOR_TWO = 1100;
 
 const PAGES: Readonly<Record<string, string>> = {
   work: 'Work',
+  tasks: 'Tasks',
+  mind: 'In mind',
   notes: 'Notes',
   connections: 'Connections',
   models: 'Models',
@@ -61,6 +67,7 @@ const PAGES: Readonly<Record<string, string>> = {
     DocumentView,
     ModelPicker,
     ConnectionsPage,
+    MindPanel,
     ModelsPage,
     Notes,
     PhotoView,
@@ -69,6 +76,7 @@ const PAGES: Readonly<Record<string, string>> = {
     Said,
     Search,
     TalkPage,
+    Tasks,
     Work,
   ],
   templateUrl: './chat-page.html',
@@ -77,6 +85,8 @@ const PAGES: Readonly<Record<string, string>> = {
   host: {
     class: 'paper-aero',
     '[class.beside]': 'beside()',
+    '[class.along]': 'along()',
+    '[class.minding]': "overlay() === 'mind' && !along()",
     '[attr.role]': "places.host.at === '/' ? 'main' : null",
   },
 })
@@ -111,6 +121,27 @@ export class PaperAero {
   protected readonly outOfSight = computed(() =>
     this.conversation.busyWorkers().filter(({ id }) => !this.inSight().has(id)),
   );
+  /** The ones that need you first. */
+  protected readonly listed = computed(() => {
+    const all = this.outOfSight();
+    const needing = all.filter(({ state }) => state === 'needs_you');
+    return [...needing, ...all.filter((worker) => !needing.includes(worker))].slice(
+      0,
+      Math.max(0, MOST_LISTED - this.passedOver().length),
+    );
+  });
+  /** Asked, and passed over: something else was said since. */
+  protected readonly passedOver = computed(() => {
+    const newest =
+      this.conversation
+        .messages()
+        .filter(({ author }) => author === 'me')
+        .at(-1)?.ord ?? 0;
+    return this.conversation.unanswered().filter(({ ord }) => ord < newest);
+  });
+  protected readonly goingOn = computed(
+    () => this.conversation.busyWorkers().length + this.conversation.unanswered().length,
+  );
   private readonly inSight = signal<ReadonlySet<string>>(new Set());
   protected readonly marked = signal<string | null>(null);
   /** A page on top of the conversation. */
@@ -120,6 +151,8 @@ export class PaperAero {
   });
   private readonly width = signal(0);
   protected readonly beside = computed(() => this.overlay() === 'work' && this.width() >= ROOM_FOR_TWO);
+  /** The panel next to the conversation, which you can go on using. */
+  protected readonly along = computed(() => this.overlay() === 'mind' && this.width() >= ROOM_FOR_TWO);
   private readonly showing = computed(() => {
     const page = this.overlay();
     if (!page) return null;
@@ -138,6 +171,7 @@ export class PaperAero {
     afterRenderEffect(() => {
       this.lines();
       this.beside();
+      this.along();
       if (untracked(this.atEnd)) this.toEnd();
     });
     afterRenderEffect((onCleanup) => {
@@ -152,6 +186,7 @@ export class PaperAero {
     });
     afterRenderEffect(() => {
       this.outOfSight();
+      this.passedOver();
       if (untracked(this.atEnd)) this.toEnd();
     });
     // The box is ready to type in the moment a page on top of it closes.
@@ -193,7 +228,7 @@ export class PaperAero {
 
   protected said(): void {
     this.atEnd.set(true);
-    if (this.at()) void this.router.navigate(this.places.to());
+    if (this.at() || (this.overlay() && !this.along())) void this.router.navigate(this.places.to());
   }
 
   protected show(id: string): void {

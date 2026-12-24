@@ -5,6 +5,7 @@ import type { Chat, Update } from './chat.ts';
 import { ModelError } from './model.ts';
 import { ComputerProblem, type Computers, type Order } from './computers.ts';
 import type { Connected } from './connected.ts';
+import { inMind } from './mind.ts';
 import type { Notes } from './notes.ts';
 import { isRule, PluginProblem, type Plugins } from './plugins.ts';
 import { ProjectProblem, type Projects } from './projects.ts';
@@ -96,6 +97,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
         more: messages.length === PAGE,
         draft: store.draft(place),
         workers: workers.all().map((worker) => workers.withLive(worker)),
+        unanswered: chat.unanswered.all(),
       });
     }
     if (key === 'GET /messages') {
@@ -116,6 +118,11 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
       const text = words(body['text']);
       const attached = identifiers(body['files']);
       if (!text.trim() && !attached.length) throw new Bad("There's nothing in that message.");
+      const answers = body['answers'] === undefined ? null : identifier(body['answers']);
+      // Sent once more after it got through, it's the same message still.
+      if (answers && !store.message(id) && (somewhere(body['place']) !== MAIN || !chat.unanswered.isOpen(answers))) {
+        throw new Bad('That question was answered already.', 409);
+      }
       const message = chat.say({
         id,
         place: somewhere(body['place']),
@@ -123,6 +130,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
         files: attached,
         tz: safeTimeZone(body['tz']),
         spoken: body['spoken'] === true,
+        ...(answers ? { answers } : {}),
         ...(body['heard'] === undefined ? {} : { heard: heardOf(body['heard']) }),
       });
       return Response.json(message, { status: 201 });
@@ -140,6 +148,12 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
       announce({ type: 'draft', draft, device: typeof body['from'] === 'string' ? body['from'] : device.id });
       return Response.json({ rev: draft.rev });
     }
+    const dropped = /^POST \/unanswered\/([^/]+)\/drop$/.exec(key);
+    if (dropped) {
+      if (!chat.unanswered.settle(identifier(dropped[1]), 'dropped')) throw new Bad('That question was answered already.', 409);
+      return nothing();
+    }
+    if (key === 'GET /mind') return Response.json(inMind(store, notes));
     if (key === 'GET /search') return Response.json({ hits: store.search(url.searchParams.get('words') ?? '', 40) });
 
     const file = /^(GET|PUT) \/files\/([^/]+)(\/text)?$/.exec(key);
@@ -250,6 +264,13 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
 
   async function aboutNotes(request: Request, key: string): Promise<Response> {
     if (key === 'GET /notes') return Response.json({ notes: notes.current() });
+    const aside = /^PUT \/notes\/([^/]+)\/aside$/.exec(key);
+    if (aside) {
+      const { aside: on } = await json(request);
+      if (typeof on !== 'boolean') throw new Bad("That request didn't make sense.");
+      if (!notes.setAside(identifier(aside[1]), on)) throw new Bad('That note has changed or is gone.', 409);
+      return Response.json(inMind(store, notes));
+    }
     const one = /^(PUT|DELETE) \/notes\/([^/]+)$/.exec(key);
     if (!one) throw new Bad('There is nothing here.', 404);
     const id = identifier(one[2]);
@@ -426,6 +447,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, plugin
         .drafts()
         .filter((draft) => draft.rev > after)
         .forEach((draft) => send({ type: 'draft', draft, device: '' }));
+      send({ type: 'unanswered', questions: chat.unanswered.all() });
       send({ type: 'now', rev });
       return stop;
     });

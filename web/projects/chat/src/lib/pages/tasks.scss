@@ -1,0 +1,177 @@
+@use './overlay';
+
+.sheet {
+  max-width: none;
+}
+aside {
+  margin-top: 56px;
+}
+h1 {
+  text-wrap: balance;
+}
+h2 {
+  margin: 0 0 8px;
+  font: var(--transit-title-font);
+
+  span {
+    color: var(--transit-ink-3);
+  }
+}
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+li {
+  min-width: 0;
+}
+li > a:not(.answer) {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  min-height: 56px;
+  padding: 6px 0;
+  color: var(--transit-ink-1);
+  text-decoration: none;
+
+  span {
+    grid-column: 2;
+    overflow: hidden;
+    font: var(--transit-caption-font);
+    color: var(--transit-ink-3);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+b {
+  font: 700 16px / 22px var(--transit-sans-family);
+  overflow-wrap: anywhere;
+}
+i {
+  width: 14px;
+  height: 14px;
+  border: 3px solid var(--transit-ink-1);
+  border-radius: 50%;
+}
+.queued i {
+  border-width: 2px;
+  border-color: var(--transit-ink-4);
+}
+.done i,
+.stopped i {
+  background: var(--transit-ink-3);
+  border-color: transparent;
+  background-clip: border-box;
+}
+.failed i {
+  --cross: transparent 42%, var(--transit-ink-1) 42% 58%, transparent 58%;
+  border: 0;
+  border-radius: 0;
+  background: linear-gradient(45deg, var(--cross)), linear-gradient(-45deg, var(--cross));
+}
+.needs_you i {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+}
+.needing {
+  display: grid;
+  gap: 28px 48px;
+  margin-bottom: 56px;
+
+  b {
+    font: var(--transit-label-font);
+    color: var(--transit-ink-2);
+  }
+  a:not(.answer) {
+    min-height: 44px;
+  }
+  p {
+    margin: 0 0 4px;
+    font: var(--transit-heading-font);
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+  }
+}
+.answer {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font: 700 16px / 22px var(--transit-sans-family);
+  text-decoration: none;
+}
+.columns {
+  display: grid;
+  gap: 48px;
+}
+@container aero (min-width: 900px) {
+  h1 {
+    margin-bottom: 40px;
+    font: var(--transit-display-font);
+    letter-spacing: var(--transit-display-tracking);
+  }
+  .needing {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-bottom: 72px;
+
+    /* Questions and answers line up, however long each question is. */
+    li {
+      display: grid;
+      grid-row: span 3;
+      grid-template-rows: subgrid;
+      row-gap: 0;
+    }
+  }
+  .list {
+    display: block;
+    margin-bottom: 56px;
+
+    li {
+      grid-template: auto / minmax(0, 5fr) minmax(0, 8fr) minmax(0, 8fr);
+      align-items: start;
+      gap: 0 24px;
+      padding: 6px 0;
+    }
+    p {
+      margin: 0;
+      padding: 9px 0;
+      font: var(--transit-body-font);
+    }
+    b {
+      color: var(--transit-ink-1);
+    }
+  }
+  .columns {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .wide {
+    grid-column: span 2;
+
+    ul {
+      columns: 2;
+      column-gap: 48px;
+    }
+    li {
+      break-inside: avoid;
+    }
+  }
+}
+@container aero (min-width: 1100px) {
+  aero-close {
+    --under: var(--panel);
+  }
+  .sheet {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 30%, 440px);
+    min-height: 100%;
+    padding: 0;
+  }
+  .board {
+    padding: calc(env(safe-area-inset-top) + 72px) 48px 80px 64px;
+  }
+  aside {
+    margin: 0;
+    padding: calc(env(safe-area-inset-top) + 72px) 44px 80px;
+    background: var(--panel);
+  }
+}

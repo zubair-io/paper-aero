@@ -1,0 +1,68 @@
+@if (problem(); as words) {
+  <p class="quiet" role="alert">{{ words }}</p>
+}
+@if (mind(); as now) {
+  @if (now.room) {
+    <p class="label">Thinking about</p>
+    <h2>{{ now.about ?? 'This chat' }}</h2>
+    <div class="bar" aria-hidden="true"><i [style.width.%]="share() * 100"></i></div>
+    <p class="fullness">{{ fullness() }}</p>
+  } @else {
+    <h2>Nothing in mind yet</h2>
+    <p class="quiet">What Chat uses for its newest answer shows here.</p>
+  }
+  @if (notes().length) {
+    <h3>What you said</h3>
+    <ul>
+      @for (note of notes(); track note.id) {
+        <li>
+          <span>{{ note.text }}</span>
+          <button type="button" [attr.aria-label]="'Let go: ' + note.text" (click)="setAside(note, true)">
+            Let go
+          </button>
+        </li>
+      }
+      @if (moreNotes() > 0) {
+        <li>
+          <a class="more" [routerLink]="places.to('notes')">{{ moreNotes() }} more</a>
+        </li>
+      }
+    </ul>
+  }
+  @if (now.files.length) {
+    <h3>Open now</h3>
+    <ul>
+      @for (file of now.files; track file.id) {
+        <li>
+          <a [routerLink]="places.to(file.kind === 'photo' ? 'photo' : 'document', file.id)">{{
+            file.name
+          }}</a>
+        </li>
+      }
+    </ul>
+  }
+  @if (aside().length) {
+    <h3>Set aside until you mention it</h3>
+    <ul class="aside">
+      @for (note of aside(); track note.id) {
+        <li>
+          <span>{{ note.text }}</span>
+          @if (note.aside) {
+            <button
+              type="button"
+              [attr.aria-label]="'Bring back: ' + note.text"
+              (click)="setAside(note, false)"
+            >
+              Bring back
+            </button>
+          }
+        </li>
+      }
+      @if (moreAside() > 0) {
+        <li>
+          <a class="more" [routerLink]="places.to('notes')">{{ moreAside() }} more</a>
+        </li>
+      }
+    </ul>
+  }
+}

@@ -17,6 +17,12 @@ export function describeState(worker: Worker): string {
   }
 }
 
+/** "Three tasks need you" */
+export function countNeeding(count: number): string {
+  const words = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
+  return `${words[count] ?? count} ${count === 1 ? 'task needs' : 'tasks need'} you`;
+}
+
 export function countWords({ parts }: Worker): number {
   return parts.reduce((sum, { text }) => sum + (text.match(/\S+/g)?.length ?? 0), 0);
 }

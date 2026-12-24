@@ -1,0 +1,64 @@
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { ApprovalCard } from '../chat/approval';
+import { Asked } from '../chat/asked';
+import { describeTime } from '../chat/lines';
+import { Replies } from '../chat/replies';
+import { countNeeding } from '../chat/work-state';
+import { Conversation } from '../core/conversation';
+import { Places } from '../core/host';
+import type { Worker } from '../core/types';
+import { Close } from './close';
+import { Memory } from './memory';
+
+const LATELY_MS = 3 * 86_400_000;
+const MOST_OVER = 8;
+const ACROSS = 3;
+
+/** Every task at once: what needs you first, then what is going on, then what finished lately. */
+@Component({
+  selector: 'aero-tasks',
+  imports: [ApprovalCard, Asked, Close, Memory, Replies, RouterLink],
+  templateUrl: './tasks.html',
+  styleUrl: './tasks.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class Tasks {
+  protected readonly places = inject(Places);
+  protected readonly conversation = inject(Conversation);
+  protected readonly needing = computed(() =>
+    this.conversation.busyWorkers().filter(({ state }) => state === 'needs_you'),
+  );
+  protected readonly working = computed(() =>
+    this.conversation.busyWorkers().filter(({ state }) => state === 'working'),
+  );
+  protected readonly waiting = computed(() =>
+    this.conversation.busyWorkers().filter(({ state }) => state === 'queued'),
+  );
+  protected readonly over = computed(() =>
+    this.conversation
+      .workers()
+      .filter(({ ended }) => (ended ?? 0) > Date.now() - LATELY_MS)
+      .sort((a, b) => b.ended! - a.ended!)
+      .slice(0, MOST_OVER),
+  );
+  protected readonly headline = computed(() => {
+    const [needing, working] = [
+      this.needing().length + this.conversation.unanswered().length,
+      this.working().length + this.waiting().length,
+    ];
+    if (needing) return countNeeding(needing);
+    if (working) return working === 1 ? 'One task going' : `${working} tasks going`;
+    return 'Nothing going on';
+  });
+
+  /** Cards for as many as fit next to each other. More than that read faster as a list. */
+  protected readonly asList = computed(
+    () => this.needing().length + this.conversation.unanswered().length > ACROSS,
+  );
+
+  protected ended({ state, ended }: Worker): string {
+    const how = state === 'done' ? 'Done' : state === 'failed' ? 'Failed' : 'Stopped';
+    return `${how} · ${describeTime(new Date(ended!), new Date())}`;
+  }
+}

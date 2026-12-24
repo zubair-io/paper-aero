@@ -97,6 +97,7 @@ function asMessage(unsent: NotSent['message'], files: FileInfo[]): Message {
     error: null,
     model: null,
     worker: null,
+    answers: unsent.answers ?? null,
     noted: [],
     files,
   };

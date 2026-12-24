@@ -1,0 +1,118 @@
+:host {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+}
+.scrim {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--transit-base) 60%, transparent);
+}
+section {
+  position: absolute;
+  inset: auto 0 0;
+  max-height: 80%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 24px 24px 0 0;
+  --under: var(--panel);
+  background: var(--panel);
+}
+.sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  padding: 28px var(--edge) calc(env(safe-area-inset-bottom) + 100px);
+}
+/* What you came for on a phone, where the rest is further down. */
+.tasks {
+  order: -1;
+}
+h2 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 44px 0 0;
+  font: var(--transit-title-font);
+
+  a {
+    color: var(--accent);
+    font: 700 16px / 44px var(--transit-sans-family);
+    text-decoration: none;
+  }
+}
+.dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 12px;
+}
+i {
+  width: 14px;
+  height: 14px;
+  border: 3px solid var(--transit-ink-1);
+  border-radius: 50%;
+}
+.queued {
+  border-width: 2px;
+  border-color: var(--transit-ink-4);
+}
+.needs_you {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+}
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+li a {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  min-height: 56px;
+  color: var(--transit-ink-1);
+  text-decoration: none;
+
+  b {
+    font: 700 16px / 22px var(--transit-sans-family);
+  }
+  span {
+    grid-column: 2;
+    font: var(--transit-caption-font);
+    color: var(--transit-ink-3);
+  }
+  b,
+  span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+.all {
+  display: inline-block;
+  margin-top: 8px;
+  color: var(--transit-ink-1);
+  font: 700 16px / 44px var(--transit-sans-family);
+  text-decoration: none;
+}
+@container aero (min-width: 1100px) {
+  .scrim {
+    display: none;
+  }
+  section {
+    inset: 0;
+    max-height: none;
+    border-radius: 0;
+  }
+  .tasks {
+    order: 0;
+  }
+  h2 {
+    margin-right: 0;
+  }
+  .sheet {
+    padding: calc(env(safe-area-inset-top) + 56px) 44px 48px;
+  }
+}

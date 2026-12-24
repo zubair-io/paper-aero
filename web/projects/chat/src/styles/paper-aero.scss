@@ -2,6 +2,8 @@
    after the Transit tokens. Nothing here reaches outside `.paper-aero`. */
 .paper-aero {
   --yours: color-mix(in srgb, var(--transit-ink) 14%, var(--transit-base));
+  /* What stands next to the main thing on a screen. */
+  --panel: color-mix(in srgb, var(--transit-ink) 4%, var(--transit-base));
   --accent: #86a2ff;
   --accent-fill: #5b7ff0;
   --column: 760px;

@@ -19,13 +19,16 @@ export interface Note {
   at: number;
   /** What it said before, newest first. */
   before: { text: string; at: number; until: number }[];
+  /** They let it go for now. It's left out of answers until they mention it. */
+  aside: boolean;
 }
 
-type Row = Omit<Note, 'about' | 'alsoKnownAs' | 'before' | 'place' | 'ord'> & {
+type Row = Omit<Note, 'about' | 'alsoKnownAs' | 'before' | 'aside' | 'place' | 'ord'> & {
   thing: string;
   confirms: string | null;
   replaces: string | null;
   ended: number | null;
+  aside: number;
 };
 
 const ALL_FIT = 80;
@@ -85,9 +88,27 @@ export class Notes {
     return all.filter((note, i) => i < RECENT_NOTES || touches(note)).slice(0, ALL_FIT);
   }
 
+  /** What an answer gets to see: the same, without what they let go. */
+  inMind(text: string): Note[] {
+    return this.forText(text).filter(({ aside }) => !aside);
+  }
+
+  /** Lets a note go for now, or brings it back. Only a press of theirs does this. */
+  setAside(id: string, aside: boolean): boolean {
+    const set = this.db.query('UPDATE notes SET aside = ? WHERE id = ? AND ended IS NULL').run(aside ? 1 : 0, id).changes === 1;
+    if (set) this.changed(null);
+    return set;
+  }
+
+  /** What they mention is wanted again. */
+  mentioned(text: string): void {
+    const back = this.current().filter(({ aside, about, alsoKnownAs }) => aside && [about, ...alsoKnownAs].some((name) => holds(text, name)));
+    back.forEach(({ id }) => this.setAside(id, false));
+  }
+
   /** The same for work that may not see a word the model wrote: only what they typed, and nothing they merely agreed to. */
   inTheirWords(text: string): string[] {
-    return this.forText(text).flatMap(({ id, about, quote, text: says, at }) => {
+    return this.inMind(text).flatMap(({ id, about, quote, text: says, at }) => {
       const [row] = this.rows('WHERE notes.id = ?', id);
       if (!row || row.confirms) return [];
       const { text: message } = (this.db.query('SELECT text FROM messages WHERE id = ?').get(row.message) as { text: string } | null) ?? { text: '' };
@@ -258,7 +279,7 @@ export class Notes {
     return id;
   }
 
-  private write(note: Omit<Row, 'id' | 'at' | 'ended'>): string {
+  private write(note: Omit<Row, 'id' | 'at' | 'ended' | 'aside'>): string {
     const id = crypto.randomUUID();
     const now = Date.now();
     if (note.replaces) this.db.query('UPDATE notes SET ended = ? WHERE id = ?').run(now, note.replaces);
@@ -297,6 +318,7 @@ export class Notes {
       before: this.chain(row.id)
         .slice(1)
         .map(({ text, at, ended }) => ({ text, at, until: ended ?? row.at })),
+      aside: row.aside === 1,
     };
   }
 }

@@ -241,6 +241,23 @@ const MIGRATIONS = [
   ALTER TABLE known_projects RENAME TO projects;
   CREATE TABLE worker_places (worker TEXT PRIMARY KEY, computer TEXT NOT NULL, folder TEXT NOT NULL);
   `,
+  // Questions that hold work back, what the newest answer was built from, and notes left out until they're mentioned.
+  `
+  CREATE TABLE unanswered (
+    answer TEXT PRIMARY KEY REFERENCES messages(id),
+    title TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('open', 'answered', 'dropped'))
+  );
+  ALTER TABLE messages ADD COLUMN answers TEXT REFERENCES messages(id);
+  CREATE TABLE mind (
+    place TEXT PRIMARY KEY,
+    answer TEXT NOT NULL REFERENCES messages(id),
+    used INTEGER NOT NULL,
+    room INTEGER NOT NULL,
+    items TEXT NOT NULL
+  );
+  ALTER TABLE notes ADD COLUMN aside INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 export function openDatabase(path: string): Database {
