@@ -205,7 +205,7 @@ export function buildTurns(situation: Situation): Turn[] {
   const open = earlier.filter(({ state }) => state === 'answering');
   const subjects = [...new Set(earlier.toReversed().flatMap(({ subject }) => (subject ? [subject] : [])))];
   const can = capabilities.length
-    ? `Workers can also: ${capabilities.map(({ summary }) => summary).join('; ')}. You can't do that yourself, so hand it off.${capabilities.some(({ isPrivate, readsOutside }) => isPrivate && readsOutside) ? " A worker with a plug-in can't search the web as well: for both, use two workers." : ''}`
+    ? `Workers can also: ${capabilities.map(({ summary }) => summary).join('; ')}. You can't do that yourself, so hand it off.${capabilities.some(({ isPrivate, readsOutside }) => isPrivate && readsOutside) ? " A worker with a plug-in can't search the web as well: for both, use two workers. If the work builds on what another plug-in gave, put that plug-in in needs too, or the worker won’t know what was found." : ''}`
     : "Neither you nor the workers can open links, search the web, or change anything on a computer yet. If that's needed, say so.";
 
   const facts = [

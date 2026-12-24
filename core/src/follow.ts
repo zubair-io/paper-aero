@@ -14,13 +14,26 @@ const ASKS_FOR_WORK =
 /** Something new to do, so not an answer to what was asked last. */
 export const asksForMore = (text: string): boolean => ASKS_FOR_WORK.test(text) || /^\W*(and|also|please|have|get|put|add|in my)\b|\bworkers?\b/i.test(text);
 /** Says by itself what is wanted, so a worker needs no more than these words. */
-export const standsAlone = (text: string): boolean => text.trim().split(/\s+/).length >= 5 && (asksForMore(text) || TELLS_IT_TO.test(text)) && !POINTS_BACK.test(text.replace(/“[^”]*”|"[^"]*"/g, '“…”').replace(NAMED_BEFORE, '$1'));
-/** "Read ticket 14 and fix it": what “it” is stands in the same message. */
-const NAMED_BEFORE = /^((?:\S+\s+){0,12}?(?:\S*\d\S*|“…”|(?:my|an?)\s+\S+)[^?]*?\b(?:and|then)\s(?:then\s)?\w+\s)(?:it|them)\b/i;
-const TELLS_IT_TO = /^\W*((can|could|will|would) you |i want you to )?(search|find|look up|check|show|pin|send|post|book|order|buy|remind|remove|move|create|make|start|tell me|give me|read|open|close|comment|reply|mark|update|fix|cancel|change|rename|schedule|set)\b/i;
+export const standsAlone = (text: string): boolean => {
+  const asks = asksForMore(text) || text.split(/(?<=[.!?])\s+|\n+/).some((sentence) => TELLS_IT_TO.test(sentence) || ASKS_SOMETHING.test(sentence));
+  return asks && text.trim().split(/\s+/).length >= 5 && !POINTS_BACK.test(withoutNamed(text)) && !RESTS_ON_FOUND.test(text);
+};
+/** "Put what I still have to buy in a file": what goes in was found out before, so these words alone don't say it. */
+const RESTS_ON_FOUND = /\b(put|add|write|save|send|post|note|copy|e-?mail|make|create)\b[^.?!\n]*\b(what(['’]s| is| are| was| were| i| we| you)|which ones)\b/i;
+/** "Read ticket 14 and fix it", "Take 2 eggs from my list, I used them": what the word stands for is in the same message. */
+function withoutNamed(text: string): string {
+  const plain = text.replace(/“[^”]*”|"[^"]*"/g, '“…”').replace(/\b(is|are|was|were) there\b|\bthere(?= (is|are|was|were)\b)/gi, '…');
+  const named = NAMES_IT.exec(plain);
+  if (!named) return plain;
+  const after = named.index + named[0].length;
+  return plain.slice(0, after) + plain.slice(after).replace(/\b(its?|them)\b/gi, '…');
+}
+const NAMES_IT = /\S*\d\S*|“…”|\S*[^\s.\/][.\/]\w\S*|\b(my|an?)\s+\S+/i;
+const ASKS_SOMETHING = /^\W*(who|what|when|where|which|why|how|is|are|was|were|do|does|did|has|have|will|should)\b(?! about\b)/i;
+const TELLS_IT_TO = /^\W*((can|could|will|would) you |i want you to )?(search|find|look up|check|show|pin|send|post|book|order|buy|remind|remove|move|create|make|start|tell me|give me|read|open|close|comment|reply|mark|update|fix|cancel|change|rename|schedule|set|take|use|look|list|count|record|save|play|turn)\b/i;
 const POINTS_BACK = /\b(it|that|this|them|those|these|they|their|he|him|his|she|her|there|mentioned|same|other one|second one|first one)\b/i;
 const CHANGES = /\b(add|build|change|create|fix|implement|make|move|put|refactor|remove|rename|replace|update|write)\b/i;
-const OFFERS = /\b(want|like) me to\b|\bshall i\b/i;
+const OFFERS = /\b(want|like) me to\b|\bshall i\b|\bmay i send it to\b/i;
 const TAKES_IT_UP = /^\W*(yes|yeah|yep|sure|ok(ay)?|please|go ahead|do (it|that)|no|nope|not)\b/i;
 /** Goes on with something else instead of taking up an offer ("Want me to put both in one list?"), so it's no answer to it. */
 export const passesOver = (text: string, asked: string): boolean => OFFERS.test(asked) && !/\bor\b/i.test(asked) && text.trim().split(/\s+/).length >= 5 && !TAKES_IT_UP.test(text);
@@ -176,6 +189,9 @@ export function nameOf(text: string): string {
   const asks = text.split(/(?<=[.!?])\s+|\n{2,}/).find((sentence) => ASKS_FOR_WORK.test(sentence)) ?? text;
   const about = asks.trim().replace(HOW_IT_WAS_ASKED, '') || asks.trim();
   // A target in a title is out of date as soon as it changes.
-  const name = about.split(/\s+/).slice(0, 8).join(' ').replace(/^((?:\S+\s+){3,}?)\S*\d.*$/, '$1').trim().replace(LEFT_HANGING, '').replace(/[.!?,:;]+$/, '').slice(0, 80);
+  const all = about.split(/\s+/);
+  const first = all.slice(0, 8).join(' ');
+  const whole = all.length > 8 ? first.replace(/^((?:\S+\s+){2,}\S+),\s.*$/, '$1') : first;
+  const name = whole.replace(/^((?:\S+\s+){3,}?)\S*\d.*$/, '$1').trim().replace(LEFT_HANGING, '').replace(/[.!?,:;]+$/, '').slice(0, 80);
   return name.charAt(0).toUpperCase() + name.slice(1);
 }
