@@ -16,6 +16,8 @@ export interface Capability {
   readsOutside: boolean;
   /** The tools that change something instead of only looking. */
   acts?: string[];
+  /** For one that makes things: the tools that only look. Using nothing else means nothing was made. */
+  looks?: string[];
   /** The tools that have nothing left to give this worker, so it isn't offered them any more. */
   spent?(worker: Worker): string[];
   /** What it's doing with this input, for the status line: `Reading example.com`. */

@@ -7,7 +7,7 @@ import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
 import { describeLater, ringing, type Later, type Laters } from './later.ts';
-import { ModelError, Unreadable, type ToolCall, type Turn } from './model.ts';
+import { ModelError, type Reply, Unreadable, type ToolCall, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
 import { describeTime } from './time.ts';
@@ -32,6 +32,7 @@ interface Working {
   saved: number;
 }
 
+const RAN_OUT = '…\n\n(The model ran out of room here. Say “go on” for the rest.)';
 const SAVE_EVERY_MS = 250;
 const TOOL_ROUNDS = 6;
 const isProject = ({ handsOn, isPrivate }: Capability): boolean => handsOn === true && isPrivate === true;
@@ -223,13 +224,17 @@ export class Chat {
             raw += text;
             show(false);
           },
-        }).catch((error: unknown) => {
+        }).then((reply) => {
+          if (reply.cut && !raw.trim()) throw new Unreadable();
+          return reply;
+        }).catch((error: unknown): Reply => {
           // What it said stands, and following up does what it promised.
           if (error instanceof Unreadable && raw.trim()) return { toolCalls: [], tokensIn: 0, tokensOut: 0 };
           throw error;
         }),
       );
       if (!this.working.has(run.id)) return;
+      if (reply.cut) raw += RAN_OUT;
       show(true);
       used.tokensIn += reply.tokensIn;
       used.tokensOut += reply.tokensOut;
