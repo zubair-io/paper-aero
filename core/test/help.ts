@@ -88,3 +88,10 @@ export async function until(what: string, check: () => unknown, ms = 2_000): Pro
     if (Date.now() > end) throw new Error(`Never happened: ${what}`);
   }
 }
+
+/** Everything Paper Aero itself told the model: the rules, and how things stand now. */
+export const given = (turns: Turn[]): string =>
+  turns
+    .filter(({ role, content }) => role === 'system' || (role === 'user' && String(content).startsWith('[Added by Paper Aero')))
+    .map(({ content }) => String(content))
+    .join('\n\n');

@@ -5,11 +5,10 @@ import { ModelError, type Turn } from '../src/model.ts';
 import { Unreadable } from '../src/model.ts';
 import { lastQuestion } from '../src/chat.ts';
 import { apartIn, corrected, describeWorker, describeWorkers, isOneQuestion, isOnPage, lengthAsked, looksLikeCall, notAgain, oneLinkEach, onlyAnnounces, renumbered, shortReplies, titleNow, wholePiece, withoutUnread, type Worker } from '../src/workers.ts';
-import { call, cleanUp, everything, folder, gate, has, openWith, scripted, until } from './help.ts';
+import { call, cleanUp, everything, folder, gate, given, has, openWith, scripted, until } from './help.ts';
 
 afterEach(cleanUp);
 
-const system = (turns: Turn[]) => String(turns[0]!.content);
 const last = (turns: Turn[]) => String(turns.findLast(({ role }) => role === 'user')!.content);
 
 describe('notes', () => {
@@ -20,7 +19,7 @@ describe('notes', () => {
     const home = openWith(
       everything(async (turns, write, _, tools) => {
         if (!has(tools, 'keep_notes')) {
-          asked = system(turns);
+          asked = given(turns);
           return write('Got it.');
         }
         if (last(turns).includes('newest message:\n"""\nRemember')) {
@@ -121,12 +120,12 @@ describe('workers', () => {
       if (last(turns).includes('The work is finished')) return write('Decode the embedded preview first.');
       if (last(turns).includes('Write part') || last(turns).includes('interrupted') || last(turns).includes('before the change')) {
         await hooks.part?.(turns, write, signal);
-        return write(`About ${/Write part (\d)/.exec(JSON.stringify(turns))?.[1]}, for ${system(turns).includes('200 ms') ? 200 : 250} ms.`);
+        return write(`About ${/Write part (\d)/.exec(JSON.stringify(turns))?.[1]}, for ${given(turns).includes('200 ms') ? 200 : 250} ms.`);
       }
       if (turns.at(-1)!.role === 'tool') return write('On it.');
       if (last(turns).startsWith('Investigate')) return call('hand_off', { title: 'Fast opening', task: 'Open in 250 ms', difficulty: 4 });
       if (last(turns).startsWith('Actually')) return call('tell_worker', { worker: 1, message: 'The target is now 200 ms.' });
-      write(`Seen: ${system(turns).split('at this moment:')[1]?.split('\n')[1] ?? 'no workers'}`);
+      write(`Seen: ${given(turns).split('at this moment:')[1]?.split('\n')[1] ?? 'no workers'}`);
     });
 
   test('hands off, keeps talking, reports true progress, and brings back one result', async () => {
@@ -328,7 +327,7 @@ describe('workers', () => {
           if (asked.length === 3) heard = asked[2]!;
           return call('ready', { missing: '' });
         }
-        if (has(tools, 'plan')) return (planned = system(turns)), call('plan', { parts: ['Weight'] });
+        if (has(tools, 'plan')) return (planned = given(turns)), call('plan', { parts: ['Weight'] });
         return write('It weighs 300 g.');
       }),
       folder(),
@@ -385,7 +384,7 @@ describe('workers', () => {
         if (turns.at(-1)!.role === 'tool') return write('On it.');
         return last(turns).startsWith('Investigate') ? call('hand_off', { title: 'Folder speed', task: 'Why is it slow', difficulty: 3 }) : call('tell_worker', { worker: 1, message: 'It is wireless.' });
       }
-      return write(system(turns).includes('It is wireless.') ? 'For wireless.' : 'For a cable.');
+      return write(given(turns).includes('It is wireless.') ? 'For wireless.' : 'For a cable.');
     });
     const home = openWith(model);
     home.say('Investigate why my folder is slow');
@@ -767,7 +766,7 @@ describe('workers', () => {
       everything(async (turns, write, _, tools) => {
         if (has(tools, 'follow_up')) return call('follow_up', { does: /Investigate/.test(last(turns)) ? 'work' : 'nothing' });
         if (has(tools, 'keep_notes')) return;
-        if (!system(turns).startsWith('You are the other side')) await planning.opened;
+        if (!given(turns).startsWith('You are the other side')) await planning.opened;
         return write('I will look into it.');
       }),
     );
@@ -882,7 +881,7 @@ describe('workers', () => {
         if (has(tools, 'revise')) return call('revise', { rewrite: [] });
         if (last(turns).includes('The work is finished')) return write('Short.');
         if (has(tools, 'ask_person')) {
-          if (asked) return write(system(turns).includes('Mac only') ? 'For the Mac.' : 'Lost it.');
+          if (asked) return write(given(turns).includes('Mac only') ? 'For the Mac.' : 'Lost it.');
           asked = true;
           return call('ask_person', { question: 'Mac or iPhone?', replies: ['Mac.', 'iPhone', 'iPhone'] });
         }
@@ -909,7 +908,7 @@ describe('workers', () => {
         }
         if (has(tools, 'plan')) {
           steps.push('plan');
-          expect(system(turns)).toContain('437 dollars');
+          expect(given(turns)).toContain('437 dollars');
           return call('plan', { parts: ['Trip'] });
         }
         if (last(turns).includes('The work is finished')) return write('Short.');
@@ -1013,13 +1012,13 @@ describe('workers', () => {
     /** The first one asks something. The others write until the test ends. */
     const busy = scripted(async (turns, write, signal, tools) => {
       if (has(tools, 'hand_off')) {
-        systems.push(system(turns));
+        systems.push(given(turns));
         const said = turns.at(-1)!;
         if (said.role === 'tool') return write('');
         return last(turns).startsWith('Investigate') ? call('hand_off', { ask_first: '', title: 'One more', task: 'One more', difficulty: 3 }) : write('Here they are.');
       }
       if (has(tools, 'plan')) return call('plan', { parts: ['Look'] });
-      if (system(turns).includes('Job 1 of') && has(tools, 'ask_person')) return call('ask_person', { question: 'When can it run?', replies: ['Tonight', 'Tomorrow'] });
+      if (given(turns).includes('Job 1 of') && has(tools, 'ask_person')) return call('ask_person', { question: 'When can it run?', replies: ['Tonight', 'Tomorrow'] });
       await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped'))));
     });
     const start = async (many: number) => {
@@ -1095,7 +1094,7 @@ describe('workers', () => {
         }
         if (has(tools, 'plan')) return call('plan', { parts: ['Look through all of it with care', 'Write down what was found'] });
         if (has(tools, 'switch_lamp')) return turns.at(-1)!.role === 'tool' ? write('It is on.') : call('switch_lamp', {});
-        if (system(turns).includes('Lamp')) return write('The lamp is on.');
+        if (given(turns).includes('Lamp')) return write('The lamp is on.');
         await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped'))));
       });
       const home = openWith(model, undefined, { slots: 50, capabilities: [lamp] });
