@@ -1,0 +1,101 @@
+name: desktop
+on:
+  pull_request:
+    paths: ['desktop/**', '.github/workflows/desktop.yml']
+  push:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/desktop.yml']
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  CARGO_INCREMENTAL: '0'
+defaults:
+  run:
+    working-directory: desktop
+jobs:
+  linux:
+    # The packages need the C library of the system they are built on, or a newer one.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Install what the build, the packages and the test display need
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libx11-xcb-dev libxcb-xkb-dev libfontconfig-dev \
+            dpkg-dev squashfs-tools patchelf desktop-file-utils \
+            mesa-vulkan-drivers xvfb xauth xdotool x11-utils imagemagick
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - name: Make the .deb and the AppImage
+        run: |
+          desktop-file-validate packaging/linux/aero.paper.app.desktop
+          packaging/linux/package.sh "$RUNNER_TEMP/packages"
+      - name: Install the .deb and start it
+        run: |
+          sudo apt-get install -yq "$RUNNER_TEMP"/packages/*.deb
+          mkdir "$RUNNER_TEMP/shots"
+          xvfb-run -a -s '-screen 0 1280x900x24' packaging/linux/smoke.sh /usr/bin/paper-aero-desktop "$RUNNER_TEMP/shots/deb.png"
+          sudo apt-get remove -yq paper-aero-desktop
+          test ! -e /usr/bin/paper-aero-desktop
+      - name: Start the AppImage
+        env:
+          # Runs it without FUSE, which the runner may not have.
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: |
+          xvfb-run -a -s '-screen 0 1280x900x24' packaging/linux/smoke.sh "$(echo "$RUNNER_TEMP"/packages/*.AppImage)" "$RUNNER_TEMP/shots/appimage.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-shots
+          path: ${{ runner.temp }}/shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paper-aero-linux
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - run: cargo test --locked --release
+      - run: cargo build --locked --release
+      - name: Make the .zip and the installer
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          packaging/windows/package.ps1 -Output "$env:RUNNER_TEMP/packages"
+      - name: Start the app from the .zip and from the installer
+        run: packaging/windows/smoke.ps1 -Packages "$env:RUNNER_TEMP/packages"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paper-aero-windows
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - run: cargo test --locked
+      - run: cargo build --locked

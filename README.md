@@ -21,6 +21,7 @@ What it does now:
 | `core/` | The conversation, workers, notes and models. A library with one entry, `openHome()`, and no opinion on who signs in |
 | `web/projects/chat/` | The screens, as an Angular library |
 | `standalone/`, `web/projects/standalone/` | Paper Aero as an app of its own: sign-in with a passkey, and one server |
+| `desktop/` | Paper Aero for Mac, Windows and Linux, drawn with GPUI. A client of the same API as the web app. See [desktop/README.md](desktop/README.md) |
 | `e2e/` | Browser checks, and a real conversation with a real model |
 
 An app that hosts Paper Aero uses the first two and brings its own sign-in, address and models. It gives each person a folder, and that folder is the whole of their Paper Aero.

@@ -1,0 +1,232 @@
+// Copied from Maple bf8e7f35 by scripts/pull-transit.sh. Do not edit.
+//! Transit 2 design tokens: the one design system Maple and the new Just
+//! Maple client share (docs/design/transit/README.md).
+//!
+//! Values come from the One app prototype of 27 November 2026 and match
+//! `Transit 2.sketch`. `tools/codegen.sh` emits them to Swift (MapleUI),
+//! TypeScript and SCSS custom properties. The older `ui_tokens` set stays
+//! as it is until each screen moves to Transit.
+
+pub struct TransitTheme {
+    pub name: &'static str,
+    pub base: &'static str,
+    pub side: &'static str,
+    pub raised: &'static str,
+    pub float: &'static str,
+    pub photo: &'static str,
+    pub selected: &'static str,
+    pub line: &'static str,
+    pub ink: &'static str,
+    pub button: &'static str,
+    pub on_button: &'static str,
+    pub active: &'static str,
+    pub changed: &'static str,
+    pub done: &'static str,
+    pub shadow: &'static str,
+}
+
+/// Dark is the default: Maple's own warm-stone palette. Its ink is Maple's
+/// editor text colour, so moving Maple onto Transit does not dim it.
+pub const TRANSIT_THEMES: &[TransitTheme] = &[
+    TransitTheme {
+        name: "dark",
+        base: "#1c1917",
+        side: "#211e1b",
+        raised: "#262524",
+        float: "#312c27",
+        photo: "#141210",
+        selected: "#40271f",
+        line: "#39342f",
+        ink: "#f2efe9",
+        button: "#f2efe9",
+        on_button: "#1c1917",
+        active: "#e2574c",
+        changed: "#e0a93c",
+        done: "#4fb37a",
+        shadow: "0 16px 40px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.07)",
+    },
+    TransitTheme {
+        name: "light",
+        base: "#ececec",
+        side: "#e4e4e4",
+        raised: "#f6f6f6",
+        float: "#fbfbfb",
+        photo: "#8a8a8a",
+        selected: "#f0d9d3",
+        line: "#d2d2d2",
+        ink: "#141414",
+        button: "#141414",
+        on_button: "#f6f6f6",
+        active: "#a8361f",
+        changed: "#8a5a12",
+        done: "#276b44",
+        shadow: "0 12px 32px rgba(20, 20, 20, 0.16), 0 0 0 1px rgba(20, 20, 20, 0.08)",
+    },
+];
+
+/// Selection ring, focus ring and the current filmstrip frame, in both themes.
+pub const TRANSIT_MARKER: &str = "#c4493a";
+
+/// Dims what sits behind a dialog or sheet, in both themes.
+pub const TRANSIT_SCRIM: &str = "rgba(0, 0, 0, 0.5)";
+
+/// Badges, HUDs and notices drawn over the photo: a translucent dark plate
+/// with a hairline edge and light ink, the same in both themes, because a
+/// solid panel would take the photo's room.
+pub const TRANSIT_OVER_PHOTO: &[(&str, &str)] = &[
+    ("plate", "rgba(0, 0, 0, 0.6)"),
+    ("edge", "rgba(255, 255, 255, 0.15)"),
+    ("ink", "#f2efe9"),
+];
+
+/// One ink, four strengths. ink.4 is for disabled text and decoration only.
+pub const TRANSIT_INK_STEPS: &[(&str, f64)] = &[
+    ("ink_1", 1.0),
+    ("ink_2", 0.76),
+    ("ink_3", 0.64),
+    ("ink_4", 0.32),
+];
+
+pub struct TransitTypeRole {
+    pub name: &'static str,
+    pub family: &'static str,
+    pub weight: u16,
+    pub size: u16,
+    pub line_height: u16,
+    /// Letter spacing in em.
+    pub tracking: f64,
+    pub uppercase: bool,
+}
+
+const fn role(
+    name: &'static str,
+    family: &'static str,
+    weight: u16,
+    size: u16,
+    line_height: u16,
+    tracking: f64,
+) -> TransitTypeRole {
+    TransitTypeRole {
+        name,
+        family,
+        weight,
+        size,
+        line_height,
+        tracking,
+        uppercase: false,
+    }
+}
+
+pub const TRANSIT_TYPE: &[TransitTypeRole] = &[
+    role("display", "Lato", 300, 64, 68, -0.015),
+    role("display_s", "Lato", 300, 40, 44, -0.01),
+    role("title", "Lato", 300, 28, 34, 0.0),
+    role("heading", "Lato", 400, 20, 26, 0.0),
+    role("body", "Lato", 400, 17, 26, 0.0),
+    role("callout", "Lato", 400, 15, 21, 0.0),
+    role("label", "Lato", 700, 13, 16, 0.0),
+    role("caption", "Lato", 400, 13, 18, 0.0),
+    TransitTypeRole {
+        uppercase: true,
+        ..role("caps", "Lato", 900, 11, 14, 0.12)
+    },
+    role("value", "JetBrains Mono", 500, 13, 16, 0.0),
+];
+
+pub const TRANSIT_SPACE: &[u16] = &[4, 8, 12, 16, 24, 32, 48, 64, 96];
+
+pub const TRANSIT_RADIUS: &[(&str, u16)] =
+    &[("photo", 0), ("control", 8), ("panel", 14), ("pill", 999)];
+
+pub const TRANSIT_TARGET: u16 = 44;
+
+pub const TRANSIT_MOTION: &[(&str, u32, &str)] = &[
+    ("tick", 90, "cubic-bezier(0.2, 0, 0, 1)"),
+    ("move", 220, "cubic-bezier(0.2, 0, 0, 1)"),
+    ("travel", 360, "cubic-bezier(0.3, 0, 0, 1)"),
+    ("reduce", 120, "linear"),
+];
+
+/// Panorama widths in points: the folder list, one grid column and its gap,
+/// the gap between cards, then each kind of card.
+pub const TRANSIT_PANORAMA: &[(&str, u16)] = &[
+    ("folder_list", 252),
+    ("grid_column", 166),
+    ("grid_gap", 2),
+    ("card_gap", 49),
+    ("card_photo", 600),
+    ("card_memo", 620),
+    ("card_chat", 480),
+    ("card_todo", 440),
+    ("card_data", 440),
+    ("card_thread", 400),
+];
+
+/// Editor chrome in points, as the Mac editor lays it out: the adjustments panel and
+/// tool dock floating over the canvas on the right, the header capsules with the
+/// histogram in the centre, and the filmstrip rail on the left.
+pub const TRANSIT_EDITOR: &[(&str, u16)] = &[
+    ("panel_width", 320),
+    ("panel_row_inset", 14),
+    ("dock_width", 64),
+    ("dock_max_height", 520),
+    ("dock_padding", 10),
+    ("dock_item_width", 52),
+    ("dock_item_circle", 36),
+    ("dock_icon", 14),
+    ("dock_label", 9),
+    ("dock_divider", 40),
+    ("modified_dot", 5),
+    ("chrome_gap", 12),
+    ("chrome_inset", 12),
+    ("chrome_top", 64),
+    ("header_max_width", 600),
+    ("header_icon", 22),
+    ("histogram_width", 140),
+    ("histogram_height", 26),
+];
+
+/// How opaque the editor's floating glass is: the base colour at this strength.
+pub const TRANSIT_EDITOR_GLASS: f64 = 0.72;
+
+/// The editor header's histogram curves: the platform's dark-mode red, green and
+/// blue, each stroked at `TRANSIT_HISTOGRAM_STRENGTH`, as the Mac's MiniHistogram draws.
+pub const TRANSIT_HISTOGRAM: &[(&str, &str)] = &[
+    ("red", "#ff453a"),
+    ("green", "#32d74b"),
+    ("blue", "#0a84ff"),
+];
+
+pub const TRANSIT_HISTOGRAM_STRENGTH: f64 = 0.7;
+
+/// The HSL mixer's band swatches, in `stages::hsl::HUE_CENTERS_DEG` order.
+pub const TRANSIT_HSL_BANDS: &[(&str, &str)] = &[
+    ("red", "#c4493a"),
+    ("orange", "#e8a33d"),
+    ("yellow", "#e3d24a"),
+    ("green", "#3fae6a"),
+    ("aqua", "#45b6c4"),
+    ("blue", "#3b6fb0"),
+    ("purple", "#8a6bc4"),
+    ("magenta", "#c64fb0"),
+];
+
+/// Colour grading's tonal zone weights strip: the platform's dark-mode cyan, orange and
+/// yellow for the shadow, midtone and highlight curves, edge lines and handles. The
+/// curves are stroked at `TRANSIT_GRADE_ZONE_STRENGTH`; the Mac draws its highlight
+/// curve a touch stronger, at 0.90.
+pub const TRANSIT_GRADE_ZONES: &[(&str, &str)] = &[
+    ("shadows", "#64d2ff"),
+    ("midtones", "#ff9f0a"),
+    ("highlights", "#ffd60a"),
+];
+
+pub const TRANSIT_GRADE_ZONE_STRENGTH: f64 = 0.85;
+
+/// The tone curve plot's red, green and blue channel strokes, as the Mac's ProTokens
+/// curve colours; the Luma (Master) curve takes the theme's accent.
+pub const TRANSIT_TONE_CURVE: &[(&str, &str)] = &[
+    ("red", "#d1584a"),
+    ("green", "#5aa361"),
+    ("blue", "#4f7fc4"),
+];

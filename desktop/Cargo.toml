@@ -1,0 +1,26 @@
+[package]
+name = "paper-aero-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "Proprietary"
+publish = false
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["x11", "wayland", "font-kit"] }
+env_logger = { version = "0.11", default-features = false }
+futures = "0.3"
+pulldown-cmark = { version = "0.13", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["json"] }
+unicode-segmentation = "1"
+uuid = { version = "1", features = ["v4"] }
+iana-time-zone = "0.1"
+jiff = "0.2"
+
+[build-dependencies]
+embed-resource = "3"
+
+[profile.release]
+debug = "line-tables-only"
