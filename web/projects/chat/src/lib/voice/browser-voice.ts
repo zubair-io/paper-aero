@@ -1,6 +1,11 @@
 import { HttpClient, HttpErrorResponse, HttpEventType } from '@angular/common/http';
 import { inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { DeviceSpeaker, voicesLoaded } from './device-speaker';
+import { EveSpeaker } from './eve-speaker';
+import { askPatiently } from './ask-patiently';
 import type { FromListener, ToListener } from './listener-messages';
+import type { Speaker } from './speaker';
 import type { Voice, VoiceEvents } from './voice';
 
 const RATE = 16_000;
@@ -9,7 +14,10 @@ const FRAME = 512;
 const ALL_MODELS_BYTES = 74_500_000;
 
 export interface BrowserVoiceFiles {
-  /** Where the app serves the speech runtime it copied from `onnxruntime-web/dist`: `/voice/` */
+  /**
+   * Where the app serves the speech runtimes: `/voice/`. It copies them there from `onnxruntime-web/dist`
+   * and `phonon-tts/wasm`, as in the standalone app's `angular.json`.
+   */
   runtime: string;
   /** Where the server hands out the speech models: `/api/voice/models/` */
   models: string;
@@ -17,8 +25,9 @@ export interface BrowserVoiceFiles {
 
 /**
  * Speech that runs in the browser. It listens with Silero, a small model that hears when someone is
- * speaking, turns speech into words with Moonshine, and speaks with the browser's own voices. Nothing
- * leaves the device but the words. Call it where `inject` works, as when providing `PAPER_AERO`.
+ * speaking, turns speech into words with Moonshine, and speaks as Eve, a Pocket TTS voice. Until Eve has
+ * arrived, and where Eve can't run, it speaks with the browser's own voices. Nothing leaves the device
+ * but the words. Call it where `inject` works, as when providing `PAPER_AERO`.
  */
 export function browserVoice(files: BrowserVoiceFiles): Voice {
   const http = inject(HttpClient);
@@ -29,13 +38,23 @@ export function browserVoice(files: BrowserVoiceFiles): Voice {
 }
 
 class BrowserVoice implements Voice {
+  readonly credit = {
+    text: 'Eve’s voice is Pocket TTS by Kyutai, from the VCTK recordings, made smaller.',
+    links: [
+      { name: 'Pocket TTS', url: 'https://huggingface.co/kyutai/pocket-tts-without-voice-cloning' },
+      { name: 'VCTK', url: 'https://datashare.ed.ac.uk/handle/10283/3443' },
+      { name: 'CC BY 4.0', url: 'https://creativecommons.org/licenses/by/4.0/' },
+    ],
+  };
   private worker: Worker | null = null;
   private stream: MediaStream | null = null;
   private audio: AudioContext | null = null;
+  private loudspeaker: AudioContext | null = null;
+  private readonly device = new DeviceSpeaker((text) => this.events?.problem(text));
+  private eve: EveSpeaker | null = null;
+  private speaker: Speaker = this.device;
   private events: VoiceEvents | null = null;
   private speaking = 0;
-  /** Bumped by `hush`, so the ends of cancelled sentences say nothing. */
-  private generation = 0;
   private readonly arriving = new Map<string, { loaded: number; total: number }>();
 
   constructor(
@@ -48,9 +67,10 @@ class BrowserVoice implements Voice {
     this.events = events;
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser has no microphone to offer.');
     if (!('speechSynthesis' in window)) throw new Error('This browser can’t speak.');
-    // An iPhone only speaks once something was spoken straight from a tap, and stays silent without an
-    // error otherwise. The first answer comes long after the tap, so this has to happen before any wait.
-    speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+    // Both have to happen in the tap itself, before any wait.
+    DeviceSpeaker.wake();
+    this.loudspeaker = new AudioContext();
+    void this.loudspeaker.resume();
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
@@ -66,49 +86,27 @@ class BrowserVoice implements Voice {
   }
 
   say(sentence: string): void {
-    const generation = this.generation;
-    const voice = englishVoice();
-    const finished = () => {
-      if (generation !== this.generation) return;
+    // Only between two answers, so one never starts while the other still speaks.
+    if (this.speaking === 0) this.speaker = this.eve && !this.eve.isTooSlow ? this.eve : this.device;
+    this.speaking++;
+    this.speaker.say(sentence, () => {
       this.speaking--;
       this.events?.said(sentence);
       if (this.speaking === 0) this.events?.quiet();
-    };
-    this.speaking++;
-    if (!voice) {
-      // Without a voice of its own the browser may pick one that sends the words to its maker's servers.
-      this.events?.problem('This device has no English voice of its own to speak with.');
-      queueMicrotask(finished);
-      return;
-    }
-    const utterance = new SpeechSynthesisUtterance(sentence);
-    utterance.voice = voice;
-    utterance.lang = voice.lang;
-    utterance.onend = finished;
-    utterance.onerror = ({ error }) => {
-      if (generation === this.generation && error !== 'interrupted' && error !== 'canceled') {
-        this.events?.problem(`This device couldn’t speak (${error}).`);
-      }
-      finished();
-    };
-    speechSynthesis.speak(utterance);
+    });
   }
 
   hush(): void {
-    this.generation++;
     this.speaking = 0;
-    speechSynthesis.cancel();
-    // What is cancelled while paused leaves the browser paused, and then nothing speaks again.
-    speechSynthesis.resume();
+    this.speaker.hush();
   }
 
   pause(): void {
-    // On Android pausing ends the sentence, as if it had been said.
-    if (!/android/i.test(navigator.userAgent)) speechSynthesis.pause();
+    this.speaker.pause();
   }
 
   resume(): void {
-    speechSynthesis.resume();
+    this.speaker.resume();
   }
 
   end(): void {
@@ -119,6 +117,11 @@ class BrowserVoice implements Voice {
     this.stream = null;
     void this.audio?.close();
     this.audio = null;
+    this.eve?.close();
+    this.eve = null;
+    this.speaker = this.device;
+    void this.loudspeaker?.close();
+    this.loudspeaker = null;
     this.events = null;
   }
 
@@ -144,7 +147,7 @@ class BrowserVoice implements Voice {
         return this.fetchFor(message.id, message.url);
       case 'ready':
         this.arriving.clear();
-        return events.ready();
+        return void this.startSpeaking(events);
       case 'started':
         return events.speechStarted();
       case 'held':
@@ -156,6 +159,40 @@ class BrowserVoice implements Voice {
       case 'problem':
         return events.problem(message.text);
     }
+  }
+
+  /** Waits for Eve only when that takes seconds. The first time, Eve joins in once the files have arrived. */
+  private async startSpeaking(events: VoiceEvents): Promise<void> {
+    const loudspeaker = this.loudspeaker!;
+    const isCurrent = () => this.events === events;
+    const load = async () => {
+      const eve = await EveSpeaker.load(
+        loudspeaker,
+        {
+          ...this.files,
+          fetch: (url) =>
+            askPatiently(
+              () => firstValueFrom(this.http.get(url, { responseType: 'arraybuffer' })),
+              isCurrent,
+            ),
+        },
+        (unsaid) => {
+          if (!isCurrent()) return;
+          this.eve = null;
+          this.speaker = this.device;
+          unsaid.forEach(({ text, finished }) => this.device.say(text, finished));
+        },
+      );
+      if (isCurrent()) this.eve = eve;
+      else eve.close();
+    };
+    const isHere = await EveSpeaker.isHere(this.files.models);
+    if (!isCurrent()) return;
+    const arriving = load().catch((error: unknown) => {
+      if (isCurrent()) console.warn('Eve can’t speak here:', error);
+    });
+    if (isHere) await arriving;
+    if (isCurrent()) events.ready();
   }
 
   private fetchFor(id: number, url: string): void {
@@ -188,24 +225,4 @@ class BrowserVoice implements Voice {
   private tell(message: ToListener, transfer: Transferable[] = []): void {
     this.worker?.postMessage(message, transfer);
   }
-}
-
-function englishVoice(): SpeechSynthesisVoice | undefined {
-  const voices = speechSynthesis
-    .getVoices()
-    .filter(({ lang, localService }) => lang.startsWith('en') && localService);
-  return voices.find(({ default: isDefault }) => isDefault) ?? voices[0];
-}
-
-/** Chrome fills in its list of voices a moment after the page asks for it. */
-function voicesLoaded(): Promise<void> {
-  if (speechSynthesis.getVoices().length) return Promise.resolve();
-  return new Promise((resolve) => {
-    const done = () => {
-      speechSynthesis.removeEventListener('voiceschanged', done);
-      resolve();
-    };
-    speechSynthesis.addEventListener('voiceschanged', done);
-    setTimeout(done, 1500);
-  });
 }

@@ -27,6 +27,16 @@
                 "glob": "ort-wasm-simd-threaded.{jsep,asyncify}.{mjs,wasm}",
                 "input": "node_modules/onnxruntime-web/dist",
                 "output": "voice"
+              },
+              {
+                "glob": "phonon_tts_simd_bg.wasm",
+                "input": "node_modules/phonon-tts/wasm",
+                "output": "voice"
+              },
+              {
+                "glob": "THIRD_PARTY_LICENSES.md",
+                "input": "node_modules/phonon-tts",
+                "output": "voice"
               }
             ],
             "styles": ["projects/standalone/src/styles.scss"]

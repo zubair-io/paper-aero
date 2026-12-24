@@ -1,5 +1,6 @@
-import { mkdirSync, renameSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { eveModel } from './eve-model.ts';
 
 /**
  * The speech models the browser runs, at revisions that were checked. Each file is fetched from Hugging
@@ -27,7 +28,19 @@ export const VOICE_MODELS: Readonly<Record<string, { revision: string; files: re
     revision: 'e71cae966052b992a7eca6b17738916ce0eca4ec',
     files: ['onnx/model.onnx'],
   },
+  // Eve, the voice. See CREDITS.md for who made it and the licence.
+  'kyutai/pocket-tts-without-voice-cloning': {
+    revision: 'a7056f505a4a8ca72d8b5fb1440071d6f1a35739',
+    files: [
+      'languages/english_2026-10/model.gguf',
+      'languages/english_2026-10/tokenizer.json',
+      'languages/english_2026-10/embeddings/eve.safetensors',
+    ],
+  },
 };
+
+/** Made here, from the file next to it on Hugging Face. */
+const MADE = { name: /model\.gguf$/, from: 'model.safetensors', make: eveModel };
 
 const MOST_WAIT_S = 10;
 const MOST_TRIES = 4;
@@ -73,12 +86,18 @@ export class VoiceModels {
   }
 
   private async fetch(kept: string, url: string): Promise<void> {
-    const response = await this.downloadPatiently(url);
+    const isMade = MADE.name.test(url);
+    const response = await this.downloadPatiently(isMade ? url.replace(MADE.name, MADE.from) : url);
     if (!response.ok) throw new Error(`Hugging Face answered ${response.status} for ${url}`);
     mkdirSync(dirname(kept), { recursive: true, mode: 0o700 });
     const partial = `${kept}.${crypto.randomUUID()}.part`;
-    await Bun.write(partial, response);
-    renameSync(partial, kept);
+    try {
+      await Bun.write(partial, isMade ? new Response(MADE.make(response.body!)) : response);
+      renameSync(partial, kept);
+    } catch (error) {
+      rmSync(partial, { force: true });
+      throw error;
+    }
   }
 
   /** Hugging Face turns away bursts of requests, and a browser loading a model asks for several files at once. */
