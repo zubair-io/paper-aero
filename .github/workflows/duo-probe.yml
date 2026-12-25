@@ -1,0 +1,16 @@
+name: duo-probe
+on:
+  push:
+    branches: [probe/iphone-duo]
+permissions:
+  contents: read
+jobs:
+  list:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-latest, macos-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - run: sw_vers; ls -d /Applications/Xcode*; xcode-select -p; xcrun simctl list runtimes; xcrun simctl list devicetypes | grep -iE 'duo|fold|iPhone 1[78]|iPad Pro'; xcrun simctl list devices available | grep -iE '^--|duo|fold|iPad Pro'
