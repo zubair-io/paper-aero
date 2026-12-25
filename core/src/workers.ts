@@ -12,7 +12,8 @@ import { ModelError, TooLong, Unreadable, type Reply, type Tool, type Turn } fro
 import { describeNote, type Note, type Notes } from './notes.ts';
 import { MAIN, type Message, type Store } from './store.ts';
 import { describeTime } from './time.ts';
-import { fenced } from './web.ts';
+import { Refused, RUN_SCRIPT, runScript, scriptTool } from './script.ts';
+import { fenced, unfenced } from './web.ts';
 import { withoutFiles } from './workshop.ts';
 
 export type WorkerState = 'queued' | 'working' | 'needs_you' | 'done' | 'failed' | 'stopped';
@@ -286,6 +287,8 @@ const AGREE = `You wrote this piece in parts, one at a time. Read it once as a w
 - unsaid: something the piece takes as known about what the person has, uses or does, that neither the task nor their messages say. "Import your existing files" is one, if nobody said there are any. General facts about the world don't belong here.
 
 Copy the words exactly. Empty lists if there are none.`;
+
+type Make = (tool: string, input: Record<string, unknown>, gave?: Use['gave']) => Promise<{ said: string } | { capability: Capability; ask: Ask }>;
 
 /** Something new was said to this worker, so what it's writing may already be out of date. */
 class Changed extends Error {}
@@ -852,8 +855,25 @@ export class Workers {
   }
 
   private toolsOf(worker: Worker): Tool[] {
+    const inScripts = this.inScripts(worker);
+    return [...this.withoutScripts(worker), ...(inScripts.length ? [scriptTool(inScripts)] : []), ASK_PERSON];
+  }
+
+  private withoutScripts(worker: Worker): Tool[] {
     const given = this.having(worker);
-    return [...(given.some(({ readsOutside }) => readsOutside) ? [] : privateTools), ...given.flatMap(({ tools }) => tools), ASK_PERSON];
+    return [...(given.some(({ readsOutside }) => readsOutside) ? [] : privateTools), ...given.flatMap(({ tools }) => tools)];
+  }
+
+  /**
+   * The tools a script of this worker can call: those that only look, in what it was given of the person's own. What
+   * changes something is asked for one call at a time, pages of the web are read one at a time, and whoever builds can run
+   * programs anyway.
+   */
+  private inScripts(worker: Worker): string[] {
+    const given = this.having(worker);
+    if (this.handsOn(worker) || !given.some(({ isPrivate }) => isPrivate)) return [];
+    const not = new Set(given.flatMap(({ tools, acts, readsOutside, isPrivate }) => (readsOutside && !isPrivate ? tools.map(({ function: { name } }) => name) : (acts ?? []))));
+    return this.withoutScripts(worker).map(({ function: { name } }) => name).filter((name) => !not.has(name));
   }
 
   /** The characters left for this step once it was told everything else, at the size its model has right now. */
@@ -1553,6 +1573,16 @@ export class Workers {
       filesNow = next;
       return other.length ? `\n\nThat changed ${other.join(', ')}. Read ${other.length > 1 ? 'them' : 'it'} again before you change ${other.length > 1 ? 'them' : 'it'}.` : '';
     };
+    /** One call, made by itself or in a script. What needs their yes comes back as a question, and nothing has happened then. */
+    const make: Make = async (tool, input, gave) => {
+      const capability = web.find(({ tools }) => tools.some((each) => each.function.name === tool));
+      const ask = await capability?.needsYes?.(tool, input, worker);
+      if (ask && this.refusals(worker.id).includes(sameCall(tool, input))) return { said: SAID_NO };
+      if (capability && ask) return { capability, ask };
+      if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(input)}` });
+      if (capability) return { said: await capability.use(tool, input, { worker, signal, opened, linked: this.linking(worker.id), ...(gave && { gave }) }) };
+      return { said: outside ? 'You can’t use that here.' : useTool(this.store, { id: '', type: 'function', function: { name: tool, arguments: JSON.stringify(input) } }, null) };
+    };
     const most = handsOn ? HANDS_ON_ROUNDS : TOOL_ROUNDS;
     /** How often in a row nothing usable came. */
     let unread = 0;
@@ -1702,23 +1732,17 @@ export class Workers {
       }
       const results: Turn[] = [];
       for (const call of reply.toolCalls) {
-        const capability = web.find((c) => c.tools.some((tool) => tool.function.name === call.function.name));
-        const ask = await capability?.needsYes?.(call.function.name, readArguments(call), worker);
-        if (ask && this.refusals(worker.id).includes(sameCall(call.function.name, readArguments(call)))) {
-          results.push({ role: 'tool', tool_call_id: call.id, content: SAID_NO });
+        const { name } = call.function;
+        if (name === RUN_SCRIPT && offered.some((tool) => tool.function.name === RUN_SCRIPT)) {
+          results.push({ role: 'tool', tool_call_id: call.id, content: await this.script(worker, asText(readArguments(call)['script']), offered, make, signal) });
           continue;
         }
-        if (capability && ask) {
+        const came = await make(name, readArguments(call));
+        if ('ask' in came) {
           signal.throwIfAborted();
-          return { how: 'needs_yes', held: this.heldAt(position, turns, reply, raw, call.id, results, []), capability, tool: call.function.name, ask };
+          return { how: 'needs_yes', held: this.heldAt(position, turns, reply, raw, call.id, results, []), capability: came.capability, tool: name, ask: came.ask };
         }
-        if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(readArguments(call))}` });
-        const content = capability
-          ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened, linked: this.linking(worker.id) })
-          : outside
-            ? 'You can’t use that here.'
-            : useTool(this.store, call, null);
-        results.push({ role: 'tool', tool_call_id: call.id, content });
+        results.push({ role: 'tool', tool_call_id: call.id, content: came.said });
       }
       const isWork = reply.toolCalls.some(({ function: { name } }) => shop?.tools.some((tool) => tool.function.name === name) && !shop.looks?.includes(name));
       const last = results.at(-1);
@@ -1728,6 +1752,28 @@ export class Workers {
     }
     if (handsOn && this.isCall(worker, words.text)) words.backTo(UNFINISHED);
     return { how: 'finished', made };
+  }
+
+  /** Runs a script the worker wrote. Each of its calls is held to what the same call outside a script is. */
+  private async script(worker: Worker, script: string, offered: Tool[], make: Make, signal: AbortSignal): Promise<string> {
+    if (!script) return 'There was no script in that. Nothing was done.';
+    const names = this.inScripts(worker).filter((name) => offered.some((tool) => tool.function.name === name));
+    const { said, worked } = await runScript(
+      script,
+      names,
+      async (tool, input) => {
+        let gave: { said: string; worked: boolean } | null = null;
+        const came = await make(tool, input, (said, worked) => (gave = { said, worked }));
+        if ('ask' in came) throw new Refused(`${tool} needs the person’s yes, so nothing was done. Call it by itself, not in a script.`);
+        const { said, worked } = gave ?? { said: unfenced(came.said), worked: came.said !== SAID_NO };
+        if (!worked) throw new Refused(came.said);
+        return said;
+      },
+      signal,
+      worker.tz,
+    );
+    const what = worked ? 'What your script gave back' : 'What your script gave back before it failed';
+    return said ? fenced(what, said) : 'The script gave nothing back. Use return for what you want to see.';
   }
 
   /** A record can name files that were never made, and the steps after it would count on them. */

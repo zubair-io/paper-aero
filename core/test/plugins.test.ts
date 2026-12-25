@@ -418,7 +418,7 @@ describe('a worker with one', () => {
       await home.idle();
       return names.filter((name) => name !== 'ask_person');
     };
-    expect(await given(['plugin:calendar', 'web'])).toEqual(['calendar__list_events', 'calendar__add_event']);
+    expect(await given(['plugin:calendar', 'web'])).toEqual(['calendar__list_events', 'calendar__add_event', 'run_script']);
     expect((await given(['plugin:calendar', 'project:x'])).filter((name) => /__|file/.test(name))).toEqual(['read_file']);
     expect((await given([])).some((name) => name.startsWith('calendar__'))).toBe(false);
   });

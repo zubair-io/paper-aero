@@ -124,4 +124,9 @@ export interface Use {
    * the page. `more` reads other passages of the same page.
    */
   opened?: (link: string, page: string, more: (lookFor: string) => Promise<string>) => Promise<string>;
+  /**
+   * Set when a script asks. Told what came back in full and without marks around it, for the script to take apart, and
+   * whether the call worked. A capability that doesn't tell gives the script the text a model would see.
+   */
+  gave?: (said: string, worked: boolean) => void;
 }

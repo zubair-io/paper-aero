@@ -292,7 +292,9 @@ export class Plugins {
           input,
         };
       },
-      use: async (called, input, { worker, signal, approved, linked }) => {
+      use: async (called, input, { worker, signal, approved, linked, gave }) => {
+        // A script goes by what it's given, so it has to hear of a failure as one.
+        gave?.('It didn’t work.', false);
         const tool = byName.get(called);
         if (!tool) return `${row.name} has no such tool.`;
         const lacks = missing(tool, input);
@@ -312,6 +314,7 @@ export class Plugins {
           const { said, worked } = await this.client(row).call(tool.name, input, signal);
           note(worked ? 'done' : 'failed');
           if (worked) linked?.([...new Set(said.match(URLS) ?? [])].slice(0, MOST_LINKS).map((link) => link.replace(/[.,;:!?]+$/, '')));
+          gave?.(said, worked);
           const words = said.length > MOST_WORDS ? `${said.slice(0, MOST_WORDS)}… [shortened. Ask for less at a time to see the rest]` : said;
           return `${worked ? '' : 'It didn’t work. '}${fenced(`What ${row.name} gave back`, words || '(Nothing.)')}`;
         } catch (error) {
