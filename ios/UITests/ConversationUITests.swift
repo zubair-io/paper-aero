@@ -57,6 +57,9 @@ final class ConversationUITests: XCTestCase {
     let gap = app.keyboards.firstMatch.frame.minY - box.frame.maxY
     XCTAssertTrue((0..<80).contains(gap), "The box is \(gap) points above the keyboard")
     box.typeText("Hello from the phone")
+    // A busy simulator can still be typing when typeText is done, and Send would cut it short.
+    let isTyped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Hello from the phone"), object: box)
+    XCTAssertEqual(XCTWaiter.wait(for: [isTyped], timeout: 30), .completed, "The box says \(box.value ?? "nothing")")
     app.webViews.buttons["Send"].tap()
     XCTAssertTrue(app.webViews.staticTexts["Hello from the phone"].waitForExistence(timeout: 10))
     XCTAssertTrue(app.webViews.staticTexts["I’m here."].waitForExistence(timeout: 10))
