@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
@@ -11,7 +12,12 @@ interface Answer {
   /** Where to sign in first, before it can be used. */
   signIn: string | null;
   plugins: Plugin[];
+  /** The project they are shown for. Null is everywhere. */
+  project: string | null;
+  projects: { id: string; name: string }[];
   mayConnect: boolean;
+  /** Workers can make new ones here. */
+  makes: boolean;
   /** Listed on the server's computer, and not connected yet. */
   programs: { name: string; about: string }[];
 }
@@ -25,7 +31,7 @@ const RULES: { value: Rule; name: string }[] = [
 /** What you've connected for workers to use, and what each of them may do without asking. */
 @Component({
   selector: 'aero-plugins',
-  imports: [Close],
+  imports: [Close, NgTemplateOutlet],
   templateUrl: './plugins.html',
   styleUrl: './plugins.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -37,7 +43,16 @@ export class PluginsPage {
   /** This page, where signing in comes back to. */
   private readonly back = `${location.origin}${this.router.serializeUrl(this.router.createUrlTree(this.places.to('plugins')))}`;
   protected readonly rules = RULES;
+  /** Set to change what holds for work on one project instead of everywhere. */
+  private readonly project = signal(this.places.here().query['project'] ?? '');
   protected readonly all = signal<Answer | null>(null);
+  protected readonly code = signal<{
+    id: string;
+    version: number;
+    files: { name: string; text: string }[];
+  } | null>(null);
+  /** The one that is about to go, once it's pressed again. What was made here is gone for good then. */
+  protected readonly leaving = signal<string | null>(null);
   protected readonly busy = signal(false);
   protected readonly finishing = signal(false);
   protected readonly problem = signal<string | null>(null);
@@ -49,7 +64,7 @@ export class PluginsPage {
   private async open(): Promise<void> {
     const { state, code, iss, error, error_description: says } = this.places.here().query;
     if (!state) {
-      await this.act(this.http.get<Answer>(this.places.api('/plugins')));
+      await this.act(this.http.get<Answer>(this.url()));
       return;
     }
     // It works once, so it has no place in the history.
@@ -61,38 +76,86 @@ export class PluginsPage {
     this.finishing.set(false);
     if (worked) return;
     const problem = this.problem();
-    await this.act(this.http.get<Answer>(this.places.api('/plugins')));
+    await this.act(this.http.get<Answer>(this.url()));
     this.problem.update((other) => other ?? problem);
   }
 
   protected async add(form: HTMLFormElement): Promise<void> {
     const plugin = { ...Object.fromEntries(new FormData(form)), back: this.back };
-    if (await this.act(this.http.post<Answer>(this.places.api('/plugins'), plugin))) form.reset();
+    if (await this.act(this.http.post<Answer>(this.url(), plugin))) form.reset();
   }
 
   protected addProgram(program: string): void {
-    void this.act(this.http.post<Answer>(this.places.api('/plugins'), { program }));
+    void this.act(this.http.post<Answer>(this.url(), { program }));
   }
 
+  protected async show(project: string): Promise<void> {
+    this.project.set(project);
+    await this.router.navigate(this.places.to('plugins'), {
+      queryParams: { project: project || null },
+      replaceUrl: true,
+    });
+    await this.act(this.http.get<Answer>(this.url()));
+  }
+
+  protected switch({ id }: Plugin, on: string): void {
+    void this.act(this.http.put<Answer>(this.url(`/${id}/on`), { on: on ? on === 'yes' : null }));
+  }
+
+  protected nameOf(rule: Rule): string {
+    return RULES.find(({ value }) => value === rule)!.name.toLowerCase();
+  }
+
+  /** An empty rule takes the project's own pick back. */
   protected rule({ id }: Plugin, { name }: PluginTool, rule: string): void {
-    void this.act(this.http.put<Answer>(this.places.api(`/plugins/${id}/rule`), { tool: name, rule }));
+    void this.act(this.http.put<Answer>(this.url(`/${id}/rule`), { tool: name, rule: rule || null }));
   }
 
   protected look({ id }: Plugin): void {
-    void this.act(this.http.post<Answer>(this.places.api(`/plugins/${id}/look`), {}));
+    void this.act(this.http.post<Answer>(this.url(`/${id}/look`), {}));
   }
 
   protected signIn({ id }: Plugin): void {
-    void this.act(this.http.post<Answer>(this.places.api(`/plugins/${id}/sign-in`), { back: this.back }));
+    void this.act(this.http.post<Answer>(this.url(`/${id}/sign-in`), { back: this.back }));
   }
 
-  protected remove({ id }: Plugin): void {
-    void this.act(this.http.delete<Answer>(this.places.api(`/plugins/${id}`)));
+  protected remove({ id, made }: Plugin): void {
+    if (made && this.leaving() !== id) return this.leaving.set(id);
+    this.leaving.set(null);
+    void this.act(this.http.delete<Answer>(this.url(`/${id}`)));
   }
 
   protected change({ id }: Plugin, form: HTMLFormElement): void {
     const change = Object.fromEntries(new FormData(form));
-    void this.act(this.http.patch<Answer>(this.places.api(`/plugins/${id}`), change));
+    void this.act(this.http.patch<Answer>(this.url(`/${id}`), change));
+  }
+
+  protected async key({ id }: Plugin, form: HTMLFormElement): Promise<void> {
+    const { key } = Object.fromEntries(new FormData(form));
+    if (await this.act(this.http.put<Answer>(this.url(`/${id}/key`), { key }))) form.reset();
+  }
+
+  protected useVersion({ id }: Plugin, version: number): void {
+    void this.act(this.http.put<Answer>(this.url(`/${id}/version`), { version }));
+  }
+
+  /** Shows the code of one version, or puts it away again. */
+  protected async showCode({ id }: Plugin, version: number): Promise<void> {
+    if (this.code()?.id === id && this.code()?.version === version) return this.code.set(null);
+    try {
+      const { code } = await firstValueFrom(
+        this.http.get<{ code: Record<string, string> }>(
+          this.places.api(`/plugins/${id}/code?version=${version}`),
+        ),
+      );
+      this.code.set({ id, version, files: Object.entries(code).map(([name, text]) => ({ name, text })) });
+    } catch (error) {
+      this.problem.set(reason(error, 'The code couldn’t be fetched. Try once more.'));
+    }
+  }
+
+  protected day(at: number): string {
+    return new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
   }
 
   protected inWords(tool: string): string {
@@ -109,6 +172,11 @@ export class PluginsPage {
     if (!lastUsed) return 'Not used yet';
     const when = new Date(lastUsed).toLocaleDateString(undefined, { day: 'numeric', month: 'long' });
     return `Used ${used === 1 ? 'once' : `${used} times`}, last on ${when}`;
+  }
+
+  private url(path = ''): string {
+    const project = this.project();
+    return this.places.api(`/plugins${path}${project ? `?project=${encodeURIComponent(project)}` : ''}`);
   }
 
   private async act(change: Observable<Answer>): Promise<boolean> {

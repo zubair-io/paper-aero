@@ -1,5 +1,6 @@
 import { dlopen } from 'bun:ffi';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { changeOf, commandOf, firstError, noteOf, type Checked } from './check.ts';
 import type { After, Ask, Capability, Guest, House, Use } from './capability.ts';
@@ -104,6 +105,7 @@ export function describeShop(project: string | undefined, tools: string[], syste
     about: `${project ? `You work on ${project}. Your folder holds a copy of it, made from its last commit. When your work is done, the person is shown every change you made to it and decides whether it goes in, so change its files where they are, never in a second copy beside them, and leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${tools.join(', ') || 'a plain shell'}).${withPackages ? ' The packages the project has installed are in your folder too: node_modules, and the crates its Cargo.lock names. If the work needs one that isn’t there, don’t work around it: say in your record which one, so that the person can install it.' : ''}
 Build small, then run it, then build on it. Look at what a command printed before you decide it worked. Measure when a number is asked for.
 A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.${system === 'mac' ? `\n${NO_PORTS}` : ''}${system === 'mac' && tools.includes('swiftc') ? `\n${SWIFT_SHUT_IN}` : ''}`,
+    ...(project && { aboutLooking: `You can read the code of ${project}: your folder holds a copy of it, made from its last commit. You can’t change it or run anything, so say what you found and where, with the file and line.` }),
     tools: toolsFor(longestMs),
     looks: ['list_files', 'search_files', 'read_file'],
     readsOutside: false,
@@ -630,9 +632,9 @@ function seen(place: string, under = ''): string[] {
   return found;
 }
 
-async function run(line: string[], place: string, timeoutMs: number, signal: AbortSignal, withPackages = false) {
+async function run(line: string[], place: string, timeoutMs: number, signal: AbortSignal, withPackages = false, env = surroundings(place, withPackages)) {
   signal.throwIfAborted();
-  const child = Bun.spawn(line, { cwd: place, env: surroundings(place, withPackages), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true });
+  const child = Bun.spawn(line, { cwd: place, env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true });
   let late = false;
   /** Takes everything it started with it, so nothing is left running. */
   const end = () => endGroup(child.pid);
@@ -783,6 +785,26 @@ export function toolsHere(withPackages = false): string[] {
   return names.filter((name) => atHome.includes(name) || Bun.which(name, { PATH: ON_PATH.join(':') }));
 }
 
+/** How to start a program that works for nobody's folder, shut in with only its own. Null where nothing can be shut in. */
+export function alone(guest: Omit<Guest, 'isAlone'>): { line: string[]; cwd: string; env: Record<string, string> } | null {
+  const shut = findShut();
+  const { own, env } = guest;
+  return shut && { line: shut(own, `exec ${guest.line.map(quoted).join(' ')}`, ON_PATH.join(':'), [], { ...guest, isAlone: true }), cwd: own, env: { PATH: ON_PATH.join(':'), HOME: own, TMPDIR: own, LANG: 'en_US.UTF-8', ...env } };
+}
+
+/** Runs a program to its end that way, in a new and empty folder. */
+export async function tryAlone(line: string[], reads: string[], timeoutMs: number, signal: AbortSignal): Promise<{ worked: boolean; output: string }> {
+  const own = realpathSync(mkdtempSync(join(tmpdir(), 'aero-')));
+  try {
+    const launch = alone({ line, own, reads, port: null, env: {} });
+    if (!launch) return { worked: false, output: 'It can’t be shut in on this computer.' };
+    const { code, late, output } = await run(launch.line, launch.cwd, timeoutMs, signal, false, launch.env);
+    return { worked: code === 0 && !late, output: late ? `It was stopped because it took too long.\n${output}` : output };
+  } finally {
+    rmSync(own, { recursive: true, force: true });
+  }
+}
+
 let known: Shut | null = null;
 
 /** Looked for again until there is one, so it's enough to install it. */
@@ -827,7 +849,10 @@ const onLinux = (bwrap: string): Shut => (inside, command, path, reads, guest) =
 
 const onMac: Shut = (inside, command, path, reads, guest) => ['/usr/bin/sandbox-exec', '-p', macRules(inside, reads, guest), ...shell(command, path)];
 
-/** The last rule that fits is the one that counts. */
+/**
+ * The last rule that fits is the one that counts. What a program was started with, keys and all, can be read in two ways
+ * on a Mac, and either is enough, so both are shut.
+ */
 function macRules(inside: string, reads: string[], guest?: Guest): string {
   const quoted = (path: string) => JSON.stringify(path);
   const above = [inside, ...reads, ...(guest ? [guest.own, ...guest.reads] : [])].flatMap(foldersAbove);
@@ -841,7 +866,11 @@ function macRules(inside: string, reads: string[], guest?: Guest): string {
   (global-name "com.apple.system.notification_center")
   (global-name "com.apple.system.opendirectoryd.libinfo")
   (global-name "com.apple.system.opendirectoryd.membership"))
-(deny signal (target others))
+(deny signal)
+(allow signal (target same-sandbox))
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+(deny process-info-pidinfo)
+(allow process-info-pidinfo (target self))
 (deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/Network") (subpath "/private/var/folders") (subpath "/private/tmp") (subpath "/private/var/root"))
 (deny file-write*)
 (allow file-read* (literal ${quoted(realpathSync(process.execPath))}) (literal ${quoted(process.execPath)}))
@@ -851,7 +880,8 @@ function macRules(inside: string, reads: string[], guest?: Guest): string {
 (allow file-read* ${reads.map((path) => `(subpath ${quoted(path)})`).join(' ')})` : ''}${guest ? `
 (allow file-read* ${guest.reads.map((path) => `(subpath ${quoted(path)})`).join(' ')})
 (allow file-read* file-write* (subpath ${quoted(guest.own)}))${guest.port === null ? '' : `
-(allow network-outbound (remote ip "localhost:${guest.port}"))`}` : ''}`;
+(allow network-outbound (remote ip "localhost:${guest.port}"))`}${guest.isAlone ? `
+(deny process-fork)` : ''}` : ''}`;
 }
 
 function foldersAbove(path: string): string[] {

@@ -9,6 +9,8 @@ export interface Checked {
   command: string;
   /** The first error, or why it couldn't be run. */
   said: string;
+  /** It's Paper Aero's own way of trying what was made, so there is no project that says how. */
+  isOurs?: true;
 }
 
 /** A project can say here how it's checked, as a command line. */
@@ -73,7 +75,8 @@ const inCode = (command: string): string => `\`${command.replace(/^export PATH=\
 export const isNamedIn = (path: string, said: string): boolean => said.toLowerCase().includes(path.toLowerCase().split('/').slice(-2).join('/'));
 
 /** For the record of a step. Empty when there is nothing to say. */
-export function recordOf({ how, command, said }: Checked): string {
+export function recordOf({ how, command, said, isOurs }: Checked): string {
+  if (isOurs) return how === 'passed' ? `Paper Aero tried ${command} itself: it starts, and its tests pass.` : `Paper Aero tried ${command} itself, and it isn’t ready: ${said.split('\n')[0]}`;
   if (how === 'none') return '';
   const ran = `Paper Aero ran the project’s own check, ${inCode(command)}`;
   if (how === 'passed') return `${ran}, and it passed.`;
@@ -98,5 +101,5 @@ export function changeOf(before: string, after: string): string {
 }
 
 /** For the worker, to put it right. */
-export const faultOf = ({ command, said }: Checked): string =>
-  `Paper Aero ran the project's own check on your folder: ${inCode(command)}. It fails with your changes and passes without them. This came first:\n"""\n${said}\n"""`;
+export const faultOf = ({ command, said, isOurs }: Checked): string =>
+  isOurs ? `Paper Aero tried ${command} itself, and it isn't ready. This is wrong:\n"""\n${said}\n"""` : `Paper Aero ran the project's own check on your folder: ${inCode(command)}. It fails with your changes and passes without them. This came first:\n"""\n${said}\n"""`;

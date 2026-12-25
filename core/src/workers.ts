@@ -8,8 +8,10 @@ import { PUT_AWAY, RECORD, UNFINISHED, withRoomToAnswer, type Harness, type Held
 import { LATER, SteppedAside } from './lane.ts';
 import type { LaterClock } from './later.ts';
 import { HAS_TOLD } from './news.ts';
+import { Levels } from './levels.ts';
 import { ModelError, TooLong, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
 import { describeNote, type Note, type Notes } from './notes.ts';
+import { ABOUT_ROLE, heldTo, pickRole, roleIn, roleOf, type Role } from './roles.ts';
 import { MAIN, type Message, type Store } from './store.ts';
 import { describeTime } from './time.ts';
 import { Refused, RUN_SCRIPT, runScript, scriptTool } from './script.ts';
@@ -49,6 +51,11 @@ export interface Worker {
   modelName: string | null;
   why: string;
   can: string[];
+  /** The project it's for, also when it only reads up for work on that. */
+  project: string | null;
+  /** How much it may do now, and how much is set for all work like it. This one can be held to less, never get more. */
+  role: Role;
+  roleSet: Role;
   tz: string;
   at: number;
   ended: number | null;
@@ -86,7 +93,7 @@ export type WorkerUpdate =
   | { type: 'worker'; worker: Worker }
   | { type: 'part'; worker: string; position: number; from: number; text: string };
 
-type Row = Omit<Worker, 'can' | 'replies' | 'approval' | 'pages' | 'facts' | 'parts' | 'modelName'> & { can: string; replies: string; approval: string | null; held: string | null; pages: string; facts: string | null; checked: number };
+type Row = Omit<Worker, 'role' | 'roleSet' | 'can' | 'replies' | 'approval' | 'pages' | 'facts' | 'parts' | 'modelName'> & { can: string; replies: string; approval: string | null; held: string | null; pages: string; facts: string | null; checked: number };
 
 const ACTIVE = new Set<WorkerState>(['queued', 'working', 'needs_you']);
 const IS_OPEN = `state IN (${[...ACTIVE].map((state) => `'${state}'`).join(', ')})`;
@@ -293,6 +300,8 @@ type Make = (tool: string, input: Record<string, unknown>, gave?: Use['gave']) =
 /** Something new was said to this worker, so what it's writing may already be out of date. */
 class Changed extends Error {}
 
+const JUST_LOOKING = 'The person only allows looking here for now, so a worker can’t change anything with it. Tell them that if they want a change';
+
 /** Beside what a worker was given: it knows something private, so it may not look things up, even though nobody gave it anything private. */
 export const SHUT_IN = 'shut-in';
 const RULES = `You are a worker. You were handed one piece of work by an assistant that is talking to a person. You work on it alone, in the background, one part at a time. The person can read your work and talk to you.
@@ -330,6 +339,9 @@ const ASK_PERSON: Tool = {
   },
 };
 
+/** What was handed to it. Without a project, it's asked before there is any work. */
+type Given = Pick<Worker, 'can'> & Partial<Pick<Worker, 'project' | 'id'>>;
+
 interface Start {
   title: string;
   task: string;
@@ -337,6 +349,8 @@ interface Start {
   difficulty: number;
   can: string[];
   tz: string;
+  /** How much it may do, when they asked for less than is set. */
+  role?: Role;
 }
 /** What waits for another worker's report. The words are theirs, and go last in the task. */
 interface Next extends Omit<Start, 'question'> {
@@ -370,6 +384,7 @@ export class Workers {
     private readonly retryAfter: number[] = RETRY_AFTER_MS,
     private readonly runner?: Runner,
     private readonly others: OtherHarness[] = [],
+    private readonly levels = new Levels(store.db),
   ) {
     desk.onWait = (signal) => this.waitsFor(signal);
   }
@@ -424,6 +439,7 @@ export class Workers {
    */
   inTurns(can: string[]): { now: string[]; after: string[] | null } {
     const given = this.capabilities.filter(({ name }) => can.includes(name));
+    if (given.some(({ makesPlugins }) => makesPlugins)) return { now: can, after: null };
     if (!given.some(({ handsOn, isPrivate }) => handsOn && isPrivate)) return { now: can, after: null };
     const kept = this.having({ can });
     const now = given.filter((each) => !kept.includes(each)).map(({ name }) => name);
@@ -432,7 +448,7 @@ export class Workers {
 
   /** Starts the reading. The change waits for its report. `words` is all that the reader is told of the request. */
   startInTurns(input: Omit<Start, 'can'>, turns: { now: string[]; after: string[] }, words: string): Worker | string {
-    const next: Next = { title: input.title, task: input.task, difficulty: input.difficulty, can: turns.after, tz: input.tz, words };
+    const next: Next = { title: input.title, task: input.task, difficulty: input.difficulty, can: turns.after, tz: input.tz, words, ...(input.role && { role: input.role }) };
     return this.start({ ...input, title: readingFor(input.title), task: taskOf(READ_FIRST, words), difficulty: EASY, can: turns.now }, next);
   }
 
@@ -446,11 +462,13 @@ export class Workers {
   private begin(input: Start, next?: Next): Worker {
     const choice = this.desk.forWork(input.difficulty);
     const id = crypto.randomUUID();
+    // A project beside it only says what the plug-in is for.
+    const maker = this.capabilities.find(({ name, makesPlugins }) => makesPlugins && input.can.includes(name));
     this.db.transaction(() => {
       this.db
         .query(
-          `INSERT INTO workers (id, number, rev, title, task, question, state, doing, difficulty, model, why, can, tz, at, checked)
-           VALUES (?, ?, ?, ?, ?, ?, 'queued', 'Waiting to start', ?, ?, ?, ?, ?, ?, 0)`,
+          `INSERT INTO workers (id, number, rev, title, task, question, state, doing, difficulty, model, why, can, tz, at, checked, project)
+           VALUES (?, ?, ?, ?, ?, ?, 'queued', 'Waiting to start', ?, ?, ?, ?, ?, ?, 0, ?)`,
         )
         .run(
           id,
@@ -462,10 +480,12 @@ export class Workers {
           input.difficulty,
           choice.model.id,
           choice.why,
-          JSON.stringify(input.can),
+          JSON.stringify(maker ? [maker.name] : input.can),
           input.tz,
           Date.now(),
+          this.projectIn([...input.can, ...(next?.can ?? [])]),
         );
+      if (input.role) pickRole(this.levels, id, input.role);
       this.store.post({ place: id, author: 'main', text: input.task });
       if (next) this.store.saveSetting(THEN + id, JSON.stringify(next));
     })();
@@ -547,6 +567,30 @@ export class Workers {
     this.set(id, { state: 'queued', doing: 'Waiting to start', error: null, ended: null });
     this.run(id);
     return true;
+  }
+
+  /** Holds one piece of work to less than is set for it, or takes that back with null. */
+  hold(id: string, role: Role | null): boolean {
+    if (!this.get(id)) return false;
+    this.changeRoles(() => pickRole(this.levels, id, role));
+    return true;
+  }
+
+  /** Makes a change to what workers may do. Whoever it's about stops what it's doing and goes on under the new role. */
+  changeRoles(change: () => void): void {
+    const before = this.all();
+    change();
+    before.forEach(({ id, role, roleSet }) => {
+      const now = this.get(id)!;
+      if (now.role === role && now.roleSet === roleSet) return;
+      this.tellEveryone(id);
+      if (now.role !== role) this.working.get(id)?.abort(new Changed());
+    });
+  }
+
+  /** What there is, for the main conversation, with what the person allows no changes with marked as such. */
+  onOffer(): Capability[] {
+    return this.capabilities.map((each) => (roleIn(this.levels, each.project ?? null) === 'look' && (each.handsOn || each.acts?.length) ? { ...each, summary: `${each.summary}. ${JUST_LOOKING}` } : each));
   }
 
   chooseModel(id: string, model: string): boolean {
@@ -685,7 +729,7 @@ export class Workers {
   private async carryOut(worker: Worker, approval: Pending, signal: AbortSignal): Promise<boolean> {
     const { id } = worker;
     const { tool, input, answer } = approval;
-    const capability = this.capabilities.find(({ name }) => name === approval.capability);
+    const capability = this.ableIn(worker).find(({ name }) => name === approval.capability);
     this.set(id, { state: 'working' });
     if (tool) {
       const held = this.heldBy(id)!;
@@ -751,7 +795,7 @@ export class Workers {
         return true;
       }
     } catch (error) {
-      if (!signal.aborted) console.error('What was made so far couldn’t be offered:', error);
+      if (!signal.aborted && !(error instanceof ModelError)) console.error('What was made so far couldn’t be offered:', error);
     }
     return false;
   }
@@ -810,6 +854,7 @@ export class Workers {
     const most = length ? Math.min(MOST_PARTS, Math.max(1, Math.round(length / 130))) : MOST_PARTS;
     if (!this.pending(worker.id).length && this.isLookup({ ...worker, words: theirPart(worker.task) })) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]);
     const seen = this.pending(worker.id);
+    if (this.having(worker).some(({ makesPlugins }) => makesPlugins)) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]), this.applied(seen);
     this.set(worker.id, { state: 'working', doing: 'Planning the work' });
     const shop = this.filesOf(worker);
     const files = await shop?.filesFor?.(worker, [theirPart(worker.task), worker.title, worker.task]);
@@ -1162,9 +1207,7 @@ export class Workers {
     // What came in and was brought up is somebody's private words too.
     if (this.store.setting(HAS_TOLD) !== null) return true;
     const seen = this.db.query("SELECT DISTINCT can FROM workers").all() as { can: string }[];
-    // What isn't here any more counts as private, since nobody can tell.
-    const isPrivate = (name: string) => this.capabilities.every((each) => each.name !== name || each.isPrivate);
-    return seen.some((row) => (JSON.parse(row.can) as string[]).some((name) => isPrivate(name) && !can.includes(name)));
+    return seen.some((row) => (JSON.parse(row.can) as string[]).some((name) => this.isPrivate(name) && !can.includes(name)));
   }
 
   /** Where work that was given these can send words, for a person to read. Empty when it was given nothing that reaches outside. */
@@ -1174,7 +1217,12 @@ export class Workers {
   }
 
   private usesPrivate(worker: Pick<Worker, 'can'>): boolean {
-    return this.capabilities.some(({ name, isPrivate }) => isPrivate && worker.can.includes(name));
+    return worker.can.some((name) => name !== SHUT_IN && this.isPrivate(name));
+  }
+
+  /** What isn't here any more counts as private, since nobody can tell. */
+  private isPrivate(name: string): boolean {
+    return this.capabilities.every((each) => each.name !== name || each.isPrivate);
   }
 
   /** It would find the web where others do. It sees something private, so for this work the web is shut. */
@@ -1419,7 +1467,7 @@ export class Workers {
     try {
       const other = held ? null : this.otherFor(shop);
       // Nothing it was given may be missing without a word, so this one step is done the usual way then.
-      const missing = other ? given.filter((each) => each !== shop).map(({ name, label }) => label ?? name) : [];
+      const missing = other ? given.filter(({ name }) => name !== shop!.name).map(({ name, label }) => label ?? name) : [];
       const outcome = await (other && !missing.length ? other : this.own).take({
         worker,
         position,
@@ -1506,7 +1554,7 @@ export class Workers {
     const forFiles = Math.min(MOST_TOGETHER, Math.floor(space * (alone ? ONE_FILE_SHARE : FILES_SHARE)));
     const look = async (): Promise<FileNow[]> => (chosen ? shop!.filesNow!(worker, [...new Set([...chosen.change, ...chosen.make, ...chosen.read])], forFiles) : []);
     let filesNow = await look();
-    const stand = (await Promise.all(web.map((each) => each.now?.(worker, chosen && each === shop ? Math.floor(space / 5) : undefined) ?? ''))).filter(Boolean).join('\n\n');
+    const stand = (await Promise.all(web.map((each) => each.now?.(worker, chosen && each.name === shop?.name ? Math.floor(space / 5) : undefined) ?? ''))).filter(Boolean).join('\n\n');
     const standing = (room: number) => (chosen ? [stand, describeFiles(chosen, filesNow, room), OTHER_FILES].filter(Boolean).join('\n\n') : stand);
     const taskWith = (room: number) => handsOn
       ? `Do step ${position + 1} now, "${part.title}", with your tools. ${standing(room)}\n\nRun what you make. When the step really works, or you have tried hard and it doesn't, stop using tools.`
@@ -1795,7 +1843,7 @@ export class Workers {
   private async checkedBy(worker: Worker, given: Capability[], position: number, doing: string, signal: AbortSignal): Promise<{ record: string; fault: string } | null> {
     const shop = given.find(({ check }) => check);
     if (!shop) return null;
-    this.set(worker.id, { doing: `${doing}. Running the project’s own check` });
+    this.set(worker.id, { doing: `${doing}. ${shop.checking ?? 'Running the project’s own check'}` });
     const checked = await shop.check!(worker, signal);
     signal.throwIfAborted();
     if (!checked) return null;
@@ -1860,7 +1908,7 @@ export class Workers {
     const refused = this.refusals(worker.id).length ? ` ${TURNED_DOWN}` : '';
     const form = worker.task.startsWith(READ_FIRST) ? SHORT_READ : this.handsOn(worker) ? SHORT_BUILT : SHORT;
     const choice = this.choice(worker);
-    const change = this.having(worker).some(({ whenDone }) => whenDone) ? ` ${SHORT_CHANGE}` : '';
+    const change = this.having(worker).some(({ whenDone, onlyLooks }) => whenDone && !onlyLooks) ? ` ${SHORT_CHANGE}` : '';
     const turns: Turn[] = [
       { role: 'system', content: this.background(worker) },
       {
@@ -1962,11 +2010,17 @@ export class Workers {
    * and is wrong. Whoever sees something private can't: a page could talk it into putting that in a search. And whoever sees a
    * project of theirs gets nothing at all with words from outside in it.
    */
-  private having(worker: Pick<Worker, 'can'>): Capability[] {
+  private having(worker: Given): Capability[] {
+    const isOn = this.ableIn(worker);
+    return this.keptApart(worker).flatMap((each) => isOn.find(({ name }) => name === each.name) ?? []);
+  }
+
+  /** By everything it was given. What was switched off or taken away since may have told it something private already. */
+  private keptApart(worker: Given): Capability[] {
     const builds = this.handsOn(worker);
     const given = this.capabilities.filter(({ name }) => worker.can.includes(name));
     if (worker.can.includes(SHUT_IN) || given.some(({ isPrivate, readsOutside }) => isPrivate && !readsOutside)) return given.filter(({ readsOutside }) => !readsOutside);
-    if (given.some(({ isPrivate }) => isPrivate)) return given.filter(({ isPrivate, readsOutside }) => isPrivate || !readsOutside);
+    if (this.usesPrivate(worker)) return given.filter(({ isPrivate, readsOutside }) => isPrivate || !readsOutside);
     return this.capabilities.filter((each) => given.includes(each) || (builds && each.readsOutside && !each.isPrivate));
   }
 
@@ -1975,8 +2029,22 @@ export class Workers {
     return tools.filter((tool) => !spent.includes(tool.function.name));
   }
 
-  private handsOn(worker: Pick<Worker, 'can'>): boolean {
-    return this.capabilities.some(({ name, handsOn }) => handsOn && worker.can.includes(name));
+  /** What there is, the way the person set it for the project this work is for. */
+  private ableIn({ id, project }: Partial<Pick<Worker, 'project' | 'id'>>): Capability[] {
+    if (project === undefined) return this.capabilities;
+    const able = this.capabilities.flatMap((each) => (each.within ? (each.within(project) ?? []) : [each]));
+    if (id === undefined) return able;
+    const now = () => roleOf(this.levels, { id, project });
+    const role = now();
+    return able.flatMap((each) => heldTo(each, role, now) ?? []);
+  }
+
+  private projectIn(can: string[]): string | null {
+    return this.capabilities.find(({ name, project }) => project && can.includes(name))?.project ?? null;
+  }
+
+  private handsOn(worker: Given): boolean {
+    return this.ableIn(worker).some(({ name, handsOn }) => handsOn && worker.can.includes(name));
   }
 
   /** How many characters fit in this worker's model, leaving space for what it writes. */
@@ -1997,6 +2065,7 @@ export class Workers {
     return [
       RULES,
       web.length ? web.map(({ about }) => about).join('\n') : "You can't open web pages or run anything. You work from what you know and what is in the conversation.",
+      ABOUT_ROLE[roleOf(this.levels, worker)],
       this.keptIn(worker) ? KEPT_IN : '',
       alone ? ONLY_THEIR_WORDS : '',
       `It is ${describeTime(new Date(), worker.tz)}.`,
@@ -2100,7 +2169,7 @@ export class Workers {
     const name = this.db.query('SELECT name FROM models WHERE id = ?').get(row.model) as { name: string } | null;
     const { held: _, approval, ...plain } = row;
     const doing = row.state === 'working' && this.inLine.has(row.id) ? `${row.doing}. Waiting for its turn with the model` : row.doing;
-    return { ...plain, doing, approval: approval ? shown(JSON.parse(approval) as Pending) : null, can: JSON.parse(row.can) as string[], replies: JSON.parse(row.replies) as string[], pages: JSON.parse(row.pages) as string[], facts: row.facts === null ? null : (JSON.parse(row.facts) as Fact[]), modelName: name?.name ?? null, parts: parts as Part[] };
+    return { ...plain, doing, role: roleOf(this.levels, row), roleSet: roleIn(this.levels, row.project), approval: approval ? shown(JSON.parse(approval) as Pending) : null, can: JSON.parse(row.can) as string[], replies: JSON.parse(row.replies) as string[], pages: JSON.parse(row.pages) as string[], facts: row.facts === null ? null : (JSON.parse(row.facts) as Fact[]), modelName: name?.name ?? null, parts: parts as Part[] };
   }
 }
 

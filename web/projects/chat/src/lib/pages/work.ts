@@ -20,6 +20,8 @@ import { Replies } from '../chat/replies';
 import { Said } from '../chat/said';
 import { describeState } from '../chat/work-state';
 import { Conversation } from '../core/conversation';
+import { mayOf, upTo } from '../core/roles';
+import type { Role, Worker } from '../core/types';
 import { Close } from './close';
 
 const NEAR_END = 120;
@@ -53,6 +55,8 @@ export class Work {
     const unsent = this.conversation.unsent().filter(({ message }) => message.place === this.id());
     return toLines(this.conversation.messages(this.id()), unsent, [], new Date()).slice(1);
   });
+  protected readonly mayOf = mayOf;
+  protected readonly upTo = upTo;
   protected readonly gone = signal(false);
   protected readonly copied = signal(false);
   private followEnd = false;
@@ -80,6 +84,10 @@ export class Work {
 
   protected resized(): void {
     if (this.followEnd) this.toEnd();
+  }
+
+  protected hold(work: Worker, role: string): void {
+    void this.conversation.holdWorker(work, role as Role);
   }
 
   protected async copy(): Promise<void> {

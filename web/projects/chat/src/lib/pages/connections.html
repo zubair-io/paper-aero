@@ -5,6 +5,24 @@
     <p role="alert">{{ words }}</p>
   }
   @if (all(); as all) {
+    @if (all.mayAdd) {
+      <section aria-label="Workers">
+        <h2>Workers</h2>
+        <label class="harness">
+          Workers may
+          <select #role [disabled]="busy()" (change)="hold(null, role.value)">
+            @for (each of roles; track each.id) {
+              <option [value]="each.id" [selected]="each.id === all.everywhere.role">{{ each.may }}</option>
+            }
+          </select>
+        </label>
+        <p class="quiet explain">
+          This holds for everything they do. A project can have its own, and one piece of work can be held to
+          less. Whatever you pick, a change to a project only goes in with your yes.
+        </p>
+      </section>
+    }
+
     <section aria-label="Computers">
       <h2>Computers</h2>
       <ul>
@@ -68,6 +86,39 @@
 
     <section aria-label="Projects">
       <h2>Projects</h2>
+      @if (all.mayAdd && home()?.works) {
+        <div class="everywhere" role="group" aria-label="In every project">
+          <b>In every project</b>
+          <span>A project can have its own instead.</span>
+          @if (all.harnesses.length || all.everywhere.harness) {
+            <label class="harness">
+              Coding is done by
+              <select #harness [disabled]="busy()" (change)="pick(null, harness.value)">
+                <option value="" [selected]="!all.everywhere.harness">Paper Aero</option>
+                @for (each of all.harnesses; track each.id) {
+                  <option
+                    [value]="each.id"
+                    [disabled]="!!each.why"
+                    [selected]="each.id === all.everywhere.harness"
+                  >
+                    {{ each.label }}
+                  </option>
+                }
+              </select>
+            </label>
+          }
+          <label class="harness">
+            A command may run for
+            <select #minutes [disabled]="busy()" (change)="allow(null, minutes.value)">
+              @for (each of this.minutes; track each) {
+                <option [value]="each" [selected]="each === all.everywhere.minutes">
+                  {{ each }} minutes
+                </option>
+              }
+            </select>
+          </label>
+        </div>
+      }
       <ul>
         @for (project of all.projects; track project.id) {
           <li>
@@ -86,12 +137,15 @@
                 <label class="harness">
                   Coding is done by
                   <select #harness [disabled]="busy()" (change)="pick(project, harness.value)">
-                    <option value="" [selected]="!project.harness">Paper Aero</option>
+                    <option [value]="asEverywhere" [selected]="!project.own.harness">
+                      As everywhere: {{ harnessName(all.everywhere.harness) }}
+                    </option>
+                    <option value="" [selected]="project.own.harness && !project.harness">Paper Aero</option>
                     @for (each of all.harnesses; track each.id) {
                       <option
                         [value]="each.id"
                         [disabled]="!!each.why"
-                        [selected]="each.id === project.harness"
+                        [selected]="project.own.harness && each.id === project.harness"
                       >
                         {{ each.label }}
                       </option>
@@ -111,8 +165,13 @@
                 <label class="harness">
                   A command may run for
                   <select #minutes [disabled]="busy()" (change)="allow(project, minutes.value)">
-                    @for (each of [2, 10, 30, 60]; track each) {
-                      <option [value]="each" [selected]="each === project.minutes">{{ each }} minutes</option>
+                    <option [value]="asEverywhere" [selected]="!project.own.minutes">
+                      As everywhere: {{ all.everywhere.minutes }} minutes
+                    </option>
+                    @for (each of this.minutes; track each) {
+                      <option [value]="each" [selected]="project.own.minutes && each === project.minutes">
+                        {{ each }} minutes
+                      </option>
                     }
                   </select>
                 </label>
@@ -130,6 +189,28 @@
                     there, and it has no network.</span
                   >
                 }
+              }
+              @if (all.mayAdd) {
+                <label class="harness">
+                  Workers may
+                  <select #role [disabled]="busy()" (change)="hold(project, role.value)">
+                    <option [value]="asEverywhere" [selected]="!project.own.role">
+                      As everywhere: {{ mayOf(all.everywhere.role) }}
+                    </option>
+                    @for (each of roles; track each.id) {
+                      <option [value]="each.id" [selected]="project.own.role && each.id === project.role">
+                        {{ each.may }}
+                      </option>
+                    }
+                  </select>
+                </label>
+                <a
+                  class="next"
+                  [routerLink]="places.to('plugins')"
+                  [queryParams]="{ project: project.id }"
+                  [attr.aria-label]="'Plug-ins for ' + project.name"
+                  >Plug-ins for this project</a
+                >
               }
             </div>
             @for (place of project.places; track place.computer) {

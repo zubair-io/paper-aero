@@ -24,13 +24,25 @@ li {
   }
   select {
     flex: none;
-    width: 140px;
+    width: 188px;
     height: 44px;
   }
   .go {
     flex: none;
     padding: 0 20px;
   }
+}
+
+.where {
+  display: block;
+  select {
+    width: auto;
+    margin-left: 12px;
+  }
+}
+
+form .go {
+  padding: 0 20px;
 }
 
 .again {
@@ -44,4 +56,15 @@ li {
     font: var(--transit-callout-font);
     color: var(--accent);
   }
+}
+
+pre {
+  max-height: 60vh;
+  margin: 0 0 16px;
+  overflow: auto;
+  font:
+    13px / 20px 'JetBrains Mono',
+    ui-monospace,
+    monospace;
+  color: var(--transit-ink-1);
 }

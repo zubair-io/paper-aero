@@ -47,6 +47,9 @@ export interface Approval {
   no: string;
 }
 
+/** How much a worker may do: only look, act after a yes each time, or as each thing it uses is set. */
+export type Role = 'look' | 'ask' | 'set';
+
 export interface Worker {
   id: string;
   number: number;
@@ -70,6 +73,9 @@ export interface Worker {
   at: number;
   ended: number | null;
   basis: string;
+  /** How much it may do, and how much is set for all work like it. */
+  role: Role;
+  roleSet: Role;
   parts: Part[];
 }
 
@@ -191,6 +197,10 @@ export interface PluginTool {
   readsOnly: boolean;
   destroys: boolean;
   rule: Rule;
+  /** The rule was picked for the project that is shown. */
+  ownRule: boolean;
+  /** The rule where no project has its own. */
+  generalRule: Rule;
   changed: boolean;
 }
 
@@ -203,6 +213,15 @@ export interface Plugin {
   /** Null when it wasn't signed in to. "more" is when it wants to be allowed more than it was. */
   signIn: 'in' | 'ended' | 'more' | null;
   tools: PluginTool[];
+  isOn: boolean;
+  /** That was picked for the project that is shown. */
+  ownOn: boolean;
+  /** For one that was made here: which version is in use, and all there are, newest first. */
+  made: { number: number; versions: { number: number; at: number; worker: string }[] } | null;
+  /** It can't be used before its key is typed in. */
+  needsKey: boolean;
+  /** Whether it's on where no project has its own pick. */
+  generalOn: boolean;
   used: number;
   lastUsed: number | null;
 }
@@ -229,6 +248,10 @@ export interface KnownProject {
   harness: string;
   /** How many minutes a worker's command may run on it. */
   minutes: number;
+  /** How much workers may do in work on it. */
+  role: Role;
+  /** Which of those were picked for this project. The others are as they are everywhere. */
+  own: { harness: boolean; minutes: boolean; role: boolean };
   /** Whether work on it may use what is installed for it on this computer. */
   packages: boolean;
   places: { computer: string; folder: string; works: boolean; why: string | null; fromSettings: boolean }[];
@@ -253,6 +276,8 @@ export interface Connected {
   mayLetIn: boolean;
   computers: Computer[];
   projects: KnownProject[];
+  /** What holds for projects without a pick of their own. */
+  everywhere: { harness: string; minutes: number; role: Role };
   /** Other harnesses that are set up here, with why one can't be used, if so. */
   harnesses: { id: string; label: string; about: string; why: string | null }[];
   data: DataSource[];

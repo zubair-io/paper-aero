@@ -70,7 +70,7 @@ export async function runScript(script: string, names: string[], use: (tool: str
         if (running.aborted) return;
         listen();
         child.send(answer);
-      }, reject);
+      }).catch(reject);
     },
   });
   void child.exited.then(() => stop('it ended by itself.'));
@@ -91,6 +91,15 @@ export async function runScript(script: string, names: string[], use: (tool: str
 }
 
 function fieldsIn(text: string): Fields {
-  const input: unknown = JSON.parse(text);
+  const input = parsed(text);
   return input && typeof input === 'object' && !Array.isArray(input) ? (input as Fields) : {};
+}
+
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    // A script can put something of its own in the place of what writes this.
+    throw new Refused('That isn’t input a tool can read.');
+  }
 }

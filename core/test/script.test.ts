@@ -50,6 +50,7 @@ describe('a script', () => {
   test('hears that a call was refused, and keeps what it logged before', async () => {
     const no = async () => Promise.reject(new Refused('not that'));
     expect(await run('return await tools.look().catch((error) => error.message)', no)).toEqual({ said: 'not that', worked: true });
+    expect(await run('JSON.stringify = () => "{"; return await tools.look().catch((error) => error.message)')).toEqual({ said: 'That isn’t input a tool can read.', worked: true });
     expect(await run('console.log("so far"); await tools.look();', no)).toMatchObject({ said: 'so far\nThe script stopped: not that', worked: false });
   });
 

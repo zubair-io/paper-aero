@@ -124,6 +124,11 @@ function mainTools(capabilities: Capability[], workers: Worker[]): Tool[] {
           difficulty: { type: 'integer', minimum: 1, maximum: 5, description: `How clever the worker must be: ${MODEL_RATINGS}` },
           ...(capabilities.length
             ? {
+                may: {
+                  type: 'string',
+                  enum: ['as_set', 'ask_first', 'only_look'],
+                  description: 'only_look when they said to change nothing or only to look. ask_first when they want to be asked before each thing it does. Otherwise as_set, which is what they set themselves',
+                },
                 needs: {
                   type: 'array',
                   items: { type: 'string', enum: capabilities.map(({ name }) => name) },

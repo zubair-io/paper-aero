@@ -17,7 +17,7 @@ import { reason } from '../core/reason';
 import type { Worker } from '../core/types';
 
 interface Line {
-  kind: '' | 'added' | 'gone' | 'file' | 'place';
+  kind: '' | 'words' | 'added' | 'gone' | 'file' | 'place';
   text: string;
 }
 
@@ -87,7 +87,7 @@ function toLines(detail: string): Line[] {
       inPlace = false;
       return [{ kind: 'file', text: text.slice('diff --git a/'.length).split(' b/')[0]! }];
     }
-    if (!inFile) return [{ kind: '', text }];
+    if (!inFile) return [{ kind: 'words', text }];
     if (text.startsWith('@@')) inPlace = true;
     // The name is above already, and git's own numbers say nothing here.
     if (!inPlace) return /^(index|---|\+\+\+) /.test(text) ? [] : [{ kind: 'place', text }];

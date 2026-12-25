@@ -4,9 +4,11 @@ import { basename, join, sep } from 'node:path';
 import type { Capability } from './capability.ts';
 import type { Answers, Computers, LentProject, OtherComputer, Task } from './computers.ts';
 import { asText } from './form.ts';
+import type { Levels } from './levels.ts';
 import { systemHere } from './here.ts';
 import { ModelError, type Tool } from './model.ts';
 import { projectAt, remoteOf } from './project.ts';
+import { hasOwnRole, pickRole, roleIn, type Role } from './roles.ts';
 import type { Worker } from './workers.ts';
 import { asRun, canShut, carryOut, describeShop, isSeveral, SWIFT_SHUT_IN, toolsHere, TOO_OLD, workshop, type Shop } from './workshop.ts';
 
@@ -38,6 +40,10 @@ export interface KnownProject {
   harness: string;
   /** How many minutes a worker's command may run on this computer. */
   minutes: number;
+  /** How much workers may do in work on it. */
+  role: Role;
+  /** Which of those were picked for this project. The others are as they are everywhere. */
+  own: { harness: boolean; minutes: boolean; role: boolean };
   /** Whether work on it may use the packages and compilers that are installed on this computer. */
   packages: boolean;
 }
@@ -62,8 +68,8 @@ export const HOME = 'home';
 export const NOT_ON = 'Projects aren’t switched on here.';
 export const NO_WALLS = 'Commands can’t be shut in on this computer, so workers can’t change projects here. Linux needs bubblewrap for that.';
 
-const HARNESS = 'harness ';
-const MINUTES = 'minutes ';
+const HARNESS = 'harness';
+const MINUTES = 'minutes';
 const PACKAGES = 'packages ';
 /** How long a command of a worker may run. The first is for a project where nothing was picked. */
 export const MAY_RUN = [2, 10, 30, 60];
@@ -96,6 +102,7 @@ export class Projects {
     private readonly computers: Computers,
     private readonly options: ProjectsOptions | null,
     private readonly name: string,
+    private readonly levels: Levels,
   ) {
     const listed = (options?.listed ?? []).flatMap((folder) => projectAt(folder) ?? []);
     db.transaction(() => {
@@ -124,7 +131,7 @@ export class Projects {
     this.refresh();
     const others = this.computers.all();
     const places = this.places();
-    return this.rows().map((row) => ({ ...row, harness: this.harnessOf(row.id), minutes: this.minutesOf(row.id), packages: this.mayUsePackages(row.id), places: places.filter(({ project }) => project === row.id).map((place) => this.about(place, others)) }));
+    return this.rows().map((row) => ({ ...row, harness: this.harnessOf(row.id), minutes: this.minutesOf(row.id), role: roleIn(this.levels, row.id), own: { harness: this.levels.own(row.id, HARNESS) !== null, minutes: this.levels.own(row.id, MINUTES) !== null, role: hasOwnRole(this.levels, row.id) }, packages: this.mayUsePackages(row.id), places: places.filter(({ project }) => project === row.id).map((place) => this.about(place, others)) }));
   }
 
   /** Projects in the folders that may be looked in, that aren't there yet. */
@@ -155,44 +162,65 @@ export class Projects {
     this.refresh();
   }
 
-  /** Picks what does the steps of work on a project. Empty for Paper Aero's own way. */
-  use(id: string, harness: string): void {
-    this.pick(HARNESS, id, harness);
+  /** What holds for projects that have no pick of their own. */
+  everywhere(): { harness: string; minutes: number; role: Role } {
+    return { harness: this.harnessOf(null), minutes: this.minutesOf(null), role: roleIn(this.levels, null) };
   }
 
-  /** Picks how long a command may run in work on a project. */
-  allow(id: string, minutes: number): void {
-    if (!MAY_RUN.includes(minutes)) throw new ProjectProblem(`Pick one of ${MAY_RUN.join(', ')} minutes.`);
-    this.pick(MINUTES, id, minutes === MAY_RUN[0] ? '' : String(minutes));
+  /** Picks what does the steps of work, on one project or on all of them. Empty is Paper Aero's own way, and null takes the pick back. */
+  use(id: string | null, harness: string | null): void {
+    this.pick(id, HARNESS, harness);
+  }
+
+  /** Picks how long a command may run in work on one project, or on all of them. Null takes the pick back. */
+  allow(id: string | null, minutes: number | null): void {
+    if (minutes !== null && !MAY_RUN.includes(minutes)) throw new ProjectProblem(`Pick one of ${MAY_RUN.join(', ')} minutes.`);
+    this.pick(id, MINUTES, minutes === null ? null : String(minutes));
+  }
+
+  /** Picks how much workers may do in work on one project, or in all work. Null takes the pick back. */
+  hold(id: string | null, role: Role | null): void {
+    if (id !== null && !this.has(id)) throw new ProjectProblem('That project isn’t there any more.');
+    pickRole(this.levels, id, role);
   }
 
   /** Lets work on a project use its installed packages and the compilers in the person's home, or takes that back. */
   share(id: string, packages: boolean): void {
-    this.pick(PACKAGES, id, packages ? 'yes' : '');
-  }
-
-  private pick(what: string, id: string, value: string): void {
-    if (!this.rows().some((row) => row.id === id)) throw new ProjectProblem('That project isn’t there any more.');
-    if (value && !this.places(HOME).some(({ project }) => project === id)) throw new ProjectProblem('That only works for a project on the computer Paper Aero runs on.');
-    this.db.query('DELETE FROM settings WHERE name = ?').run(what + id);
-    if (value) this.db.query('INSERT INTO settings VALUES (?, ?)').run(what + id, value);
+    this.checkIsHere(id, packages);
+    this.db.query('DELETE FROM settings WHERE name = ?').run(PACKAGES + id);
+    if (packages) this.db.query("INSERT INTO settings VALUES (?, 'yes')").run(PACKAGES + id);
     this.refresh();
   }
 
-  private harnessOf(id: string): string {
-    return this.picked(HARNESS, id) ?? '';
+  private pick(id: string | null, what: string, value: string | null): void {
+    if (id !== null) this.checkIsHere(id, Boolean(value));
+    this.levels.pick(id, what, value);
+    this.refresh();
   }
 
-  private minutesOf(id: string): number {
-    return Number(this.picked(MINUTES, id) ?? MAY_RUN[0]);
+  private checkIsHere(id: string, onThisComputer: boolean): void {
+    if (!this.has(id)) throw new ProjectProblem('That project isn’t there any more.');
+    if (onThisComputer && !this.places(HOME).some(({ project }) => project === id)) throw new ProjectProblem('That only works for a project on the computer Paper Aero runs on.');
+  }
+
+  names(): Pick<KnownProject, 'id' | 'name'>[] {
+    return this.rows().map(({ id, name }) => ({ id, name }));
+  }
+
+  has(id: string): boolean {
+    return this.rows().some((row) => row.id === id);
+  }
+
+  private harnessOf(id: string | null): string {
+    return this.levels.nearest(id, HARNESS) ?? '';
+  }
+
+  private minutesOf(id: string | null): number {
+    return Number(this.levels.nearest(id, MINUTES) ?? MAY_RUN[0]);
   }
 
   private mayUsePackages(id: string): boolean {
-    return this.picked(PACKAGES, id) === 'yes';
-  }
-
-  private picked(what: string, id: string): string | undefined {
-    return (this.db.query('SELECT value FROM settings WHERE name = ?').get(what + id) as { value: string } | null)?.value;
+    return this.db.query('SELECT 1 FROM settings WHERE name = ?').get(PACKAGES + id) !== null;
   }
 
   /** The folder itself is left as it is. */
@@ -266,7 +294,9 @@ export class Projects {
         const shop = this.shops.get(folder);
         return computer === HOME && typeof shop === 'object' ? shop.house!(worker) : null;
       },
-      harness: this.harnessOf(id),
+      project: id,
+      // What holds for every project is about the ones here. On another computer only Paper Aero's own way works.
+      harness: there ? (this.levels.own(id, HARNESS) ?? '') : this.harnessOf(id),
       receipt: async (worker) => {
         const own = await this.have(at(worker), worker, { do: 'receipt' });
         const tried = this.tried.get(worker.id)?.splice(0) ?? [];
@@ -370,7 +400,8 @@ export class Projects {
     this.db.query('DELETE FROM project_places WHERE computer = ? AND folder = ?').run(computer, folder);
     this.db.query('DELETE FROM projects WHERE id NOT IN (SELECT project FROM project_places)').run();
     const unused = this.db.query('DELETE FROM settings WHERE substr(name, 1, length(?1)) = ?1 AND substr(name, length(?1) + 1) NOT IN (SELECT id FROM projects)');
-    [HARNESS, MINUTES, PACKAGES].forEach((what) => unused.run(what));
+    unused.run(PACKAGES);
+    this.levels.tidy();
   }
 
   /** Workers are given a project by its name, so no two have the same. */

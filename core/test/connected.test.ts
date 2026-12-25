@@ -29,6 +29,7 @@ interface Answer {
   mayAdd: boolean;
   computers: Computer[];
   projects: KnownProject[];
+  everywhere: { harness: string; minutes: number; role: string };
   data: DataSource[];
 }
 
@@ -102,11 +103,38 @@ describe('what is connected', () => {
     expect((await ask('PUT', `/projects/${id}/minutes`, { minutes: 30 })).status).toBe(200);
     expect((await all()).projects[0]!.minutes).toBe(30);
     if (canShut()) expect(told()).toContain('stopped after 30 minutes');
-    for (const minutes of [0, 31, 600, 'x', null]) expect((await ask('PUT', `/projects/${id}/minutes`, { minutes })).status).toBe(422);
+    for (const minutes of [0, 31, 600, 'x']) expect((await ask('PUT', `/projects/${id}/minutes`, { minutes })).status).toBe(422);
     expect((await ask('PUT', '/projects/nothing/minutes', { minutes: 30 })).ok).toBe(false);
     expect((await all()).projects[0]!.minutes).toBe(30);
     await ask('DELETE', `/projects/${id}/places/home`);
-    expect(home.store.db.query("SELECT count(*) AS n FROM settings WHERE name LIKE 'minutes %'").get()).toEqual({ n: 0 });
+    expect(home.store.db.query('SELECT count(*) AS n FROM choices').get()).toEqual({ n: 0 });
+    home.close();
+  });
+
+  test('what is picked for everything holds for every project that has no pick of its own', async () => {
+    const within = realpathSync(folder());
+    const { all, ask, home } = open({ within: [within] });
+    for (const name of ['boat', 'engine']) await ask('POST', '/projects', { folder: repository(join(within, name)) });
+    const minutes = async () => (await all()).projects.map((project) => [project.minutes, project.own.minutes]);
+    const { id } = (await all()).projects[1]!;
+    expect((await all()).everywhere).toEqual({ harness: '', minutes: 2, role: 'set' });
+    expect((await ask('PUT', '/everywhere/minutes', { minutes: 30 })).status).toBe(200);
+    expect(await minutes()).toEqual([[30, false], [30, false]]);
+    // Its own pick stays, also when it's the same as what everything starts with.
+    await ask('PUT', `/projects/${id}/minutes`, { minutes: 2 });
+    await ask('PUT', '/everywhere/minutes', { minutes: 60 });
+    expect(await minutes()).toEqual([[60, false], [2, true]]);
+    const told = () => home.projects.capabilities().map(({ tools }) => /stopped after (\d+) minutes/.exec(tools.find((tool) => tool.function.name === 'run')!.function.description!)![1]);
+    if (canShut()) expect(told()).toEqual(['60', '2']);
+    await ask('PUT', `/projects/${id}/minutes`, { minutes: null });
+    expect(await minutes()).toEqual([[60, false], [60, false]]);
+    home.projects.use(null, 'pi');
+    home.projects.use(id, '');
+    expect((await all()).projects.map(({ harness, own }) => [harness, own.harness])).toEqual([['pi', false], ['', true]]);
+    if (canShut()) expect(home.projects.capabilities().map(({ harness }) => harness)).toEqual(['pi', '']);
+    expect((await ask('PUT', '/everywhere/harness', { harness: 'made-up' })).status).toBe(400);
+    expect((await ask('PUT', '/everywhere/packages', { packages: true })).status).toBe(404);
+    expect((await ask('PUT', '/everywhere/minutes', { minutes: 2 }, guest)).status).toBe(403);
     home.close();
   });
 

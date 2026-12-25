@@ -13,6 +13,7 @@ import type { Notes } from './notes.ts';
 import type { Notices } from './notices.ts';
 import { isRule, PluginProblem, type Plugins } from './plugins.ts';
 import { ProjectProblem, type Projects } from './projects.ts';
+import { isRole, type Role } from './roles.ts';
 import { MAIN, MissingFile, type Store } from './store.ts';
 import type { VoiceModels } from './voice-models.ts';
 import type { Workers } from './workers.ts';
@@ -54,6 +55,8 @@ export interface Parts {
   computers: Computers;
   connected: Connected;
   harnesses: OtherHarness[];
+  /** Whether workers can make plug-ins here. */
+  makesPlugins: boolean;
   voiceModels: VoiceModels;
   notices: Notices;
   news: News;
@@ -77,7 +80,7 @@ export interface Handler {
   disconnect(device: string): void;
 }
 
-export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, voiceModels, notices, news, announce, listen }: Parts): Handler {
+export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins, voiceModels, notices, news, announce, listen }: Parts): Handler {
   const streams = new Map<string, Set<() => void>>();
   return {
     disconnect(device) {
@@ -186,11 +189,11 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
     if (/^\w+ \/notes/.test(key)) return aboutNotes(request, key);
     if (/^\w+ \/workers/.test(key)) return aboutWorkers(request, key);
     if (/^\w+ \/(models|connections|defaults)/.test(key)) return aboutModels(request, key, device);
-    if (/^\w+ \/plugins/.test(key)) return aboutPlugins(request, key, device);
+    if (/^\w+ \/plugins/.test(key)) return aboutPlugins(request, url, key, device);
     if (/^\w+ \/(notices|looking)$/.test(key)) return aboutNotices(request, key, device);
     if (/^\w+ \/laters/.test(key)) return aboutLaters(key);
     if (/^\w+ \/computers\/me\b/.test(key)) return thisComputer(request, url, key, device);
-    if (/^\w+ \/(connected|projects|computers)/.test(key)) return aboutConnected(request, key, device);
+    if (/^\w+ \/(connected|projects|everywhere|computers)/.test(key)) return aboutConnected(request, key, device);
     throw new Bad('There is nothing here.', 404);
   }
 
@@ -226,15 +229,25 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
     if (!mayAdd) throw new Bad('Connections are looked after in the settings of the app around this one.', 403);
     if (key === 'GET /projects/found') return Response.json({ within: projects.mayLook, found: projects.found() });
     const removal = /^DELETE \/projects\/([^/]+)\/places\/([^/]+)$/.exec(key);
-    const picked = /^PUT \/projects\/([^/]+)\/(harness|minutes|packages)$/.exec(key);
+    const picked = /^PUT \/projects\/([^/]+)\/(harness|minutes|packages|role)$/.exec(key);
+    const general = /^PUT \/everywhere\/(harness|minutes|role)$/.exec(key);
     const computer = /^(POST|DELETE) \/computers\/([^/]+)(\/let-in)?$/.exec(key);
     if (key === 'POST /projects') projects.add(words((await json(request))['folder']));
-    else if (picked?.[2] === 'minutes') projects.allow(identifier(picked[1]), Number((await json(request))['minutes']));
     else if (picked?.[2] === 'packages') projects.share(identifier(picked[1]), (await json(request))['packages'] === true);
-    else if (picked) {
-      const harness = words((await json(request))['harness']);
-      if (harness && !harnesses.some(({ id, why }) => id === harness && !why)) throw new Bad('That can’t be used here.');
-      projects.use(identifier(picked[1]), harness);
+    else if ((picked?.[2] ?? general?.[1]) === 'role') {
+      const role = asPickedRole(await json(request));
+      workers.changeRoles(() => projects.hold(picked ? identifier(picked[1]) : null, role));
+    } else if (picked || general) {
+      const id = picked ? identifier(picked[1]) : null;
+      const { harness, minutes } = await json(request);
+      if ((picked?.[2] ?? general?.[1]) === 'minutes') {
+        if (minutes === undefined) throw new Bad("That request didn't make sense.");
+        projects.allow(id, minutes === null ? null : Number(minutes));
+      } else {
+        const wanted = harness === null ? null : words(harness);
+        if (wanted && !harnesses.some(({ id, why }) => id === wanted && !why)) throw new Bad('That can’t be used here.');
+        projects.use(id, wanted);
+      }
     } else if (removal) projects.remove(identifier(removal[1]), removal[2]!);
     else if (computer) {
       const id = identifier(computer[2]);
@@ -262,13 +275,18 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
     return nothing();
   }
 
-  async function aboutPlugins(request: Request, key: string, device: Device): Promise<Response> {
+  async function aboutPlugins(request: Request, url: URL, key: string, device: Device): Promise<Response> {
+    const project = url.searchParams.has('project') ? identifier(url.searchParams.get('project')) : null;
+    if (project && !projects.has(project)) throw new Bad('That project isn’t there any more.', 404);
     const mayPlugIn = device.mayPlugIn ?? device.mayConnect;
     const answer = (signIn: string | null = null) =>
       Response.json({
         signIn,
-        plugins: plugins.all().map((plugin) => ({ ...plugin, url: mayPlugIn ? plugin.url : '' })),
+        project,
+        projects: projects.names(),
+        plugins: plugins.all(project).map((plugin) => ({ ...plugin, url: mayPlugIn ? plugin.url : '' })),
         mayConnect: mayPlugIn,
+        makes: makesPlugins,
         programs: mayPlugIn ? plugins.toConnect() : [],
       });
     if (key === 'GET /plugins') return answer();
@@ -288,11 +306,14 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       await plugins.signedIn({ state: words(body['state']), code: said('code'), iss: said('iss'), error: said('error'), says: said('says') });
       return answer();
     }
-    const one = /^(PATCH|DELETE|POST|PUT) \/plugins\/([^/]+)(\/look|\/rule|\/sign-in)?$/.exec(key);
+    const one = /^(GET|PATCH|DELETE|POST|PUT) \/plugins\/([^/]+)(\/look|\/rule|\/on|\/sign-in|\/key|\/version|\/code)?$/.exec(key);
     if (!one) throw new Bad('There is nothing here.', 404);
     const id = identifier(one[2]);
     const how = `${one[1]}${one[3] ?? ''}`;
+    if (how === 'GET/code') return Response.json({ code: plugins.codeOf(id, Number(url.searchParams.get('version'))) });
     if (how === 'DELETE') plugins.remove(id);
+    else if (how === 'PUT/key') plugins.setKey(id, words((await json(request))['key']).trim());
+    else if (how === 'PUT/version') plugins.useVersion(id, Number((await json(request))['version']));
     else if (how === 'POST/look') await plugins.look(id);
     else if (how === 'POST/sign-in') return answer(await plugins.signInAgain(id, wayBack((await json(request))['back'], request)));
     else if (how === 'PATCH') {
@@ -300,8 +321,12 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       plugins.change(id, { ...(body['name'] === undefined ? {} : { name: line(body['name']).slice(0, 40) }), ...(body['about'] === undefined ? {} : { about: about(body['about']) }) });
     } else if (how === 'PUT/rule') {
       const { tool, rule } = await json(request);
-      if (typeof tool !== 'string' || !isRule(rule)) throw new Bad("That request didn't make sense.");
-      plugins.setRule(id, tool, rule);
+      if (typeof tool !== 'string' || !(isRule(rule) || (rule === null && project))) throw new Bad("That request didn't make sense.");
+      plugins.setRule(id, tool, rule, project);
+    } else if (how === 'PUT/on') {
+      const { on } = await json(request);
+      if (typeof on !== 'boolean' && !(on === null && project)) throw new Bad("That request didn't make sense.");
+      plugins.switch(id, on, project);
     } else throw new Bad('There is nothing here.', 404);
     return answer();
   }
@@ -352,7 +377,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       if (!workers.decide(worker, approval, yes)) throw gone;
       return nothing();
     }
-    const one = /^(POST|PUT) \/workers\/([^/]+)\/(stop|again|model)$/.exec(key);
+    const one = /^(POST|PUT) \/workers\/([^/]+)\/(stop|again|model|role)$/.exec(key);
     if (!one) throw new Bad('There is nothing here.', 404);
     const id = identifier(one[2]);
     const done =
@@ -360,7 +385,9 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
         ? workers.stop(id)
         : one[3] === 'again'
           ? workers.again(id)
-          : workers.chooseModel(id, identifier((await json(request))['model']));
+          : one[3] === 'role'
+            ? workers.hold(id, asPickedRole(await json(request)))
+            : workers.chooseModel(id, identifier((await json(request))['model']));
     if (!done) throw new Bad("That worker can't do that right now.", 409);
     return nothing();
   }
@@ -587,6 +614,11 @@ function heardOf(value: unknown): { message: string; upTo: number } {
   const { message, upTo } = (value ?? {}) as { message?: unknown; upTo?: unknown };
   if (typeof upTo !== 'number' || !Number.isSafeInteger(upTo) || upTo < 0) throw new Bad("That request didn't make sense.");
   return { message: identifier(message), upTo };
+}
+
+function asPickedRole({ role }: Record<string, unknown>): Role | null {
+  if (role !== null && !isRole(role)) throw new Bad("That request didn't make sense.");
+  return role;
 }
 
 function identifiers(value: unknown): string[] {

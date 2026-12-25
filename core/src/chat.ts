@@ -10,6 +10,7 @@ import { describeLater, ringing, type Later, type Laters } from './later.ts';
 import { saveMind } from './mind.ts';
 import { ModelError, type Reply, Unreadable, type ToolCall, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
+import type { Role } from './roles.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
 import { describeTime } from './time.ts';
 import { UnansweredQuestions, type Unanswered } from './unanswered.ts';
@@ -63,6 +64,9 @@ const RETRY_AFTER_MS = [1_000, 4_000];
 const isOneAsk = (text: string) => !text.includes('?') && text.length < 160 && text.trim().split(/[.!]\s+|\n+/).length <= 2;
 /** What a model sends after using a tool when it has already said everything. Never shown. */
 const NOTHING_TO_ADD = '(nothing to add)';
+
+/** It can hold a worker to less than is set, when they ask for that. Only the person can give one more. */
+const ASKED_FOR: Record<string, Role> = { ask_first: 'ask', only_look: 'look' };
 
 /** An answer that still has to be checked for things it promised. Kept, so a restart can't lose one. */
 const TO_FOLLOW = 'to follow ';
@@ -187,7 +191,7 @@ export class Chat {
       unanswered: this.unanswered.all(),
       worker: worker && this.workers.withLive(this.workers.get(worker.id)!),
       laters: this.laters.all(),
-      capabilities: this.capabilities,
+      capabilities: this.workers.onOffer(),
       context: choice.model.context,
     };
     const { turns, mind } = buildTurns(situation);
@@ -345,11 +349,13 @@ export class Chat {
     const abort = new AbortController();
     this.following.add(abort);
     try {
-      const next = await findFollowUp(this.desk, { ...question, text: words }, answer, workers, this.capabilities, abort.signal);
+      const next = await findFollowUp(this.desk, { ...question, text: words }, answer, workers, this.workers.onOffer(), abort.signal);
       if (abort.signal.aborted || !next) return;
       if (next.does === 'work') {
         const { difficulty } = next;
-        const can = this.known([...next.needs, ...namedProjects(this.onlyTheirWords(question), this.capabilities)]);
+        const needs = [...next.needs, ...namedProjects(this.onlyTheirWords(question), this.capabilities)];
+        const can = this.known(needs);
+        if (this.whyOff(needs, can)) return;
         const turns = this.workers.inTurns(can);
         const alone = this.workers.carriesOut(turns.now);
         const title = alone ? nameOf(this.onlyTheirWords(question)) : next.title;
@@ -381,6 +387,12 @@ export class Chat {
     const question = this.store.message(later.question)!;
     const { difficulty, tz } = later;
     const can = this.known(later.needs);
+    const why = this.whyOff(later.needs, can);
+    if (why) {
+      const message = this.store.post({ place: MAIN, author: 'chat', text: `I didn’t start on what you set for now: ${later.what}. ${why}`, subject: nameOf(later.what) });
+      this.announce({ type: 'message', message, news: true });
+      return true;
+    }
     const { now, after } = this.workers.inTurns(can);
     const alone = this.workers.carriesOut(now);
     const [title, words] = alone ? [nameOf(later.own), later.own] : [nameOf(later.what), later.words];
@@ -478,8 +490,19 @@ export class Chat {
   /** A worker has one folder to work in, so it gets one project, or none and room to build in. */
   private known(needs: string[]): string[] {
     const wanted = this.capabilities.filter(({ name }) => needs.includes(name));
+    const maker = wanted.find(({ makesPlugins }) => makesPlugins);
+    // It's made with nothing else at hand. A project says where it will be on.
+    if (maker) return [maker, ...wanted.filter(isProject).slice(0, 1)].map(({ name }) => name);
     const [folder] = [...wanted.filter(isProject), ...wanted.filter(({ handsOn }) => handsOn)];
-    return wanted.filter((each) => !each.handsOn || each === folder).map(({ name }) => name);
+    return wanted.filter((each) => (each.handsOn ? each === folder : !each.within || each.within(folder?.project ?? null))).map(({ name }) => name);
+  }
+
+  /** Why work that needs a plug-in can't start with it, for the person to read. Null when nothing it needs is off. */
+  private whyOff(needs: string[], can: string[]): string | null {
+    const off = this.capabilities.filter(({ name, within }) => within && needs.includes(name) && !can.includes(name)).map(({ label, name }) => label ?? name);
+    if (!off.length) return null;
+    const where = this.capabilities.some((each) => isProject(each) && can.includes(each.name)) ? 'that project' : 'work without a project';
+    return `${off.join(' and ')} ${off.length > 1 ? 'are' : 'is'} switched off for ${where}. You can change that under Plug-ins.`;
   }
 
   private passOn(worker: Worker, text: string): void {
@@ -506,7 +529,12 @@ export class Chat {
         const several = this.capabilities.filter((each) => isProject(each) && needs.includes(each.name));
         if (several.length > 1) return { content: `Not started. A worker changes one project. Call hand_off once for each: ${several.map(({ name }) => name).join(', ')}.` };
         const can = this.known(needs);
+        const why = this.whyOff(needs, can);
+        if (why) {
+          return { content: `Not started. ${why} Tell them that. Only if the work makes sense without it, call hand_off again without it.`, said: why, title };
+        }
         const { now, after } = this.workers.inTurns(can);
+        const role = ASKED_FOR[asText(input['may'])];
         const where = this.workers.carriesOut(now) ? this.workers.goesTo(now) : '';
         const goes = where ? this.mayGoOut(question, where) : null;
         if (goes === 'no') return { content: 'Not started. They said no to that, so nothing goes outside.', said: 'All right, nothing went out.', title };
@@ -520,7 +548,7 @@ export class Chat {
           return { content: 'Not started. They are asked first whether these words may go outside.', said: send, title, asked: send };
         }
         if (after) {
-          const reader = this.workers.startInTurns({ title, task, question, difficulty: difficultyOf(input), tz }, { now, after }, goes?.task ?? words);
+          const reader = this.workers.startInTurns({ title, task, question, difficulty: difficultyOf(input), tz, ...(role && { role }) }, { now, after }, goes?.task ?? words);
           if (typeof reader === 'string') return { content: reader, said: reader };
           return {
             content: `Started. Worker ${reader.number} reads up on it first. When it has reported, another worker starts on “${title}” by itself, so don't hand that off again. Now tell them both in one or two sentences, and ask them nothing.`,
@@ -536,6 +564,7 @@ export class Chat {
           // Nothing it was given reaches outside, so nothing it does on its own accord may either.
           can: !where && this.workers.carriesOut(can) ? [...can, SHUT_IN] : can,
           tz,
+          ...(role && { role }),
         });
         if (typeof worker === 'string') return { content: worker, said: worker };
         return {

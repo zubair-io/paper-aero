@@ -47,7 +47,8 @@ const PERSONAL = /[\w.+-]+@[\w-]+\.\w{2,}|(?:\d[ -]?){12,}|\+\d[\d ()-]{8,}/;
 /** Links that lead to a site's own machinery. */
 const NOT_READING = /\/(Special|File|Help|Category|Talk|Template|Wikipedia|Portal):|\/Main_Page$/;
 
-class Refused extends Error {}
+/** Its words are for whoever asked. */
+export class Refused extends Error {}
 
 /** Lets workers search the web and read pages. Pages are only ever read as text: nothing in them runs. */
 export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'https://api.search.brave.com/res/v1/web/search', wikipediaAt = 'https://en.wikipedia.org' }: WebOptions = {}): Capability {
@@ -276,39 +277,52 @@ async function fetchPage(link: string, mayOpen: (address: string) => boolean, si
   throw new Refused('That link goes round in circles.');
 }
 
+const get = (url: URL, mayOpen: (address: string) => boolean, signal: AbortSignal): Promise<Fetched> =>
+  request(url, mayOpen, signal, { headers: { accept: 'text/html,text/plain;q=0.9,*/*;q=0.1', 'user-agent': 'Mozilla/5.0 (compatible; reader)' } });
+
+export interface Fetched {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  bytes: Buffer;
+  /** There was more than is ever read. */
+  isCut: boolean;
+}
+
 /** Connects to the very address that was checked, so a name can't point somewhere else a moment later. */
-async function get(url: URL, mayOpen: (address: string) => boolean, signal: AbortSignal) {
+export async function request(url: URL, mayOpen: (address: string) => boolean, signal: AbortSignal, { method = 'GET', headers = {}, body }: { method?: string; headers?: Record<string, string>; body?: Buffer | undefined } = {}): Promise<Fetched> {
   if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw new Refused('Only ordinary web links can be opened.');
   const name = url.hostname.replace(/^\[|\]$/g, '');
   const found = isIP(name) ? [{ address: name, family: isIP(name) }] : await lookup(name, { all: true });
   if (!found.length || !found.every(({ address }) => mayOpen(address))) throw new Refused('That address isn’t on the public web.');
-  return new Promise<{ status: number; headers: http.IncomingHttpHeaders; bytes: Buffer }>((resolve, reject) => {
-    const request = (url.protocol === 'https:' ? https : http).get(
+  return new Promise((resolve, reject) => {
+    const sent = (url.protocol === 'https:' ? https : http).request(
       url,
       {
         agent: false,
         signal,
-        headers: { accept: 'text/html,text/plain;q=0.9,*/*;q=0.1', 'accept-encoding': 'identity', 'user-agent': 'Mozilla/5.0 (compatible; reader)' },
+        method,
+        headers: { ...headers, 'accept-encoding': 'identity', ...(body && { 'content-length': String(body.length) }) },
         lookup: (_name, options, done) =>
           options.all ? done(null, found) : done(null, found[0]!.address, found[0]!.family),
       },
       (response) => {
         const pieces: Buffer[] = [];
         let size = 0;
-        const finish = () => resolve({ status: response.statusCode ?? 0, headers: response.headers, bytes: Buffer.concat(pieces) });
+        const finish = () => resolve({ status: response.statusCode ?? 0, headers: response.headers, bytes: Buffer.concat(pieces), isCut: size > MOST_BYTES });
         response.on('data', (piece: Buffer) => {
           pieces.push(piece);
           size += piece.length;
           if (size > MOST_BYTES) {
             finish();
-            request.destroy();
+            sent.destroy();
           }
         });
         response.on('end', finish);
         response.on('error', reject);
       },
     );
-    request.on('error', reject);
+    sent.on('error', reject);
+    sent.end(body);
   });
 }
 
