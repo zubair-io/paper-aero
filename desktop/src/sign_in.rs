@@ -247,17 +247,26 @@ const LONGEST: Duration = Duration::from_secs(15 * 60);
 impl Approval<Key> {
     /// Lets this app in.
     pub fn start(home: &Home) -> io::Result<Self> {
-        Self::start_for(home, &this_device(), |home, code, proof| {
+        Self::start_for(home, &this_device(), "", |home, code, proof| {
             trade(&access::agent(None), home, code, Some(proof))
         })
     }
 }
 
 impl<T> Approval<T> {
-    /// Lets something in under `name`.
-    pub fn start_for(
+    /// Gets a key that only lends the computer called `name`. The yes to that computer comes with it.
+    pub fn to_lend(
         home: &Home,
         name: &str,
+        then: impl Fn(&Home, &str, &str) -> Result<T, String> + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        Self::start_for(home, name, "&for=projects", then)
+    }
+
+    fn start_for(
+        home: &Home,
+        name: &str,
+        purpose: &str,
         then: impl Fn(&Home, &str, &str) -> Result<T, String> + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let connect = home
@@ -278,7 +287,7 @@ impl<T> Approval<T> {
         let (state, proof) = (secret(), secret());
         let challenge = BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(&proof));
         let page = format!(
-            "{}?name={}&state={state}&challenge={challenge}&back={}",
+            "{}?name={}&state={state}&challenge={challenge}&back={}{purpose}",
             home.url(connect),
             encoded(name),
             encoded(&back)
@@ -488,6 +497,18 @@ mod tests {
             standing,
             Standing::Over("This computer wasn’t let in.".into())
         );
+    }
+
+    #[test]
+    fn a_page_hears_when_a_key_is_only_for_lending() {
+        let mut home = Home::at("https://home.example");
+        home.paths.connect = Some("/let-in".into());
+        let lends = Approval::to_lend(&home, "Study", |_, _, _| Ok(())).unwrap();
+        let query = lends.page.split_once('?').unwrap().1;
+        assert_eq!(part_of(query, "for").as_deref(), Some("projects"));
+        assert_eq!(part_of(query, "name").as_deref(), Some("Study"));
+        let app = Approval::start(&home).unwrap();
+        assert_eq!(part_of(app.page.split_once('?').unwrap().1, "for"), None);
     }
 
     #[test]

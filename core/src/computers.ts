@@ -115,19 +115,20 @@ export class Computers {
     return this.all().find((each) => each.id === id) ?? null;
   }
 
-  /** Comes with every start and whenever a folder is picked there. The yes stays with the device it was given to. */
-  offer(device: string, said: Record<string, unknown>): { id: string; isIn: boolean } {
+  /** Comes with every start and whenever a folder is picked there. The yes stays with the device it was given to, and may have come with its key. */
+  offer(device: string, said: Record<string, unknown>, hasYes = false): { id: string; isIn: boolean } {
     const lent = read(said);
     const known = this.of(device);
     if (known?.state === 'out') throw new ComputerProblem('This computer was taken off. To use it again, connect it anew.');
-    if (known && known.lent === JSON.stringify(lent)) return { id: known.id, isIn: known.state === 'in' };
-    if (!known && this.rows().filter(({ state }) => state === 'asking').length >= MOST_ASKING) throw new ComputerProblem('Too many computers are waiting for a yes already.');
+    const isIn = hasYes || known?.state === 'in';
+    if (known && known.lent === JSON.stringify(lent) && isIn === (known.state === 'in')) return { id: known.id, isIn };
+    if (!known && !isIn && this.rows().filter(({ state }) => state === 'asking').length >= MOST_ASKING) throw new ComputerProblem('Too many computers are waiting for a yes already.');
     const id = known?.id ?? crypto.randomUUID();
     this.db
-      .query('INSERT INTO computers (id, device, lent, state, seen) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET lent = excluded.lent, seen = excluded.seen')
-      .run(id, device, JSON.stringify(lent), 'asking', Date.now());
+      .query('INSERT INTO computers (id, device, lent, state, seen) VALUES (?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET lent = excluded.lent, state = excluded.state, seen = excluded.seen')
+      .run(id, device, JSON.stringify(lent), isIn ? 'in' : 'asking', Date.now());
     this.changed();
-    return { id, isIn: known?.state === 'in' };
+    return { id, isIn };
   }
 
   letIn(id: string): void {

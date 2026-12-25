@@ -24,7 +24,7 @@ async function main([what, ...rest]: string[]): Promise<void> {
   switch (what) {
     case 'connect':
       lending.key = await pairWith(given === '-' ? await Bun.stdin.text() : given, `${name}, for projects`);
-      return console.log(`Connected to ${lending.key!.origin}. Now start it, and say yes to ${name} there, under Connections.`);
+      return console.log(`Connected to ${lending.key!.origin}. Now start it. If ${name} asks for your yes there, give it under Connections.`);
     case 'disconnect': {
       if (!lending.key) throw new LendingProblem('This computer isn’t connected to a Paper Aero.');
       const { origin } = lending.key;

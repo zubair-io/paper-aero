@@ -28,11 +28,16 @@
                 }
                 @if (all.mayAdd) {
                   <div class="buttons">
-                    <button type="button" class="go" [disabled]="busy()" (click)="letIn(computer)">
-                      Use {{ computer.name }}
-                    </button>
+                    @if (all.mayLetIn) {
+                      <button type="button" class="go" [disabled]="busy()" (click)="letIn(computer)">
+                        Use {{ computer.name }}
+                      </button>
+                    }
                     <button type="button" [disabled]="busy()" (click)="takeOff(computer)">Don’t</button>
                   </div>
+                  @if (!all.mayLetIn) {
+                    <span>To use it, connect it again from the app on that computer, and say yes there.</span>
+                  }
                 }
               }
             </div>

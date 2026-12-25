@@ -5,10 +5,13 @@ import { join } from 'node:path';
 import { connect as connectPlainly } from 'node:net';
 import { connect } from 'node:tls';
 import { createHash } from 'node:crypto';
+import { openHome, type Home } from '../../core/src/index.ts';
 import { Auth, Refused } from '../src/auth.ts';
+import { createServer } from '../src/server.ts';
 
 const folders: string[] = [];
 const servers: Bun.Subprocess[] = [];
+const homes: Home[] = [];
 let port = 18_800;
 
 afterEach(async () => {
@@ -16,6 +19,7 @@ afterEach(async () => {
     server.kill('SIGKILL');
     await server.exited;
   }
+  homes.splice(0).forEach((home) => home.close());
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
 
@@ -162,6 +166,50 @@ test('a code an app asked for only works with that app’s proof', async () => {
   expect(() => auth.pair(code, '', 'Mac')).toThrow(Refused);
   expect(() => auth.pair(code, 'yours', 'Mac')).toThrow(Refused);
   expect(auth.pair(code, 'mine', 'Mac')).toBeString();
+});
+
+describe('a key that only lends a computer', () => {
+  const challenge = createHash('sha256').update('mine').digest('base64url');
+  const site = () => {
+    const folder = mkdtempSync(join(tmpdir(), 'paper-aero-phones-'));
+    folders.push(folder);
+    const origin = 'https://aero.example.com';
+    const auth = new Auth(join(folder, 'sign-in.sqlite'), origin, 'CODE');
+    const home = openHome({ folder: join(folder, 'home') });
+    homes.push(home);
+    const serve = createServer({ home, auth, entry: 'passkey', origin, phones: null, webFolder: folder });
+    const ask = (path: string, { body, token, cookie }: { body?: object; token?: string; cookie?: string } = {}, method = body ? 'POST' : 'GET') =>
+      serve(new Request(`${origin}/api${path}`, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(cookie ? { origin, cookie } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }));
+    const pair = async (body: object) => ((await (await ask('/pair', { body: { proof: 'mine', name: 'Study', token: true, ...body } })).json()) as { token: string }).token;
+    return { auth, ask, pair };
+  };
+
+  test('can offer folders and leave, whoever asks for it with whatever code', async () => {
+    const { auth, ask, pair } = site();
+    const asked = await pair({ code: auth.newPairing(challenge, true).code });
+    const linked = await pair({ code: auth.newPairing().code, for: 'projects' });
+    for (const [token, isIn] of [[asked, true], [linked, false]] as const) {
+      expect(await (await ask('/computers/me', { token, body: { name: 'Study', system: 'linux', works: true, tools: [], projects: [] } }, 'PUT')).json()).toMatchObject({ isIn });
+      for (const path of ['/open', '/devices', '/connected', '/models']) expect((await ask(path, { token })).status).toBe(403);
+      expect((await ask(`/devices/${auth.devices()[0]!.id}`, { token }, 'DELETE')).status).toBe(403);
+      expect((await ask('/connect', { token, body: { challenge } })).status).toBe(403);
+    }
+    expect(auth.devices()).toHaveLength(2);
+    expect((await ask('/leave', { token: asked, body: {} })).status).toBe(204);
+    expect((await ask('/computers/me', { token: asked, body: { projects: [] } }, 'PUT')).status).toBe(401);
+    const app = await pair({ code: auth.newPairing(challenge).code });
+    expect((await ask('/open', { token: app })).status).toBe(200);
+  });
+
+  test('isn’t given to someone who is only signed in', async () => {
+    const { auth, ask } = site();
+    // What a browser gets after a passkey, without going through one here.
+    const cookie = auth.cookie((auth as unknown as { signIn: (name: string) => string }).signIn('Mac')).split(';')[0]!;
+    expect((await ask('/connect', { cookie, body: { challenge } })).status).toBe(200);
+    expect((await ask('/connect', { cookie, body: { challenge, for: 'projects' } })).status).toBe(403);
+    expect((await ask('/connect', { cookie, body: { challenge, for: 'projects', response: { id: 'made up' } } })).status).toBe(403);
+    expect((await ask('/connect', { cookie, body: { challenge, for: 'everything' } })).status).toBe(400);
+  });
 });
 
 test('it says where everything is, and leaving ends the sign-in', async () => {

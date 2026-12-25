@@ -47,19 +47,33 @@ or to `<back>?error=denied&state=<state>` after a no.
 
 `back` is `paperaero://pair` for an app the system opens by its link, or `http://127.0.0.1:<port>/pair` for one that listens on this computer. The page refuses everything else, before it asks anything. The app ignores an answer without its own `state`.
 
+### Lending a computer
+
+A program that lends a computer's folders to the home, so workers can change projects there, asks for a key of its own. It adds `&for=projects` to the address of the page, and `name` is then the computer's. Workers run commands on that computer, so the page:
+
+- says that this is what the yes is for, and that it covers the folders picked on that computer, now or later;
+- makes sure the owner is there at that moment, for instance with a passkey. Being signed in isn't enough;
+- makes a code whose key can only lend, whatever the app sends with it later.
+
+The yes to the computer comes with that key, so nobody has to give it again on the Connections page. A home that doesn't know `for` lets the program in like any app, and the computer then waits for a yes there. A page that gets a `for` it doesn't know refuses it.
+
 A signed-in device can also make a link by itself, to scan or paste: `paperaero://pair?home=…&code=…`. It has no `challenge`. A home that signed its own certificate adds `print`, the certificate's SHA-256 in hex, and the app then accepts that one and no other.
 
 A code works once and for a few minutes.
 
 ## 3. Getting a key
 
-`POST <pair>` with JSON:
+`POST <pair>` with JSON, sent as `application/json`:
 
 | Send | Get |
 | --- | --- |
 | `{ code, proof?, name }` | The home's own cookie, for an app that shows the web app |
 | `{ code, proof?, name, token: true }` | `{ token, refresh? }` |
 | `{ refresh }` | `{ token, refresh }` |
+
+The program that lends a computer adds `for: "projects"` to a code. The home then gives it a key that can only lend, also when the code came from a link. Only a code made in step 2 with `for=projects` brings the yes to that computer.
+
+A key that only lends gets `<api>/computers/me` and what is under it, and `leave`. Everything else answers 403, or 401 when the token has run out. The core sees to that when the host sets `lends` on the `Device` it hands in: `'in'` when the yes came with the key, `'asking'` when it didn't. A host that wants every computer let in on that page alone sets `mayLetIn` to false for all others.
 
 `proof` is needed when the code was made with a `challenge`. The app sends `token` as `Authorization: Bearer …` with each request to the API. If it came with a `refresh`, the token runs out: at a 401 the app trades the `refresh` for the next pair. A `refresh` works once, and one that is no longer good gets a 401. After any other refusal the app keeps it and tries again. Without a `refresh`, the token is good until someone removes the device.
 

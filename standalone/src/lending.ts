@@ -19,6 +19,7 @@ export interface HomeKey {
 export class LendingProblem extends Error {}
 
 const WAIT_MS = 20_000;
+const JSON_BODY = { 'content-type': 'application/json' };
 
 /** What this computer keeps: the way in to one home, and the folders someone picked here. */
 export class Lending {
@@ -77,7 +78,7 @@ export async function pairWith(link: string, name: string): Promise<HomeKey> {
   if (about.version !== 1) throw new LendingProblem('That Paper Aero is newer than this program. Update this one first.');
   const [api, pair] = [pathFrom(about.api), pathFrom(about.pair)];
   const leave = about.leave === undefined ? undefined : pathFrom(about.leave);
-  const { token, refresh } = (await get(`${origin}${pair}`, { ...tls, method: 'POST', body: JSON.stringify({ code, name, token: true, ...(proof ? { proof } : {}) }) })) as { token?: unknown; refresh?: unknown };
+  const { token, refresh } = (await get(`${origin}${pair}`, { ...tls, method: 'POST', headers: JSON_BODY, body: JSON.stringify({ code, name, token: true, for: 'projects', ...(proof ? { proof } : {}) }) })) as { token?: unknown; refresh?: unknown };
   if (typeof token !== 'string') throw new LendingProblem('It gave no key.');
   return { origin, api, pair, ...(leave ? { leave } : {}), token, ...(typeof refresh === 'string' ? { refresh } : {}), ...(certificate ? { certificate } : {}) };
 }
@@ -87,11 +88,11 @@ export function callerFor(lending: Lending): (path: string, init?: RequestInit) 
   let renewing: Promise<void> | null = null;
   const ask = (path: string, init: RequestInit = {}) => {
     const { origin, api, token, certificate } = keyOf(lending);
-    return fetch(`${origin}${api}${path}`, { ...init, redirect: 'error', headers: { authorization: `Bearer ${token}` }, ...(certificate ? { tls: { ca: certificate } } : {}) });
+    return fetch(`${origin}${api}${path}`, { ...init, redirect: 'error', headers: { authorization: `Bearer ${token}`, ...(init.body ? JSON_BODY : {}) }, ...(certificate ? { tls: { ca: certificate } } : {}) });
   };
   const renew = async () => {
     const { origin, pair, refresh, certificate } = keyOf(lending);
-    const response = await fetch(`${origin}${pair}`, { method: 'POST', redirect: 'error', body: JSON.stringify({ refresh }), signal: AbortSignal.timeout(WAIT_MS), ...(certificate ? { tls: { ca: certificate } } : {}) });
+    const response = await fetch(`${origin}${pair}`, { method: 'POST', redirect: 'error', headers: JSON_BODY, body: JSON.stringify({ refresh }), signal: AbortSignal.timeout(WAIT_MS), ...(certificate ? { tls: { ca: certificate } } : {}) });
     if (response.status === 401) return;
     if (!response.ok) throw new Error(`It answered ${response.status}.`);
     const next = (await response.json()) as { token: string; refresh: string };

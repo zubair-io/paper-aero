@@ -22,6 +22,8 @@ const NOT_CHANGED: &str = "That didn’t work. Try once more.";
 struct Connected {
     /// Whether this device may add projects and take them off.
     may_add: bool,
+    /// Whether it may say yes to a computer that asks. Homes from before this was there left it out.
+    may_let_in: Option<bool>,
     computers: Vec<Computer>,
     projects: Vec<Project>,
     data: Vec<Data>,
@@ -96,6 +98,10 @@ struct Found {
 }
 
 impl Connected {
+    fn may_let_in(&self) -> bool {
+        self.may_let_in.unwrap_or(self.may_add)
+    }
+
     fn computer(&self, id: &str) -> &str {
         self.computers
             .iter()
@@ -383,7 +389,14 @@ impl ConnectionsPage {
             .child(words.into())
     }
 
-    fn render_computer(&self, computer: &Computer, may: bool, cx: &mut Context<Self>) -> Div {
+    fn render_computer(
+        &self,
+        computer: &Computer,
+        connected: &Connected,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let may = connected.may_add;
+        let may_let_in = connected.may_let_in();
         let mut under = vec![self.quiet(computer.standing())];
         under.extend(computer.why.as_deref().map(|why| self.wrong(why)));
         if let Some(offers) = &computer.asks {
@@ -401,7 +414,12 @@ impl ConnectionsPage {
                 })
             }));
             if may {
-                under.push(self.render_answers(computer, cx));
+                if !may_let_in {
+                    under.push(self.quiet(
+                        "To use it, connect it again from the app on that computer, and say yes there.",
+                    ));
+                }
+                under.push(self.render_answers(computer, may_let_in, cx));
             }
         }
         let press = (may && !computer.is_home && computer.asks.is_none()).then(|| {
@@ -415,16 +433,16 @@ impl ConnectionsPage {
     }
 
     /// The yes and the no for a computer that asks.
-    fn render_answers(&self, computer: &Computer, cx: &mut Context<Self>) -> Div {
+    fn render_answers(&self, computer: &Computer, may_let_in: bool, cx: &mut Context<Self>) -> Div {
         let (yes, no) = (computer.id.clone(), computer.id.clone());
         div()
             .flex()
             .gap(px(28.0))
-            .child(
+            .children(may_let_in.then(|| {
                 self.button(format!("use-{yes}"), format!("Use {}", computer.name))
                     .text_color(self.theme.accent)
-                    .on_click(cx.listener(move |page, _, _, cx| page.let_in(&yes, cx))),
-            )
+                    .on_click(cx.listener(move |page, _, _, cx| page.let_in(&yes, cx)))
+            }))
             .child(
                 self.button(format!("refuse-{no}"), "Don’t")
                     .aria_label(SharedString::from(format!("Don’t use {}", computer.name)))
@@ -651,7 +669,7 @@ impl ConnectionsPage {
                     connected
                         .computers
                         .iter()
-                        .map(|computer| self.render_computer(computer, connected.may_add, cx)),
+                        .map(|computer| self.render_computer(computer, connected, cx)),
                 ),
             )
             .children(self.render_lending(cx))
@@ -721,6 +739,7 @@ mod tests {
         let [home, laptop] = &connected.computers[..] else {
             panic!("there are two")
         };
+        assert!(connected.may_let_in());
         assert_eq!(home.standing(), "On now. Paper Aero runs here");
         assert_eq!(laptop.standing(), "Off");
         assert!(home.asks.is_none());

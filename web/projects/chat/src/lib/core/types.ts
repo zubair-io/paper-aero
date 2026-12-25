@@ -250,6 +250,7 @@ export interface DataSource {
 
 export interface Connected {
   mayAdd: boolean;
+  mayLetIn: boolean;
   computers: Computer[];
   projects: KnownProject[];
   /** Other harnesses that are set up here, with why one can't be used, if so. */

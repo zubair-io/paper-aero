@@ -55,7 +55,7 @@ The key for a home is kept in the system's keychain: Keychain, Credential Manage
 
 ## Lending this computer
 
-Under **Connections**, **Use this computer** lets the home that is open work on projects on this one. The work is done by a program of its own, `standalone/src/computer.ts`, which the app starts and stops. It has its own key, so it can be taken off by itself. `src/lending.rs` runs it. It sees only the folders picked here, and keeps its files in a folder for each home next to the app's settings.
+Under **Connections**, **Use this computer** lets the home that is open work on projects on this one. The work is done by a program of its own, `standalone/src/computer.ts`, which the app starts and stops. It has its own key, which opens nothing but that, so it can be taken off by itself. You say yes on the home's page in the browser, which asks for your passkey each time a computer is added. `src/lending.rs` runs it. It sees only the folders picked here, and keeps its files in a folder for each home next to the app's settings.
 
 The app looks for the program next to itself as `paper-aero-computer`, or where `PAPER_AERO_COMPUTER` says. Without it, the page doesn't offer this. To try it while you work on the app:
 

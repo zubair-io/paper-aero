@@ -49,8 +49,11 @@ function serve() {
     async fetch(request) {
       const url = new URL(request.url);
       if (url.pathname === '/.well-known/paper-aero.json') return Response.json({ version: 1, page: '/', api: '/inner/api', pair: '/let-in', leave: '/bye' });
+      // A home may only read a body that says what it is.
+      if (request.body && request.headers.get('content-type') !== 'application/json') return Response.json({ error: 'Say what that is.' }, { status: 415 });
       if (url.pathname === '/let-in') {
-        const { code, proof, refresh } = (await request.json()) as { code?: string; proof?: string; refresh?: string };
+        const { code, proof, refresh, for: purpose } = (await request.json()) as { code?: string; proof?: string; refresh?: string; for?: string };
+        if (code && purpose !== 'projects') return Response.json({ error: 'That key would open too much.' }, { status: 403 });
         if (code === 'right' || (code === 'bound' && proof === 'mine')) return Response.json({ token: keys.token, refresh: keys.refresh });
         if (!refresh || refresh !== keys.refresh) return Response.json({ error: 'That code was used already.' }, { status: refresh ? 401 : 403 });
         keys.traded++;
