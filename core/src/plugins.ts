@@ -377,6 +377,13 @@ export class Plugins {
     this.endRuns(id);
   }
 
+  /** Made here, and no version of it ever had a key or could change anything. Then what it gives is there for anyone to see. */
+  private isPublic({ id, reach }: Row): boolean {
+    if (!reach) return false;
+    const reaches = this.db.query('SELECT reach FROM plugin_versions WHERE plugin = ?').all(id) as { reach: string }[];
+    return reaches.map((each) => JSON.parse(each.reach) as Reach).every(({ key, changes }) => !key && !changes);
+  }
+
   private versionsOf(id: string): { number: number; at: number; worker: string }[] {
     return this.db.query('SELECT number, at, worker FROM plugin_versions WHERE plugin = ? ORDER BY number DESC').all(id) as { number: number; at: number; worker: string }[];
   }
@@ -493,6 +500,7 @@ export class Plugins {
       tools: [...byName].map(([name, tool]) => ({ type: 'function', function: { name, description: cleaned(tool.description).slice(0, 1_000), parameters: JSON.parse(tool.schema) as object } })),
       readsOutside: true,
       isPrivate: true,
+      ...(this.isPublic(row) && { onlyPublic: true }),
       doing: () => `Using ${row.name}`,
       needsYes: async (called, input, worker) => {
         const tool = asItIsNow(called, worker);
