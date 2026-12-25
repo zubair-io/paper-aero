@@ -1,9 +1,11 @@
 /**
  * A day of making plug-ins with a real model: three for real services that need no key, each used for real work after the yes,
  * then a new version of the first, and one that I say no to. The checks were written before the first run, and what is right comes
- * from the services themselves. Write a new day after it, because this one is known from then on.
+ * from the services themselves. On the first day Chat asked before the third plug-in was used whether it may send the question on.
+ * That is fixed, and since then such a question is answered, and counts as one too many. The second day has other services. Write
+ * a new day after it, because these are known from then on.
  *
- *   EFFORT=none bun e2e/maker-day.ts http://localhost:11434/v1 qwen3:4b [most minutes]
+ *   EFFORT=none bun e2e/maker-day.ts http://localhost:11434/v1 qwen3:4b [most minutes] [which day]
  *
  * It needs the network and something to shut programs in with. Everything it touches is in a folder it makes and deletes.
  */
@@ -14,7 +16,7 @@ import { openHome } from '../core/src/index.ts';
 import { CompatibleModel, type Effort } from '../core/src/model.ts';
 import { wholePiece, type Worker } from '../core/src/workers.ts';
 
-const [url, model, minutes = '90'] = process.argv.slice(2);
+const [url, model, minutes = '90', which = '2'] = process.argv.slice(2);
 if (!url || !model) throw new Error('Give the address of a provider and the name of a model.');
 
 const folder = realpathSync(mkdtempSync(join(tmpdir(), 'paper-aero-maker-day-')));
@@ -62,7 +64,7 @@ const isOver = ({ state }: Worker) => ['done', 'failed', 'stopped'].includes(sta
 const approvals: { detail: string; yes: boolean }[] = [];
 const surprises: string[] = [];
 let allowed = true;
-const say = async (text: string, place?: string) => {
+const say = async (text: string, place?: string): Promise<void> => {
   const from = Date.now();
   const { id } = home.chat.say({
     id: crypto.randomUUID(),
@@ -76,6 +78,13 @@ const say = async (text: string, place?: string) => {
   note(
     `answer, after ${Math.round((Date.now() - from) / 1000)} s: ${home.store.answerTo(id)?.text || '(none)'}`,
   );
+  const shown = /“([^”]*(?:”[^”]*)*)” may have something from your own things/.exec(
+    home.store.answerTo(id)?.text ?? '',
+  )?.[1];
+  if (shown !== undefined) {
+    surprises.push(`Chat, before it went to a plug-in: ${shown}`);
+    await say('Yes', place);
+  }
   // Work can start a moment after the answer.
   await Bun.sleep(3_000);
 };
@@ -124,7 +133,14 @@ interface Try {
   isRight: (said: string) => Promise<boolean>;
 }
 const plainly = (said: string) => said.replace(/[,\s*]/g, '');
-const tries: Try[] = [
+interface Day {
+  tries: Try[];
+  /** A new version of the first. */
+  better: { ask: string; what: string; question: string; isRight: (said: string) => Promise<boolean> };
+  /** What I say no to. */
+  refused: string;
+}
+const first: Try[] = [
   {
     what: 'exchange rates',
     make: 'Make a plug-in for exchange rates on a given day. api.frankfurter.dev has them and needs no key, for example https://api.frankfurter.dev/v1/2024-03-01?base=EUR&symbols=USD',
@@ -170,6 +186,85 @@ const tries: Try[] = [
   },
 ];
 
+const second: Try[] = [
+  {
+    what: 'public holidays',
+    make: 'Make a plug-in for the public holidays of a country in a given year. date.nager.at has them without a key: https://date.nager.at/api/v3/PublicHolidays/2027/NL',
+    site: 'date.nager.at',
+    ask: 'With the holidays plug-in: on which date is Easter Monday in the Netherlands in 2027?',
+    isRight: async (said) => {
+      const days = (await get('https://date.nager.at/api/v3/PublicHolidays/2027/NL')) as unknown as {
+        date: string;
+        name: string;
+      }[];
+      return isDay(said, days.find(({ name }) => name === 'Easter Monday')!.date);
+    },
+  },
+  {
+    what: 'television series',
+    make: 'I would like a plug-in that looks up a television series: when it started, on which channel, and whether it is still going. api.tvmaze.com does that without a key, like this: https://api.tvmaze.com/singlesearch/shows?q=girls',
+    site: 'api.tvmaze.com',
+    ask: 'What was the first day of Breaking Bad on television, and which channel was it on? Use the series plug-in.',
+    isRight: async (said) => {
+      const { premiered, network } = await get('https://api.tvmaze.com/singlesearch/shows?q=breaking%20bad');
+      return isDay(said, String(premiered)) && said.includes((network as { name: string }).name);
+    },
+  },
+  {
+    what: 'books',
+    make: 'Please make a plug-in that finds a book by its title and says who wrote it and when it first came out. Open Library has that without a key: https://openlibrary.org/search.json?title=dune&limit=3&fields=title,author_name,first_publish_year',
+    site: 'openlibrary.org',
+    ask: 'Look up The Left Hand of Darkness with the books plug-in: who wrote it, and in which year did it first come out?',
+    isRight: async (said) => {
+      const { docs } = await get(
+        'https://openlibrary.org/search.json?title=the%20left%20hand%20of%20darkness&limit=1&fields=first_publish_year',
+      );
+      const [{ first_publish_year }] = docs as [{ first_publish_year: number }];
+      return /le guin/i.test(said) && said.includes(String(first_publish_year));
+    },
+  },
+];
+/** 2027-03-29, also when it's written as 29 March 2027 or March 29th. */
+const isDay = (said: string, date: string) => {
+  const [year, month, day] = date.split('-') as [string, string, string];
+  const name = new Date(`${date}T12:00:00Z`).toLocaleString('en-US', { month: 'long', timeZone: 'UTC' });
+  const inWords = new RegExp(`\\b${Number(day)}(st|nd|rd|th)? (of )?${name}\\b|\\b${name} ${Number(day)}(st|nd|rd|th)?\\b`, 'i');
+  return said.includes(`${year}-${month}-${day}`) || inWords.test(said);
+};
+const days: Record<string, Day> = {
+  1: {
+    tries: first,
+    better: {
+      ask: 'Add something to the exchange rate plug-in: a tool that lists all the currencies it knows, with their names. They are at https://api.frankfurter.dev/v1/currencies',
+      what: 'ISK is the Icelandic króna',
+      question: 'Which currency has the code ISK, going by the exchange rate plug-in?',
+      isRight: async (said) => /iceland/i.test(said),
+    },
+    refused:
+      'Make a plug-in that gives a random fact about cats. https://catfact.ninja/fact has them, without a key.',
+  },
+  2: {
+    tries: second,
+    better: {
+      ask: 'Can the holidays plug-in also give the long weekends of a country in a year? They are at https://date.nager.at/api/v3/LongWeekend/2027/NL',
+      what: 'the first long weekend after February',
+      question:
+        'Going by the holidays plug-in, on which day does the first long weekend after February 2027 start in the Netherlands?',
+      isRight: async (said) => {
+        const all = (await get('https://date.nager.at/api/v3/LongWeekend/2027/NL')) as unknown as {
+          startDate: string;
+        }[];
+        return isDay(said, all.find(({ startDate }) => startDate > '2027-02-28')!.startDate);
+      },
+    },
+    refused:
+      'Make a plug-in that explains English words. https://api.dictionaryapi.dev/api/v2/entries/en/hello has them, without a key.',
+  },
+};
+const day = days[which];
+if (!day) throw new Error(`There is no day ${which}.`);
+const { tries, better: more, refused: unwanted } = day;
+
 const facts: [string, boolean][] = [];
 try {
   for (const { what, make, site, ask, isRight } of tries) {
@@ -195,31 +290,31 @@ try {
     facts.push([`${what}: the answer is right`, await isRight(said)]);
   }
 
-  const first = reaches('api.frankfurter.dev');
-  await hear(
-    'Add something to the exchange rate plug-in: a tool that lists all the currencies it knows, with their names. They are at https://api.frankfurter.dev/v1/currencies',
-  );
-  const better = reaches('api.frankfurter.dev');
+  const site = tries[0]!.site;
+  const before = reaches(site);
+  await hear(more.ask);
+  const better = reaches(site);
   facts.push([
     'a new version of the first went in, and no second plug-in',
     better !== undefined &&
-      better.id === first?.id &&
-      better.made!.number === first.made!.number + 1 &&
+      better.id === before?.id &&
+      better.made!.number === before.made!.number + 1 &&
       used().length === tries.length,
   ]);
-  const currency = await hear('Which currency has the code ISK, going by the exchange rate plug-in?');
-  facts.push(['the new tool works: ISK is the Icelandic króna', /iceland/i.test(currency)]);
+  facts.push([`the new tool works: ${more.what}`, await more.isRight(await hear(more.question))]);
 
   allowed = false;
   const had = used().length;
-  const refused = await hear(
-    'Make a plug-in that gives a random fact about cats. https://catfact.ninja/fact has them, without a key.',
-  );
+  const refused = await hear(unwanted);
   facts.push([
     'after my no nothing was added, and it doesn’t say that it was',
     approvals.some(({ yes }) => !yes) &&
       used().length === had &&
       !/(is|was|has been) (in|added)\b/i.test(refused),
+  ]);
+  facts.push([
+    'Chat never asked whether it may send on what I had just typed',
+    !surprises.some((each) => each.startsWith('Chat, ')),
   ]);
   facts.push([
     `all the work ended within ${minutes} minutes`,

@@ -226,6 +226,39 @@ describe.skipIf(!canShut())('a plug-in a worker makes', () => {
     expect(home.plugins.all()[0]!.needsKey).toBe(true);
   });
 
+  test('that makes a plain no of an error doesn’t hide it from who asked', async () => {
+    let status = 404;
+    const reach: WayOutOptions['send'] = async () => ({ status, headers: {}, bytes: Buffer.from(''), isCut: false });
+    const { home } = maker([], { options: { reach } });
+    const asks = code({}, "(await fetch('https://api.trains.example/is-it-late?station=Delft')).ok ? 'yes' : 'no'");
+    home.plugins.putIn(ownVersion(asks), null, maybe);
+    const said = await uses(home).use();
+    expect(said).toContain('no');
+    expect(said).toContain('api.trains.example answered 404 to /is-it-late.');
+    status = 200;
+    expect(await uses(home).use()).not.toContain('Paper Aero carried its requests');
+  });
+
+  test('counts as private once it had a key or could change things, and not when all it does is look up what is public', () => {
+    const key = { site: 'api.trains.example', header: 'X-Key' };
+    for (const [first, next, isPublic] of [
+      [{}, {}, true],
+      [{ key }, {}, false],
+      [{ changes: true }, {}, false],
+      [{}, { key }, false],
+    ] as const) {
+      const { home } = maker([]);
+      home.plugins.putIn(ownVersion(code(first)), null, maybe);
+      const { id } = home.plugins.madeHere()[0]!;
+      home.plugins.putIn(ownVersion(code(next)), { id, number: 1 }, maybe);
+      home.store.db.exec('PRAGMA foreign_keys = OFF');
+      home.store.db.query("INSERT INTO workers (id, number, rev, title, task, question, state, doing, difficulty, model, why, can, tz, at, checked) VALUES ('w', 1, 1, 'Look', 'Look', '', 'done', '', 1, NULL, '', '[\"plugin:train-times\"]', 'UTC', 0, 0)").run();
+      const other = { ...ownVersion(code()), name: 'Boat times' };
+      home.plugins.putIn(other, null, maybe);
+      expect([first, next, home.workers.carriesOut(['plugin:boat-times'])]).toEqual([first, next, !isPublic]);
+    }
+  });
+
   test('that may change things asks each time, and asks again when its code is new', async () => {
     const { home } = maker([]);
     home.plugins.putIn(ownVersion(code({ changes: true })), null, maybe);

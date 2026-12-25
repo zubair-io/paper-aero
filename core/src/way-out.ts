@@ -35,6 +35,8 @@ export interface WayOutOptions {
   key: string | null;
   /** The file to listen on. Without one, it's a port of this computer only. */
   file: string | null;
+  /** Told when a site answers that something is wrong. The plug-in may make a plain “no” of that. */
+  onError?: (host: string, path: string, status: number) => void;
   /** For tests: how a request goes out once it was allowed. */
   send?: Send;
 }
@@ -53,7 +55,7 @@ const TIMEOUT_MS = 20_000;
 const HIDDEN = '•••';
 
 /** The only way out for a plug-in that is shut in. It says what it wants to ask for, and this asks, if it's allowed. */
-export function openWayOut(reach: Reach, { key, file, send = (url, signal, how) => request(url, isPublic, signal, how) }: WayOutOptions): WayOut {
+export function openWayOut(reach: Reach, { key, file, onError, send = (url, signal, how) => request(url, isPublic, signal, how) }: WayOutOptions): WayOut {
   const pass = crypto.randomUUID();
   const closed = new AbortController();
   const sites = new Set(reach.sites.map((site) => site.toLowerCase()));
@@ -97,6 +99,7 @@ export function openWayOut(reach: Reach, { key, file, send = (url, signal, how) 
         url = allowed(new URL(next, url).href);
         continue;
       }
+      if (status >= 400) onError?.(url.host, hide(url.pathname, secrets), status);
       if (isCut) throw new Refused('That is too much to read at once. Ask for less.');
       return {
         status,

@@ -29,7 +29,7 @@ function withoutNamed(text: string): string {
   const after = named.index + named[0].length;
   return plain.slice(0, after) + plain.slice(after).replace(/\b(its?|them)\b/gi, '…');
 }
-const NAMES_IT = /\S*\d\S*|“…”|\S*[^\s.\/][.\/]\w\S*|\b(my|an?)\s+\S+/i;
+const NAMES_IT = /\S*\d\S*|“…”|\S*[^\s.\/][.\/]\w\S*|\b(my|an?)\s+\S+|\bof\s+(?!(the|it|its|this|that|these|those|them|their|his|him|her|he|she|they|what|which|one|all|both|each|some|any)\b)\w\S*/i;
 const ASKS_SOMETHING = /^\W*(who|what|when|where|which|why|how|is|are|was|were|do|does|did|has|have|will|should)\b(?! about\b)/i;
 const TELLS_IT_TO = /^\W*((can|could|will|would) you |i want you to )?(search|find|look up|check|show|pin|send|post|book|order|buy|remind|remove|move|create|make|start|tell me|give me|read|open|close|comment|reply|mark|update|fix|cancel|change|rename|schedule|set|take|use|look|list|count|record|save|play|turn)\b/i;
 const POINTS_BACK = /\b(it|that|this|them|those|these|they|their|he|him|his|she|her|there|mentioned|same|other one|second one|first one)\b/i;
