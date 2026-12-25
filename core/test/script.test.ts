@@ -23,6 +23,12 @@ describe('a script', () => {
     expect(asked).toEqual([['my-list__items', { page: 1 }], ['my-list__items', { page: 2 }], ['my-list__items', { page: 3 }], ['look', {}]]);
   });
 
+  test('can leave the word tools out, and keeps nothing for the next one', async () => {
+    const use = async (tool: string) => tool;
+    expect((await run('globalThis.kept = 1; return [await look(), await my_list__items({})]', use)).said).toBe('["look","my-list__items"]');
+    expect((await run('return typeof kept', use)).said).toBe('undefined');
+  });
+
   test('has nothing but its tools, and no way out of its engine', async () => {
     const { said } = await run(
       `const all = Function('return this')();

@@ -37,6 +37,8 @@ globalThis.tools = new Proxy({}, {
     try { return JSON.parse(said); } catch { return said; }
   },
 });
+// Models leave the \`tools.\` out now and then.
+for (const name of Object.keys(names)) globalThis[name] ??= tools[name];
 const placeOf = (error) => { const line = /script\\.js:(\\d+)/.exec(error?.stack ?? '')?.[1]; return line > 1 ? ' (line ' + (line - 1) + ')' : ''; };
 globalThis.finish = (value, error, failed) => {
   if (error?.name === 'InternalError' && error.message === 'interrupted') error = new Error('it took too long.');
