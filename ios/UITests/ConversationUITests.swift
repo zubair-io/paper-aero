@@ -53,15 +53,20 @@ final class ConversationUITests: XCTestCase {
     box.tap()
     // Before typing, because that puts the keys away in a simulator that has the Mac's keyboard.
     XCTAssertTrue(app.keyboards.keys.matching(NSPredicate(format: "label ==[c] 'a'")).firstMatch.waitForExistence(timeout: patience))
-    // The keys and the box are still on their way up.
-    var gap = app.keyboards.firstMatch.frame.minY - box.frame.maxY
-    let end = Date(timeIntervalSinceNow: patience)
-    while !(0..<80).contains(gap), Date() < end {
-      Thread.sleep(forTimeInterval: 0.5)
-      gap = app.keyboards.firstMatch.frame.minY - box.frame.maxY
+    // Both are still on their way up, so it counts once two looks half a second apart agree.
+    let keys = app.keyboards.firstMatch
+    func look() -> (gap: CGFloat, isUp: Bool) {
+      (keys.frame.minY - box.frame.maxY, keys.frame.maxY <= app.frame.maxY + 1)
     }
+    var (before, now) = (look(), look())
+    let end = Date(timeIntervalSinceNow: patience)
+    repeat {
+      Thread.sleep(forTimeInterval: 0.5)
+      (before, now) = (now, look())
+    } while !(now == before && now.isUp && (0..<80).contains(now.gap)) && Date() < end
     keep("4-keyboard")
-    XCTAssertTrue((0..<80).contains(gap), "The box is \(gap) points above the keyboard")
+    XCTAssertTrue(now == before && now.isUp, "The keyboard never settled: \(before), \(now)")
+    XCTAssertTrue((0..<80).contains(now.gap), "The box is \(now.gap) points above the keyboard")
     XCTAssertTrue(box.isHittable)
     box.typeText("Hello from the phone")
     // A busy simulator can still be typing when typeText is done, and Send would cut it short.
