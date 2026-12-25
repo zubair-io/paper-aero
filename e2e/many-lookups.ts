@@ -1,9 +1,9 @@
 /**
  * Questions whose answers are spread over many mails, messages, events or payments, asked of one worker each. The sets and
- * their answers were written before the first run. `known` may be used to improve things, `fresh` only to see whether that
- * helped.
+ * their answers were written before the first run of each. `known` may be used to improve things, `fresh` only to see whether
+ * that helped. `large` has more to go through than fits in a few calls.
  *
- *   bun e2e/many-lookups.ts http://localhost:11434/v1 qwen3:4b known [times] [most minutes for one]
+ *   bun e2e/many-lookups.ts http://localhost:11434/v1 qwen3:4b known|fresh|large [times] [most minutes for one]
  *
  * To compare two versions, run this same file in a copy of each. Everything in it is made up, and nothing leaves this
  * computer but what goes to the model.
@@ -15,7 +15,7 @@ import { openHome, type Capability } from '../core/src/index.ts';
 import { CompatibleModel } from '../core/src/model.ts';
 
 const [url, model, which = 'known', times = '1', minutes = '8'] = process.argv.slice(2);
-if (!url || !model || !['known', 'fresh'].includes(which)) throw new Error('Give the address of a provider, the name of a model, and known or fresh.');
+if (!url || !model || !['known', 'fresh', 'large'].includes(which)) throw new Error('Give the address of a provider, the name of a model, and known, fresh or large.');
 
 /** The same numbers every time, so every run gets the same things to look through. */
 function dice(seed: number): (below: number) => number {
@@ -150,7 +150,24 @@ const groceries = money(spent([10, 11], ({ category }) => category === 'Grocerie
 const [often] = perShop;
 const oftenSpent = money(spent([9, 10, 11], ({ merchant }) => merchant === often!.merchant));
 const taught = PIANO.reduce((sum, [, , long], i) => sum + (OFF.includes(i) ? 0 : long), 0);
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** What there is most of, first. Two that are the same would make a question with two answers. */
+const ranked = (keys: string[]) => {
+  const [first, second] = [...new Set(keys)].map((key) => ({ key, count: keys.filter((each) => each === key).length })).sort((a, b) => b.count - a.count);
+  if (first!.count === second!.count) throw new Error('Two answers are right.');
+  return first!;
+};
+const monthOf = (at: string) => MONTHS[Number(at.slice(5, 7)) - 1]!;
+const writer = ranked(messages.filter(({ who }) => INVITED.includes(who)).map(({ who }) => who));
+const fullest = ranked(events.map(({ at }) => monthOf(at)));
+const out = MONTHS.map((name, i) => ({ name, cents: spent([i + 1], ({ category }) => category === 'Eating out') })).sort((a, b) => b.cents - a.cents);
+const outInAll = money(out.reduce((sum, { cents }) => sum + cents, 0));
 const SETS: Record<string, Question[]> = {
+  large: [
+    { ask: 'Which of my friends wrote me the most messages in 2026, and how many? Count only what they wrote, not what I wrote. My friends are Dana, Omar, Priya, Felix, Noor, Jonas, Mei, Carla, Sven, Aisha, Pavel and Ruth.', needs: 'things', right: (answer) => answer.includes(writer.key) && says(answer, String(writer.count)), answer: `${writer.key}, ${writer.count}` },
+    { ask: 'How much did I spend on eating out from August to December 2026 in all, and in which month the most?', needs: 'plugin:bank', right: (answer) => says(answer, outInAll) && answer.includes(out[0]!.name), answer: `${outInAll}, ${out[0]!.name}` },
+    { ask: 'How many events are in my calendar in 2026 in all, and which month has the most?', needs: 'things', right: (answer) => says(answer, String(events.length)) && answer.includes(fullest.key), answer: `${events.length}, ${fullest.key}` },
+  ],
   known: [
     { ask: 'What did I pay Northlight Energy in total from January to November 2026? Go by the bills in my mail.', needs: 'things', right: (answer) => says(answer, total), answer: total },
     { ask: 'I invited twelve people to the winter party by message on December 1. Who hasn’t answered yet? Name only those.', needs: 'things', right: (answer) => names(answer, INVITED.filter((who) => !PARTY[who]), INVITED.filter((who) => PARTY[who] && who !== 'Ruth')), answer: INVITED.filter((who) => !PARTY[who]).join(', ') },
