@@ -79,6 +79,8 @@ export interface Guest {
   /** The one port of this computer it can reach. Null where it needs none. */
   port: number | null;
   env: Record<string, string>;
+  /** It may start no other programs. */
+  isAlone?: boolean;
 }
 
 export interface House {

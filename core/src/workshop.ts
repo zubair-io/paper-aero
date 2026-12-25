@@ -783,6 +783,13 @@ export function toolsHere(withPackages = false): string[] {
   return names.filter((name) => atHome.includes(name) || Bun.which(name, { PATH: ON_PATH.join(':') }));
 }
 
+/** How to start a program that works for nobody's folder, shut in with only its own. Null where nothing can be shut in. */
+export function alone(guest: Omit<Guest, 'isAlone'>): { line: string[]; cwd: string; env: Record<string, string> } | null {
+  const shut = findShut();
+  const { own, env } = guest;
+  return shut && { line: shut(own, `exec ${guest.line.map(quoted).join(' ')}`, ON_PATH.join(':'), [], { ...guest, isAlone: true }), cwd: own, env: { PATH: ON_PATH.join(':'), HOME: own, TMPDIR: own, LANG: 'en_US.UTF-8', ...env } };
+}
+
 let known: Shut | null = null;
 
 /** Looked for again until there is one, so it's enough to install it. */
@@ -827,7 +834,10 @@ const onLinux = (bwrap: string): Shut => (inside, command, path, reads, guest) =
 
 const onMac: Shut = (inside, command, path, reads, guest) => ['/usr/bin/sandbox-exec', '-p', macRules(inside, reads, guest), ...shell(command, path)];
 
-/** The last rule that fits is the one that counts. */
+/**
+ * The last rule that fits is the one that counts. What a program was started with, keys and all, can be read in two ways
+ * on a Mac, and either is enough, so both are shut.
+ */
 function macRules(inside: string, reads: string[], guest?: Guest): string {
   const quoted = (path: string) => JSON.stringify(path);
   const above = [inside, ...reads, ...(guest ? [guest.own, ...guest.reads] : [])].flatMap(foldersAbove);
@@ -841,7 +851,11 @@ function macRules(inside: string, reads: string[], guest?: Guest): string {
   (global-name "com.apple.system.notification_center")
   (global-name "com.apple.system.opendirectoryd.libinfo")
   (global-name "com.apple.system.opendirectoryd.membership"))
-(deny signal (target others))
+(deny signal)
+(allow signal (target same-sandbox))
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+(deny process-info-pidinfo)
+(allow process-info-pidinfo (target self))
 (deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/Network") (subpath "/private/var/folders") (subpath "/private/tmp") (subpath "/private/var/root"))
 (deny file-write*)
 (allow file-read* (literal ${quoted(realpathSync(process.execPath))}) (literal ${quoted(process.execPath)}))
@@ -851,7 +865,8 @@ function macRules(inside: string, reads: string[], guest?: Guest): string {
 (allow file-read* ${reads.map((path) => `(subpath ${quoted(path)})`).join(' ')})` : ''}${guest ? `
 (allow file-read* ${guest.reads.map((path) => `(subpath ${quoted(path)})`).join(' ')})
 (allow file-read* file-write* (subpath ${quoted(guest.own)}))${guest.port === null ? '' : `
-(allow network-outbound (remote ip "localhost:${guest.port}"))`}` : ''}`;
+(allow network-outbound (remote ip "localhost:${guest.port}"))`}${guest.isAlone ? `
+(deny process-fork)` : ''}` : ''}`;
 }
 
 function foldersAbove(path: string): string[] {

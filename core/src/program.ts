@@ -10,6 +10,15 @@ export interface ProgramOptions {
   env?: Record<string, string>;
 }
 
+/** All it takes to start one, made anew each time. */
+export interface Launch {
+  line: string[];
+  cwd: string;
+  env: Record<string, string>;
+  /** Called once it's gone. */
+  ended?(): void;
+}
+
 /** The program is gone or never came up. */
 export class Stopped extends Error {
   constructor(
@@ -38,7 +47,7 @@ export class Program {
   private running: Running | null = null;
   private starts = 0;
 
-  constructor(private readonly options: ProgramOptions) {}
+  constructor(private readonly options: ProgramOptions | (() => Launch)) {}
 
   /** Which run of it this is. A new one has forgotten what the last was told. */
   get session(): string {
@@ -86,12 +95,12 @@ export class Program {
   }
 
   private start(): Running {
-    const { command, args = [], env = {} } = this.options;
-    const plain = Object.fromEntries(PLAIN.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])));
+    const { line, cwd, env, ended } = typeof this.options === 'function' ? this.options() : launchOf(this.options);
     const child = (() => {
       try {
-        return Bun.spawn([command, ...args], { cwd: homedir(), env: { ...plain, ...env }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', detached: true });
+        return Bun.spawn(line, { cwd, env, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', detached: true });
       } catch {
+        ended?.();
         throw new Stopped('It can’t be started. Is its command right, and is it on this computer?', false);
       }
     })();
@@ -100,6 +109,7 @@ export class Program {
     void this.listen(running).finally(async () => {
       if (this.running === running) this.running = null;
       endAll(child.pid);
+      ended?.();
       const said = running.isUp ? '' : await complaint;
       const why = new Stopped(`It stopped before it answered.${said && ` The last it printed: ${said}`}`, true);
       [...running.waiting.values()].forEach(({ fail }) => fail(why));
@@ -136,6 +146,11 @@ export class Program {
     running.isUp = true;
     waiting.get(whose)?.answer(line);
   }
+}
+
+function launchOf({ command, args = [], env = {} }: ProgramOptions): Launch {
+  const plain = Object.fromEntries(PLAIN.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])));
+  return { line: [command, ...args], cwd: homedir(), env: { ...plain, ...env } };
 }
 
 /** Reads all of it, so it never has to wait, and keeps the end. */
