@@ -103,6 +103,25 @@ describe.skipIf(!canShut)('building', () => {
     expect(Date.now() - began).toBeLessThan(5_000);
   });
 
+  test('a program that stayed leaves nothing running, not even what has a group of its own, and the person’s own goes on', async () => {
+    const at = folder();
+    const shop = workshop({ folder: at })!;
+    const [theirs, left] = [`85${process.pid}`, `86${process.pid}`];
+    const isRunning = (seconds: string) => Bun.spawnSync(['ps', '-axo', 'command']).stdout.toString().split('\n').includes(`sleep ${seconds}`);
+    // This is how Pi runs a command: in a new group, whose first program ends before what it left in the background.
+    const leaving = (seconds: string) => `const { spawn } = require('node:child_process'); spawn('/bin/sh', ['-c', 'sleep ${seconds} > /dev/null 2>&1 &'], { detached: true, stdio: 'ignore' }).on('exit', () => console.log('left'));`;
+    const worker = { id: 'w', number: 1, title: 'Stay' } as Worker;
+    const house = (await shop.house!(worker))!;
+    Bun.spawnSync([process.execPath, '-e', leaving(theirs)], { cwd: join(at, '1-stay') });
+    const guest = house.start({ line: [process.execPath, '-e', `${leaving(left)} setInterval(() => {}, 1000);`], own: folder(), reads: [], port: null, env: {} });
+    const wasThere = await new Promise<boolean>((resolve) => void guest.listen((line) => line === 'left' && resolve(isRunning(left))));
+    guest.end();
+    for (let i = 0; i < 100 && isRunning(left); i++) await Bun.sleep(100);
+    await Bun.sleep(200);
+    expect([wasThere, isRunning(left), isRunning(theirs)]).toEqual([true, false, true]);
+    Bun.spawnSync(['pkill', '-f', `^sleep ${theirs}$`]);
+  }, 20_000);
+
   test('long output keeps its start and its end', async () => {
     const { use } = open();
     const said = await use('run', { command: 'echo first; seq 1 9000; echo last' });

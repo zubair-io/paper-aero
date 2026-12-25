@@ -30,3 +30,16 @@ jobs:
         with:
           name: shots
           path: shots
+  # The walls around workers' commands are other ones on a Mac.
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile && bun test
+        working-directory: core
+      - run: bun install --frozen-lockfile && bun test
+        working-directory: standalone

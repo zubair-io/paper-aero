@@ -1,3 +1,4 @@
+import { dlopen } from 'bun:ffi';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { changeOf, commandOf, firstError, noteOf, type Checked } from './check.ts';
@@ -634,13 +635,7 @@ async function run(line: string[], place: string, timeoutMs: number, signal: Abo
   const child = Bun.spawn(line, { cwd: place, env: surroundings(place, withPackages), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true });
   let late = false;
   /** Takes everything it started with it, so nothing is left running. */
-  const end = () => {
-    try {
-      process.kill(-child.pid, 'SIGKILL');
-    } catch {
-      // It had already ended.
-    }
-  };
+  const end = () => endGroup(child.pid);
   const timer = setTimeout(() => ((late = true), end()), timeoutMs);
   signal.addEventListener('abort', end, { once: true });
   try {
@@ -656,16 +651,52 @@ async function run(line: string[], place: string, timeoutMs: number, signal: Abo
   }
 }
 
+function endGroup(id: number): void {
+  try {
+    process.kill(-id, 'SIGKILL');
+  } catch {
+    // It had already ended.
+  }
+}
+
+/**
+ * On a Mac nothing holds together what a shut in program started, once that has a group of its own. What was left behind
+ * belongs to nobody (its parent is 1), sits in the worker's folder and is shut in. The last keeps apart what the person
+ * started there themselves.
+ */
+async function endLeftIn(folders: string[]): Promise<void> {
+  const list = Bun.spawn(['/usr/sbin/lsof', '-nP', '-a', '-u', String(process.getuid!()), '-d', 'cwd', '-R', '-F', 'pgRn'], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', timeout: 10_000 });
+  for (const about of (await new Response(list.stdout).text()).split(/^(?=p\d)/m)) {
+    const { id, group, parent, at = '' } = /^p(?<id>\d+)\ng(?<group>\d+)\nR(?<parent>\d+)\n(?:[^n].*\n)*n(?<at>.*)$/m.exec(about)?.groups ?? {};
+    if (parent === '1' && Number(group) > 1 && folders.some((folder) => at === folder || at.startsWith(folder + sep)) && isShutIn(Number(id))) endGroup(Number(group));
+  }
+}
+
+let askMac: ((id: number) => boolean) | null = null;
+
+/** Apple doesn't describe `sandbox_check`. Without an answer from it a program counts as the person's own. */
+function isShutIn(id: number): boolean {
+  try {
+    if (!askMac) {
+      const { symbols } = dlopen('/usr/lib/libSystem.B.dylib', { sandbox_check: { args: ['i32', 'ptr', 'i32'], returns: 'i32' } });
+      askMac = (each) => symbols.sandbox_check(each, null, 0) === 1;
+    }
+    return askMac(id);
+  } catch {
+    return false;
+  }
+}
+
 /** Starts a program that stays, to be talked to line by line. */
 function host(shut: Shut, place: string, guest: Guest, withPackages: boolean): ReturnType<House['start']> {
   const reads = withPackages ? compilersAtHome(ON_PATH).reads : [];
   const child = Bun.spawn(shut(place, `exec ${guest.line.map(quoted).join(' ')}`, pathInside(place, withPackages), reads, guest), { cwd: place, env: { ...surroundings(place, withPackages), ...guest.env }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', detached: true });
+  let hasEnded = false;
   const end = () => {
-    try {
-      process.kill(-child.pid, 'SIGKILL');
-    } catch {
-      // It had already ended.
-    }
+    if (hasEnded) return;
+    hasEnded = true;
+    endGroup(child.pid);
+    if (process.platform === 'darwin') endLeftIn([place, realpathSync(guest.own)]).catch((error: unknown) => console.error('Couldn’t look for what was left running:', error));
   };
   return {
     tell(message) {
