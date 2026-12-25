@@ -13,6 +13,8 @@ export interface Capability {
   summary: string;
   /** For the worker that has it. */
   about: string;
+  /** For a worker that may only look, where `about` speaks of changing things. */
+  aboutLooking?: string;
   tools: Tool[];
   /** True when it brings in text from outside. A worker that has one can't also look through private things. */
   readsOutside: boolean;
@@ -61,6 +63,10 @@ export interface Capability {
   project?: string;
   /** How it is in work for this project, or for none, the way the person set it there. Null where it's off. Left out, it's the same everywhere. */
   within?(project: string | null): Capability | null;
+  /** Set once a role left it with nothing but looking. */
+  onlyLooks?: boolean;
+  /** It holds itself to the worker's role, because what its tools do can change while the work goes on. */
+  knowsRoles?: boolean;
   /** What to ask before this call may happen, or null when it's free to. */
   needsYes?(tool: string, input: Record<string, unknown>, worker: Worker): Promise<Ask | null>;
   /** What to ask when the work is finished, such as whether it may go in. */

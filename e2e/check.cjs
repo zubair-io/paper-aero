@@ -362,6 +362,16 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await phone.getByRole('link', { name: 'Back to Chat' }).waitFor();
     await phone.waitForTimeout(300);
     await phone.screenshot({ path: join(shots, 'phone-14-asking-worker.png') });
+    // What it may do can be held to less while it's going, and every device sees that.
+    await mac.getByText('What it was asked').click();
+    await mac.getByLabel('This work may').selectOption('look');
+    await phone.getByText('It may only look.').waitFor();
+    await phone.getByText('What it was asked').click();
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-14-held.png') });
+    await phone.screenshot({ path: join(shots, 'phone-14-held.png') });
+    await mac.getByLabel('This work may').selectOption('set');
+    await until('it is let go again', async () => (await phone.getByText('It may only look.').count()) === 0);
     await phone.getByRole('link', { name: 'Back to Chat' }).click();
     await phone.getByRole('region', { name: 'Conversation' }).getByRole('button', { name: 'Tonight' }).click();
     await until('the question is gone everywhere', async () => (await mac.getByRole('button', { name: 'Tonight' }).count()) === 0);
@@ -437,6 +447,14 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await every.getByLabel('A command may run for').selectOption('30');
     const garden = projects.getByRole('listitem').filter({ hasText: 'github.com/ada/garden' });
     const picked = (select) => select.evaluate((el) => el.selectedOptions[0].text.trim());
+    const may = garden.getByLabel('Workers may');
+    await page.getByRole('region', { name: 'Workers' }).getByLabel('Workers may').selectOption('ask');
+    await until('it follows', async () => (await picked(may)) === 'As everywhere: act with your yes each time');
+    await may.selectOption('look');
+    await until('it has its own', async () => (await picked(may)) === 'only look');
+    await page.getByRole('region', { name: 'Workers' }).getByLabel('Workers may').selectOption('set');
+    await until('its own stays', async () => (await picked(may)) === 'only look');
+    await may.selectOption('everywhere');
     const minutes = garden.getByLabel('A command may run for');
     await until('it follows', async () => (await picked(minutes)) === 'As everywhere: 30 minutes');
     await minutes.selectOption('60');

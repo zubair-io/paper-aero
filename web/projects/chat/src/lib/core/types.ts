@@ -47,6 +47,9 @@ export interface Approval {
   no: string;
 }
 
+/** How much a worker may do: only look, act after a yes each time, or as each thing it uses is set. */
+export type Role = 'look' | 'ask' | 'set';
+
 export interface Worker {
   id: string;
   number: number;
@@ -70,6 +73,9 @@ export interface Worker {
   at: number;
   ended: number | null;
   basis: string;
+  /** How much it may do, and how much is set for all work like it. */
+  role: Role;
+  roleSet: Role;
   parts: Part[];
 }
 
@@ -238,8 +244,10 @@ export interface KnownProject {
   harness: string;
   /** How many minutes a worker's command may run on it. */
   minutes: number;
+  /** How much workers may do in work on it. */
+  role: Role;
   /** Which of those were picked for this project. The others are as they are everywhere. */
-  own: { harness: boolean; minutes: boolean };
+  own: { harness: boolean; minutes: boolean; role: boolean };
   /** Whether work on it may use what is installed for it on this computer. */
   packages: boolean;
   places: { computer: string; folder: string; works: boolean; why: string | null; fromSettings: boolean }[];
@@ -265,7 +273,7 @@ export interface Connected {
   computers: Computer[];
   projects: KnownProject[];
   /** What holds for projects without a pick of their own. */
-  everywhere: { harness: string; minutes: number };
+  everywhere: { harness: string; minutes: number; role: Role };
   /** Other harnesses that are set up here, with why one can't be used, if so. */
   harnesses: { id: string; label: string; about: string; why: string | null }[];
   data: DataSource[];
