@@ -10,9 +10,14 @@ pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true; rm -rf "$data"' EXIT
 
 PORT=8799 bun "$root/e2e/provider.ts" >"$data/provider.log" 2>&1 & pids+=($!)
-(cd "$root/standalone" && exec env PORT=8795 DATA="$data/home" WITHOUT_SIGN_IN=yes PHONES_AT=https://127.0.0.1:8796 \
-  MODEL_URL=http://127.0.0.1:8799 MODEL_NAME=scripted bun src/main.ts) >"$data/home.log" 2>&1 & pids+=($!)
-for _ in $(seq 50); do curl -fs http://localhost:8795/api/me >/dev/null && break; sleep 0.2; done
+
+# A home nobody has talked to, in place of the one before.
+new_home() {
+  if [ -n "${home:-}" ]; then kill "$home"; wait "$home" 2>/dev/null || true; rm -rf "$data/home"; fi
+  (cd "$root/standalone" && exec env PORT=8795 DATA="$data/home" WITHOUT_SIGN_IN=yes PHONES_AT=https://127.0.0.1:8796 \
+    MODEL_URL=http://127.0.0.1:8799 MODEL_NAME=scripted bun src/main.ts) >>"$data/home.log" 2>&1 & home=$!; pids+=("$home")
+  for _ in $(seq 50); do curl -fs http://localhost:8795/api/me >/dev/null && break; sleep 0.2; done
+}
 
 device=${SIMULATOR:-$(xcrun simctl list devices available -j | bun -e '
   const { devices } = await Bun.stdin.json();
@@ -24,14 +29,30 @@ xcodebuild build-for-testing "${xcode[@]}"
 xcrun simctl bootstatus "$device" -b >/dev/null
 # A new simulator covers the keys with a tip about sliding.
 xcrun simctl spawn "$device" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
-# The first screen only shows where the app has never been.
-xcrun simctl uninstall "$device" aero.paper.app
-# A code lasts five minutes, and a first build can take longer.
-link=$(curl -fsS -X POST -H 'Origin: http://localhost:8795' -d '{}' http://localhost:8795/api/phones/new | bun -e 'console.log((await Bun.stdin.json()).link)')
-status=0
-TEST_RUNNER_LINK="$link" TEST_RUNNER_WRONG_LINK="${link%print=*}print=$(printf '0%.0s' $(seq 64))" \
-  xcodebuild test-without-building "${xcode[@]}" -collect-test-diagnostics never -resultBundlePath "$result" || status=$?
-xcrun xcresulttool get test-results summary --path "$result" --compact | bun -e '
+
+summary() { xcrun xcresulttool get test-results summary --path "$result" --compact; }
+run_tests() {
+  new_home
+  rm -rf "$result"
+  # The first screen only shows where the app has never been.
+  xcrun simctl uninstall "$device" aero.paper.app
+  # A code lasts five minutes, and a first build can take longer.
+  link=$(curl -fsS -X POST -H 'Origin: http://localhost:8795' -d '{}' http://localhost:8795/api/phones/new | bun -e 'console.log((await Bun.stdin.json()).link)')
+  status=0
+  TEST_RUNNER_LINK="$link" TEST_RUNNER_WRONG_LINK="${link%print=*}print=$(printf '0%.0s' $(seq 64))" \
+    xcodebuild test-without-building "${xcode[@]}" -collect-test-diagnostics never -resultBundlePath "$result" || status=$?
+}
+run_tests
+# A busy simulator sometimes stops taking taps and keys, whatever the app does. Any other failure counts at once.
+if [ "$status" != 0 ] && summary | bun -e '
+  const { testFailures = [] } = await Bun.stdin.json();
+  process.exit(testFailures.length && testFailures.every(({ failureText }) => failureText.includes("Timed out while synthesizing event")) ? 0 : 1)'; then
+  echo "The simulator stopped taking taps and keys. Trying once more after a restart."
+  xcrun simctl shutdown "$device"
+  xcrun simctl bootstatus "$device" -b >/dev/null
+  run_tests
+fi
+summary | bun -e '
   const { result, passedTests, failedTests } = await Bun.stdin.json();
   console.log(`${result}: ${passedTests} passed, ${failedTests} failed`)' || true
 shots="$root/shots/ios"
@@ -46,7 +67,7 @@ bun -e '
       if (file.endsWith(".png")) renameSync(`${dir}/${file}`, `${dir}/${name.split("_")[0]}.png`)' "$shots" || true
 if [ "$status" != 0 ]; then
   cat "$data"/*.log
-  xcrun xcresulttool get test-results summary --path "$result" --compact || true
+  summary || true
   sleep 10
   # What the app wrote before it stopped, and how it ended.
   xcrun xcresulttool export diagnostics --path "$result" --output-path "$data/diagnostics" > /dev/null || true
