@@ -191,6 +191,10 @@ export interface PluginTool {
   readsOnly: boolean;
   destroys: boolean;
   rule: Rule;
+  /** The rule was picked for the project that is shown. */
+  ownRule: boolean;
+  /** The rule where no project has its own. */
+  generalRule: Rule;
   changed: boolean;
 }
 
@@ -203,6 +207,11 @@ export interface Plugin {
   /** Null when it wasn't signed in to. "more" is when it wants to be allowed more than it was. */
   signIn: 'in' | 'ended' | 'more' | null;
   tools: PluginTool[];
+  isOn: boolean;
+  /** That was picked for the project that is shown. */
+  ownOn: boolean;
+  /** Whether it's on where no project has its own pick. */
+  generalOn: boolean;
   used: number;
   lastUsed: number | null;
 }
@@ -229,6 +238,8 @@ export interface KnownProject {
   harness: string;
   /** How many minutes a worker's command may run on it. */
   minutes: number;
+  /** Which of those were picked for this project. The others are as they are everywhere. */
+  own: { harness: boolean; minutes: boolean };
   /** Whether work on it may use what is installed for it on this computer. */
   packages: boolean;
   places: { computer: string; folder: string; works: boolean; why: string | null; fromSettings: boolean }[];
@@ -253,6 +264,8 @@ export interface Connected {
   mayLetIn: boolean;
   computers: Computer[];
   projects: KnownProject[];
+  /** What holds for projects without a pick of their own. */
+  everywhere: { harness: string; minutes: number };
   /** Other harnesses that are set up here, with why one can't be used, if so. */
   harnesses: { id: string; label: string; about: string; why: string | null }[];
   data: DataSource[];

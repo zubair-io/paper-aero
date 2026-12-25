@@ -48,6 +48,8 @@ export interface Worker {
   modelName: string | null;
   why: string;
   can: string[];
+  /** The project it's for, also when it only reads up for work on that. */
+  project: string | null;
   tz: string;
   at: number;
   ended: number | null;
@@ -327,6 +329,9 @@ const ASK_PERSON: Tool = {
   },
 };
 
+/** What was handed to it. Without a project, it's asked before there is any work. */
+type Given = Pick<Worker, 'can'> & Partial<Pick<Worker, 'project'>>;
+
 interface Start {
   title: string;
   task: string;
@@ -446,8 +451,8 @@ export class Workers {
     this.db.transaction(() => {
       this.db
         .query(
-          `INSERT INTO workers (id, number, rev, title, task, question, state, doing, difficulty, model, why, can, tz, at, checked)
-           VALUES (?, ?, ?, ?, ?, ?, 'queued', 'Waiting to start', ?, ?, ?, ?, ?, ?, 0)`,
+          `INSERT INTO workers (id, number, rev, title, task, question, state, doing, difficulty, model, why, can, tz, at, checked, project)
+           VALUES (?, ?, ?, ?, ?, ?, 'queued', 'Waiting to start', ?, ?, ?, ?, ?, ?, 0, ?)`,
         )
         .run(
           id,
@@ -462,6 +467,7 @@ export class Workers {
           JSON.stringify(input.can),
           input.tz,
           Date.now(),
+          this.projectIn([...input.can, ...(next?.can ?? [])]),
         );
       this.store.post({ place: id, author: 'main', text: input.task });
       if (next) this.store.saveSetting(THEN + id, JSON.stringify(next));
@@ -682,7 +688,7 @@ export class Workers {
   private async carryOut(worker: Worker, approval: Pending, signal: AbortSignal): Promise<boolean> {
     const { id } = worker;
     const { tool, input, answer } = approval;
-    const capability = this.capabilities.find(({ name }) => name === approval.capability);
+    const capability = this.ableIn(worker).find(({ name }) => name === approval.capability);
     this.set(id, { state: 'working' });
     if (tool) {
       const held = this.heldBy(id)!;
@@ -1142,9 +1148,7 @@ export class Workers {
     // What came in and was brought up is somebody's private words too.
     if (this.store.setting(HAS_TOLD) !== null) return true;
     const seen = this.db.query("SELECT DISTINCT can FROM workers").all() as { can: string }[];
-    // What isn't here any more counts as private, since nobody can tell.
-    const isPrivate = (name: string) => this.capabilities.every((each) => each.name !== name || each.isPrivate);
-    return seen.some((row) => (JSON.parse(row.can) as string[]).some((name) => isPrivate(name) && !can.includes(name)));
+    return seen.some((row) => (JSON.parse(row.can) as string[]).some((name) => this.isPrivate(name) && !can.includes(name)));
   }
 
   /** Where work that was given these can send words, for a person to read. Empty when it was given nothing that reaches outside. */
@@ -1154,7 +1158,12 @@ export class Workers {
   }
 
   private usesPrivate(worker: Pick<Worker, 'can'>): boolean {
-    return this.capabilities.some(({ name, isPrivate }) => isPrivate && worker.can.includes(name));
+    return worker.can.some((name) => name !== SHUT_IN && this.isPrivate(name));
+  }
+
+  /** What isn't here any more counts as private, since nobody can tell. */
+  private isPrivate(name: string): boolean {
+    return this.capabilities.every((each) => each.name !== name || each.isPrivate);
   }
 
   /** It would find the web where others do. It sees something private, so for this work the web is shut. */
@@ -1916,17 +1925,33 @@ export class Workers {
    * and is wrong. Whoever sees something private can't: a page could talk it into putting that in a search. And whoever sees a
    * project of theirs gets nothing at all with words from outside in it.
    */
-  private having(worker: Pick<Worker, 'can'>): Capability[] {
+  private having(worker: Given): Capability[] {
+    const isOn = this.ableIn(worker);
+    return this.keptApart(worker).flatMap((each) => isOn.find(({ name }) => name === each.name) ?? []);
+  }
+
+  /** By everything it was given. What was switched off or taken away since may have told it something private already. */
+  private keptApart(worker: Given): Capability[] {
     const builds = this.handsOn(worker);
     const given = this.capabilities.filter(({ name }) => worker.can.includes(name));
     if (worker.can.includes(SHUT_IN) || given.some(({ isPrivate, readsOutside }) => isPrivate && !readsOutside)) return given.filter(({ readsOutside }) => !readsOutside);
-    if (given.some(({ isPrivate }) => isPrivate)) return given.filter(({ isPrivate, readsOutside }) => isPrivate || !readsOutside);
+    if (this.usesPrivate(worker)) return given.filter(({ isPrivate, readsOutside }) => isPrivate || !readsOutside);
     return this.capabilities.filter((each) => given.includes(each) || (builds && each.readsOutside && !each.isPrivate));
   }
 
   private leftOf(tools: Tool[], given: Capability[], worker: Worker): Tool[] {
     const spent = given.flatMap((each) => each.spent?.(worker) ?? []);
     return tools.filter((tool) => !spent.includes(tool.function.name));
+  }
+
+  /** What there is, the way the person set it for the project this work is for. */
+  private ableIn({ project }: Partial<Pick<Worker, 'project'>>): Capability[] {
+    if (project === undefined) return this.capabilities;
+    return this.capabilities.flatMap((each) => (each.within ? (each.within(project) ?? []) : [each]));
+  }
+
+  private projectIn(can: string[]): string | null {
+    return this.capabilities.find(({ name, project }) => project && can.includes(name))?.project ?? null;
   }
 
   private handsOn(worker: Pick<Worker, 'can'>): boolean {

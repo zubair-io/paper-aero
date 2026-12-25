@@ -349,7 +349,9 @@ export class Chat {
       if (abort.signal.aborted || !next) return;
       if (next.does === 'work') {
         const { difficulty } = next;
-        const can = this.known([...next.needs, ...namedProjects(this.onlyTheirWords(question), this.capabilities)]);
+        const needs = [...next.needs, ...namedProjects(this.onlyTheirWords(question), this.capabilities)];
+        const can = this.known(needs);
+        if (this.whyOff(needs, can)) return;
         const turns = this.workers.inTurns(can);
         const alone = this.workers.carriesOut(turns.now);
         const title = alone ? nameOf(this.onlyTheirWords(question)) : next.title;
@@ -381,6 +383,12 @@ export class Chat {
     const question = this.store.message(later.question)!;
     const { difficulty, tz } = later;
     const can = this.known(later.needs);
+    const why = this.whyOff(later.needs, can);
+    if (why) {
+      const message = this.store.post({ place: MAIN, author: 'chat', text: `I didn’t start on what you set for now: ${later.what}. ${why}`, subject: nameOf(later.what) });
+      this.announce({ type: 'message', message, news: true });
+      return true;
+    }
     const { now, after } = this.workers.inTurns(can);
     const alone = this.workers.carriesOut(now);
     const [title, words] = alone ? [nameOf(later.own), later.own] : [nameOf(later.what), later.words];
@@ -479,7 +487,15 @@ export class Chat {
   private known(needs: string[]): string[] {
     const wanted = this.capabilities.filter(({ name }) => needs.includes(name));
     const [folder] = [...wanted.filter(isProject), ...wanted.filter(({ handsOn }) => handsOn)];
-    return wanted.filter((each) => !each.handsOn || each === folder).map(({ name }) => name);
+    return wanted.filter((each) => (each.handsOn ? each === folder : !each.within || each.within(folder?.project ?? null))).map(({ name }) => name);
+  }
+
+  /** Why work that needs a plug-in can't start with it, for the person to read. Null when nothing it needs is off. */
+  private whyOff(needs: string[], can: string[]): string | null {
+    const off = this.capabilities.filter(({ name, within }) => within && needs.includes(name) && !can.includes(name)).map(({ label, name }) => label ?? name);
+    if (!off.length) return null;
+    const where = this.capabilities.some((each) => isProject(each) && can.includes(each.name)) ? 'that project' : 'work without a project';
+    return `${off.join(' and ')} ${off.length > 1 ? 'are' : 'is'} switched off for ${where}. You can change that under Plug-ins.`;
   }
 
   private passOn(worker: Worker, text: string): void {
@@ -506,6 +522,10 @@ export class Chat {
         const several = this.capabilities.filter((each) => isProject(each) && needs.includes(each.name));
         if (several.length > 1) return { content: `Not started. A worker changes one project. Call hand_off once for each: ${several.map(({ name }) => name).join(', ')}.` };
         const can = this.known(needs);
+        const why = this.whyOff(needs, can);
+        if (why) {
+          return { content: `Not started. ${why} Tell them that. Only if the work makes sense without it, call hand_off again without it.`, said: why, title };
+        }
         const { now, after } = this.workers.inTurns(can);
         const where = this.workers.carriesOut(now) ? this.workers.goesTo(now) : '';
         const goes = where ? this.mayGoOut(question, where) : null;

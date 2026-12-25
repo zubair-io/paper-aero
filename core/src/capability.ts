@@ -57,6 +57,10 @@ export interface Capability {
    * reads outside, like a calendar others can write in, is only ever used by a worker it was given to.
    */
   isPrivate?: boolean;
+  /** The project it changes, by its id. */
+  project?: string;
+  /** How it is in work for this project, or for none, the way the person set it there. Null where it's off. Left out, it's the same everywhere. */
+  within?(project: string | null): Capability | null;
   /** What to ask before this call may happen, or null when it's free to. */
   needsYes?(tool: string, input: Record<string, unknown>, worker: Worker): Promise<Ask | null>;
   /** What to ask when the work is finished, such as whether it may go in. */
