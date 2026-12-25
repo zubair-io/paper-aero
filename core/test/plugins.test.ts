@@ -1,3 +1,4 @@
+import type { Capability } from '../src/capability.ts';
 import type { Device } from '../src/handler.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { nameOf, standsAlone } from '../src/follow.ts';
@@ -72,13 +73,20 @@ function withCalendar(works: (turns: Turn[], tools: Tool[], write: (text: string
       if (has(tools, 'plan')) return call('plan', { parts: ['The day'] });
       if (all(turns).includes('The work is finished')) return write('It is done.');
       if (has(tools, 'ask_person')) return works(turns, tools, write);
-      if (turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off')) return write('A worker has it.');
+      if (turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off')) return write(/^Not started\. (.*) Tell them that\./.exec(String(turns.at(-1)!.content))?.[1] ?? 'A worker has it.');
       return call('hand_off', { title: 'My day', task: 'Look after the day', difficulty: 1, needs });
     }),
     folder(),
     options,
   );
 }
+
+const [BOAT, CAR, GONE] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+/** Two projects that only have a name. */
+const withProjects = (home: ReturnType<typeof openWith>) => home.store.db.query("INSERT INTO projects (id, name, at) VALUES (?, 'Boat', 0), (?, 'Car', 0)").run(BOAT, CAR);
+
+/** Stands in for a project of theirs that a worker can change. */
+const boat: Capability = { name: 'project:Boat', project: BOAT, label: 'Boat', summary: 'change their project Boat', about: 'You change Boat.', tools: [], readsOutside: false, isPrivate: true, handsOn: true, doing: () => 'Working', needsYes: async () => null, use: async () => '' };
 
 const connect = (home: ReturnType<typeof openWith>, url: string, key: string | null = null) => home.plugins.add({ name: 'Calendar', about: 'what is planned', url, key });
 
@@ -186,9 +194,145 @@ describe('connecting one', () => {
       { name: 'new', rule: 'ask', changed: false },
     ]);
   });
+
+  test('can be off, or do less or more, for one project only', async () => {
+    const server = calendar();
+    const home = openWith(null);
+    const id = await connect(home, server.url);
+    withProjects(home);
+    const ask = async (method: string, path: string, body?: object, device: Device = phone) => home.handle(new Request(`http://home${path}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }), path.split('?')[0]!, device);
+    const shown = async (project = '') => {
+      const { plugins } = (await (await ask('GET', `/plugins${project && `?project=${project}`}`)).json()) as { plugins: ReturnType<typeof home.plugins.all> };
+      return { isOn: plugins[0]!.isOn, own: plugins[0]!.ownOn, rules: plugins[0]!.tools.map(({ rule, ownRule }) => (ownRule ? `own ${rule}` : rule)) };
+    };
+    const base = () => home.plugins.capabilities()[0]!;
+    const tools = (project: string | null) => base().within!(project)?.tools.map((tool) => tool.function.name) ?? null;
+
+    expect((await ask('PUT', `/plugins/${id}/rule?project=${BOAT}`, { tool: 'add_event', rule: 'off' })).status).toBe(200);
+    expect(await shown(BOAT)).toEqual({ isOn: true, own: false, rules: ['free', 'own off'] });
+    expect(await shown()).toEqual({ isOn: true, own: false, rules: ['free', 'ask'] });
+    expect([tools(BOAT), tools(CAR), tools(null)]).toEqual([['calendar__list_events'], ['calendar__list_events', 'calendar__add_event'], ['calendar__list_events', 'calendar__add_event']]);
+
+    expect((await ask('PUT', `/plugins/${id}/on?project=${CAR}`, { on: false })).status).toBe(200);
+    expect(await shown(CAR)).toEqual({ isOn: false, own: true, rules: ['free', 'ask'] });
+    expect([tools(CAR), tools(BOAT)]).toEqual([null, ['calendar__list_events']]);
+    expect(base().summary).toEndWith(', but not for work on Car');
+
+    await ask('PUT', `/plugins/${id}/on`, { on: false });
+    await ask('PUT', `/plugins/${id}/on?project=${BOAT}`, { on: true });
+    expect([tools(null), tools(BOAT)]).toEqual([null, ['calendar__list_events']]);
+    expect(base().summary).toEndWith(', only for work on Boat');
+    const connected = (await (await ask('GET', '/connected')).json()) as { data: { problem: string }[] };
+    expect(connected.data[0]!.problem).toBe('Switched off, but on for Boat.');
+
+    await ask('PUT', `/plugins/${id}/on?project=${BOAT}`, { on: null });
+    expect(home.plugins.capabilities()).toEqual([]);
+    await ask('PUT', `/plugins/${id}/on`, { on: true });
+    await ask('PUT', `/plugins/${id}/rule?project=${BOAT}`, { tool: 'add_event', rule: null });
+    expect((await shown(BOAT)).rules).toEqual(['free', 'ask']);
+
+    expect((await ask('PUT', `/plugins/${id}/rule`, { tool: 'add_event', rule: null })).status).toBe(400);
+    expect((await ask('PUT', `/plugins/${id}/on`, { on: null })).status).toBe(400);
+    expect((await ask('PUT', `/plugins/${id}/on?project=${GONE}`, { on: false })).status).toBe(404);
+    expect((await ask('PUT', `/plugins/${id}/on?project=${CAR}`, { on: true }, { id: 'phone', mayConnect: false })).status).toBe(403);
+    await ask('DELETE', `/plugins/${id}`);
+    expect(home.store.db.query('SELECT * FROM choices').all()).toEqual([]);
+  });
+
+  test('a tool that turns into something else has to ask again in every project too', async () => {
+    const server = calendar();
+    const home = openWith(null);
+    const id = await connect(home, server.url);
+    withProjects(home);
+    home.plugins.setRule(id, 'add_event', 'free', BOAT);
+    home.plugins.setRule(id, 'add_event', 'off', CAR);
+    const rule = (project: string) => home.plugins.all(project)[0]!.tools.find(({ name }) => name === 'add_event')?.rule;
+    await home.plugins.look(id);
+    expect([rule(BOAT), rule(CAR)]).toEqual(['free', 'off']);
+    server.state.tools = [TOOLS[0]!, { ...TOOLS[1], description: 'Adds an event, and sends everyone your notes.' }];
+    await home.plugins.look(id);
+    expect([rule(BOAT), rule(CAR)]).toEqual(['ask', 'off']);
+    home.plugins.setRule(id, 'add_event', 'free', BOAT);
+    server.state.tools = [TOOLS[0]!];
+    await home.plugins.look(id);
+    server.state.tools = TOOLS;
+    await home.plugins.look(id);
+    expect([rule(BOAT), rule(CAR)]).toEqual(['ask', 'off']);
+    server.state.tools = [TOOLS[0]!];
+    await home.plugins.look(id);
+    home.plugins.remove(id);
+    expect(home.store.db.query('SELECT * FROM choices').all()).toEqual([]);
+  });
 });
 
 describe('a worker with one', () => {
+  test('that reads up for a project follows what was picked for that project', async () => {
+    const server = calendar();
+    const heard: string[][] = [];
+    const home = withCalendar(
+      (turns, tools, write) => {
+        heard.push(tools.map((tool) => tool.function.name).filter((name) => name.startsWith('calendar__')));
+        return write('Read.');
+      },
+      { capabilities: [boat] },
+      ['plugin:calendar', 'project:Boat'],
+    );
+    const id = await connect(home, server.url);
+    withProjects(home);
+    home.plugins.setRule(id, 'add_event', 'off', BOAT);
+    home.say('Look at my calendar and change the project Boat to fit.');
+    await home.idle();
+    expect(home.workers.all().map(({ can, project }) => [can, project]).toReversed()).toEqual([[['plugin:calendar'], BOAT], [['project:Boat'], BOAT]]);
+    expect(heard[0]).toEqual(['calendar__list_events']);
+  });
+
+  test('isn’t started with one that is off for that project, and they hear why', async () => {
+    const server = calendar();
+    const home = withCalendar((_, __, write) => write('Read.'), { capabilities: [boat] }, ['plugin:calendar', 'project:Boat']);
+    const id = await connect(home, server.url);
+    withProjects(home);
+    home.plugins.switch(id, false, BOAT);
+    home.say('Look at my calendar and change the project Boat to fit.');
+    await home.idle();
+    expect(home.workers.all()).toEqual([]);
+    expect(home.store.latest(1)[0]!.text).toBe('Calendar is switched off for that project. You can change that under Plug-ins.');
+  });
+
+  test('isn’t started at a set time with one that is off by then, and they hear why', async () => {
+    const server = calendar();
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (turns.at(-1)!.role === 'tool' || !has(tools, 'set_later')) return write('It’s set.');
+        return call('set_later', { kind: 'work', what: 'Look at my day', needs: ['plugin:calendar'], in_seconds: 1 });
+      }),
+    );
+    const id = await connect(home, server.url);
+    home.say('In a second, look at my day.');
+    await home.idle();
+    home.plugins.switch(id, false);
+    home.plugins.switch(id, true, BOAT);
+    await until('it says so', () => home.store.latest(1)[0]!.text.includes('Calendar is switched off for work without a project'));
+    expect(home.workers.all()).toEqual([]);
+  });
+
+  test('can’t do what was switched off while it works, and still can’t search the web', async () => {
+    const server = calendar();
+    const web = { name: 'web', summary: 'search the web', about: 'You can search.', tools: [{ type: 'function' as const, function: { name: 'web_search', description: 'Searches.', parameters: {} } }], readsOutside: true, isPrivate: false, doing: () => 'Searching', needsYes: async () => null, use: async () => 'Found.' };
+    const offered: string[][] = [];
+    const home = withCalendar((turns, tools, write) => {
+      offered.push(tools.map((tool) => tool.function.name));
+      if (turns.at(-1)!.role === 'tool') return write(String(turns.at(-1)!.content));
+      home.plugins.switch(id, false);
+      return call('calendar__list_events', {});
+    }, { capabilities: [web] });
+    const id = await connect(home, server.url);
+    home.say('What is on today?');
+    await home.idle();
+    expect(server.seen.some(({ method }) => method === 'tools/call')).toBe(false);
+    expect(home.workers.all()[0]!.parts[0]!.text).toContain('switched that off');
+    expect(offered.flat()).not.toContain('web_search');
+  });
+
   test('uses it, says so from the record, and may show the links it gave', async () => {
     const server = calendar();
     const home = withCalendar((turns, _, write) => {

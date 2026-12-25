@@ -294,6 +294,19 @@ const MIGRATIONS = [
   CREATE INDEX arrivals_waiting ON arrivals (waits, at);
   CREATE INDEX arrivals_thread ON arrivals (thread, at);
   `,
+  // What was picked for everything (no place) and for one project, and which project a piece of work is for.
+  `
+  CREATE TABLE choices (place TEXT NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (place, name));
+  INSERT INTO choices SELECT substr(name, 9), substr(name, 1, 7), value FROM settings WHERE substr(name, 1, 8) IN ('harness ', 'minutes ');
+  DELETE FROM settings WHERE substr(name, 1, 8) IN ('harness ', 'minutes ');
+  ALTER TABLE workers ADD COLUMN project TEXT;
+  UPDATE workers SET project = (
+    SELECT id FROM projects WHERE 'project:' || name IN (
+      SELECT value FROM json_each(workers.can)
+      UNION ALL SELECT each.value FROM settings, json_each(settings.value, '$.can') AS each WHERE settings.name = 'then ' || workers.id
+    )
+  );
+  `,
 ];
 
 export function openDatabase(path: string): Database {

@@ -43,7 +43,7 @@ export class Connected {
   ) {}
 
   /** Folders and addresses only go to someone who may change them. */
-  all(mayAdd: boolean, mayLetIn = mayAdd): { mayAdd: boolean; mayLetIn: boolean; computers: Computer[]; projects: KnownProject[]; harnesses: Pick<OtherHarness, 'id' | 'label' | 'about' | 'why'>[]; data: DataSource[] } {
+  all(mayAdd: boolean, mayLetIn = mayAdd): { mayAdd: boolean; mayLetIn: boolean; computers: Computer[]; projects: KnownProject[]; everywhere: ReturnType<Projects['everywhere']>; harnesses: Pick<OtherHarness, 'id' | 'label' | 'about' | 'why'>[]; data: DataSource[] } {
     const why = !this.projects.isOn ? NOT_ON : canShut() ? null : NO_WALLS;
     const home: Computer = { id: HOME, name: this.name, system: systemHere(), isHome: true, on: true, seen: null, works: why === null, why, asks: null };
     const others = this.others.all().map(({ id, name, system, on, seen, works, why, isIn, projects }): Computer => ({
@@ -56,6 +56,7 @@ export class Connected {
       mayLetIn,
       computers: [home, ...others],
       projects: mayAdd ? projects : projects.map((project) => ({ ...project, places: project.places.map((place) => ({ ...place, folder: '' })) })),
+      everywhere: this.projects.everywhere(),
       harnesses: this.harnesses.map(({ id, label, about, why }) => ({ id, label, about, why: mayAdd ? why : null })),
       data: [...this.capabilities.filter(({ handsOn }) => !handsOn).map(fromHost), ...this.plugins.all().map((plugin) => fromPlugin(plugin, mayAdd))],
     };
@@ -66,9 +67,9 @@ function fromHost({ name, label, summary, isPrivate }: Capability): DataSource {
   return { id: name, name: capital(label ?? name), about: capital(summary), where: isPrivate ? 'In the app around this one' : 'Online', problem: null, page: null };
 }
 
-function fromPlugin({ id, name, about, url, signIn, tools }: Plugin, mayAdd: boolean): DataSource {
+function fromPlugin({ id, name, about, url, signIn, tools, isOn, onIn }: Plugin, mayAdd: boolean): DataSource {
   const isAddress = URL.canParse(url) && /^https?:$/.test(new URL(url).protocol);
-  return { id, name, about, where: mayAdd ? (isAddress ? new URL(url).host : url) : '', problem: problemWith(signIn, tools), page: 'plugins' };
+  return { id, name, about, where: mayAdd ? (isAddress ? new URL(url).host : url) : '', problem: !isOn ? (onIn.length ? `Switched off, but on for ${onIn.join(' and ')}.` : 'Switched off.') : problemWith(signIn, tools), page: 'plugins' };
 }
 
 function problemWith(signIn: Plugin['signIn'], tools: Plugin['tools']): string | null {

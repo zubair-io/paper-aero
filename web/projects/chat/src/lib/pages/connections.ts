@@ -16,6 +16,7 @@ const SYSTEMS: Record<Computer['system'], string> = {
   windows: 'Windows',
   other: 'Computer',
 };
+const AS_EVERYWHERE = 'everywhere';
 /** More than this and a box to narrow them down helps. */
 const EASY_TO_READ = 8;
 
@@ -30,6 +31,8 @@ const EASY_TO_READ = 8;
 export class ConnectionsPage {
   private readonly http = inject(HttpClient);
   private readonly conversation = inject(Conversation);
+  protected readonly asEverywhere = AS_EVERYWHERE;
+  protected readonly minutes = [2, 10, 30, 60];
   protected readonly places = inject(Places);
   protected readonly models = inject(ModelChoices);
   protected readonly all = signal<Connected | null>(null);
@@ -92,16 +95,29 @@ export class ConnectionsPage {
     if (removed && this.toAdd()) await this.look();
   }
 
-  protected pick({ id }: KnownProject, harness: string): void {
-    void this.take(this.http.put<Connected>(this.places.api(`/projects/${id}/harness`), { harness }));
-  }
-
-  protected allow({ id }: KnownProject, minutes: string): void {
+  /** For one project, or for everything without one. AS_EVERYWHERE takes a project's own pick back. */
+  protected pick(project: KnownProject | null, harness: string): void {
     void this.take(
-      this.http.put<Connected>(this.places.api(`/projects/${id}/minutes`), {
-        minutes: Number(minutes),
+      this.http.put<Connected>(`${this.settingsOf(project)}/harness`, {
+        harness: harness === AS_EVERYWHERE ? null : harness,
       }),
     );
+  }
+
+  protected allow(project: KnownProject | null, minutes: string): void {
+    void this.take(
+      this.http.put<Connected>(`${this.settingsOf(project)}/minutes`, {
+        minutes: minutes === AS_EVERYWHERE ? null : Number(minutes),
+      }),
+    );
+  }
+
+  protected harnessName(id: string): string {
+    return this.all()?.harnesses.find((each) => each.id === id)?.label ?? (id || 'Paper Aero');
+  }
+
+  private settingsOf(project: KnownProject | null): string {
+    return this.places.api(project ? `/projects/${project.id}` : '/everywhere');
   }
 
   protected share({ id }: KnownProject, packages: boolean): void {

@@ -11,6 +11,7 @@ import { createHandler, type Handler } from './handler.ts';
 import type { OtherHarness } from './harness.ts';
 import { nameHere } from './here.ts';
 import { Laters } from './later.ts';
+import { Levels } from './levels.ts';
 import { Lock } from './lock.ts';
 import { News, type Arrival, type NewsOptions } from './news.ts';
 import { Notes } from './notes.ts';
@@ -110,12 +111,13 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
     },
     retryAfter?.[0],
   );
-  const plugins = new Plugins(store.db, lock, programs);
+  const levels = new Levels(store.db);
+  const plugins = new Plugins(store.db, lock, programs, levels);
   const computers: Computers = new Computers(store.db, () => {
     projects.refresh();
     announce({ type: 'connected' });
   }, patienceMs);
-  const projects: Projects = new Projects(store.db, computers, work ?? null, computer);
+  const projects: Projects = new Projects(store.db, computers, work ?? null, computer, levels);
   const able = () => [...capabilities, ...projects.capabilities(), ...plugins.capabilities()];
   const connected = new Connected(plugins, projects, computers, capabilities, computer, harnesses);
   const workers = new Workers(store, desk, notes, able, (update) => announceWork(update), retryAfter, runner, harnesses);
