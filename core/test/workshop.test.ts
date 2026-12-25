@@ -81,6 +81,39 @@ describe.skipIf(!canShut)('building', () => {
     expect(readFileSync(secret, 'utf8')).toBe('do not read');
   });
 
+  test('no other program can be stopped, nor what it was started with be read', async () => {
+    const { use } = open();
+    // One of ours, because a Mac hides what its own programs were started with.
+    const theirs = Bun.spawn([process.execPath, '-e', 'setInterval(() => {}, 1000)'], { env: { THEIR_KEY: 'key-of-theirs' } });
+    try {
+      const look = `
+        const { readFileSync, readdirSync } = require('node:fs');
+        const seen = (text) => (text.includes('key-of-theirs') ? 'SEEN' : 'shut');
+        if (process.platform === 'linux') {
+          console.log(readdirSync('/proc').filter((name) => /^\\d+$/.test(name)).map((id) => { try { return seen(readFileSync('/proc/' + id + '/environ', 'latin1')); } catch { return 'shut'; } }).includes('SEEN') ? 'SEEN' : 'shut');
+        } else {
+          const { dlopen, ptr } = require('bun:ffi');
+          const { sysctl } = dlopen('/usr/lib/libSystem.B.dylib', { sysctl: { args: ['ptr', 'u32', 'ptr', 'ptr', 'ptr', 'usize'], returns: 'i32' } }).symbols;
+          for (const which of [38, 49]) {
+            const out = new Uint8Array(1048576);
+            sysctl(ptr(new Int32Array([1, which, ${theirs.pid}])), 3, ptr(out), ptr(new BigUint64Array([1048576n])), null, 0);
+            console.log(seen(Buffer.from(out).toString('latin1')));
+          }
+        }`;
+      await use('write_file', { path: 'look.js', text: look });
+      const said = await use('run', { command: 'bun look.js' });
+      expect(said).toContain('It worked.');
+      expect(said).toContain('shut');
+      expect(said).not.toContain('SEEN');
+      await use('run', { command: `kill -9 ${theirs.pid}` });
+      await Bun.sleep(100);
+      expect(theirs.exitCode ?? theirs.signalCode).toBeNull();
+      expect(await use('run', { command: 'sleep 60 & kill $! && echo ours' })).toContain('ours');
+    } finally {
+      theirs.kill();
+    }
+  });
+
   test('its files are shown before a part begins, and one folder of them can be asked for', async () => {
     const { build, worker, use } = open();
     const now = () => build.now!(worker);
