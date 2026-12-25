@@ -9,8 +9,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26, macos-latest, macos-27]
+        os: [xcode-27]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - run: sw_vers; ls -d /Applications/Xcode*; xcode-select -p; xcrun simctl list runtimes; xcrun simctl list devicetypes | grep -iE 'duo|fold|iPhone 1[78]|iPad Pro'; xcrun simctl list devices available | grep -iE '^--|duo|fold|iPad Pro'
+      - run: ls -d /Applications/Xcode*; xcode-select -p; xcrun simctl list runtimes | grep iOS; xcrun simctl list devicetypes | grep -iE "duo|iPad Pro 11"; xcrun simctl list devices available | grep -iE "^--|duo|iPad Pro 11"; xcrun simctl help | head -80; xcrun devicectl help 2>&1 | head -40
