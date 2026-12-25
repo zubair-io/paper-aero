@@ -634,13 +634,7 @@ async function run(line: string[], place: string, timeoutMs: number, signal: Abo
   const child = Bun.spawn(line, { cwd: place, env: surroundings(place, withPackages), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true });
   let late = false;
   /** Takes everything it started with it, so nothing is left running. */
-  const end = () => {
-    try {
-      process.kill(-child.pid, 'SIGKILL');
-    } catch {
-      // It had already ended.
-    }
-  };
+  const end = () => endGroup(child.pid);
   const timer = setTimeout(() => ((late = true), end()), timeoutMs);
   signal.addEventListener('abort', end, { once: true });
   try {
@@ -656,16 +650,36 @@ async function run(line: string[], place: string, timeoutMs: number, signal: Abo
   }
 }
 
+function endGroup(id: number): void {
+  try {
+    process.kill(-id, 'SIGKILL');
+  } catch {
+    // It had already ended.
+  }
+}
+
+/**
+ * On a Mac nothing holds together what a shut in program started, once that has a group of its own. What was left behind
+ * belongs to nobody (its parent is 1) and still sits in a folder that is only the worker's.
+ */
+function endLeftIn(folders: string[]): void {
+  const { stdout } = Bun.spawnSync(['/usr/sbin/lsof', '-nP', '-a', '-u', String(process.getuid!()), '-d', 'cwd', '-R', '-F', 'pgRn'], { stderr: 'ignore', timeout: 5_000 });
+  for (const about of stdout.toString().split(/^(?=p\d)/m)) {
+    const { group, parent, at = '' } = /^p\d+\ng(?<group>\d+)\nR(?<parent>\d+)\n(?:[^n].*\n)*n(?<at>.*)$/m.exec(about)?.groups ?? {};
+    if (parent === '1' && Number(group) > 1 && folders.some((folder) => at === folder || at.startsWith(folder + sep))) endGroup(Number(group));
+  }
+}
+
 /** Starts a program that stays, to be talked to line by line. */
 function host(shut: Shut, place: string, guest: Guest, withPackages: boolean): ReturnType<House['start']> {
   const reads = withPackages ? compilersAtHome(ON_PATH).reads : [];
   const child = Bun.spawn(shut(place, `exec ${guest.line.map(quoted).join(' ')}`, pathInside(place, withPackages), reads, guest), { cwd: place, env: { ...surroundings(place, withPackages), ...guest.env }, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', detached: true });
+  let hasEnded = false;
   const end = () => {
-    try {
-      process.kill(-child.pid, 'SIGKILL');
-    } catch {
-      // It had already ended.
-    }
+    if (hasEnded) return;
+    hasEnded = true;
+    endGroup(child.pid);
+    if (process.platform === 'darwin') endLeftIn([place, realpathSync(guest.own)]);
   };
   return {
     tell(message) {

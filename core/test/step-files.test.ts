@@ -68,6 +68,9 @@ describe('which files a step needs', () => {
   });
 });
 
+/** A Mac's walls need two more sentences in what a worker is told, which leaves less room for the rest. */
+const isMac = process.platform === 'darwin';
+const MORE_TOLD = isMac ? 600 : 0;
 const canShut = workshop({ folder: folder() }) !== null;
 
 describe.skipIf(!canShut)('a step and its files', () => {
@@ -137,7 +140,7 @@ describe.skipIf(!canShut)('a step and its files', () => {
     expect(broken).toBe(1);
     expect(worker.parts[0]!.text).toContain('`a.ts`');
     const after = seen.slice(7).map(({ size }) => size);
-    expect(Math.max(...after)).toBeLessThanOrEqual(8_192 * 3 * 0.45);
+    expect(Math.max(...after)).toBeLessThanOrEqual(8_192 * 3 * 0.45 + MORE_TOLD);
   });
 
   const startsLike = (turns: Turn[], before: Turn[]) => JSON.stringify(turns.slice(0, before.length)) === JSON.stringify(before);
@@ -145,7 +148,7 @@ describe.skipIf(!canShut)('a step and its files', () => {
   test('what was sent stays as it was until it’s full, and then a lot goes at once', async () => {
     const edit = (n: number) => call('change_file', { path: 'a.ts', old: `const a7 = ${n === 1 ? 7 : n - 1 + 700};`, new: `const a7 = ${n + 700};` });
     const looks = (n: number) => (n % 2 ? edit((n + 1) / 2) : call('run', { command: `seq 1 ${900 + n}` }));
-    for (const [context, most] of [[32_768, 1], [8_192, 16]] as const) {
+    for (const [context, most] of [[32_768, 1], [8_192, isMac ? 21 : 16]] as const) {
       const { seen, worker, home } = await run(context, { change: ['a.ts'], make: [], read: [] }, (_, _turns, n) => (n <= 28 ? looks(n) : 'Done.'), three);
       expect(worker.state).toBe('done');
       expect(readFileSync(join(home.place, '1-photos', 'a.ts'), 'utf8')).toContain('const a7 = 714;');
