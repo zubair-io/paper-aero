@@ -192,12 +192,15 @@ describe.skipIf(!canShut())('work on a project that may only be looked at', () =
     const offered: string[][] = [];
     const heard: string[] = [];
     const data = folder();
+    const SCRIPT = `const text = await tools.read_file({ path: 'hull.ts' });
+      const no = (error) => error.message.slice(0, 16);
+      return [text.includes('length = 12'), await tools.write_file({ path: 'hull.ts', text: 'x' }).catch(no), await tools.run({ command: 'touch ran' }).catch(no)];`;
     const home = openWith(
       handing((turns, tools, write) => {
         offered.push(tools.map((tool) => tool.function.name));
         const said = turns.filter(({ role }) => role === 'tool');
         heard.push(...said.slice(-1).map(({ content }) => String(content)));
-        return [() => call('read_file', { path: 'hull.ts' }), () => call('write_file', { path: 'hull.ts', text: 'x' }), () => call('run', { command: 'touch ran' }), () => write('The hull is 12 long, in hull.ts line 1.')][said.length]!();
+        return [() => call('read_file', { path: 'hull.ts' }), () => call('write_file', { path: 'hull.ts', text: 'x' }), () => call('run', { command: 'touch ran' }), () => call('run_script', { script: SCRIPT }), () => write('The hull is 12 long, in hull.ts line 1.')][said.length]!();
       }, { title: 'The hull', task: 'How long is the hull?', needs: ['project:boat'] }),
       data,
       { options: { projects: { copies: join(data, 'copies'), within: [within] } } },
@@ -210,8 +213,9 @@ describe.skipIf(!canShut())('work on a project that may only be looked at', () =
     home.say('How long is the hull of the boat?');
     await home.idle();
     expect(offered[0]).toEqual(expect.arrayContaining(['list_files', 'search_files', 'read_file']));
-    expect(offered.flat().filter((name) => /write|change|run/.test(name))).toEqual([]);
+    expect(offered.flat().filter((name) => /write|change|run/.test(name) && name !== 'run_script')).toEqual([]);
     expect(heard[0]).toContain('length = 12');
+    expect(heard[3]).toContain('[true,"There is no tool","There is no tool"]');
     expect(heard.slice(1).join()).not.toMatch(/worked|Saved|Wrote/);
     expect(home.workers.all()[0]).toMatchObject({ state: 'done', role: 'look', approval: null });
     expect(home.workers.all()[0]!.parts[0]!.text).toBe('The hull is 12 long, in hull.ts line 1.');
