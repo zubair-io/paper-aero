@@ -40,6 +40,10 @@ pre {
   color: var(--transit-ink-2);
   tab-size: 2;
 }
+.words {
+  width: auto;
+  white-space: pre-wrap;
+}
 span {
   display: block;
   width: max-content;

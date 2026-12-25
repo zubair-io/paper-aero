@@ -13,6 +13,13 @@ export interface Reach {
 /** The key goes to this one site and nowhere else. */
 export type KeyPlace = { site: string } & ({ header: string; before?: string } | { query: string });
 
+export const named = (all: string[]): string => (all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : (all[0] ?? ''));
+
+/** What it can reach, in a sentence. It's what is kept to, whatever its code says. */
+export function whereTo({ sites, changes }: Reach): string {
+  return sites.length ? `It can reach ${named(sites)}, ${changes ? 'and may change things there' : 'only to look things up'}. Nothing else.` : 'It can’t reach the internet.';
+}
+
 export interface WayOut {
   /** The port of this computer it listens on, unless that is a file. */
   port: number | null;

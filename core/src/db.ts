@@ -307,6 +307,20 @@ const MIGRATIONS = [
     )
   );
   `,
+  // Plug-ins that were made here: each version as it was said yes to, and which one is in use.
+  `
+  CREATE TABLE plugin_versions (
+    plugin TEXT NOT NULL REFERENCES plugins(id),
+    number INTEGER NOT NULL,
+    code TEXT NOT NULL,
+    reach TEXT NOT NULL,
+    tools TEXT NOT NULL,
+    worker TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (plugin, number)
+  );
+  ALTER TABLE plugins ADD COLUMN version INTEGER;
+  `,
 ];
 
 export function openDatabase(path: string): Database {

@@ -39,6 +39,10 @@ export interface Capability {
   filesNow?(worker: Worker, paths: string[], room: number): Promise<FileNow[]>;
   /** Runs the project's own check on what the worker made, by this program and not by the model. Null when there is nothing to check. */
   check?(worker: Worker, signal: AbortSignal): Promise<Checked | null>;
+  /** What that is, for the status line. Left out, it's the project's own check. */
+  checking?: string;
+  /** What it makes is a plug-in, which is one step of work, and done with nothing else at hand that is private or a project. */
+  makesPlugins?: boolean;
   /** Lets another harness work in the folder this worker has. Null where that can't be done, such as on another computer. */
   house?(worker: Worker): Promise<House | null>;
   /** The harness the person picked for this. Left out, it's Paper Aero's own. */

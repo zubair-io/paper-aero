@@ -25,7 +25,7 @@ test('keeps the database as it was before it steps up, and a new one leaves noth
   work.run('maker', 1, '["project:app"]');
   work.run('reader', 2, '["tracker"]');
   work.run('other', 3, '["web"]');
-  older.exec(`DROP TABLE choices; ALTER TABLE workers DROP COLUMN project; DROP TABLE arrivals; DROP TABLE laters; DROP TABLE unanswered; DROP TABLE mind; ALTER TABLE messages DROP COLUMN answers; ALTER TABLE notes DROP COLUMN aside; DROP TABLE worker_places; DROP TABLE project_places; DROP TABLE computers; DROP TABLE projects; CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, remote TEXT, folder TEXT NOT NULL UNIQUE, listed INTEGER NOT NULL, at INTEGER NOT NULL); INSERT INTO projects VALUES ('p', 'app', NULL, '/app', 1, 0); PRAGMA user_version = ${newest - 5}`);
+  older.exec(`DROP TABLE plugin_versions; ALTER TABLE plugins DROP COLUMN version; DROP TABLE choices; ALTER TABLE workers DROP COLUMN project; DROP TABLE arrivals; DROP TABLE laters; DROP TABLE unanswered; DROP TABLE mind; ALTER TABLE messages DROP COLUMN answers; ALTER TABLE notes DROP COLUMN aside; DROP TABLE worker_places; DROP TABLE project_places; DROP TABLE computers; DROP TABLE projects; CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, remote TEXT, folder TEXT NOT NULL UNIQUE, listed INTEGER NOT NULL, at INTEGER NOT NULL); INSERT INTO projects VALUES ('p', 'app', NULL, '/app', 1, 0); PRAGMA user_version = ${newest - 6}`);
   older.exec(`INSERT INTO settings (name, value) VALUES ('kept', 'yes'), ('harness p', 'pi'), ('minutes p', '30'), ('packages p', 'yes'), ('then reader', '{"title":"Fix it","can":["project:app"]}')`);
   older.close();
   openDatabase(path).close();
@@ -36,8 +36,8 @@ test('keeps the database as it was before it steps up, and a new one leaves noth
   expect(now.query('SELECT name FROM settings ORDER BY name').all()).toEqual([{ name: 'kept' }, { name: 'packages p' }, { name: 'then reader' }]);
   expect(now.query('SELECT id, project FROM workers ORDER BY number').all()).toEqual([{ id: 'maker', project: 'p' }, { id: 'reader', project: 'p' }, { id: 'other', project: null }]);
   now.close();
-  const before = `${path}.before-${newest - 5}`;
-  expect([versionOf(path), versionOf(before)]).toEqual([newest, newest - 5]);
+  const before = `${path}.before-${newest - 6}`;
+  expect([versionOf(path), versionOf(before)]).toEqual([newest, newest - 6]);
   expect(statSync(before).mode & 0o777).toBe(0o600);
   const copy = new Database(before, { readonly: true });
   expect(copy.query("SELECT value FROM settings WHERE name = 'kept'").get()).toEqual({ value: 'yes' });

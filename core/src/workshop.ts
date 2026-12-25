@@ -1,5 +1,6 @@
 import { dlopen } from 'bun:ffi';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { changeOf, commandOf, firstError, noteOf, type Checked } from './check.ts';
 import type { After, Ask, Capability, Guest, House, Use } from './capability.ts';
@@ -631,9 +632,9 @@ function seen(place: string, under = ''): string[] {
   return found;
 }
 
-async function run(line: string[], place: string, timeoutMs: number, signal: AbortSignal, withPackages = false) {
+async function run(line: string[], place: string, timeoutMs: number, signal: AbortSignal, withPackages = false, env = surroundings(place, withPackages)) {
   signal.throwIfAborted();
-  const child = Bun.spawn(line, { cwd: place, env: surroundings(place, withPackages), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true });
+  const child = Bun.spawn(line, { cwd: place, env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true });
   let late = false;
   /** Takes everything it started with it, so nothing is left running. */
   const end = () => endGroup(child.pid);
@@ -789,6 +790,19 @@ export function alone(guest: Omit<Guest, 'isAlone'>): { line: string[]; cwd: str
   const shut = findShut();
   const { own, env } = guest;
   return shut && { line: shut(own, `exec ${guest.line.map(quoted).join(' ')}`, ON_PATH.join(':'), [], { ...guest, isAlone: true }), cwd: own, env: { PATH: ON_PATH.join(':'), HOME: own, TMPDIR: own, LANG: 'en_US.UTF-8', ...env } };
+}
+
+/** Runs a program to its end that way, in a new and empty folder. */
+export async function tryAlone(line: string[], reads: string[], timeoutMs: number, signal: AbortSignal): Promise<{ worked: boolean; output: string }> {
+  const own = realpathSync(mkdtempSync(join(tmpdir(), 'aero-')));
+  try {
+    const launch = alone({ line, own, reads, port: null, env: {} });
+    if (!launch) return { worked: false, output: 'It can’t be shut in on this computer.' };
+    const { code, late, output } = await run(launch.line, launch.cwd, timeoutMs, signal, false, launch.env);
+    return { worked: code === 0 && !late, output: late ? `It was stopped because it took too long.\n${output}` : output };
+  } finally {
+    rmSync(own, { recursive: true, force: true });
+  }
 }
 
 let known: Shut | null = null;

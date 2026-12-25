@@ -490,6 +490,9 @@ export class Chat {
   /** A worker has one folder to work in, so it gets one project, or none and room to build in. */
   private known(needs: string[]): string[] {
     const wanted = this.capabilities.filter(({ name }) => needs.includes(name));
+    const maker = wanted.find(({ makesPlugins }) => makesPlugins);
+    // It's made with nothing else at hand. A project says where it will be on.
+    if (maker) return [maker, ...wanted.filter(isProject).slice(0, 1)].map(({ name }) => name);
     const [folder] = [...wanted.filter(isProject), ...wanted.filter(({ handsOn }) => handsOn)];
     return wanted.filter((each) => (each.handsOn ? each === folder : !each.within || each.within(folder?.project ?? null))).map(({ name }) => name);
   }

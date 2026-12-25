@@ -53,6 +53,10 @@ function act(tools: string[], words: string, all: string): Call | Words | null {
       },
     };
   }
+  if (/The task, .{0,2}Make a plug-in for train times/.test(all)) return makeTrains(tools, words, all);
+  if (tools.includes('hand_off') && /^Make a plug-in/.test(words)) {
+    return { name: 'hand_off', input: { title: 'Train times', task: 'Make a plug-in that gives the next trains from a station.', difficulty: 2, needs: ['make-plugin'] } };
+  }
   if (/The task, .{0,2}Fix adding/.test(all)) return fix(tools, words, all);
   if (tools.includes('hand_off') && /^Fix adding/.test(words)) {
     return { name: 'hand_off', input: { title: 'Fix adding', task: 'add() in src/add.ts takes away instead of adding.', difficulty: 2, needs: ['project:calculator'] } };
@@ -105,6 +109,44 @@ function fix(tools: string[], words: string, all: string): Call | Words | null {
   if (!/Changed src/.test(all)) return { name: 'change_file', input: { path: 'src/add.sh', old: '$1 - $2', new: '$1 + $2' } };
   if (!/It worked/.test(all)) return { name: 'run', input: { command: 'sh check.sh' } };
   return { answer: 'It works.' };
+}
+
+const TRAINS: [string, string][] = [
+  ['plugin.json', JSON.stringify({ name: 'Train times', about: 'when the next trains leave', sites: ['api.trains.example'], changes: false, key: { site: 'api.trains.example', header: 'X-Key' } }, null, 2)],
+  [
+    'tools.ts',
+    `export const tools = {
+  next_train: {
+    about: 'The next trains from a station, with time and platform.',
+    input: { station: 'Name of the station' },
+    run: async ({ station }: { station: string }) => {
+      const answer = await fetch('https://api.trains.example/next?from=' + encodeURIComponent(station));
+      if (!answer.ok) throw new Error('The train service answered ' + answer.status + '.');
+      return answer.json();
+    },
+  },
+};
+`,
+  ],
+  [
+    'tools.test.ts',
+    `import { expect, test } from 'bun:test';
+import { tools } from './tools.ts';
+test('gives the first train', async () => {
+  globalThis.fetch = (async () => Response.json({ time: '14:05' })) as unknown as typeof fetch;
+  expect(await tools.next_train.run({ station: 'Delft' })).toEqual({ time: '14:05' });
+});
+`,
+  ],
+];
+
+/** Writes the three files of a plug-in, one after the other, and tries it. */
+function makeTrains(tools: string[], words: string, all: string): Call | Words | null {
+  if (words.startsWith('Now write the record')) return { answer: 'It gives the next trains from a station. Its test passes.' };
+  if (!tools.includes('test_plugin')) return { answer: '**Works:** it gives the next trains from a station.' };
+  const next = TRAINS.find(([path]) => !all.includes(`Saved ${path}`));
+  if (next) return { name: 'write_file', input: { path: next[0], text: next[1] } };
+  return /It starts, and its tests pass/.test(all) ? { answer: 'It works.' } : { name: 'test_plugin', input: { why: 'whether it works' } };
 }
 
 function afterwards(name: string): Words {

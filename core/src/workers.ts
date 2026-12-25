@@ -436,6 +436,7 @@ export class Workers {
    */
   inTurns(can: string[]): { now: string[]; after: string[] | null } {
     const given = this.capabilities.filter(({ name }) => can.includes(name));
+    if (given.some(({ makesPlugins }) => makesPlugins)) return { now: can, after: null };
     if (!given.some(({ handsOn, isPrivate }) => handsOn && isPrivate)) return { now: can, after: null };
     const kept = this.having({ can });
     const now = given.filter((each) => !kept.includes(each)).map(({ name }) => name);
@@ -458,6 +459,8 @@ export class Workers {
   private begin(input: Start, next?: Next): Worker {
     const choice = this.desk.forWork(input.difficulty);
     const id = crypto.randomUUID();
+    // A project beside it only says what the plug-in is for.
+    const maker = this.capabilities.find(({ name, makesPlugins }) => makesPlugins && input.can.includes(name));
     this.db.transaction(() => {
       this.db
         .query(
@@ -474,7 +477,7 @@ export class Workers {
           input.difficulty,
           choice.model.id,
           choice.why,
-          JSON.stringify(input.can),
+          JSON.stringify(maker ? [maker.name] : input.can),
           input.tz,
           Date.now(),
           this.projectIn([...input.can, ...(next?.can ?? [])]),
@@ -789,7 +792,7 @@ export class Workers {
         return true;
       }
     } catch (error) {
-      if (!signal.aborted) console.error('What was made so far couldn’t be offered:', error);
+      if (!signal.aborted && !(error instanceof ModelError)) console.error('What was made so far couldn’t be offered:', error);
     }
     return false;
   }
@@ -848,6 +851,7 @@ export class Workers {
     const most = length ? Math.min(MOST_PARTS, Math.max(1, Math.round(length / 130))) : MOST_PARTS;
     if (!this.pending(worker.id).length && this.isLookup({ ...worker, words: theirPart(worker.task) })) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]);
     const seen = this.pending(worker.id);
+    if (this.having(worker).some(({ makesPlugins }) => makesPlugins)) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]), this.applied(seen);
     this.set(worker.id, { state: 'working', doing: 'Planning the work' });
     const shop = this.filesOf(worker);
     const files = await shop?.filesFor?.(worker, [theirPart(worker.task), worker.title, worker.task]);
@@ -1793,7 +1797,7 @@ export class Workers {
   private async checkedBy(worker: Worker, given: Capability[], position: number, doing: string, signal: AbortSignal): Promise<{ record: string; fault: string } | null> {
     const shop = given.find(({ check }) => check);
     if (!shop) return null;
-    this.set(worker.id, { doing: `${doing}. Running the project’s own check` });
+    this.set(worker.id, { doing: `${doing}. ${shop.checking ?? 'Running the project’s own check'}` });
     const checked = await shop.check!(worker, signal);
     signal.throwIfAborted();
     if (!checked) return null;
