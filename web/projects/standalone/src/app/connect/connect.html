@@ -6,10 +6,19 @@
     <h1>Back to the app</h1>
     <p>You can close this page.</p>
   } @else {
-    <h1>Let {{ name }} in?</h1>
-    <p>It can then read and answer here as you. Only say yes if you just asked for this in the app.</p>
+    @if (lends) {
+      <h1>Use {{ name }}?</h1>
+      <p>
+        Workers can then change projects in the folders you pick on that computer, now or later, each in a
+        copy, and nothing goes in without your yes. It can’t read anything here. Only say yes if you just
+        asked for this in the app. You confirm with your passkey.
+      </p>
+    } @else {
+      <h1>Let {{ name }} in?</h1>
+      <p>It can then read and answer here as you. Only say yes if you just asked for this in the app.</p>
+    }
     <div>
-      <button type="button" (click)="letIn()">Let it in</button>
+      <button type="button" (click)="letIn()">{{ lends ? 'Use it' : 'Let it in' }}</button>
       <button type="button" class="no" (click)="refuse()">No</button>
     </div>
     @if (problem(); as words) {

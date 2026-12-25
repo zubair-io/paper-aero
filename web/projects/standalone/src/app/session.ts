@@ -40,10 +40,14 @@ export class Session {
   }
 
   async signIn(): Promise<void> {
-    const optionsJSON = await this.post('/api/passkey/ask', {});
-    const response = await startAuthentication({ optionsJSON: optionsJSON as never });
-    await this.post('/api/passkey/check', { response });
+    await this.post('/api/passkey/check', { response: await this.confirm() });
     this.enter(true);
+  }
+
+  /** Has the person show their passkey, also when they're signed in already. */
+  async confirm(): Promise<object> {
+    const optionsJSON = await this.post('/api/passkey/ask', {});
+    return startAuthentication({ optionsJSON: optionsJSON as never });
   }
 
   left(): void {

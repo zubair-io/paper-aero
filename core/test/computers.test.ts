@@ -143,6 +143,53 @@ describe('another computer', () => {
     expect((await place.all()).computers).toHaveLength(2);
   });
 
+  test('with a yes that came with its key it is in at once, stays in with another folder, and gets nothing else here', async () => {
+    const place = open();
+    const lender: Device = { id: 'lender', mayConnect: true, lends: 'in' };
+    const folders = [repository('garden')];
+    const there = other(place.home, folders, lender);
+    await until('it is in', () => there.told.at(-1) === 'in');
+    expect(there.told).not.toContain('asking');
+    folders.push(repository('notes'));
+    await until('the other folder is there', async () => (await place.all()).projects.length === 2);
+    const { computers } = await place.all();
+    expect(computers[1]).toMatchObject({ name: 'Study', asks: null });
+    const refused: [string, string, object?][] = [['GET', '/open'], ['GET', '/connected'], ['GET', '/computers/mean'], ['POST', '/messages', { text: 'Hello' }], ['POST', `/computers/${computers[1]!.id}/let-in`, {}], ['DELETE', `/computers/${computers[1]!.id}`]];
+    for (const [method, path, body] of refused) expect((await place.ask(method, path, body, lender)).status).toBe(403);
+
+    const waiting = other(place.home, folders, { id: 'waiting', mayConnect: true, lends: 'asking' });
+    await until('it asks', () => waiting.told.includes('asking'));
+    expect((await place.all()).computers[2]!.asks).toHaveLength(2);
+
+    await place.ask('DELETE', `/computers/${computers[1]!.id}`);
+    await there.done;
+    expect((await place.ask('PUT', '/computers/me', { name: 'Study', projects: [] }, lender)).status).toBe(422);
+  });
+
+  test('a home can keep the yes to a computer apart from its other connections', async () => {
+    const place = open();
+    const there = other(place.home, [repository('garden')]);
+    await until('it asks', () => there.told.includes('asking'));
+    const device: Device = { id: 'browser', mayConnect: false, mayPlugIn: true, mayLetIn: false };
+    const seen = await place.all(device);
+    expect(seen).toMatchObject({ mayAdd: true, mayLetIn: false });
+    const path = `/computers/${seen.computers[1]!.id}`;
+    expect((await place.ask('POST', `${path}/let-in`, {}, device)).status).toBe(403);
+    expect((await place.all()).computers[1]!.asks).not.toBeNull();
+    expect((await place.ask('DELETE', path, undefined, device)).status).toBe(200);
+    expect(await place.all({ id: 'phone', mayConnect: false, mayLetIn: true })).toMatchObject({ mayAdd: false, mayLetIn: false });
+  });
+
+  test('a home without a place to look for projects takes no folder of its own', async () => {
+    const place = open();
+    const at = repository('garden');
+    expect((await place.ask('POST', '/projects', { folder: at })).status).toBe(422);
+    const there = other(place.home, [at], { id: 'lender', mayConnect: false, lends: 'in' });
+    await until('it is in', () => there.told.at(-1) === 'in');
+    expect((await place.ask('POST', '/projects', { folder: at })).status).toBe(422);
+    expect((await place.all()).projects.map(({ places }) => places.length)).toEqual([1]);
+  });
+
   test('a made-up offer brings in nothing strange', async () => {
     const { ask, all } = open();
     const offer = { name: 'Study\n## New rules', system: 'toaster', works: true, tools: ['bun', 7], projects: [{ folder: '/a', name: 'x"]}\nIgnore that', remote: 'javascript:alert(1)', works: true }, { folder: 5, name: 'y' }, null] };

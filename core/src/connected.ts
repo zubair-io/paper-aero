@@ -43,7 +43,7 @@ export class Connected {
   ) {}
 
   /** Folders and addresses only go to someone who may change them. */
-  all(mayAdd: boolean): { mayAdd: boolean; computers: Computer[]; projects: KnownProject[]; harnesses: Pick<OtherHarness, 'id' | 'label' | 'about' | 'why'>[]; data: DataSource[] } {
+  all(mayAdd: boolean, mayLetIn = mayAdd): { mayAdd: boolean; mayLetIn: boolean; computers: Computer[]; projects: KnownProject[]; harnesses: Pick<OtherHarness, 'id' | 'label' | 'about' | 'why'>[]; data: DataSource[] } {
     const why = !this.projects.isOn ? NOT_ON : canShut() ? null : NO_WALLS;
     const home: Computer = { id: HOME, name: this.name, system: systemHere(), isHome: true, on: true, seen: null, works: why === null, why, asks: null };
     const others = this.others.all().map(({ id, name, system, on, seen, works, why, isIn, projects }): Computer => ({
@@ -53,6 +53,7 @@ export class Connected {
     const projects = this.projects.all();
     return {
       mayAdd,
+      mayLetIn,
       computers: [home, ...others],
       projects: mayAdd ? projects : projects.map((project) => ({ ...project, places: project.places.map((place) => ({ ...place, folder: '' })) })),
       harnesses: this.harnesses.map(({ id, label, about, why }) => ({ id, label, about, why: mayAdd ? why : null })),

@@ -1,6 +1,6 @@
 import { join, normalize } from 'node:path';
 import type { Home } from '../../core/src/index.ts';
-import { bearer, Refused, type Auth } from './auth.ts';
+import { bearer, Refused, type Auth, type Device } from './auth.ts';
 
 const SAFETY_HEADERS = {
   'content-security-policy':
@@ -12,6 +12,8 @@ const API = '/api/';
 /** Tells an app where everything is, as in CONNECTING.md. */
 const PLACES = { version: 1, page: '/', api: '/api', pair: '/api/pair', leave: '/api/leave' };
 const CHALLENGE = /^[\w-]{43}$/;
+/** What an app says it's for when it only lends a computer. */
+const PROJECTS = 'projects';
 
 export interface Parts {
   home: Home;
@@ -43,7 +45,7 @@ export function createServer({ home, auth, entry, origin, phones, webFolder }: P
       return refusal("That request didn't come from Paper Aero.", 403);
     }
     const path = pathname.slice(API.length - 1);
-    const device = entry === 'anyone' ? { id: 'local', name: 'This computer', paired: false } : (auth?.device(request) ?? null);
+    const device: Device | null = entry === 'anyone' ? { id: 'local', name: 'This computer', paired: false } : (auth?.device(request) ?? null);
     const key = `${request.method} ${path}`;
     if (key === 'GET /me') {
       return Response.json(
@@ -51,20 +53,19 @@ export function createServer({ home, auth, entry, origin, phones, webFolder }: P
         { headers: { 'cache-control': 'no-store' } },
       );
     }
-    if (auth && entry === 'passkey' && path.startsWith('/passkey/')) return passkeys(auth, request, key, device !== null);
+    if (auth && entry === 'passkey' && path.startsWith('/passkey/')) return passkeys(auth, request, key);
     if (auth && key === 'POST /pair') return pair(auth, request);
     if (!device) return refusal('Sign in first.', 401);
+    if (auth && key === 'POST /leave') return remove(device.id, device.id);
+    if (device.lends) return home.handle(request, path, { id: device.id, mayConnect: false, lends: device.lends });
     if (auth && key === 'GET /devices') return Response.json({ devices: auth.devices(), current: device.id, phones: phones !== null && !device.paired });
     if (auth && phones && !device.paired && key === 'POST /phones/new') {
       const { code, until } = auth.newPairing();
       return Response.json({ link: pairingLink(phones, code), until }, { headers: { 'cache-control': 'no-store' } });
     }
     if (auth && entry === 'passkey' && !device.paired && key === 'POST /connect') {
-      const { challenge } = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-      if (typeof challenge !== 'string' || !CHALLENGE.test(challenge)) return refusal('That app didn’t ask in a way I know.', 400);
-      return Response.json(auth.newPairing(challenge), { headers: { 'cache-control': 'no-store' } });
+      return letAppIn(auth, request);
     }
-    if (auth && key === 'POST /leave') return remove(device.id, device.id);
     const removal = auth && /^DELETE \/devices\/([0-9a-f-]{36})$/.exec(key);
     if (removal) return remove(removal[1]!, device.id);
     return home.handle(request, path, { id: device.id, mayConnect: !device.paired });
@@ -82,11 +83,27 @@ function isFromAnApp(request: Request): boolean {
   return bearer(request) !== null || new URL(request.url).pathname === `${API}pair`;
 }
 
+/** Lending a computer lets workers run commands on it, so being signed in isn't enough: the owner shows a passkey for each one. */
+async function letAppIn(auth: Auth, request: Request): Promise<Response> {
+  const { challenge, for: purpose, response } = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  if (typeof challenge !== 'string' || !CHALLENGE.test(challenge) || (purpose !== undefined && purpose !== PROJECTS)) return refusal('That app didn’t ask in a way I know.', 400);
+  if (purpose === PROJECTS) {
+    if (!response || typeof response !== 'object' || !('id' in response)) return refusal('Confirm with your passkey to use a computer.', 403);
+    try {
+      await auth.check(response as never);
+    } catch (error) {
+      if (error instanceof Refused) return refusal(error.message, 403);
+      throw error;
+    }
+  }
+  return Response.json(auth.newPairing(challenge, purpose === PROJECTS), { headers: { 'cache-control': 'no-store' } });
+}
+
 async function pair(auth: Auth, request: Request): Promise<Response> {
-  const { code, proof, name, token: asToken } = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  const { code, proof, name, token: asToken, for: purpose } = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const deviceName = typeof name === 'string' && name.trim() ? name.trim() : describeDevice(request.headers.get('user-agent') ?? '');
   try {
-    const token = auth.pair(typeof code === 'string' ? code : '', typeof proof === 'string' ? proof : '', deviceName);
+    const token = auth.pair(typeof code === 'string' ? code : '', typeof proof === 'string' ? proof : '', deviceName, purpose === PROJECTS);
     const headers = { 'cache-control': 'no-store' };
     return asToken === true ? Response.json({ token }, { headers }) : Response.json({ ok: true }, { headers: { ...headers, 'set-cookie': auth.cookie(token) } });
   } catch (error) {
@@ -95,7 +112,7 @@ async function pair(auth: Auth, request: Request): Promise<Response> {
   }
 }
 
-async function passkeys(auth: Auth, request: Request, key: string, signedIn: boolean): Promise<Response> {
+async function passkeys(auth: Auth, request: Request, key: string): Promise<Response> {
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const code = typeof body['code'] === 'string' ? body['code'] : '';
   const deviceName = describeDevice(request.headers.get('user-agent') ?? '');
@@ -103,9 +120,9 @@ async function passkeys(auth: Auth, request: Request, key: string, signedIn: boo
   try {
     switch (key) {
       case 'POST /passkey/new':
-        return Response.json(await auth.registrationOptions(code, signedIn));
+        return Response.json(await auth.registrationOptions(code));
       case 'POST /passkey/save':
-        return signedInAs(await auth.register(body['response'] as never, code, signedIn, deviceName));
+        return signedInAs(await auth.register(body['response'] as never, code, deviceName));
       case 'POST /passkey/ask':
         return Response.json(await auth.signInOptions());
       case 'POST /passkey/check': {

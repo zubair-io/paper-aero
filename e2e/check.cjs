@@ -93,6 +93,16 @@ async function check(name, act) {
   const options = { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true };
   const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options });
 
+  /** The same passkey on another page. It has to have been used more often there than the server last saw. */
+  const givePasskey = async (page, ahead) => {
+    const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId });
+    const there = await page.context().newCDPSession(page);
+    await there.send('WebAuthn.enable');
+    const added = await there.send('WebAuthn.addVirtualAuthenticator', { options });
+    await there.send('WebAuthn.addCredential', { authenticatorId: added.authenticatorId, credential: { ...credentials[0], signCount: credentials[0].signCount + ahead } });
+    return (isUserVerified) => there.send('WebAuthn.setUserVerified', { authenticatorId: added.authenticatorId, isUserVerified });
+  };
+
   const box = (page) => page.getByRole('textbox', { name: 'Message', exact: true });
   const say = async (page, text) => {
     await box(page).fill(text);
@@ -169,16 +179,12 @@ async function check(name, act) {
 
   let mac;
   await check('a second device signs in with the same passkey and sees the same conversation', async () => {
-    const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId });
     const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2, colorScheme: 'dark' });
     context.setDefaultTimeout(8000);
     mac = await context.newPage();
     pages.push(mac);
     watch(mac, 'mac');
-    const macCdp = await context.newCDPSession(mac);
-    await macCdp.send('WebAuthn.enable');
-    const added = await macCdp.send('WebAuthn.addVirtualAuthenticator', { options });
-    await macCdp.send('WebAuthn.addCredential', { authenticatorId: added.authenticatorId, credential: { ...credentials[0], signCount: credentials[0].signCount + 10 } });
+    await givePasskey(mac, 10);
     await mac.goto(origin);
     await mac.getByRole('button', { name: 'Sign in with a passkey' }).click();
     await mac.getByText('The plan doesn’t say').waitFor();
@@ -722,6 +728,30 @@ Investigate how we could achieve this. While you're working, I want to continue 
     assert.equal((await send('/api/connect', { challenge: asks.get('challenge') }, token)).status, 404, 'it can’t let others in');
     assert.equal((await send(places.leave, {}, token)).status, 204);
     assert.equal((await open()).status, 401);
+
+    const isOwnerThere = await givePasskey(page, 100);
+    const lend = async () => {
+      await page.goto(`${origin}${places.connect}?${asks}&for=projects`);
+      await page.getByRole('heading', { name: 'Use Paper Aero on Leto?' }).waitFor();
+      await page.screenshot({ path: join(shots, 'mac-21-use-a-computer.png') });
+      await page.getByRole('button', { name: 'Use it' }).click();
+    };
+    answer = null;
+    await isOwnerThere(false);
+    await lend();
+    await page.getByRole('button', { name: 'Use it', disabled: false }).waitFor();
+    assert.equal(answer, null, 'signed in, but nobody confirmed it');
+    await isOwnerThere(true);
+    await lend();
+    await page.getByText('Back in the app').waitFor();
+    const lender = await (await send(places.pair, { code: answer.get('code'), proof, name: 'Leto', token: true })).json();
+    const asLender = (path, method, data) =>
+      fetch(`${origin}${places.api}${path}`, { method, headers: { authorization: `Bearer ${lender.token}` }, ...(data ? { body: JSON.stringify(data) } : {}) });
+    const offered = await asLender('/computers/me', 'PUT', { name: 'Leto', system: 'mac', works: true, tools: [], projects: [] });
+    assert.equal((await offered.json()).isIn, true);
+    assert.equal((await asLender('/open', 'GET')).status, 403, 'it can’t read the conversation');
+    assert.equal((await send(places.leave, {}, lender.token)).status, 204);
+
     await page.goto(`${origin}${places.connect}?${new URLSearchParams({ ...Object.fromEntries(asks), back: 'https://evil.example/pair' })}`);
     await page.getByText('That didn’t come from an app I know').waitFor();
     await page.close();

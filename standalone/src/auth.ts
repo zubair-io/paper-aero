@@ -26,6 +26,7 @@ const TABLES = `
     seen INTEGER NOT NULL
   );
   CREATE TABLE IF NOT EXISTS paired (device TEXT PRIMARY KEY);
+  CREATE TABLE IF NOT EXISTS lending (device TEXT PRIMARY KEY, state TEXT NOT NULL);
 `;
 const CHALLENGE_MS = 5 * 60_000;
 const PAIRING_MS = 5 * 60_000;
@@ -38,7 +39,11 @@ export interface Device {
   name: string;
   /** It came in with a code from another device, not with a passkey. */
   paired: boolean;
+  /** Its key only lends a computer. With 'in', the yes to that computer came with it. */
+  lends?: Lends;
 }
+
+type Lends = 'asking' | 'in';
 
 export class Refused extends Error {}
 
@@ -53,7 +58,7 @@ export class Auth {
   private readonly rpID: string;
   private readonly db: Database;
   private setupTries = 0;
-  private pairing: { hash: string; until: number; tries: number; challenge: string | null } | null = null;
+  private pairing: { hash: string; until: number; tries: number; challenge: string | null; lends: boolean } | null = null;
 
   constructor(
     file: string,
@@ -69,8 +74,8 @@ export class Auth {
     return this.db.query('SELECT 1 FROM passkeys LIMIT 1').get() !== null;
   }
 
-  async registrationOptions(code: string, signedIn: boolean) {
-    this.checkMayRegister(code, signedIn);
+  async registrationOptions(code: string) {
+    this.checkMayRegister(code);
     const options = await generateRegistrationOptions({
       rpName: 'Paper Aero',
       rpID: this.rpID,
@@ -78,14 +83,13 @@ export class Auth {
       userID: new TextEncoder().encode('paper-aero-owner'),
       attestationType: 'none',
       authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
-      excludeCredentials: (this.db.query('SELECT id FROM passkeys').all() as { id: string }[]).map(({ id }) => ({ id })),
     });
     this.remember(options.challenge);
     return options;
   }
 
-  async register(response: RegistrationResponseJSON, code: string, signedIn: boolean, deviceName: string): Promise<string> {
-    this.checkMayRegister(code, signedIn);
+  async register(response: RegistrationResponseJSON, code: string, deviceName: string): Promise<string> {
+    this.checkMayRegister(code);
     const { verified, registrationInfo } = await verifyRegistrationResponse({
       response,
       expectedChallenge: (challenge) => this.spend(challenge),
@@ -94,7 +98,7 @@ export class Auth {
       requireUserVerification: true,
     }).catch(refuse);
     if (!verified) throw new Refused("That passkey didn't check out.");
-    this.checkMayRegister(code, signedIn);
+    this.checkMayRegister(code);
     const { id, publicKey, counter, transports } = registrationInfo.credential;
     this.db
       .query('INSERT INTO passkeys VALUES (?, ?, ?, ?, ?)')
@@ -109,6 +113,12 @@ export class Auth {
   }
 
   async signInWith(response: AuthenticationResponseJSON, deviceName: string): Promise<string> {
+    await this.check(response);
+    return this.signIn(deviceName);
+  }
+
+  /** That the owner is here right now, whoever is signed in. */
+  async check(response: AuthenticationResponseJSON): Promise<void> {
     const passkey = this.db.query('SELECT * FROM passkeys WHERE id = ?').get(response.id) as {
       id: string;
       public_key: Uint8Array<ArrayBuffer>;
@@ -131,21 +141,22 @@ export class Auth {
     }).catch(refuse);
     if (!verified) throw new Refused("That passkey didn't check out.");
     this.db.query('UPDATE passkeys SET counter = ? WHERE id = ?').run(authenticationInfo.newCounter, passkey.id);
-    return this.signIn(deviceName);
   }
 
   /**
    * Lets one device in, once. A new code replaces the one before it. With a challenge, only the app that
-   * asked can use the code: it has the words the challenge is the SHA-256 of.
+   * asked can use the code: it has the words the challenge is the SHA-256 of. A code that `lends` makes a key that can only lend a
+   * computer, and is the yes to it.
    */
-  newPairing(challenge: string | null = null): { code: string; until: number } {
+  newPairing(challenge: string | null = null, lends = false): { code: string; until: number } {
     const code = secret();
     const until = Date.now() + PAIRING_MS;
-    this.pairing = { hash: hash(code), until, tries: 0, challenge };
+    this.pairing = { hash: hash(code), until, tries: 0, challenge, lends };
     return { code, until };
   }
 
-  pair(code: string, proof: string, deviceName: string): string {
+  /** An app that only wants to lend a computer says so, and gets a key for nothing else with any code. */
+  pair(code: string, proof: string, deviceName: string, onlyLends = false): string {
     const { pairing } = this;
     if (!pairing || pairing.until < Date.now() || pairing.tries >= PAIRING_TRIES) throw new Refused(USED_CODE);
     const isProven = !pairing.challenge || pairing.challenge === new Bun.CryptoHasher('sha256').update(proof).digest('base64url');
@@ -154,7 +165,7 @@ export class Auth {
       throw new Refused(USED_CODE);
     }
     this.pairing = null;
-    return this.signIn(deviceName, true);
+    return this.signIn(deviceName, true, pairing.lends ? 'in' : onlyLends ? 'asking' : undefined);
   }
 
   device(request: Request): Device | null {
@@ -162,8 +173,10 @@ export class Auth {
     if (!token) return null;
     const device = this.db
       .query('UPDATE devices SET seen = ? WHERE token_hash = ? AND at > ? RETURNING id, name')
-      .get(Date.now(), hash(token), Date.now() - YEAR_S * 1000) as Omit<Device, 'paired'> | null;
-    return device && { ...device, paired: this.db.query('SELECT 1 FROM paired WHERE device = ?').get(device.id) !== null };
+      .get(Date.now(), hash(token), Date.now() - YEAR_S * 1000) as Pick<Device, 'id' | 'name'> | null;
+    if (!device) return null;
+    const lending = this.db.query('SELECT state FROM lending WHERE device = ?').get(device.id) as { state: Lends } | null;
+    return { ...device, paired: this.db.query('SELECT 1 FROM paired WHERE device = ?').get(device.id) !== null, ...(lending ? { lends: lending.state } : {}) };
   }
 
   devices(): { id: string; name: string; at: number; seen: number }[] {
@@ -178,6 +191,7 @@ export class Auth {
   remove(device: string): void {
     this.db.query('DELETE FROM devices WHERE id = ?').run(device);
     this.db.query('DELETE FROM paired WHERE device = ?').run(device);
+    this.db.query('DELETE FROM lending WHERE device = ?').run(device);
   }
 
   cookie(token: string | null): string {
@@ -185,18 +199,19 @@ export class Auth {
     return `paper_aero=${token ?? ''}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${token ? YEAR_S : 0}${secure}`;
   }
 
-  private signIn(name: string, paired = false): string {
+  private signIn(name: string, paired = false, lends?: Lends): string {
     const token = secret();
     const id = crypto.randomUUID();
     if (paired) this.db.query('INSERT INTO paired VALUES (?)').run(id);
+    if (lends) this.db.query('INSERT INTO lending VALUES (?, ?)').run(id, lends);
     this.db
       .query('INSERT INTO devices VALUES (?, ?, ?, ?, ?)')
       .run(id, hash(token), name.slice(0, 80) || 'A browser', Date.now(), Date.now());
     return token;
   }
 
-  private checkMayRegister(code: string, signedIn: boolean): void {
-    if (signedIn) return;
+  /** Being signed in doesn't count, because a passkey is what proves the owner is there. */
+  private checkMayRegister(code: string): void {
     if (this.isSetUp) throw new Refused('This Paper Aero already has an owner. Sign in instead.');
     if (this.setupTries >= SETUP_TRIES) throw new Refused('Too many wrong codes. Restart the server to get a new one.');
     const given = Buffer.from(hash(code.trim().toUpperCase()));

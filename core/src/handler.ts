@@ -32,6 +32,13 @@ export interface Device {
   mayConnect: boolean;
   /** Whether it may connect plug-ins, which can be anywhere the server can reach. Left out, it goes with mayConnect. */
   mayPlugIn?: boolean;
+  /** Whether it may say yes to a computer that asks to be used. Left out, it goes with mayPlugIn. */
+  mayLetIn?: boolean;
+  /**
+   * For a key that only lends a computer: it offers folders and does work there, and gets nothing else.
+   * With 'in' the person said yes to that computer when the key was made, with 'asking' it waits for a yes.
+   */
+  lends?: 'asking' | 'in';
 }
 
 export interface Parts {
@@ -80,6 +87,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
     async handle(request, path, device) {
       const key = `${request.method} ${path}`;
       try {
+        if (device.lends && !/^\/computers\/me(\/|$)/.test(path)) throw new Bad('This key is only for lending a computer.', 403);
         const response = await route(request, new URL(request.url), key, device);
         response.headers.set('cache-control', response.headers.get('cache-control') ?? 'no-store');
         response.headers.set('x-content-type-options', 'nosniff');
@@ -212,7 +220,9 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
 
   async function aboutConnected(request: Request, key: string, device: Device): Promise<Response> {
     const mayAdd = device.mayPlugIn ?? device.mayConnect;
-    if (key === 'GET /connected') return Response.json(connected.all(mayAdd));
+    const mayLetIn = mayAdd && (device.mayLetIn ?? true);
+    const answer = () => Response.json(connected.all(mayAdd, mayLetIn));
+    if (key === 'GET /connected') return answer();
     if (!mayAdd) throw new Bad('Connections are looked after in the settings of the app around this one.', 403);
     if (key === 'GET /projects/found') return Response.json({ within: projects.mayLook, found: projects.found() });
     const removal = /^DELETE \/projects\/([^/]+)\/places\/([^/]+)$/.exec(key);
@@ -228,18 +238,20 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
     } else if (removal) projects.remove(identifier(removal[1]), removal[2]!);
     else if (computer) {
       const id = identifier(computer[2]);
-      if (computer[1] === 'POST' && computer[3]) computers.letIn(id);
-      else if (computer[1] === 'DELETE' && !computer[3]) computers.takeOff(id);
+      if (computer[1] === 'POST' && computer[3]) {
+        if (!mayLetIn) throw new Bad('Say yes to a computer when you connect it, on the page it opens.', 403);
+        computers.letIn(id);
+      } else if (computer[1] === 'DELETE' && !computer[3]) computers.takeOff(id);
       else throw new Bad('There is nothing here.', 404);
-      return Response.json(connected.all(mayAdd));
+      return answer();
     } else throw new Bad('There is nothing here.', 404);
     announce({ type: 'connected' });
-    return Response.json(connected.all(mayAdd));
+    return answer();
   }
 
   /** For the program on another computer that lends its folders to this home. */
   async function thisComputer(request: Request, url: URL, key: string, device: Device): Promise<Response> {
-    if (key === 'PUT /computers/me') return Response.json(computers.offer(device.id, await json(request)));
+    if (key === 'PUT /computers/me') return Response.json(computers.offer(device.id, await json(request), device.lends === 'in'));
     if (key === 'GET /computers/me/work') {
       const doing = (url.searchParams.get('doing') ?? '').split(',').filter(Boolean);
       return stream<Order>(request, device, (send) => computers.connect(device.id, doing, send));

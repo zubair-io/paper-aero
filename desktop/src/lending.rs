@@ -229,10 +229,10 @@ impl Lending {
         let Some(program) = self.program.clone() else {
             return;
         };
-        let name = format!("{}, for projects", sign_in::this_device());
-        let approval = Approval::start_for(home, &name, move |home, code, proof| {
-            program.connect(&sign_in::link(home, code, proof))
-        });
+        let approval =
+            Approval::to_lend(home, &sign_in::this_device(), move |home, code, proof| {
+                program.connect(&sign_in::link(home, code, proof))
+            });
         let approval = match approval {
             Ok(approval) => Arc::new(approval),
             Err(error) => {
