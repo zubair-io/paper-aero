@@ -216,6 +216,10 @@ export interface Plugin {
   isOn: boolean;
   /** That was picked for the project that is shown. */
   ownOn: boolean;
+  /** For one that was made here: which version is in use, and all there are, newest first. */
+  made: { number: number; versions: { number: number; at: number; worker: string }[] } | null;
+  /** It can't be used before its key is typed in. */
+  needsKey: boolean;
   /** Whether it's on where no project has its own pick. */
   generalOn: boolean;
   used: number;

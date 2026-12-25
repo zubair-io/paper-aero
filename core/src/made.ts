@@ -1,9 +1,28 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { McpTool } from './mcp.ts';
 import { Program, Stopped, type Launch } from './program.ts';
 import { openWayOut, type Reach, type WayOutOptions } from './way-out.ts';
 import { alone } from './workshop.ts';
+
+/** All there is to a plug-in that is made here. */
+export const PLAN = 'plugin.json';
+export const TOOLS = 'tools.ts';
+export const TESTS = 'tools.test.ts';
+export const NAMES = [PLAN, TOOLS, TESTS] as const;
+export type Code = Record<(typeof NAMES)[number], string>;
+
+/** One version of a plug-in, as it was checked, shown and said yes to. */
+export interface Version {
+  name: string;
+  about: string;
+  code: Code;
+  reach: Reach;
+  tools: MadeTool[];
+}
+export type MadeTool = Pick<McpTool, 'name' | 'description' | 'schema'>;
 
 /** A plug-in that was made here. */
 export interface Made {
@@ -81,6 +100,14 @@ for await (const bytes of Bun.stdin.stream()) {
 }
 process.exit(0);
 `;
+
+/** Whoever holds the same code runs the same plug-in, so it's kept under what it is. It's never changed once it's there. */
+export function placeFor(folder: string, code: Code): string {
+  const at = join(folder, createHash('sha256').update(JSON.stringify(NAMES.map((name) => code[name]))).digest('hex').slice(0, 32));
+  mkdirSync(at, { recursive: true, mode: 0o700 });
+  NAMES.forEach((name) => writeFileSync(join(at, name), code[name]));
+  return realpathSync(at);
+}
 
 /**
  * Runs a plug-in that was made here. It has no network, sees none of the person's files or keys, can't change its own code

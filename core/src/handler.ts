@@ -55,6 +55,8 @@ export interface Parts {
   computers: Computers;
   connected: Connected;
   harnesses: OtherHarness[];
+  /** Whether workers can make plug-ins here. */
+  makesPlugins: boolean;
   voiceModels: VoiceModels;
   notices: Notices;
   news: News;
@@ -78,7 +80,7 @@ export interface Handler {
   disconnect(device: string): void;
 }
 
-export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, voiceModels, notices, news, announce, listen }: Parts): Handler {
+export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins, voiceModels, notices, news, announce, listen }: Parts): Handler {
   const streams = new Map<string, Set<() => void>>();
   return {
     disconnect(device) {
@@ -284,6 +286,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
         projects: projects.names(),
         plugins: plugins.all(project).map((plugin) => ({ ...plugin, url: mayPlugIn ? plugin.url : '' })),
         mayConnect: mayPlugIn,
+        makes: makesPlugins,
         programs: mayPlugIn ? plugins.toConnect() : [],
       });
     if (key === 'GET /plugins') return answer();
@@ -303,11 +306,14 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       await plugins.signedIn({ state: words(body['state']), code: said('code'), iss: said('iss'), error: said('error'), says: said('says') });
       return answer();
     }
-    const one = /^(PATCH|DELETE|POST|PUT) \/plugins\/([^/]+)(\/look|\/rule|\/on|\/sign-in)?$/.exec(key);
+    const one = /^(GET|PATCH|DELETE|POST|PUT) \/plugins\/([^/]+)(\/look|\/rule|\/on|\/sign-in|\/key|\/version|\/code)?$/.exec(key);
     if (!one) throw new Bad('There is nothing here.', 404);
     const id = identifier(one[2]);
     const how = `${one[1]}${one[3] ?? ''}`;
+    if (how === 'GET/code') return Response.json({ code: plugins.codeOf(id, Number(url.searchParams.get('version'))) });
     if (how === 'DELETE') plugins.remove(id);
+    else if (how === 'PUT/key') plugins.setKey(id, words((await json(request))['key']).trim());
+    else if (how === 'PUT/version') plugins.useVersion(id, Number((await json(request))['version']));
     else if (how === 'POST/look') await plugins.look(id);
     else if (how === 'POST/sign-in') return answer(await plugins.signInAgain(id, wayBack((await json(request))['back'], request)));
     else if (how === 'PATCH') {

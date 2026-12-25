@@ -41,6 +41,10 @@ li {
   }
 }
 
+form .go {
+  padding: 0 20px;
+}
+
 .again {
   display: grid;
   justify-items: start;
@@ -52,4 +56,15 @@ li {
     font: var(--transit-callout-font);
     color: var(--accent);
   }
+}
+
+pre {
+  max-height: 60vh;
+  margin: 0 0 16px;
+  overflow: auto;
+  font:
+    13px / 20px 'JetBrains Mono',
+    ui-monospace,
+    monospace;
+  color: var(--transit-ink-1);
 }

@@ -652,6 +652,44 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.screenshot({ path: join(shots, 'mac-19-what-it-did.png') });
   });
 
+  await check('a worker makes a plug-in, and it’s there once you saw what it can reach and said yes', async () => {
+    await phone.goto(origin);
+    await say(phone, 'Make a plug-in for train times.');
+    const asked = phone.getByRole('group', { name: 'Asked by Make a plug-in for train times' });
+    await asked.getByText('It can reach api.trains.example, only to look things up. Nothing else.').waitFor({ timeout: 30000 });
+    await phone.waitForTimeout(800);
+    await phone.screenshot({ path: join(shots, 'phone-20-may-it-be-added.png') });
+    await asked.getByRole('button', { name: 'Details' }).click();
+    await asked.getByText("about: 'The next trains from a station, with time and platform.',").waitFor();
+    await phone.waitForTimeout(800);
+    await phone.screenshot({ path: join(shots, 'phone-20-all-of-it.png') });
+    await asked.getByRole('button', { name: 'Add it' }).click();
+    await mac.goto(`${origin}/plugins`);
+    const made = mac.locator('aero-plugins').getByRole('region', { name: 'Train times' });
+    await until('it is there', async () => (await made.count()) || (await mac.reload(), false));
+    await made.getByText('It needs its key first.').waitFor();
+    await mac.waitForTimeout(300);
+    await made.scrollIntoViewIfNeeded();
+    await mac.screenshot({ path: join(shots, 'mac-20-made-here.png') });
+    await made.getByLabel('Key').fill('trains-key');
+    await made.getByRole('button', { name: 'Save the key' }).click();
+    await made.getByText('It needs its key first.').waitFor({ state: 'detached' });
+    assert.doesNotMatch(await mac.content(), /trains-key/);
+    await made.getByText('Name and connection').click();
+    await made.getByRole('button', { name: 'Code of version 1' }).click();
+    await made.getByLabel('tools.ts').getByText('next_train').waitFor();
+    await mac.waitForTimeout(300);
+    await made.screenshot({ path: join(shots, 'mac-20-its-code.png') });
+    await phone.goto(`${origin}/plugins`);
+    await phone.getByRole('region', { name: 'Train times' }).scrollIntoViewIfNeeded();
+    await phone.waitForTimeout(300);
+    await phone.screenshot({ path: join(shots, 'phone-20-made-here.png') });
+    await made.getByRole('button', { name: 'Remove', exact: true }).click();
+    await made.getByRole('button', { name: 'Remove it for good' }).click();
+    await made.waitFor({ state: 'detached' });
+    await phone.goto(origin);
+  });
+
   await check('notes show what is true, what was true, and can be fixed and forgotten', async () => {
     await mac.goto(`${origin}/notes`);
     await mac.locator('aero-notes').getByText('Maple Preview opens a RAW in under 200 ms.').waitFor();

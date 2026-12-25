@@ -25,10 +25,27 @@
         speaks MCP at a web address can be one.
       </p>
     }
+    @if (all.makes && !all.project) {
+      <p class="quiet explain">
+        You can also ask for a new one in the conversation, such as “make a plug-in for train times”. A worker
+        makes it, and you see what it can reach before it’s added.
+      </p>
+    }
     @for (plugin of all.plugins; track plugin.id) {
       <section [attr.aria-label]="plugin.name">
         <h2>{{ plugin.name }}</h2>
         <p class="plan">{{ use(plugin) }}</p>
+        @if (plugin.made) {
+          <p class="quiet explain">{{ plugin.url }}</p>
+        }
+        @if (plugin.needsKey) {
+          <div class="again">
+            <p>It needs its key first.</p>
+            @if (all.mayConnect) {
+              <ng-container [ngTemplateOutlet]="keyForm" [ngTemplateOutletContext]="{ $implicit: plugin }" />
+            }
+          </div>
+        }
         @if (plugin.signIn === 'ended' || plugin.signIn === 'more') {
           <div class="again">
             <p>
@@ -107,13 +124,64 @@
               </label>
               <button type="submit">Save</button>
             </form>
-            <p class="address">{{ plugin.url }}</p>
+            @if (plugin.made; as made) {
+              @if (plugin.hasKey) {
+                <ng-container
+                  [ngTemplateOutlet]="keyForm"
+                  [ngTemplateOutletContext]="{ $implicit: plugin }"
+                />
+              }
+              <ul>
+                @for (version of made.versions; track version.number) {
+                  <li>
+                    <div>
+                      <b>Version {{ version.number }}</b>
+                      <span>{{ day(version.at) }}{{ version.number === made.number ? ', in use' : '' }}</span>
+                    </div>
+                    <div class="buttons">
+                      <button
+                        type="button"
+                        [attr.aria-label]="'Code of version ' + version.number"
+                        [attr.aria-expanded]="code()?.id === plugin.id && code()?.version === version.number"
+                        (click)="showCode(plugin, version.number)"
+                      >
+                        Code
+                      </button>
+                      @if (version.number !== made.number) {
+                        <button
+                          type="button"
+                          [disabled]="busy()"
+                          [attr.aria-label]="'Use version ' + version.number"
+                          (click)="useVersion(plugin, version.number)"
+                        >
+                          Use this one
+                        </button>
+                      }
+                    </div>
+                  </li>
+                }
+              </ul>
+              @if (code(); as shown) {
+                @if (shown.id === plugin.id) {
+                  @for (file of shown.files; track file.name) {
+                    <h3>{{ file.name }}</h3>
+                    <pre tabindex="0" [attr.aria-label]="file.name">{{ file.text }}</pre>
+                  }
+                }
+              }
+            } @else {
+              <p class="address">{{ plugin.url }}</p>
+            }
             <div class="buttons">
-              <button type="button" (click)="look(plugin)">Look for changes</button>
+              @if (!plugin.made) {
+                <button type="button" (click)="look(plugin)">Look for changes</button>
+              }
               @if (plugin.signIn === 'in') {
                 <button type="button" (click)="signIn(plugin)">Sign in again</button>
               }
-              <button type="button" (click)="remove(plugin)">Disconnect</button>
+              <button type="button" (click)="remove(plugin)">
+                {{ !plugin.made ? 'Disconnect' : leaving() === plugin.id ? 'Remove it for good' : 'Remove' }}
+              </button>
             </div>
           </details>
         }
@@ -193,3 +261,13 @@
     <p role="alert">{{ problem() }}</p>
   }
 </section>
+
+<ng-template #keyForm let-plugin>
+  <form #form (submit)="$event.preventDefault(); key(plugin, form)">
+    <label>
+      <span>{{ plugin.hasKey ? 'Another key' : 'Key' }}</span>
+      <input name="key" type="password" required autocomplete="off" />
+    </label>
+    <button type="submit" [class.go]="!plugin.hasKey" [disabled]="busy()">Save the key</button>
+  </form>
+</ng-template>

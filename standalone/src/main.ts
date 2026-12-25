@@ -37,6 +37,7 @@ const home = openHome({
   projects: { copies: resolve(env['BUILD_FOLDER'] ?? join(folder, 'copies')), listed, within: folders(env['PROJECTS_IN']) },
   harnesses: env['PI'] ? [pi(resolve(env['PI']))] : [],
   ...(env['COMPUTER_NAME'] ? { computer: env['COMPUTER_NAME'] } : {}),
+  makesPlugins: env['MAKE_PLUGINS'] !== 'no',
   programs: env['PROGRAMS'] ? programsIn(resolve(env['PROGRAMS'])) : [],
   connections: url && model ? [{ id: 'env', name: env['MODEL_FROM'] ?? providerAt(url), url, key: key || null, slots: Number(env['MODEL_SLOTS']) || undefined, models: [model] }] : [],
 });
