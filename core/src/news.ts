@@ -263,7 +263,7 @@ export class News {
         fields: { now: numbers, today: numbers, unanswered: numbers, drop: numbers },
         required: ['now', 'today', 'unanswered', 'drop'],
       },
-      { purpose: 'news', priority: LATER, signal: this.stopped.signal, effort: 'low', turns: [{ role: 'system', content: SORTER }, { role: 'user', content: facts }] },
+      { purpose: 'news', priority: LATER, signal: this.stopped.signal, effort: 'none', turns: [{ role: 'system', content: SORTER }, { role: 'user', content: facts }] },
     );
     this.stopped.signal.throwIfAborted();
     if (!filled) throw new ModelError('The model gave no usable answer.', true);
@@ -307,7 +307,7 @@ export class News {
         purpose: 'news',
         priority: LATER,
         signal: this.stopped.signal,
-        effort: 'low',
+        effort: 'none',
         turns: [
           { role: 'system', content: TELLER },
           { role: 'user', content: `${facts}${said ? `\n\nThe end of your conversation so far:\n${said}` : ''}` },
