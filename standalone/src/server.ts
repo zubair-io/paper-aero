@@ -53,7 +53,7 @@ export function createServer({ home, auth, entry, origin, phones, webFolder }: P
         { headers: { 'cache-control': 'no-store' } },
       );
     }
-    if (auth && entry === 'passkey' && path.startsWith('/passkey/')) return passkeys(auth, request, key, device !== null);
+    if (auth && entry === 'passkey' && path.startsWith('/passkey/')) return passkeys(auth, request, key);
     if (auth && key === 'POST /pair') return pair(auth, request);
     if (!device) return refusal('Sign in first.', 401);
     if (auth && key === 'POST /leave') return remove(device.id, device.id);
@@ -112,7 +112,7 @@ async function pair(auth: Auth, request: Request): Promise<Response> {
   }
 }
 
-async function passkeys(auth: Auth, request: Request, key: string, signedIn: boolean): Promise<Response> {
+async function passkeys(auth: Auth, request: Request, key: string): Promise<Response> {
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const code = typeof body['code'] === 'string' ? body['code'] : '';
   const deviceName = describeDevice(request.headers.get('user-agent') ?? '');
@@ -120,9 +120,9 @@ async function passkeys(auth: Auth, request: Request, key: string, signedIn: boo
   try {
     switch (key) {
       case 'POST /passkey/new':
-        return Response.json(await auth.registrationOptions(code, signedIn));
+        return Response.json(await auth.registrationOptions(code));
       case 'POST /passkey/save':
-        return signedInAs(await auth.register(body['response'] as never, code, signedIn, deviceName));
+        return signedInAs(await auth.register(body['response'] as never, code, deviceName));
       case 'POST /passkey/ask':
         return Response.json(await auth.signInOptions());
       case 'POST /passkey/check': {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -181,7 +182,12 @@ describe('a key that only lends a computer', () => {
     const ask = (path: string, { body, token, cookie }: { body?: object; token?: string; cookie?: string } = {}, method = body ? 'POST' : 'GET') =>
       serve(new Request(`${origin}/api${path}`, { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(cookie ? { origin, cookie } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }));
     const pair = async (body: object) => ((await (await ask('/pair', { body: { proof: 'mine', name: 'Study', token: true, ...body } })).json()) as { token: string }).token;
-    return { auth, ask, pair };
+    const setUp = () => {
+      const db = new Database(join(folder, 'sign-in.sqlite'));
+      db.run("INSERT INTO passkeys VALUES ('owner', x'00', 0, '[]', 0)");
+      db.close();
+    };
+    return { auth, ask, pair, setUp };
   };
 
   test('can offer folders and leave, whoever asks for it with whatever code', async () => {
@@ -199,6 +205,18 @@ describe('a key that only lends a computer', () => {
     expect((await ask('/computers/me', { token: asked, body: { projects: [] } }, 'PUT')).status).toBe(401);
     const app = await pair({ code: auth.newPairing(challenge).code });
     expect((await ask('/open', { token: app })).status).toBe(200);
+  });
+
+  test('doesn’t lead to a passkey, and neither does any other sign-in', async () => {
+    const { auth, ask, pair, setUp } = site();
+    expect((await ask('/passkey/new', { body: { code: 'CODE' } })).status).toBe(403);
+    expect((await ask('/passkey/new', { cookie: 'x=y', body: { code: 'CODE' } })).status).toBe(200);
+    setUp();
+    const lender = await pair({ code: auth.newPairing(challenge, true).code });
+    const app = await pair({ code: auth.newPairing(challenge).code });
+    const cookie = auth.cookie((auth as unknown as { signIn: (name: string) => string }).signIn('Mac')).split(';')[0]!;
+    for (const who of [{ token: lender }, { token: app }, { cookie }])
+      for (const path of ['/passkey/new', '/passkey/save']) expect((await ask(path, { ...who, body: { code: 'CODE', response: { id: 'made up' } } })).status).toBe(403);
   });
 
   test('isn’t given to someone who is only signed in', async () => {

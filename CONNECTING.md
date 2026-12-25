@@ -53,6 +53,7 @@ A program that lends a computer's folders to the home, so workers can change pro
 
 - says that this is what the yes is for, and that it covers the folders picked on that computer, now or later;
 - makes sure the owner is there at that moment, for instance with a passkey. Being signed in isn't enough;
+- makes sure that no key and no sign-in alone can add what proves the owner, such as another passkey;
 - makes a code whose key can only lend, whatever the app sends with it later.
 
 The yes to the computer comes with that key, so nobody has to give it again on the Connections page. A home that doesn't know `for` lets the program in like any app, and the computer then waits for a yes there. A page that gets a `for` it doesn't know refuses it.
@@ -73,7 +74,7 @@ A code works once and for a few minutes.
 
 The program that lends a computer adds `for: "projects"` to a code. The home then gives it a key that can only lend, also when the code came from a link. Only a code made in step 2 with `for=projects` brings the yes to that computer.
 
-A key that only lends gets `<api>/computers/me` and what is under it, and `leave`. Everything else answers 403, or 401 when the token has run out. The core sees to that when the host sets `lends` on the `Device` it hands in: `'in'` when the yes came with the key, `'asking'` when it didn't. A host that wants every computer let in on that page alone sets `mayLetIn` to false for all others.
+A key that only lends gets `<api>/computers/me` and what is under it, and `leave`. Everything else answers 403, or 401 when the token has run out. The core sees to that when the host sets `lends` on the `Device` it hands in: `'in'` when the yes came with the key, `'asking'` when it didn't. A host that wants every computer let in on that page alone sets `mayLetIn` to false for all others. `standalone/` leaves it on: a computer connected with a link from Devices waits, and any device that signed in with a passkey can say yes to it.
 
 `proof` is needed when the code was made with a `challenge`. The app sends `token` as `Authorization: Bearer …` with each request to the API. If it came with a `refresh`, the token runs out: at a 401 the app trades the `refresh` for the next pair. A `refresh` works once, and one that is no longer good gets a 401. After any other refusal the app keeps it and tries again. Without a `refresh`, the token is good until someone removes the device.
 

@@ -74,8 +74,8 @@ export class Auth {
     return this.db.query('SELECT 1 FROM passkeys LIMIT 1').get() !== null;
   }
 
-  async registrationOptions(code: string, signedIn: boolean) {
-    this.checkMayRegister(code, signedIn);
+  async registrationOptions(code: string) {
+    this.checkMayRegister(code);
     const options = await generateRegistrationOptions({
       rpName: 'Paper Aero',
       rpID: this.rpID,
@@ -83,14 +83,13 @@ export class Auth {
       userID: new TextEncoder().encode('paper-aero-owner'),
       attestationType: 'none',
       authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
-      excludeCredentials: (this.db.query('SELECT id FROM passkeys').all() as { id: string }[]).map(({ id }) => ({ id })),
     });
     this.remember(options.challenge);
     return options;
   }
 
-  async register(response: RegistrationResponseJSON, code: string, signedIn: boolean, deviceName: string): Promise<string> {
-    this.checkMayRegister(code, signedIn);
+  async register(response: RegistrationResponseJSON, code: string, deviceName: string): Promise<string> {
+    this.checkMayRegister(code);
     const { verified, registrationInfo } = await verifyRegistrationResponse({
       response,
       expectedChallenge: (challenge) => this.spend(challenge),
@@ -99,7 +98,7 @@ export class Auth {
       requireUserVerification: true,
     }).catch(refuse);
     if (!verified) throw new Refused("That passkey didn't check out.");
-    this.checkMayRegister(code, signedIn);
+    this.checkMayRegister(code);
     const { id, publicKey, counter, transports } = registrationInfo.credential;
     this.db
       .query('INSERT INTO passkeys VALUES (?, ?, ?, ?, ?)')
@@ -211,8 +210,8 @@ export class Auth {
     return token;
   }
 
-  private checkMayRegister(code: string, signedIn: boolean): void {
-    if (signedIn) return;
+  /** Being signed in doesn't count, because a passkey is what proves the owner is there. */
+  private checkMayRegister(code: string): void {
     if (this.isSetUp) throw new Refused('This Paper Aero already has an owner. Sign in instead.');
     if (this.setupTries >= SETUP_TRIES) throw new Refused('Too many wrong codes. Restart the server to get a new one.');
     const given = Buffer.from(hash(code.trim().toUpperCase()));
