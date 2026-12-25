@@ -452,6 +452,33 @@ describe('a worker with one', () => {
     expect(await checksOf('Dentist at ten. '.repeat(120))).toBeGreaterThan(0);
   });
 
+  test('a role counts for its tools too: what is free asks first, or isn’t there when the work may only look', async () => {
+    const server = calendar();
+    const offered: string[][] = [];
+    const home = withCalendar((turns, tools, write) => {
+      offered.push(tools.map((tool) => tool.function.name));
+      return turns.at(-1)!.role === 'tool' ? write('Added.') : call('calendar__add_event', { title: 'Tea' });
+    });
+    await connect(home, server.url);
+    home.plugins.setRule(home.plugins.all()[0]!.id, 'add_event', 'free');
+    home.projects.hold(null, 'ask');
+    home.say('Put tea in my calendar');
+    await home.idle();
+    const first = home.workers.all()[0]!;
+    expect(first.asks).toStartWith('May I use Calendar to do “add event”?');
+    expect(server.events).toEqual([]);
+    home.workers.decide(first.id, first.approval!.id, true);
+    await home.idle();
+    expect(server.events).toHaveLength(1);
+    home.projects.hold(null, 'look');
+    offered.splice(0);
+    home.say('Put tea in my calendar for next week');
+    await home.idle();
+    expect(offered[0]).toContain('calendar__list_events');
+    expect(offered.flat()).not.toContain('calendar__add_event');
+    expect(server.events).toHaveLength(1);
+  });
+
   test('work that was stopped still says what it used', async () => {
     const server = calendar();
     const home = withCalendar((turns, _, write) => {

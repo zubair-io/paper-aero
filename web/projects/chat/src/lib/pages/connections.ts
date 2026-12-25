@@ -7,6 +7,7 @@ import { Conversation } from '../core/conversation';
 import { Places } from '../core/host';
 import { ModelChoices } from '../core/models';
 import { reason } from '../core/reason';
+import { mayOf, ROLES } from '../core/roles';
 import type { Computer, Connected, FoundProject, KnownProject } from '../core/types';
 import { Close } from './close';
 
@@ -32,6 +33,8 @@ export class ConnectionsPage {
   private readonly http = inject(HttpClient);
   private readonly conversation = inject(Conversation);
   protected readonly asEverywhere = AS_EVERYWHERE;
+  protected readonly roles = ROLES;
+  protected readonly mayOf = mayOf;
   protected readonly minutes = [2, 10, 30, 60];
   protected readonly places = inject(Places);
   protected readonly models = inject(ModelChoices);
@@ -108,6 +111,14 @@ export class ConnectionsPage {
     void this.take(
       this.http.put<Connected>(`${this.settingsOf(project)}/minutes`, {
         minutes: minutes === AS_EVERYWHERE ? null : Number(minutes),
+      }),
+    );
+  }
+
+  protected hold(project: KnownProject | null, role: string): void {
+    void this.take(
+      this.http.put<Connected>(`${this.settingsOf(project)}/role`, {
+        role: role === AS_EVERYWHERE ? null : role,
       }),
     );
   }

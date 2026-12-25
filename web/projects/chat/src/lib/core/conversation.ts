@@ -13,7 +13,8 @@ import {
   type Message,
   type Unanswered,
   type Update,
-  type Worker,
+  type Role,
+  Worker,
 } from './types';
 
 const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 20_000];
@@ -172,6 +173,13 @@ export class Conversation {
 
   changeWorker(id: string, action: 'stop' | 'again'): Promise<unknown> {
     return firstValueFrom(this.http.post(this.places.api(`/workers/${id}/${action}`), {}));
+  }
+
+  /** Holds one worker to less than is set, or takes that back. */
+  holdWorker({ id, roleSet }: Worker, role: Role): Promise<unknown> {
+    return firstValueFrom(
+      this.http.put(this.places.api(`/workers/${id}/role`), { role: role === roleSet ? null : role }),
+    );
   }
 
   async loadEarlier(place = MAIN): Promise<void> {

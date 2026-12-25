@@ -50,9 +50,9 @@ export class Levels {
     this.changes++;
   }
 
-  /** Clears what was picked for projects that are gone. */
+  /** Clears what was picked for projects that are gone. A piece of work can have picks too. */
   tidy(): void {
-    this.db.query('DELETE FROM choices WHERE place <> ? AND place NOT IN (SELECT id FROM projects)').run(EVERYWHERE);
+    this.db.query('DELETE FROM choices WHERE place <> ? AND place NOT IN (SELECT id FROM projects) AND place NOT IN (SELECT id FROM workers)').run(EVERYWHERE);
     this.changes++;
   }
 }

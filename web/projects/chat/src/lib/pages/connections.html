@@ -5,6 +5,24 @@
     <p role="alert">{{ words }}</p>
   }
   @if (all(); as all) {
+    @if (all.mayAdd) {
+      <section aria-label="Workers">
+        <h2>Workers</h2>
+        <label class="harness">
+          Workers may
+          <select #role [disabled]="busy()" (change)="hold(null, role.value)">
+            @for (each of roles; track each.id) {
+              <option [value]="each.id" [selected]="each.id === all.everywhere.role">{{ each.may }}</option>
+            }
+          </select>
+        </label>
+        <p class="quiet explain">
+          This holds for everything they do. A project can have its own, and one piece of work can be held to
+          less. Whatever you pick, a change to a project only goes in with your yes.
+        </p>
+      </section>
+    }
+
     <section aria-label="Computers">
       <h2>Computers</h2>
       <ul>
@@ -173,6 +191,19 @@
                 }
               }
               @if (all.mayAdd) {
+                <label class="harness">
+                  Workers may
+                  <select #role [disabled]="busy()" (change)="hold(project, role.value)">
+                    <option [value]="asEverywhere" [selected]="!project.own.role">
+                      As everywhere: {{ mayOf(all.everywhere.role) }}
+                    </option>
+                    @for (each of roles; track each.id) {
+                      <option [value]="each.id" [selected]="project.own.role && each.id === project.role">
+                        {{ each.may }}
+                      </option>
+                    }
+                  </select>
+                </label>
                 <a
                   class="next"
                   [routerLink]="places.to('plugins')"

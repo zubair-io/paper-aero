@@ -120,7 +120,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
   const projects: Projects = new Projects(store.db, computers, work ?? null, computer, levels);
   const able = () => [...capabilities, ...projects.capabilities(), ...plugins.capabilities()];
   const connected = new Connected(plugins, projects, computers, capabilities, computer, harnesses);
-  const workers = new Workers(store, desk, notes, able, (update) => announceWork(update), retryAfter, runner, harnesses);
+  const workers = new Workers(store, desk, notes, able, (update) => announceWork(update), retryAfter, runner, harnesses, levels);
   const announceWork = telling(({ worker }) => (worker && workers.get(worker)?.state === 'needs_you' ? 'needs_you' : 'finished'));
   const laters: Laters = new Laters(store.db, (later, late) => chat.happen(later, late), runner);
   const chat: Chat = new Chat(store, files, desk, notes, workers, laters, able, telling(() => 'set'), retryAfter);

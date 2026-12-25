@@ -55,6 +55,14 @@ h1 {
 .approval {
   margin-bottom: 28px;
 }
+.held {
+  margin: 0 0 12px;
+  font: var(--transit-callout-font);
+  color: var(--transit-ink-2);
+}
+.may {
+  @include overlay.pick;
+}
 details {
   margin-bottom: 28px;
   font: var(--transit-callout-font);

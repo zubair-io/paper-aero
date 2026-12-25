@@ -29,7 +29,7 @@ interface Answer {
   mayAdd: boolean;
   computers: Computer[];
   projects: KnownProject[];
-  everywhere: { harness: string; minutes: number };
+  everywhere: { harness: string; minutes: number; role: string };
   data: DataSource[];
 }
 
@@ -117,7 +117,7 @@ describe('what is connected', () => {
     for (const name of ['boat', 'engine']) await ask('POST', '/projects', { folder: repository(join(within, name)) });
     const minutes = async () => (await all()).projects.map((project) => [project.minutes, project.own.minutes]);
     const { id } = (await all()).projects[1]!;
-    expect((await all()).everywhere).toEqual({ harness: '', minutes: 2 });
+    expect((await all()).everywhere).toEqual({ harness: '', minutes: 2, role: 'set' });
     expect((await ask('PUT', '/everywhere/minutes', { minutes: 30 })).status).toBe(200);
     expect(await minutes()).toEqual([[30, false], [30, false]]);
     // Its own pick stays, also when it's the same as what everything starts with.

@@ -8,6 +8,7 @@ import type { Levels } from './levels.ts';
 import { systemHere } from './here.ts';
 import { ModelError, type Tool } from './model.ts';
 import { projectAt, remoteOf } from './project.ts';
+import { hasOwnRole, pickRole, roleIn, type Role } from './roles.ts';
 import type { Worker } from './workers.ts';
 import { asRun, canShut, carryOut, describeShop, isSeveral, SWIFT_SHUT_IN, toolsHere, TOO_OLD, workshop, type Shop } from './workshop.ts';
 
@@ -39,8 +40,10 @@ export interface KnownProject {
   harness: string;
   /** How many minutes a worker's command may run on this computer. */
   minutes: number;
+  /** How much workers may do in work on it. */
+  role: Role;
   /** Which of those were picked for this project. The others are as they are everywhere. */
-  own: { harness: boolean; minutes: boolean };
+  own: { harness: boolean; minutes: boolean; role: boolean };
   /** Whether work on it may use the packages and compilers that are installed on this computer. */
   packages: boolean;
 }
@@ -128,7 +131,7 @@ export class Projects {
     this.refresh();
     const others = this.computers.all();
     const places = this.places();
-    return this.rows().map((row) => ({ ...row, harness: this.harnessOf(row.id), minutes: this.minutesOf(row.id), own: { harness: this.levels.own(row.id, HARNESS) !== null, minutes: this.levels.own(row.id, MINUTES) !== null }, packages: this.mayUsePackages(row.id), places: places.filter(({ project }) => project === row.id).map((place) => this.about(place, others)) }));
+    return this.rows().map((row) => ({ ...row, harness: this.harnessOf(row.id), minutes: this.minutesOf(row.id), role: roleIn(this.levels, row.id), own: { harness: this.levels.own(row.id, HARNESS) !== null, minutes: this.levels.own(row.id, MINUTES) !== null, role: hasOwnRole(this.levels, row.id) }, packages: this.mayUsePackages(row.id), places: places.filter(({ project }) => project === row.id).map((place) => this.about(place, others)) }));
   }
 
   /** Projects in the folders that may be looked in, that aren't there yet. */
@@ -160,8 +163,8 @@ export class Projects {
   }
 
   /** What holds for projects that have no pick of their own. */
-  everywhere(): { harness: string; minutes: number } {
-    return { harness: this.harnessOf(null), minutes: this.minutesOf(null) };
+  everywhere(): { harness: string; minutes: number; role: Role } {
+    return { harness: this.harnessOf(null), minutes: this.minutesOf(null), role: roleIn(this.levels, null) };
   }
 
   /** Picks what does the steps of work, on one project or on all of them. Empty is Paper Aero's own way, and null takes the pick back. */
@@ -173,6 +176,12 @@ export class Projects {
   allow(id: string | null, minutes: number | null): void {
     if (minutes !== null && !MAY_RUN.includes(minutes)) throw new ProjectProblem(`Pick one of ${MAY_RUN.join(', ')} minutes.`);
     this.pick(id, MINUTES, minutes === null ? null : String(minutes));
+  }
+
+  /** Picks how much workers may do in work on one project, or in all work. Null takes the pick back. */
+  hold(id: string | null, role: Role | null): void {
+    if (id !== null && !this.has(id)) throw new ProjectProblem('That project isn’t there any more.');
+    pickRole(this.levels, id, role);
   }
 
   /** Lets work on a project use its installed packages and the compilers in the person's home, or takes that back. */

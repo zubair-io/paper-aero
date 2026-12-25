@@ -16,6 +16,9 @@
           <button type="button" (click)="conversation.changeWorker(work.id, 'again')">Carry on</button>
         }
       </p>
+      @if (work.role !== 'set') {
+        <p class="held">It may {{ mayOf(work.role) }}.</p>
+      }
       @if (work.asks) {
         <p class="question">{{ work.asks }}</p>
         <aero-replies [worker]="work" />
@@ -30,6 +33,14 @@
             Written by {{ work.modelName }}. {{ work.why }}
           }
         </p>
+        <label class="may">
+          This work may
+          <select #role (change)="hold(work, role.value)">
+            @for (each of upTo(work.roleSet); track each.id) {
+              <option [value]="each.id" [selected]="each.id === work.role">{{ each.may }}</option>
+            }
+          </select>
+        </label>
       </details>
       @if ((work.state === 'done' || work.approval) && work.summary) {
         <aero-markdown class="summary" [text]="work.summary" />
