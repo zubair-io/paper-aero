@@ -49,7 +49,9 @@ export const tools = {
 };
 - Give back only what is needed, short, with the links where there are any. Say in plain words what went wrong.
 - It can use fetch and plain TypeScript. No packages, files or other programs, and it remembers nothing between two pieces of work.
-- Make as few tools as do the job.
+- Make only the tools they asked for, and as few as do the job.
+- Every address has to be one they gave you, or one that the service’s own pages name. Never guess one, nor the names of the fields in an answer.
+- When the service answers with an error, 404 too, the tool throws and says which. It’s never a “no” or an empty list, unless the service’s own pages say so.
 
 ${TESTS} tests them. There is no network here, so put an answer in the place of fetch:
 import { expect, test } from 'bun:test';

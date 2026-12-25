@@ -226,6 +226,19 @@ describe.skipIf(!canShut())('a plug-in a worker makes', () => {
     expect(home.plugins.all()[0]!.needsKey).toBe(true);
   });
 
+  test('that makes a plain no of an error doesn’t hide it from who asked', async () => {
+    let status = 404;
+    const reach: WayOutOptions['send'] = async () => ({ status, headers: {}, bytes: Buffer.from(''), isCut: false });
+    const { home } = maker([], { options: { reach } });
+    const asks = code({}, "(await fetch('https://api.trains.example/is-it-late?station=Delft')).ok ? 'yes' : 'no'");
+    home.plugins.putIn(ownVersion(asks), null, maybe);
+    const said = await uses(home).use();
+    expect(said).toContain('no');
+    expect(said).toContain('api.trains.example answered 404 to /is-it-late.');
+    status = 200;
+    expect(await uses(home).use()).not.toContain('Paper Aero carried its requests');
+  });
+
   test('counts as private once it had a key or could change things, and not when all it does is look up what is public', () => {
     const key = { site: 'api.trains.example', header: 'X-Key' };
     for (const [first, next, isPublic] of [

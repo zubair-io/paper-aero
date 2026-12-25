@@ -100,6 +100,7 @@ const MADE = 'made:';
 const programUrl = (name: string) => `${PROGRAM}${encodeURIComponent(name)}`;
 /** One that was made here starts anew for each piece of work, and goes once that hasn't needed it for a while. */
 const IDLE_MS = 120_000;
+const MOST_PATH = 120;
 const MOST_TOOLS = 100;
 const MOST_SCHEMA = 20_000;
 const MOST_WORDS = 14_000;
@@ -112,7 +113,7 @@ const DECIDED =
 export class Plugins {
   private readonly clients = new Map<string, Mcp>();
   /** Those that were made here, by plug-in, version and worker, so nothing one worker tells them can reach another. */
-  private readonly running = new Map<string, { client: Mcp; timer: ReturnType<typeof setTimeout> }>();
+  private readonly running = new Map<string, { client: Mcp; timer: ReturnType<typeof setTimeout>; errors: Set<string> }>();
   private readonly signIns = new SignIns();
   /** By project, and for work without one. The first is what any work could get. */
   private ready = new Map<string | null | undefined, Capability[]>();
@@ -395,17 +396,19 @@ export class Plugins {
   }
 
   /** The one this worker talks to. */
-  private runFor(row: Row, worker: Worker): { client: Mcp; end: () => void } {
+  private runFor(row: Row, worker: Worker): { client: Mcp; errors: Set<string>; end: () => void } {
     const at = `${row.id} ${row.version} ${worker.id}`;
     const end = () => this.endRuns(at);
     const known = this.running.get(at);
     if (known) clearTimeout(known.timer);
     if (!known && !this.folder) throw new PluginProblem('Plug-ins that were made here can’t run in this app.');
-    const client = known?.client ?? new Mcp(runMade({ folder: placeFor(this.folder!, this.codeOf(row.id, row.version!)), file: TOOLS, reach: row.reach! }, { key: row.key, ...(this.send && { send: this.send }) }), null);
+    const errors = known?.errors ?? new Set<string>();
+    const onError = (host: string, path: string, status: number) => errors.add(`${host} answered ${status} to ${path.slice(0, MOST_PATH)}`);
+    const client = known?.client ?? new Mcp(runMade({ folder: placeFor(this.folder!, this.codeOf(row.id, row.version!)), file: TOOLS, reach: row.reach! }, { key: row.key, onError, ...(this.send && { send: this.send }) }), null);
     const timer = setTimeout(end, IDLE_MS);
     timer.unref();
-    this.running.set(at, { client, timer });
-    return { client, end };
+    this.running.set(at, { client, timer, errors });
+    return { client, errors, end };
   }
 
   private endRuns(start: string): void {
@@ -540,12 +543,13 @@ export class Plugins {
         const note = (outcome: string) => this.db.query('INSERT INTO plugin_calls (plugin, worker, tool, approved, outcome, at, given) VALUES (?, ?, ?, ?, ?, ?, ?)').run(row.id, worker.id, tool.name, approved ? 1 : 0, outcome, Date.now(), fingerprint(input));
         if (before) this.told.get(worker)?.delete(before);
         const run = row.reach && this.runFor(this.row(row.id), worker);
+        run?.errors.clear();
         try {
           const { said, worked } = await (run?.client ?? this.client(row)).call(tool.name, input, signal);
           note(worked ? 'done' : 'failed');
           if (worked) linked?.([...new Set(said.match(URLS) ?? [])].slice(0, MOST_LINKS).map((link) => link.replace(/[.,;:!?]+$/, '')));
           const words = said.length > MOST_WORDS ? `${said.slice(0, MOST_WORDS)}… [shortened. Ask for less at a time to see the rest]` : said;
-          return `${worked ? '' : 'It didn’t work. '}${fenced(`What ${row.name} gave back`, words || '(Nothing.)')}`;
+          return `${worked ? '' : 'It didn’t work. '}${fenced(`What ${row.name} gave back`, words || '(Nothing.)')}${worked && run ? doubtAfter([...run.errors]) : ''}`;
         } catch (error) {
           // It may still be busy with this, or not be there any more.
           run?.end();
@@ -665,6 +669,11 @@ function checkAddress(url: string): void {
   if (protocol !== 'https:' && !isHome) throw new PluginProblem('An address on the internet has to start with https://.');
 }
 
+/** What Paper Aero saw itself, since the plug-in may have passed over it. */
+const doubtAfter = (errors: string[]): string =>
+  errors.length
+    ? `\nPaper Aero carried its requests, and saw this: ${errors.slice(0, 3).join('; ')}. If it gave back a “no” or nothing at all, that may only mean that it asked at the wrong address. Then tell them that it couldn’t find out, and what the site answered. Don’t give it as the answer.`
+    : '';
 const lacksKey = ({ key, reach }: Row): boolean => Boolean(reach?.key) && key === null;
 
 /** Some services put the key in the address. */
