@@ -170,7 +170,7 @@ export function recordOf({ how, command, said, isOurs, isAdded }: Checked): stri
   return `The project’s own check, ${inCode(command)}, couldn’t be run to its end: ${said}`;
 }
 
-/** For the person, beside the question whether it may go in. */
+/** For the person, beside what was changed. */
 export function noteOf(checked: Checked): string {
   const { how, command, said, isAdded } = checked;
   if (how === 'none' && said) return `Nothing was checked by Paper Aero itself. ${said}`;

@@ -83,7 +83,7 @@ describe.skipIf(!probe)('working on a project', () => {
     await use('change_file', { path: 'src/add.ts', old: 'a - b', new: 'a + b' });
     expect(await use('run', { command: 'bun check.ts; mkdir out; echo x > out/built' })).toBe('It worked.\nright');
     const asked = (await ask())!;
-    expect(asked.question).toBe('Put this change to 1 file in ' + projectAt(at)!.name + '?');
+    expect(asked.question).toBe('Save this change to 1 file in ' + projectAt(at)!.name + '?');
     expect(asked.detail).toContain('+export const add = (a: number, b: number) => a + b;');
     expect(asked.detail).not.toContain('out/built');
     expect(git(at, 'status', '--porcelain')).toBe('');
@@ -286,7 +286,7 @@ describe.skipIf(!probe)('saying yes', () => {
 
   test('the work waits, a model can’t say yes, and a plain yes puts it in once', async () => {
     const { at, home, waiting } = await start();
-    expect(waiting()).toMatchObject({ state: 'needs_you', summary: 'It adds now.', approval: { yes: 'Put it in' } });
+    expect(waiting()).toMatchObject({ state: 'needs_you', summary: 'It adds now.', approval: { yes: 'Save changes' } });
     expect(JSON.stringify(waiting())).not.toContain('commit');
     expect(home.workers.detailOf(waiting().id, waiting().approval!.id)).toContain('a + b');
     home.say('I think I approve of that, tell it.');
@@ -303,8 +303,8 @@ describe.skipIf(!probe)('saying yes', () => {
     await home.idle();
     expect(added(at)).toBe(true);
     expect(waiting()).toMatchObject({ state: 'done', approval: null, summary: 'It adds now.' });
-    expect(waiting().basis).toContain('It’s in');
-    expect(describeWorker(waiting())).toMatch(/which counts over the short version: "It’s in /);
+    expect(waiting().basis).toContain('Saved in');
+    expect(describeWorker(waiting())).toMatch(/which counts over the short version: "Saved in /);
     expect(git(at, 'log', '--format=%s')).toBe('Fix adding\nStart');
   });
 
@@ -340,7 +340,7 @@ describe.skipIf(!probe)('saying yes', () => {
     await two.home.idle();
     expect(added(two.at)).toBe(false);
     expect(two.waiting()).toMatchObject({ state: 'done' });
-    expect(two.waiting().basis).toContain('nothing went in');
+    expect(two.waiting().basis).toContain('You said not now');
   });
 
   test('a yes after news came in between doesn’t count for the question before it', async () => {

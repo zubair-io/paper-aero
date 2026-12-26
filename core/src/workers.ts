@@ -80,6 +80,8 @@ interface Pending extends Approval, Pick<Ask, 'detail' | 'input'> {
   capability: string;
   /** The call that waits for it, or null when it's about finished work. */
   tool: string | null;
+  /** Nobody was asked, so what the work came to is told together with this. */
+  proposes?: true;
   answer?: 'yes' | 'no' | 'doing';
 }
 
@@ -115,6 +117,10 @@ const THEIR_WORDS = '\n\nTheir own words:\n';
 const THEN = 'then ';
 /** What a worker was told no to, until they say something new to it. */
 const REFUSED = 'refused ';
+/** Work that read what the person said or keeps elsewhere, which may be nobody else's business. It stays known for good. */
+const READ_PRIVATE = 'read private ';
+/** The question that finished work waited with, while it's found out whether what they said changes that work. */
+const WAITED = 'waited ';
 const SAID_NO = 'They said no, so it didn’t happen. Don’t ask for the same thing again. Go on without it, and say in your work that it wasn’t done.';
 /** Which files each step of this work is for, by the name of the step. */
 const FILES = 'files ';
@@ -155,7 +161,11 @@ const SHORT_BUILT = `Write what the person reads first, in under 100 words and w
 2. A line starting "**Doesn’t yet:**" with each thing they asked for that isn't there, failed or was never tried.
 3. A line starting "**Do first:**" with the one next step you suggest.
 Leave out a line that has nothing to say.`;
-const SHORT_CHANGE = `The app shows them the change and asks for their yes itself, right under this, so don't write that it waits for them or that they should approve it.`;
+const SHORT_CHANGED = `Write what the person reads first, in under 80 words and with no heading. Others may read it too, beside the change, so write only about the change and nothing about the person:
+1. What you changed, in one to three plain sentences: what is different now, and what was wrong if you found that out.
+2. A line starting "**Not done:**" with each thing they asked for that isn't there, failed or was never tried.
+Leave out a line that has nothing to say.`;
+const SHORT_CHANGE = `Paper Aero gives them the change itself, right under this, as a pull request or with a question. So don't write that you open one, that it waits for them or that they should approve it.`;
 const SHORT_READ = `Write what the person reads first, in under 60 words and with no heading: what you found that the work needs, and anything left for them to decide. The other worker starts by itself with your report, so don't give them anything to do or say that the work isn't done.`;
 const TURNED_DOWN =
   'They said no to something you asked for in this work. That is their decision, and it is settled: say in a few words that it wasn’t done because they said no. Don’t ask for it again or suggest it as the next step.';
@@ -510,6 +520,8 @@ export class Workers {
   /** Passes something on to a worker. It stops what it's writing, works out what that changes, and carries on. */
   tell(id: string, message: Message): void {
     const { asks } = this.get(id)!;
+    const open = this.approvalOf(id);
+    if (open && !open.tool && !open.answer && !open.unfinished) this.store.saveSetting(WAITED + id, JSON.stringify(open));
     this.store.saveSetting(REFUSED + id, null);
     this.db.query('INSERT OR IGNORE INTO changes (message, worker, at, asked) VALUES (?, ?, ?, ?)').run(message.id, id, Date.now(), asks);
     this.set(id, { state: 'queued', doing: asks ? 'Reading your answer' : 'Reading what changed', asks: null, replies: '[]', approval: null, error: null, ended: null });
@@ -767,19 +779,28 @@ export class Workers {
       return true;
     }
     if (answer === 'no') {
-      this.finish(id, 'done', null, worker.summary ?? undefined, 'You said not now, so nothing went in. The work is kept, and you can ask for it again.');
+      this.finish(id, 'done', null, worker.summary ?? undefined, 'You said not now, so nothing happened with it. The work is kept, and you can ask for it again.');
       return true;
     }
     const after = await capability?.afterYes?.(input, { worker, signal });
     if (!after) throw new ModelError('That can’t be done here any more.', false);
+    // What they said meanwhile comes first.
+    const more = this.pending(id).length > 0;
+    if (after.blocked && more) return false;
+    const said = approval.proposes ? `${worker.summary}\n\n${after.said}` : after.said;
     if (after.blocked) {
-      const { answer: _, ...open } = approval;
+      const { answer: _, proposes: __, ...open } = approval;
       this.set(id, { state: 'needs_you', doing: 'Waiting for your yes', asks: open.question, approval: JSON.stringify({ ...open, id: crypto.randomUUID() }) });
-      this.post(this.get(id)!, after.said);
+      this.post(this.get(id)!, said);
       return true;
     }
+    if (!after.task && more) {
+      this.post(worker, said);
+      this.set(id, { basis: after.said });
+      return false;
+    }
     if (!after.task) {
-      this.finish(id, 'done', null, after.said, after.said);
+      this.finish(id, 'done', null, said, after.said);
       return true;
     }
     this.post(worker, after.said);
@@ -810,7 +831,7 @@ export class Workers {
         if (!ask) continue;
         this.set(id, { summary });
         this.askFor(this.get(id)!, capability, null, { ...ask, question: `This isn’t finished. ${ask.question}`, mind: [summary, ...ask.mind] }, true);
-        this.post(this.get(id)!, `I had to stop. ${why} ${summary} You can put in what’s made so far, or tell me to carry on.`);
+        this.post(this.get(id)!, `I had to stop. ${why} ${summary} You can take what’s made so far, or tell me to carry on.`);
         return true;
       }
     } catch (error) {
@@ -1065,7 +1086,7 @@ export class Workers {
           { role: 'system', content: this.background(worker) },
           {
             role: 'user',
-            content: `They just said:\n${changes.map((message) => this.withQuestion(message)).join('\n')}\n\nYour parts so far:\n${parts.join('\n')}\n\nCall revise. List every written part whose conclusions, numbers or advice depend on what changed. Leave parts alone that are still right. Rename every part whose title names something that changed. Send empty lists if nothing changes.`,
+            content: `They just said:\n${changes.map((message) => this.withQuestion(message)).join('\n')}\n\nYour parts so far:\n${parts.join('\n')}\n\nCall revise. List every written part whose conclusions, numbers or advice depend on what changed. Leave parts alone that are still right. Rename every part whose title names something that changed. Asking how it goes or where it is changes nothing. Send empty lists if nothing changes.`,
           },
         ],
       },
@@ -1089,6 +1110,8 @@ export class Workers {
       .map((part, i): Part => ({ ...part, title: renamed.get(i) || part.title, state: rewrite.has(i) || part.state === 'writing' ? 'waiting' : part.state }))
       .filter((_, i) => !remove.has(i));
     const next = [...kept, ...added.map((title): Part => ({ title, text: '', state: 'waiting', fault: '' }))].slice(0, MOST_PARTS + 4);
+    if (fields && !added.length && kept.length === worker.parts.length && kept.every(({ state }) => state === 'done') && this.waitAgain(worker.id)) return this.applied(changes);
+    this.store.saveSetting(WAITED + worker.id, null);
     this.savePlan(worker.id, next.length ? next : worker.parts);
     // What they said may need other files.
     this.store.saveSetting(FILES + worker.id, null);
@@ -1096,6 +1119,15 @@ export class Workers {
     this.set(worker.id, { checked: 0, ...(title ? { title } : {}) });
     this.renumber(worker.id);
     this.applied(changes);
+  }
+
+  /** What they said changes nothing in work that was finished, so the question it waited with is still the right one. */
+  private waitAgain(id: string): boolean {
+    const waited = this.store.setting(WAITED + id);
+    if (!waited) return false;
+    this.store.saveSetting(WAITED + id, null);
+    this.set(id, { state: 'needs_you', doing: 'Waiting for your yes', asks: (JSON.parse(waited) as Pending).question, approval: waited });
+    return true;
   }
 
   /** A title with an old number in it is the first thing they see, and a model asked to rename it often doesn't. */
@@ -1787,6 +1819,7 @@ export class Workers {
           return { how: 'needs_yes', held: this.heldAt(position, turns, reply, raw, call.id, results, []), capability, tool: call.function.name, ask };
         }
         if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(readArguments(call))}` });
+        if (!capability && !outside) this.store.saveSetting(READ_PRIVATE + worker.id, 'yes');
         const content = capability
           ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened, linked: this.linking(worker.id) })
           : outside
@@ -1853,8 +1886,20 @@ export class Workers {
       if (!ask) continue;
       this.set(worker.id, { summary: text });
       const unmade = this.unmade(finished);
+      const readPrivate = Boolean(ask.proposes) && this.readPrivate(worker, capability);
+      if (ask.proposes && !readPrivate && !unmade.length && roleOf(this.levels, worker) === 'set') {
+        const { question, detail, mind, yes, no, input } = ask;
+        const approval: Pending = { id: crypto.randomUUID(), capability: capability.name, tool: null, question, detail, mind, yes, no, input, proposes: true, answer: 'yes' };
+        this.set(worker.id, { doing: 'Getting the change ready to review', approval: JSON.stringify(approval) });
+        return false;
+      }
       const question = finished.parts.some(({ text }) => text.startsWith(UNFINISHED)) ? `This isn’t finished. ${ask.question}` : ask.question;
-      this.askFor(worker, capability, null, unmade.length ? { ...ask, question, mind: [`Not every step came to something. Nothing was made, or it wasn’t finished, in: ${unmade.join(', ')}`, ...ask.mind] } : ask);
+      const mind = [
+        ...(unmade.length ? [`Not every step came to something. Nothing was made, or it wasn’t finished, in: ${unmade.join(', ')}`] : []),
+        ...(readPrivate ? ['It looked something up in your own things for this, and others may see what it wrote. Check that nothing private is in it'] : []),
+        ...ask.mind,
+      ];
+      this.askFor(worker, capability, null, { ...ask, question, mind });
       this.post(worker, text);
       return true;
     }
@@ -1886,7 +1931,7 @@ export class Workers {
     const really = uses.length ? ` What was really used, from the record: ${uses.join(' and ')}. The record counts over anything else, so say the same. Your tools are put away now because only the short version is left, not because they were missing.` : '';
     const unfinished = this.unmade(worker).length ? ` ${NOT_ALL}` : '';
     const refused = this.refusals(worker.id).length ? ` ${TURNED_DOWN}` : '';
-    const form = worker.task.startsWith(READ_FIRST) ? SHORT_READ : this.handsOn(worker) ? SHORT_BUILT : SHORT;
+    const form = worker.task.startsWith(READ_FIRST) ? SHORT_READ : this.changesProject(worker) ? SHORT_CHANGED : this.handsOn(worker) ? SHORT_BUILT : SHORT;
     const choice = this.choice(worker);
     const change = this.having(worker).some(({ whenDone, onlyLooks }) => whenDone && !onlyLooks) ? ` ${SHORT_CHANGE}` : '';
     const turns: Turn[] = [
@@ -1911,6 +1956,15 @@ export class Workers {
     turns.push({ role: 'assistant', content: first }, { role: 'user', content: 'That says what you are about to do, but the work is over and nothing more will happen. Write the short version again: what came of it, from the parts above.' });
     const second = await write();
     return this.isCall(worker, second) || onlyAnnounces(second) ? '' : second;
+  }
+
+  /** Whether it saw more of theirs than the project it changes. */
+  private readPrivate(worker: Worker, project: Capability): boolean {
+    return this.store.setting(READ_PRIVATE + worker.id) !== null || worker.can.some((name) => name !== project.name && name !== SHUT_IN && this.isPrivate(name));
+  }
+
+  private changesProject(worker: Worker): boolean {
+    return this.having(worker).some(({ handsOn, isPrivate }) => handsOn && isPrivate);
   }
 
   /** The calls they said no to in this work. */
@@ -1938,6 +1992,7 @@ export class Workers {
     const uses = state === 'done' ? [] : this.usesOf(this.get(id)!);
     const said = says ? (basis === undefined ? { summary: says } : { basis }) : uses.length ? { basis: `Before it stopped, it used ${uses.join(' and ')}.` } : {};
     this.store.saveSetting(REFUSED + id, null);
+    this.store.saveSetting(WAITED + id, null);
     this.store.saveSetting(FILES + id, null);
     this.store.saveSetting(REPAIRS + id, null);
     this.set(id, { state, error, asks: null, replies: '[]', approval: null, doing: '', ended: Date.now(), ...said });
@@ -2148,8 +2203,9 @@ export class Workers {
     const parts = this.db.query('SELECT title, text, state, fault FROM parts WHERE worker = ? ORDER BY position').all(row.id);
     const name = this.db.query('SELECT name FROM models WHERE id = ?').get(row.model) as { name: string } | null;
     const { held: _, approval, ...plain } = row;
+    const pending = approval === null ? null : (JSON.parse(approval) as Pending);
     const doing = row.state === 'working' && this.inLine.has(row.id) ? `${row.doing}. Waiting for its turn with the model` : row.doing;
-    return { ...plain, doing, role: roleOf(this.levels, row), roleSet: roleIn(this.levels, row.project), approval: approval ? this.shown(JSON.parse(approval) as Pending) : null, can: JSON.parse(row.can) as string[], replies: JSON.parse(row.replies) as string[], pages: JSON.parse(row.pages) as string[], facts: row.facts === null ? null : (JSON.parse(row.facts) as Fact[]), modelName: name?.name ?? null, parts: parts as Part[] };
+    return { ...plain, doing, role: roleOf(this.levels, row), roleSet: roleIn(this.levels, row.project), approval: pending && !pending.proposes ? this.shown(pending) : null, can: JSON.parse(row.can) as string[], replies: JSON.parse(row.replies) as string[], pages: JSON.parse(row.pages) as string[], facts: row.facts === null ? null : (JSON.parse(row.facts) as Fact[]), modelName: name?.name ?? null, parts: parts as Part[] };
   }
 }
 

@@ -492,13 +492,40 @@ Investigate how we could achieve this. While you're working, I want to continue 
     assert.equal(yes.status(), 403);
     assert.equal(git('rev-parse', 'HEAD'), before);
     // The Mac used the passkey last, and the server takes no older copy of one.
-    await asked.getByRole('button', { name: 'Put it in' }).click();
-    await mac.getByText(/It’s in calculator, on main/).waitFor();
+    await asked.getByRole('button', { name: 'Save changes' }).click();
+    await mac.getByText(/Saved in calculator, on main/).waitFor();
     assert.equal(await asked.count(), 0);
     assert.match(readFileSync(join(project, 'src/add.sh'), 'utf8'), /\+/);
     assert.equal(git('log', '-1', '--format=%an %s'), 'Ada Fix adding');
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-17-in.png') });
+  });
+
+  await check('a project on a host with pull requests gets one, without a question', async () => {
+    const git = (...args) => execFileSync('git', ['-C', project, ...args]).toString().trim();
+    const bare = join(data, 'host.git');
+    const address = 'git@gitlab.example.com:ada/calculator.git';
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+    execFileSync('git', ['-C', bare, 'config', 'receive.advertisePushOptions', 'true']);
+    // The host has the project from before it was put right, so there is something to do again.
+    git('push', '-q', bare, 'HEAD~1:refs/heads/main');
+    writeFileSync(join(bare, 'hooks/post-receive'), "#!/bin/sh\necho 'https://gitlab.example.com/ada/calculator/-/merge_requests/3'\n", { mode: 0o755 });
+    git('config', 'remote.origin.url', address);
+    git('config', `url.${bare}.insteadOf`, address);
+    const before = git('rev-parse', 'HEAD');
+    await say(mac, 'Fix adding in my calculator, once more.');
+    const link = mac.getByRole('link', { name: 'Merge request 3 in calculator' }).first();
+    await link.waitFor({ timeout: 20000 });
+    assert.equal(await link.getAttribute('href'), 'https://gitlab.example.com/ada/calculator/-/merge_requests/3');
+    assert.equal(await mac.getByRole('group', { name: 'Asked by Fix adding' }).count(), 0);
+    assert.equal(git('rev-parse', 'HEAD'), before);
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-17-pull-request.png') });
+    await phone.goto(origin);
+    await phone.getByRole('link', { name: 'Merge request 3 in calculator' }).first().waitFor();
+    await phone.waitForTimeout(300);
+    await phone.screenshot({ path: join(shots, 'phone-17-pull-request.png') });
+    for (const name of [`url.${bare}.insteadOf`, 'remote.origin.url']) git('config', '--unset', name);
   });
 
   await check('one page shows computers, projects and data, and a project can be added and removed there', async () => {

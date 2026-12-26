@@ -17,7 +17,8 @@ const HOW = `Lets a Paper Aero on another computer work on projects on this one.
 
 With --bring, look and add read from what is typed in, one on each line, what to give workers although it's left out.
 
-Its commands are shut in to a copy, and a change goes in only with your yes, given at home.`;
+Its commands are shut in to a copy. A change becomes a pull request, opened with your sign-in on this computer, or is
+saved in the folder with your yes, given at home.`;
 
 const lending = new Lending(resolve(process.env['DATA'] ?? join(homedir(), '.paper-aero-computer')));
 const name = process.env['COMPUTER_NAME'] || nameHere();

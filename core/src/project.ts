@@ -4,6 +4,7 @@ import { partsOf, type Part } from './check.ts';
 import type { System } from './computers.ts';
 import { ask, AS_THEY_ARE, git, ignoredIn, keep, NOBODY, readEntry, run, treeOf, type Entry, type Options } from './git.ts';
 import type { FolderRecord } from './record.ts';
+import { beginReview, fetchBranch, goOnWith, HUB, propose, type Hub, type Proposal, type Review } from './review.ts';
 import type { PastChange } from './step-files.ts';
 
 /** A folder on this computer that workers may change, each in a copy of its own. */
@@ -64,14 +65,87 @@ export class Copy {
     private readonly project: Project,
     readonly history: string,
     readonly place: string,
+    private readonly hub: Hub = HUB,
   ) {}
 
-  /** Makes the copy the first time, from the last commit, or from how the folder is now when it isn't a repository. Files that were never committed, such as keys, don't come along. */
+  /**
+   * Makes the copy the first time: from the newest main branch when the work ends in a pull request, or else from the last
+   * commit, or from how the folder is now when it isn't a repository. Files that were never committed, such as keys, don't come along.
+   */
   async open(): Promise<void> {
     if (existsSync(join(this.history, 'ready'))) return;
     await startHistory(this.project, this.history);
-    await this.startFrom(await this.head(), null);
+    const start = (await this.startReview()) ?? (await this.head());
+    await this.startFrom(start, null);
     writeFileSync(join(this.history, 'ready'), '');
+  }
+
+  /** Beside the history, so that it's still known when the copy is cleared away and more is asked of the same work. */
+  private get reviewAt(): string {
+    return `${this.history}.review`;
+  }
+
+  /** The pull request this work is for. Null when it goes into the folder instead. */
+  get review(): Review | null {
+    return this.sending('review') as Review | null;
+  }
+
+  /** Why there can't be a pull request, where there would be one otherwise. */
+  get noReview(): string | null {
+    return this.sending('why') as string | null;
+  }
+
+  private sending(what: 'review' | 'why'): unknown {
+    if (!existsSync(this.reviewAt)) return null;
+    return (JSON.parse(readFileSync(this.reviewAt, 'utf8')) as Record<string, unknown>)[what] ?? null;
+  }
+
+  private send(said: { review?: Review; why?: string }): void {
+    writeFileSync(this.reviewAt, JSON.stringify(said), { mode: 0o600 });
+  }
+
+  /** Decides once how this work ends, and gives the commit to start from. Null when it goes into the folder. */
+  private async startReview(): Promise<string | null> {
+    if (this.project.record) return null;
+    const { path } = this.project;
+    const before = this.review;
+    const goesOn = before?.link ? await goOnWith(path, before, this.hub) : null;
+    if (goesOn) return goesOn;
+    const branch = `paper-aero/${basename(this.history).replace(/^\d+-/, '')}-${crypto.randomUUID().slice(0, 6)}`;
+    const begun = await beginReview(path, remoteOf(path), branch, this.hub);
+    if (begun === null || typeof begun === 'string') {
+      this.send(begun ? { why: begun } : {});
+      return null;
+    }
+    this.send({ review: begun.review });
+    return begun.start;
+  }
+
+  /** Whether what they build on changed in a way that this work can't be merged with. More work on an open pull request starts from what is in it. */
+  private async clashes(review: Review, commit: string, base: string): Promise<boolean> {
+    const now = await this.head();
+    if (now === base || now === commit) return false;
+    if (review.link) return true;
+    return git(['--git-dir', this.history, 'merge-tree', '--write-tree', '--name-only', '--no-messages', now, commit]).then(() => false, () => true);
+  }
+
+  /** Opens a pull request with exactly the commit that was made for it, or adds it to the one that is open. */
+  async propose(proposal: Proposal & Pick<Offer, 'base'>): Promise<{ went: 'moved' } | { went: 'in'; review: Review; isNew: boolean }> {
+    const review = this.review!;
+    if (await this.clashes(review, proposal.commit, proposal.base)) return { went: 'moved' };
+    await this.bringOffer();
+    const sent = { ...review, ...(await propose(this.project.path, review, proposal, this.hub)) };
+    this.send({ review: sent });
+    return { went: 'in', review: sent, isNew: !review.link };
+  }
+
+  private bringOffer(): Promise<string> {
+    return this.theirs(['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', this.history, 'refs/heads/paper-aero-offer']);
+  }
+
+  /** In the project itself, without anything that is set to run by itself. */
+  private theirs(args: string[]): Promise<string> {
+    return git(['-C', this.project.path, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], { own: true });
   }
 
   /** What the worker changed, as one commit, or null when it changed nothing. */
@@ -138,14 +212,13 @@ export class Copy {
   /** Puts in exactly the commit that was shown, only on top of what it was made from. */
   async merge({ commit, base, branch }: Pick<Offer, 'commit' | 'base' | 'branch'>): Promise<Merged> {
     if (this.project.record) return this.project.record.putIn(this.history, commit, base);
-    const theirs = (args: string[]) => git(['-C', this.project.path, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], { own: true });
     const now = await this.head();
-    const isIn = () => theirs(['merge-base', '--is-ancestor', commit, 'HEAD']).then(() => true, () => false);
+    const isIn = () => this.theirs(['merge-base', '--is-ancestor', commit, 'HEAD']).then(() => true, () => false);
     if (await isIn()) return { went: 'in', commit };
     if (now !== base || (await this.branch()) !== branch) return { went: 'moved' };
-    await theirs(['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', this.history, 'refs/heads/paper-aero-offer']);
+    await this.bringOffer();
     try {
-      await theirs(['merge', '--quiet', '--ff-only', '--no-edit', commit]);
+      await this.theirs(['merge', '--quiet', '--ff-only', '--no-edit', commit]);
     } catch (error) {
       // A git that was started just before a restart may still be finishing the same thing.
       await Bun.sleep(500);
@@ -222,13 +295,17 @@ export class Copy {
     return this.git(['rev-parse', 'refs/paper-aero/base']);
   }
 
+  /** The newest of what this work builds on. */
   private head(): Promise<string> {
+    const { review } = this;
+    if (review) return fetchBranch(this.project.path, review.link ? review.branch : review.main);
     if (this.project.record) return this.project.record.now();
     return git(['-C', this.project.path, 'rev-parse', '--verify', 'HEAD^{commit}']);
   }
 
   /** Empty where there is none to speak of. */
   private async branch(): Promise<string> {
+    if (this.review) return this.review.branch;
     if (this.project.record) return '';
     return git(['-C', this.project.path, 'symbolic-ref', '--short', 'HEAD']).catch(() => '');
   }

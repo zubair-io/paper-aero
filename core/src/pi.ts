@@ -41,7 +41,7 @@ export function pi(place: string): OtherHarness {
   return {
     id: 'pi',
     label: 'Pi',
-    about: 'Pi can’t ask you anything during a step. What it wasn’t sure of is in its record, and you’re still asked before anything goes in.',
+    about: 'Pi can’t ask you anything during a step. What it wasn’t sure of is in its record, and your own files still only change with your yes.',
     why: command ? null : `Pi isn’t at ${place}. Install @earendil-works/pi-coding-agent there with npm, or change PI in the settings of the app.`,
     take: async (step) => {
       if (!command) throw new ModelError('Pi isn’t installed here any more.', false);

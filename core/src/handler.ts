@@ -396,7 +396,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       if (yes && !mayPlugIn(device) && workers.addsPlugin(worker, approval)) throw new Bad('This device may not add plug-ins. Say yes to it on another one.', 403);
       const asks = yes && workers.get(worker)?.approval;
       const confirmed = asks && asks.id === approval && asks.confirm && confirm ? proof !== undefined && (await confirm(proof, approval)) : false;
-      if (asks && asks.id === approval && asks.confirm && !confirmed) throw new Bad('Confirm that it’s you to put this in.', 403);
+      if (asks && asks.id === approval && asks.confirm && !confirmed) throw new Bad('Confirm that it’s you to say yes to this.', 403);
       if (!workers.decide(worker, approval, yes, confirmed)) throw gone;
       return nothing();
     }
