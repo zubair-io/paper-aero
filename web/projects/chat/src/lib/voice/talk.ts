@@ -138,6 +138,8 @@ export class Talk {
   private recent: string[] = [];
   private lastSaid: Line | null = null;
   private interrupted = false;
+  /** Between the start of a turn and its words. */
+  private isHearing = false;
   private paused = false;
   private falseStarts = 0;
   private quietAt = 0;
@@ -207,6 +209,8 @@ export class Talk {
     const left = [...this.held, ...this.pending];
     // By the time it goes on, "let me look" is no longer true.
     this.held = this.awaiting ? left.filter(({ kind }) => kind !== 'aside') : left;
+    // The turn being heard may be its own words, however late they arrive.
+    if (this.isHearing && this.pending.length) this.interrupted = true;
     this.pending = [];
     this.quietAt = Date.now();
     this.hush();
@@ -216,6 +220,7 @@ export class Talk {
 
   goOn(): void {
     if (!this.state.isPaused) return;
+    this.held = this.held.filter(({ kind }) => kind !== 'aside');
     this.set({ isPaused: false, after: '' });
     if (this.state.mood !== 'hearing') this.carryOn();
   }
@@ -226,6 +231,8 @@ export class Talk {
     this.clear();
     this.news = [];
     this.falseStarts = 0;
+    this.interrupted = false;
+    this.isHearing = false;
     this.set({
       mood: 'off',
       heard: '',
@@ -311,6 +318,7 @@ export class Talk {
 
   private speechStarted(): void {
     if (this.isWaking) return;
+    this.isHearing = true;
     if (this.state.mood === 'listening' || this.state.mood === 'thinking') this.set({ mood: 'hearing' });
     if (!this.pending.length || !this.voice.pause || this.falseStarts >= MOST_FALSE_STARTS) return;
     this.paused = true;
@@ -339,6 +347,7 @@ export class Talk {
     const words = normalise(text);
     const wasInterrupted = this.interrupted;
     this.interrupted = false;
+    this.isHearing = false;
     const isAnswer = ANSWERS.has(words) && this.justAsked(words);
     if (!words || (!isAnswer && this.isEcho(words, wasInterrupted))) {
       if (this.paused || wasInterrupted) this.falseStarts++;
@@ -356,7 +365,9 @@ export class Talk {
       this.talker.status?.(text) ?? (this.awaiting && asksHowItGoes(text) ? STILL_THINKING : null);
     if (status) return this.answerBetween(text, status);
     const unheard = [...this.held, ...this.pending];
-    const cutShort = this.answer !== null && unheard.some(({ kind }) => kind === 'answer');
+    // Paused, the rest was there to read.
+    const cutShort =
+      !this.state.isPaused && this.answer !== null && unheard.some(({ kind }) => kind === 'answer');
     const heard = cutShort ? { message: this.answer!, upTo: this.heardUpTo } : undefined;
     // The one being said was heard to start. The rest hasn't been told yet.
     const untold = unheard.slice(1).filter(({ kind }) => kind === 'news');

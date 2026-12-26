@@ -410,17 +410,15 @@ describe('Paused', () => {
     expect(talk.now).toMatchObject({ mood: 'speaking', isPaused: false });
   });
 
-  test('still hears you, and stays quiet about the next answer too', async () => {
+  test('still hears you, who could read the rest, and stays quiet about the next answer too', async () => {
     const { voice, heards, talk, answer, say } = setUp();
     await talk.begin();
     await say('What trains go to Leeds?');
-    const first = 'The 9:10 goes direct. ';
-    answer('q1', first);
-    answer('q1', `${first}The 9:40 changes at York. `);
+    answer('q1', 'The 9:10 goes direct. The 9:40 changes at York. ');
     voice.finishOne();
     talk.pause();
     await say('Which one is cheaper?');
-    expect(heards[1]).toEqual({ message: 'a-q1', upTo: first.length });
+    expect(heards).toEqual([undefined, undefined]);
     expect(talk.now.mood).toBe('thinking');
     answer('q2', 'The later one.', true);
     expect(voice.queue).toEqual([]);
@@ -443,6 +441,37 @@ describe('Paused', () => {
     expect(talk.now).toMatchObject({ mood: 'listening', saying: 'No, it is dry.' });
     talk.goOn();
     expect(voice.queue).toEqual(['No, it is dry.']);
+  });
+
+  test('sends none of its own words when they were still being heard', async () => {
+    const { voice, sent, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('What trains go to Leeds?');
+    answer('q1', 'The 9:10 goes direct.', true);
+    const { now } = Date;
+    try {
+      voice.events.speechStarted();
+      talk.pause();
+      voice.events.speechHeld();
+      Date.now = () => now() + 2600;
+      voice.events.heard('the 9:10 goes direct');
+      await Bun.sleep(0);
+    } finally {
+      Date.now = now;
+    }
+    expect(sent).toEqual(['What trains go to Leeds?']);
+    expect(talk.now).toMatchObject({ mood: 'listening', saying: 'The 9:10 goes direct.' });
+  });
+
+  test('goes on with the answer, without how it was going before that came', async () => {
+    const { voice, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('What trains go to Leeds?');
+    talk.pause();
+    await say('How is it going?');
+    answer('q1', 'The 9:10 goes direct.', true);
+    talk.goOn();
+    expect(voice.queue).toEqual(['The 9:10 goes direct.']);
   });
 
   test('fills no silence and tells no news until it goes on', async () => {
