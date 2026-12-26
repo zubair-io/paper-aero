@@ -188,14 +188,35 @@ footer {
     display: none;
   }
 }
+:host(.docked) {
+  display: flex;
+  flex-direction: column;
+
+  .chat {
+    flex: 1;
+    min-height: 0;
+  }
+  footer {
+    display: none;
+  }
+  aero-talk {
+    flex: none;
+    max-height: 70%;
+  }
+}
 :host(.along) {
-  --side: clamp(380px, 34%, 480px);
+  --side: clamp(min(380px, 40%), 34%, 480px);
 
   .chat {
     width: calc(100% - var(--side));
   }
   aero-mind-panel {
     left: auto;
+    width: var(--side);
+  }
+  aero-talk {
+    position: absolute;
+    inset: 0 0 0 auto;
     width: var(--side);
   }
 }

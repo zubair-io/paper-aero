@@ -52,6 +52,12 @@ export class TalkPage implements OnDestroy {
       ? `${MOODS.waking} ${Math.round(loading * 100)}%`
       : MOODS[mood];
   });
+  /** In percent, while something is still on its way. */
+  protected readonly arrived = computed(() => {
+    const { mood, loading, voiceShare } = this.state();
+    const share = voiceShare ?? loading;
+    return mood === 'waking' && share !== null ? Math.max(1, Math.round(share * 100)) : null;
+  });
   private readonly talk = this.voice
     ? new Talk(
         this.voice,

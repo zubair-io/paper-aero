@@ -186,7 +186,7 @@ export class Talk {
     this.clear();
     this.news = [];
     this.falseStarts = 0;
-    this.set({ mood: 'off', saying: '' });
+    this.set({ mood: 'off', heard: '', saying: '' });
   }
 
   /** Call whenever the conversation changes, so new words of the answer get spoken. */

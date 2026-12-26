@@ -17,7 +17,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Conversation } from '../core/conversation';
 import { keep } from '../core/keep';
-import { RouterLink } from '@angular/router';
+import { RouterLink, RouterLinkActive } from '@angular/router';
 import { Places } from '../core/host';
 import { reason } from '../core/reason';
 import { MAIN, type FileInfo } from '../core/types';
@@ -29,7 +29,7 @@ const LOCAL = 'paper-aero.draft.';
 
 @Component({
   selector: 'aero-composer',
-  imports: [FileCard, RouterLink],
+  imports: [FileCard, RouterLink, RouterLinkActive],
   templateUrl: './composer.html',
   styleUrl: './composer.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -166,9 +166,12 @@ async function check(name, act) {
     assert.ok(width > 0);
   });
 
-  await check('an empty box offers talking, which opens its own screen', async () => {
+  await check('an empty box offers talking, which opens below the conversation', async () => {
     await phone.getByRole('link', { name: 'Talk' }).click();
     await phone.getByRole('button', { name: 'Start talking' }).waitFor();
+    const [talk, conversation] = await Promise.all(['aero-talk', '[aria-label="Conversation"]'].map((each) => phone.locator(each).boundingBox()));
+    assert.ok(conversation.height > talk.height && conversation.y + conversation.height <= talk.y + 1, 'the conversation stays in view');
+    assert.ok(await phone.getByText('I’m here.').last().isVisible());
     await phone.screenshot({ path: join(shots, 'phone-9-talk.png') });
     await phone.getByRole('link', { name: 'Close' }).click();
     await phone.getByRole('button', { name: 'Start talking' }).waitFor({ state: 'detached' });

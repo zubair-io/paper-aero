@@ -1,41 +1,60 @@
 @let now = state();
-<aero-close />
-<div class="stage" [attr.data-mood]="now.mood">
-  <div class="mark" aria-hidden="true"><i></i></div>
-  <h1 aria-live="polite">{{ title() }}</h1>
-  <div class="words" aria-live="polite">
-    @if (now.saying) {
-      <p class="saying">{{ now.saying }}</p>
-    } @else if (now.heard) {
-      <p class="heard">{{ now.heard }}</p>
-    }
-  </div>
-  @if (now.problem; as problem) {
-    <p class="problem" role="alert">{{ problem }}</p>
+<section aria-label="Talk" [attr.data-mood]="now.mood">
+  <aero-close />
+  <h2 aria-live="polite"><i aria-hidden="true"></i>{{ title() }}</h2>
+  @if (arrived(); as share) {
+    <div class="bar" aria-hidden="true"><b [style.width.%]="share"></b></div>
   }
-  @if (!voice) {
-    <p class="quiet">This app has no way to talk yet.</p>
-  } @else if (now.mood === 'off') {
-    <button type="button" class="go" (click)="start()">Start talking</button>
-    <p class="quiet">Listening happens on this device. Only your words go into the chat.</p>
-    @if (voice.credit; as credit) {
-      <p class="credit">
-        {{ credit.text }}
-        @for (link of credit.links; track link.url) {
-          <a [href]="link.url" target="_blank" rel="noopener">{{ link.name }}</a>
-        }
-      </p>
-    }
-  } @else {
-    <button type="button" class="end" (click)="stop()">End</button>
-    @if (now.voiceShare !== null) {
-      <p class="quiet">
+  <div class="words" aria-live="polite">
+    @if (now.heard || now.saying) {
+      @if (now.heard) {
+        <p class="heard" [class.past]="now.saying">{{ now.heard }}</p>
+      }
+      @if (now.saying) {
+        <p>{{ now.saying }}</p>
+      }
+    } @else if (now.voiceShare !== null) {
+      <p class="about">
         This happens once on each device. It goes on while the app is open, and picks up where it was if you
         leave.
       </p>
-      <button type="button" class="instead" (click)="beginWithout()">Start with this device’s voice</button>
-    } @else {
-      <p class="quiet">{{ now.speaksAs }}</p>
+    } @else if (now.mood === 'off' && voice) {
+      <p class="about">
+        Say it instead of typing it, and cut in whenever you like. Listening happens on this device. Only your
+        words go into the chat.
+      </p>
+    } @else if (now.mood === 'listening') {
+      <p class="about">Go ahead. Talk over it to cut in, or say “stop” to make it quiet.</p>
+    } @else if (!voice) {
+      <p class="about">This app has no way to talk yet.</p>
     }
-  }
-</div>
+  </div>
+  <div class="foot">
+    @if (now.problem; as problem) {
+      <p class="problem" role="alert">{{ problem }}</p>
+    }
+    @if (voice && now.mood === 'off') {
+      <button type="button" class="go" (click)="start()">Start talking</button>
+      @if (voice.credit; as credit) {
+        <p class="note">
+          {{ credit.text }}
+          @for (link of credit.links; track link.url) {
+            <a [href]="link.url" target="_blank" rel="noopener">{{ link.name }}</a>
+          }
+        </p>
+      }
+    } @else if (voice) {
+      <div class="buttons">
+        <button type="button" (click)="stop()">End</button>
+        @if (now.voiceShare !== null) {
+          <button type="button" class="instead" (click)="beginWithout()">
+            Start with this device’s voice
+          </button>
+        }
+      </div>
+      @if (now.voiceShare === null) {
+        <p class="note">{{ now.speaksAs }}</p>
+      }
+    }
+  </div>
+</section>

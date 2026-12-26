@@ -73,6 +73,9 @@ svg {
   &.talk {
     color: var(--transit-ink-2);
   }
+  &.on {
+    color: var(--accent);
+  }
   transition: background-color var(--transit-tick);
 
   &.ready {
