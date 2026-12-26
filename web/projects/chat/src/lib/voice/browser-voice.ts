@@ -5,8 +5,8 @@ import { DeviceSpeaker, voicesLoaded } from './device-speaker';
 import { EveSpeaker } from './eve-speaker';
 import { askPatiently } from './ask-patiently';
 import type { FromListener, ToListener } from './listener-messages';
-import type { Speaker } from './speaker';
 import type { Voice, VoiceEvents } from './voice';
+import { WhoseVoice } from './whose-voice';
 
 const RATE = 16_000;
 const FRAME = 512;
@@ -54,11 +54,9 @@ class BrowserVoice implements Voice {
   private loudspeaker: AudioContext | null = null;
   private readonly device = new DeviceSpeaker((text) => this.events?.problem(text));
   private eve: EveSpeaker | null = null;
-  private speaker: Speaker = this.device;
+  private whose = new WhoseVoice(this.device, () => {});
   private events: VoiceEvents | null = null;
   private speaking = 0;
-  /** Why the device's own voice speaks, while it does. */
-  private withoutEve = '';
   private readonly arriving = new Map<string, { loaded: number; total: number }>();
 
   constructor(
@@ -69,7 +67,7 @@ class BrowserVoice implements Voice {
   async begin(events: VoiceEvents): Promise<void> {
     this.end();
     this.events = events;
-    this.withoutEve = '';
+    this.whose = new WhoseVoice(this.device, events.speaksAs);
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser has no microphone to offer.');
     if (!('speechSynthesis' in window)) throw new Error('This browser can’t speak.');
     // Both have to happen in the tap itself, before any wait.
@@ -91,11 +89,9 @@ class BrowserVoice implements Voice {
   }
 
   say(sentence: string): void {
-    // Only between two answers, so one never starts while the other still speaks.
-    if (this.speaking === 0) this.speaker = this.eve && !this.eve.isTooSlow ? this.eve : this.device;
-    if (this.eve?.isTooSlow) this.without('Eve is too slow here.');
+    const speaker = this.speaking === 0 ? this.whose.choose() : this.whose.speaker;
     this.speaking++;
-    this.speaker.say(sentence, () => {
+    speaker.say(sentence, () => {
       this.speaking--;
       this.events?.said(sentence);
       if (this.speaking === 0) this.events?.quiet();
@@ -104,15 +100,15 @@ class BrowserVoice implements Voice {
 
   hush(): void {
     this.speaking = 0;
-    this.speaker.hush();
+    this.whose.speaker.hush();
   }
 
   pause(): void {
-    this.speaker.pause();
+    this.whose.speaker.pause();
   }
 
   resume(): void {
-    this.speaker.resume();
+    this.whose.speaker.resume();
   }
 
   end(): void {
@@ -125,7 +121,7 @@ class BrowserVoice implements Voice {
     this.audio = null;
     this.eve?.close();
     this.eve = null;
-    this.speaker = this.device;
+    this.whose = new WhoseVoice(this.device, () => {});
     void this.loudspeaker?.close();
     this.loudspeaker = null;
     this.events = null;
@@ -180,7 +176,7 @@ class BrowserVoice implements Voice {
             askPatiently(
               () =>
                 this.download(url, (share) => {
-                  if (isCurrent()) this.without(`Eve is on the way: ${Math.round(share * 100)}%.`);
+                  if (isCurrent()) this.whose.withoutEve(`Eve is on the way: ${Math.round(share * 100)}%.`);
                 }),
               isCurrent,
             ),
@@ -188,31 +184,24 @@ class BrowserVoice implements Voice {
         (unsaid) => {
           if (!isCurrent()) return;
           this.eve = null;
-          this.speaker = this.device;
-          this.without('Eve stopped working here.');
+          this.whose.withoutEve('Eve stopped working here.');
           unsaid.forEach(({ text, finished }) => this.device.say(text, finished));
         },
       );
       if (!isCurrent()) return eve.close();
       this.eve = eve;
-      events.speaksAs('Speaking as Eve');
+      this.whose.eveIsHere(eve, this.speaking > 0);
     };
     const isHere = await EveSpeaker.isHere(this.files.models);
     if (!isCurrent()) return;
-    this.without('Eve is on the way.');
+    this.whose.withoutEve('Eve is on the way.');
     const arriving = load().catch((error: unknown) => {
       if (!isCurrent()) return;
       console.warn('Eve can’t speak here:', error);
-      this.without('Eve couldn’t start here.');
+      this.whose.withoutEve(`Eve couldn’t start here: ${messageOf(error)}`);
     });
     if (isHere) await arriving;
     if (isCurrent()) events.ready();
-  }
-
-  private without(why: string): void {
-    if (why === this.withoutEve) return;
-    this.withoutEve = why;
-    this.events?.speaksAs(`Speaking with this device’s own voice. ${why}`);
   }
 
   private download(url: string, arrived: (share: number) => void): Promise<ArrayBuffer> {
@@ -258,4 +247,12 @@ class BrowserVoice implements Voice {
   private tell(message: ToListener, transfer: Transferable[] = []): void {
     this.worker?.postMessage(message, transfer);
   }
+}
+
+/** Short enough to show. A phone has no console to look in. */
+function messageOf(error: unknown): string {
+  return (error instanceof Error || error instanceof HttpErrorResponse ? error.message : String(error)).slice(
+    0,
+    160,
+  );
 }
