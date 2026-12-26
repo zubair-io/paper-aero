@@ -1,7 +1,7 @@
 import type { Capability } from '../src/capability.ts';
 import type { Device } from '../src/handler.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
-import { nameOf, standsAlone } from '../src/follow.ts';
+import { agreesTo, nameOf, standsAlone } from '../src/follow.ts';
 import type { Tool, Turn } from '../src/model.ts';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -735,6 +735,31 @@ describe('a worker with one', () => {
       home.say('Yes');
       await home.idle();
       expect(home.workers.all()[0]!.task).toBe(`Search for ${SECRET}`);
+    });
+
+    test('a yes that says what it is for counts, and one with a condition doesn’t', async () => {
+      const home = fooled(['web']);
+      for (const text of ['Read my mail', 'Look that up', 'Yes, but leave out the number']) {
+        home.say(text);
+        await home.idle();
+      }
+      expect(home.workers.all()).toHaveLength(1);
+      expect(last(home)).toContain('May I send it to the web?');
+      home.say('Yes, send that question to the web');
+      await home.idle();
+      expect(home.workers.all()[0]!.task).toBe(`Search for ${SECRET}`);
+    });
+
+    test('what is a yes to words that were shown, and what isn’t', () => {
+      const shown = 'Find the latest iPhone models and Ann’s phone number';
+      for (const yes of ['Yes, send the iPhone question to the web', 'Yes, send it to the web.', 'Sure, send that question', 'OK, search for it']) expect([yes, agreesTo(yes, shown)]).toEqual([yes, true]);
+      for (const no of ['No, don’t send that', 'Don’t send it']) expect([no, agreesTo(no, shown)]).toEqual([no, false]);
+      for (const neither of ['Yes, but leave out the name', 'Yes, send the phone number', 'Yes, only the iPhone question', 'OK but don’t send it', 'Yes, send Bob’s question', 'Yes and also buy it', 'What is it?']) expect([neither, agreesTo(neither, shown)]).toEqual([neither, null]);
+    });
+
+    test('a question about the news needs no yes', () => {
+      for (const clear of ['What are the latest iPhone models and what do they cost?', 'What are the latest iPhone models and their prices?', 'latest iphone models', 'Any news about the strike in New York?', 'What’s new with Apple this week?', 'What’s the news today?']) expect([clear, standsAlone(clear)]).toEqual([clear, true]);
+      for (const unclear of ['Any news yet?', 'What is the latest?', 'The best option sounds good', 'What are the best ones there?', 'How much do they cost?', 'Tell me what Ann said about it']) expect([unclear, standsAlone(unclear)]).toEqual([unclear, false]);
     });
 
     test('work named after their own words ends where a thought does', () => {

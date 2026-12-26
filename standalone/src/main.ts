@@ -23,6 +23,9 @@ if (phonesAt && (phonesAt.protocol !== 'https:' || phonesAt.hostname === 'localh
   throw new Error(`PHONES_AT is where a phone finds this computer: https://, its name on your network, and a port other than ${port}.`);
 }
 
+const searchServer = env['SEARCH_SERVER'] || undefined;
+if (searchServer && !/^https?:\/\//.test(searchServer)) throw new Error('SEARCH_SERVER is the address of your SearXNG, such as http://localhost:8888.');
+
 const { MODEL_URL: url, MODEL_NAME: model, MODEL_KEY: key } = env;
 mkdirSync(folder, { recursive: true, mode: 0o700 });
 const build = env['BUILD_FOLDER'] ? workshop({ folder: resolve(env['BUILD_FOLDER']) }) : null;
@@ -36,7 +39,7 @@ const home = openHome({
   // Without passkeys there's nothing to confirm with.
   ...(auth && !withoutSignIn ? { confirm: confirmWith(auth) } : {}),
   ...(env['SECRET'] ? { secret: env['SECRET'] } : {}),
-  capabilities: [...(env['LOOK_UP'] === 'no' ? [] : [web({ searchKey: env['BRAVE_SEARCH_KEY'] })]), ...(build ? [build] : [])],
+  capabilities: [...(env['LOOK_UP'] === 'no' ? [] : [web({ searchServer, searchKey: env['BRAVE_SEARCH_KEY'] })]), ...(build ? [build] : [])],
   projects: { copies: resolve(env['BUILD_FOLDER'] ?? join(folder, 'copies')), listed, within: folders(env['PROJECTS_IN']) },
   harnesses: env['PI'] ? [pi(resolve(env['PI']))] : [],
   ...(env['COMPUTER_NAME'] ? { computer: env['COMPUTER_NAME'] } : {}),
