@@ -137,6 +137,8 @@ export interface Use {
   signal: AbortSignal;
   /** Set only when the person said yes to this very call. */
   approved?: boolean;
+  /** The answer is wanted in one go, so a search opens the likeliest few pages instead of one. */
+  atOnce?: boolean;
   /** Told about links that came up, so the worker may show them. */
   linked?: (links: string[]) => void;
   /**

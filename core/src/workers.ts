@@ -1,4 +1,5 @@
 import type { Ask, Capability, Use } from './capability.ts';
+import { asksForWork } from './follow.ts';
 import { faultOf, isNamedIn, recordOf } from './check.ts';
 import { privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
@@ -110,8 +111,10 @@ const MOST_PARTS = 8;
 const TOOL_ROUNDS = 12;
 /** The hardest that still counts as looking something up. */
 const EASY = 2;
+const NORMAL = 3;
 /** Beyond this many characters, even one answer gets a short version. */
 const LONGEST_ANSWER = 1_200;
+const LONGEST_FROM_WEB = 2_000;
 const THEIR_WORDS = '\n\nTheir own words:\n';
 /** Work that starts by itself once the worker with this id is done. */
 const THEN = 'then ';
@@ -242,11 +245,24 @@ const FROM_CODE = 'Answered from a copy of the project’s code. Nothing was run
 const NOT_CHECKED = 'The model didn’t manage to check this piece.';
 const FINISH = `Then call check. In "problems", only what would mislead them, worst first. In "confirmed", the facts a page you opened bears out. Give the page's link as "source" for both. Leave style alone.`;
 
+/** One easy question about something of theirs. What answers it often uses other words than the question does. */
+const LOOK_THEM_UP = `Look it up now, and stop looking as soon as you have what was asked.
+
+If the first search doesn't have it, that is no answer yet. What they want may be written in other words, or with a name spelled another way. Try, one at a time:
+- Open what comes closest and read it whole. A search may show only the start of it.
+- Search for a name you found there: who wrote or arranged it, the group, the place.
+- Search for one word less, a related word, or another spelling, across every kind of thing you can search, and leave out any dates you limited it to.
+Stop after about six searches, or when nothing you found leads further.
+
+Then write only the answer, to the person, as short as says it, with who it is from, when, and where you found it. If it doesn't say for certain what they asked, begin with the closest you found all the same, and only then say what isn't certain. Only when nothing comes close, say it isn't there, name what you searched, and never say more is missing than that. If you can’t tell part of what they asked, such as what an unreadable message is about, say so.`;
+
 const READ_UP = `Before anything is planned or written, find out what the work rests on. You may remember it wrongly, and everything after this is built on it.
 
 Decide which facts about the world the answer would change with: which one, when, where, how long, how much, what works with what. Look those up, the one everything hangs on first. Search in general words, never with anything about the person or their project. When the results name a page about exactly that thing, open that page rather than a general one. What matters on each page you open is kept for you.
 
 When you have what the work rests on, or if it rests on nothing that can be looked up, call ready.`;
+const ANSWER_FROM_WEB = `If they gave a link, open it. Otherwise search now, in a few general words, and answer from the pages that come with the results. Search again or open another page only if those don't answer it. Then write only the answer, to the person, in at most about 150 words: what they asked first, with the dates, names and prices that matter. Don't write about the searching. Put the link beside what you took from a page, as ([name of the site](link)), and only for pages you had open. Go by the date of a page, not by what you remember: what is on a page is newer than you are. Hold every date against today's, and put what has happened since in the past. If pages disagree, or the newest is old for this question, say so in a sentence. If they don't answer it, say what you searched for and what is missing.`;
+const NOT_SEARCHED = 'You haven’t searched, so that is only what you remember, and it may be out of date. Search now, then answer from the pages.';
 const NOT_READ = `You haven't read a page. If anything in this work rests on a fact about the world, search for it now. If nothing does, call ready again.`;
 const STILL_MISSING = `Before you start: go through what the work will compare or recommend, each place, date, product or option, and each number it will have to give for one. Which of them aren't in the facts kept so far? Look those up now. Then call ready.`;
 const READY_IN_WORDS = `That wasn't a call of ready. Search for what is still missing, or write {"missing": ""} and nothing else.`;
@@ -756,7 +772,7 @@ export class Workers {
     if (held && worker.parts[held.position]) return this.writePart(worker, held.position, signal, held);
     const changes = this.pending(id);
     if (!worker.parts.length && !worker.facts && SAID_TO_ASK.test(worker.task) && !this.wasTold(id) && (await this.askFirst(worker, signal))) return true;
-    if (!worker.parts.length && !worker.facts && this.outside(worker).length && !this.handsOn(worker)) await this.readUp(worker, signal);
+    if (!worker.parts.length && !worker.facts && this.outside(worker).length && !this.handsOn(worker) && !this.asksWeb(worker)) await this.readUp(worker, signal);
     else if (!worker.parts.length) await this.plan(worker, signal);
     else if (changes.length) await this.reconsider(worker, changes, signal);
     else {
@@ -916,15 +932,28 @@ export class Workers {
       .every(({ id, text }) => HOW_IT_GOES.test(text) || asksAboutCode(text) || (this.wasAsked(id) && !WANTS_IT_DONE.test(text) && !MORE_THAN_ASKING.test(text)));
   }
 
-  /** One look answers it, so it's one part, and what it writes is the answer. */
-  private takesOneLook(worker: Worker): boolean {
-    return this.isLookup({ ...worker, words: theirPart(worker.task) }) || this.onlyAsks(worker);
+  /**
+   * One question that a page or two on the web answers, such as what is new or what something costs. Reading up, planning
+   * and checking it as if it were a piece of research takes minutes, and the pages are in view while it's answered.
+   */
+  isWebQuestion({ words, ...worker }: Given & { difficulty: number; words: string }): boolean {
+    const given = this.having(worker);
+    return given.length > 0 && given.every(({ readsOutside, isPrivate, handsOn }) => readsOutside && !isPrivate && !handsOn) && worker.difficulty <= NORMAL && isOneQuestion(words) && !asksForWork(words);
+  }
+
+  private asksWeb(worker: Worker): boolean {
+    return this.isWebQuestion({ ...worker, words: theirPart(worker.task) });
+  }
+
+  /** One part, and what it writes is what they get to read. */
+  private isShortWork(worker: Worker): boolean {
+    return this.isLookup({ ...worker, words: theirPart(worker.task) }) || this.asksWeb(worker) || this.onlyAsks(worker);
   }
 
   private async plan(worker: Worker, signal: AbortSignal): Promise<void> {
     const length = this.handsOn(worker) ? null : lengthAsked(theirPart(worker.task));
     const most = length ? Math.min(MOST_PARTS, Math.max(1, Math.round(length / 130))) : MOST_PARTS;
-    if (!this.pending(worker.id).length && this.takesOneLook(worker)) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]);
+    if (!this.pending(worker.id).length && this.isShortWork(worker)) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]);
     const seen = this.pending(worker.id);
     if (this.having(worker).some(({ makesPlugins }) => makesPlugins)) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]), this.applied(seen);
     this.set(worker.id, { state: 'working', doing: 'Planning the work' });
@@ -1637,8 +1666,9 @@ export class Workers {
     const already = words.text;
     const carryingOn = already !== '';
 
-    // Whoever builds from a page needs all of it.
-    const opened: Use['opened'] = async (link, page, more) => (handsOn ? (this.opened(worker.id, link), page) : this.takeNotes(worker, link, page, more, signal));
+    // Whoever builds from a page needs all of it, and whoever answers one question has it in view until it's answered.
+    const atOnce = !handsOn && this.asksWeb(worker);
+    const opened: Use['opened'] = async (link, page, more) => (handsOn || atOnce ? (this.opened(worker.id, link), page) : this.takeNotes(worker, link, page, more, signal));
     const acts = web.flatMap((each) => each.acts ?? []);
     const onlyReads = worker.task.startsWith(READ_FIRST);
     const length = handsOn ? null : lengthAsked(theirPart(worker.task));
@@ -1663,8 +1693,10 @@ export class Workers {
         ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. ${length ? `They want about ${length} words in all, so at most ${Math.round(length / worker.parts.length)} here, tables included.` : 'About 80 to 250 words, and shorter if that says it. A table or code can come on top.'}`
         : asks
           ? `Answer it from the code now.${likely ? `\n\n${likely}\n\n` : ' '}Look up only what is still missing, and stop looking as soon as you know. Then write only the answer, to the person, in plain words and as short as says it, with the file it’s in.${length ? ` They want about ${length} words at most.` : ''} If you can’t tell part of it from the code, say so.`
+        : atOnce
+          ? ANSWER_FROM_WEB
         : this.isLookup({ ...worker, words: theirPart(worker.task) })
-          ? 'Look it up now, and stop looking as soon as you have it. If you find nothing, look once more across every kind of thing you can search, and leave out any dates you limited it to. Then write only the answer, to the person, as short as says it, with who it is from, when, and where you found it. If it isn’t there, name what you searched, and never say more is missing than that. If you can’t tell part of what they asked, such as what an unreadable message is about, say so.'
+          ? LOOK_THEM_UP
           : `Do the work now. Write only the finished piece.${length ? ` They want about ${length} words at most.` : ''}`;
     const opening = (room: number): Turn => ({ role: 'user', content: [this.written(worker, position), taskWith(room)].filter(Boolean).join('\n\n') });
     const turns: Turn[] = held
@@ -1876,7 +1908,14 @@ export class Workers {
           words.add(NO_ANSWER);
         }
       }
+      if (!reply.toolCalls.length && atOnce && !acted && round < most) {
+        acted = true;
+        words.backTo(already);
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: NOT_SEARCHED });
+        continue;
+      }
       if (!reply.toolCalls.length) break;
+      acted ||= atOnce;
       made ||= reply.toolCalls.some(({ function: { name } }) => web.some(({ tools, looks }) => tools.some((tool) => tool.function.name === name) && !looks?.includes(name)));
       acted ||= reply.toolCalls.some((call) => acts.includes(call.function.name));
       if (!handsOn && raw.trim().length < ASIDE_CHARS) {
@@ -1897,7 +1936,7 @@ export class Workers {
         if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(readArguments(call))}` });
         if (!capability && !outside) this.store.saveSetting(READ_PRIVATE + worker.id, 'yes');
         const content = capability
-          ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened, linked: this.linking(worker.id) })
+          ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened, atOnce, linked: this.linking(worker.id) })
           : outside
             ? 'You can’t use that here.'
             : useTool(this.store, call, null);
@@ -1986,8 +2025,8 @@ export class Workers {
   /** What answers one easy question is short and written for them, so a shorter version of it only adds a chance to go wrong. */
   private isItsOwnSummary(worker: Worker): boolean {
     const [part, another] = worker.parts;
-    if (!part || another || worker.summary || part.text.length > LONGEST_ANSWER || this.unmade(worker).length > 0 || this.isCall(worker, part.text)) return false;
-    return this.takesOneLook(worker);
+    if (!part || another || worker.summary || lengthRead(part.text) > (this.asksWeb(worker) ? LONGEST_FROM_WEB : LONGEST_ANSWER) || this.unmade(worker).length > 0 || this.isCall(worker, part.text)) return false;
+    return this.isShortWork(worker);
   }
 
   /** The steps that came to nothing, as this program saw it. */
@@ -2346,6 +2385,9 @@ function listed(files: Sized[], room: number): string {
   let left = room;
   return lines.filter((line) => (left -= line.length + 1) >= 0).join('\n');
 }
+
+/** Without the addresses of links, which nobody reads. */
+const lengthRead = (text: string): number => text.replace(/\]\(https?:[^\s)]*\)/g, ']').length;
 
 /** Some of the piece itself, for when there is no short version of it. */
 function inShort({ parts }: Worker): string {
