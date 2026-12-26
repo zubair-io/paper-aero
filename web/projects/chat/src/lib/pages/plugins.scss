@@ -45,6 +45,24 @@ form .go {
   padding: 0 20px;
 }
 
+h2 + .where,
+.where + form {
+  margin-top: 14px;
+}
+
+.explain + details {
+  margin-top: 14px;
+}
+
+details .stack {
+  flex-flow: column nowrap;
+  align-items: stretch;
+
+  label {
+    flex: none;
+  }
+}
+
 .again {
   display: grid;
   justify-items: start;

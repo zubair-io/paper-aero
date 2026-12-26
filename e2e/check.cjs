@@ -4,6 +4,7 @@ const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require(
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { createHash } = require('node:crypto');
+const http = require('node:http');
 const assert = require('node:assert/strict');
 const { chromium, devices } = require('playwright');
 
@@ -737,6 +738,65 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.locator('aero-work').getByText(/Made with Calendar \(list_events; add_event, with your yes\)/).waitFor();
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-19-what-it-did.png') });
+  });
+
+  await check('tasks are kept in GitLab or GitHub, and a project can have a place of its own', async () => {
+    const issues = [];
+    const site = http.createServer((request, response) => {
+      const answers = request.headers.authorization === 'Bearer tasks-key' && /\/(projects\/ada%2F(all|boat)|repos\/ada\/car)\/issues/.test(request.url);
+      response.writeHead(answers ? 200 : 401, { 'content-type': 'application/json' }).end(JSON.stringify(answers ? issues : { message: '401 Unauthorized' }));
+    });
+    await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
+    const at = `http://127.0.0.1:${site.address().port}`;
+    await mac.goto(`${origin}/plugins`);
+    const tasks = mac.locator('aero-plugins').getByRole('region', { name: 'Your tasks' });
+    await tasks.screenshot({ path: join(shots, 'mac-20-tasks-nowhere.png') });
+    await tasks.getByLabel('Link to the project').fill(`${at}/ada/all`);
+    await tasks.getByLabel('Access token').fill('wrong');
+    await tasks.getByRole('button', { name: 'Connect GitLab' }).click();
+    await tasks.getByRole('alert').getByText('It refused the key').waitFor();
+    await tasks.getByLabel('Access token').fill('tasks-key');
+    await tasks.getByRole('button', { name: 'Connect GitLab' }).click();
+    const kept = tasks.getByLabel('Kept in');
+    await kept.waitFor();
+    const keptIn = () => kept.evaluate((el) => el.selectedOptions[0].text.trim());
+    assert.equal(await keptIn(), 'GitLab');
+    await tasks.getByText('Connect another place').click();
+    await tasks.locator('select[name=tasks]').selectOption('GitHub');
+    await tasks.getByText('fine-grained').waitFor();
+    await tasks.getByLabel('Link to the project').last().fill(`${at}/ada/car`);
+    await tasks.getByLabel('Access token').fill('tasks-key');
+    await tasks.screenshot({ path: join(shots, 'mac-20-tasks-another.png') });
+    await tasks.getByRole('button', { name: 'Connect GitHub' }).click();
+    await mac.locator('aero-plugins').getByRole('region', { name: 'GitHub' }).waitFor();
+    assert.equal(await keptIn(), 'GitLab');
+    await mac.waitForTimeout(300);
+    await mac.getByRole('heading', { name: 'Your tasks' }).scrollIntoViewIfNeeded();
+    await mac.screenshot({ path: join(shots, 'mac-20-tasks.png') });
+    await mac.locator('aero-plugins').getByLabel('For work on').selectOption('calculator');
+    await until('it follows the rest', async () => (await keptIn()) === 'Same: GitLab, ada/all');
+    await kept.selectOption('GitHub');
+    await tasks.getByLabel('Link to the project').waitFor();
+    assert.equal(await tasks.getByLabel('Link to the project').inputValue(), `${at}/ada/car`);
+    await kept.selectOption('GitLab');
+    await until('the link follows', async () => (await tasks.getByLabel('Link to the project').inputValue()) === `${at}/ada/all`);
+    await tasks.getByLabel('Link to the project').fill(`${at}/ada/boat/-/issues`);
+    await tasks.getByRole('button', { name: 'Save the link' }).click();
+    await until('it has its own', async () => (await tasks.getByLabel('Link to the project').inputValue()) === `${at}/ada/boat`);
+    await phone.goto(mac.url());
+    await phone.getByLabel('Kept in').waitFor();
+    await phone.waitForTimeout(300);
+    await phone.screenshot({ path: join(shots, 'phone-20-tasks-for-one.png') });
+    await mac.locator('aero-plugins').getByLabel('For work on').selectOption('Everything');
+    await until('everything else stays', async () => (await keptIn()) === 'GitLab');
+    for (const name of ['GitHub', 'GitLab']) {
+      const one = mac.locator('aero-plugins').getByRole('region', { name });
+      await one.getByText('Name and connection').click();
+      await one.getByRole('button', { name: 'Disconnect' }).click();
+      await one.waitFor({ state: 'detached' });
+    }
+    await phone.goto(origin);
+    site.close();
   });
 
   await check('a worker makes a plug-in, and it’s there once you saw what it can reach and said yes', async () => {
