@@ -22,7 +22,7 @@ section {
   overflow-y: auto;
   overscroll-behavior: contain;
   /* The same height whatever is said, so the conversation above stays where it is. */
-  height: 140px;
+  height: 148px;
   overflow-wrap: anywhere;
 
   > div {
@@ -42,6 +42,9 @@ section {
     color: var(--transit-ink-1);
     font: 300 27px / 35px var(--transit-sans-family);
   }
+  .long {
+    font: 300 22px / 29px var(--transit-sans-family);
+  }
   .yours {
     color: var(--transit-ink-2);
   }
@@ -60,7 +63,7 @@ section {
 [data-mood='waking'] {
   .words {
     height: auto;
-    min-height: 140px;
+    min-height: 148px;
   }
 }
 /* As tall as the box for writing, and level with it when they stand side by side. */

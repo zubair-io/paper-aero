@@ -3,7 +3,9 @@
   @if (!small()) {
     <div class="words">
       <div aria-live="polite">
-        <p class="lead" [class.yours]="now.mood === 'thinking'">{{ lead() }}</p>
+        <p class="lead" [class.long]="lead().length > LONG" [class.yours]="now.mood === 'thinking'">
+          {{ lead() }}
+        </p>
         @if (now.problem; as problem) {
           <p role="alert">{{ problem }}</p>
         }
