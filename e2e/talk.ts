@@ -75,7 +75,7 @@ if (process.env['BUILD'] && !build) throw new Error('Commands can’t be shut in
 const effort = process.env['EFFORT'] as Effort | undefined;
 const openIt = () => openHome({
   folder,
-  capabilities: [...(process.env['LOOK_UP'] === 'no' ? [] : [web({ searchKey: process.env['BRAVE_SEARCH_KEY'] })]), ...(build ? [build] : [])],
+  capabilities: [...(process.env['LOOK_UP'] === 'no' ? [] : [web({ searchServer: process.env['SEARCH_SERVER'], searchKey: process.env['BRAVE_SEARCH_KEY'] })]), ...(build ? [build] : [])],
   ...(effort
     ? {
         connect: ({ url, key }, name) => {

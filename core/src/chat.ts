@@ -2,7 +2,7 @@ import type { Capability } from './capability.ts';
 import { buildTurns, sizeOf, toolsFor, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
-import { asksForMore, findFollowUp, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone } from './follow.ts';
+import { agreesTo, asksForMore, findFollowUp, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone } from './follow.ts';
 import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
@@ -297,6 +297,8 @@ export class Chat {
       if ((failed && !acted) || asks) lookingUp = working.text;
       settled = !failed && !asks && isOneAsk(question.text);
       turns.push({ role: 'assistant', content: raw, tool_calls: calls }, ...afterSaying(readHeader(raw, true)!.body, results));
+      // It has said that it's being looked up, and another round only finds nothing to add while the work waits for the model.
+      if (acted && !failed && !asks && says() && calls.every((call) => call.function.name === 'hand_off' && this.workers.isWebQuestion(this.askedOf(call, words)))) break;
     }
     if (!working.text.trim() && fallback) {
       const message = working.answer ?? this.store.beginAnswer(run, null, choice.model.name).id;
@@ -412,6 +414,11 @@ export class Chat {
     return typeof worker !== 'string';
   }
 
+  private askedOf(call: ToolCall, words: string) {
+    const input = readArguments(call);
+    return { can: this.known(asList(input['needs']).map(asText)), difficulty: difficultyOf(input), words };
+  }
+
   /** Asked as a separate small form, because a model that is busy handing work off doesn't stop to wonder. */
   private async unsaid(calls: ToolCall[], question: Message, words: string, signal: AbortSignal): Promise<string | null> {
     const starting = calls.find((call) => call.function.name === 'hand_off' && !this.wasAsked(question, asText(readArguments(call)['ask_first'])));
@@ -421,7 +428,8 @@ export class Chat {
     const input = readArguments(starting);
     // What their mail or messages name isn't something they make.
     if (this.capabilities.some(({ name, isPrivate }) => isPrivate && asList(input['needs']).includes(name))) return null;
-    if (!asText(input['ask_first']) && this.workers.isLookup({ can: this.known(asList(input['needs']).map(asText)), difficulty: difficultyOf(input), words })) return null;
+    const asked = this.askedOf(starting, words);
+    if (!asText(input['ask_first']) && (this.workers.isLookup(asked) || this.workers.isWebQuestion(asked))) return null;
     const title = asText(input['title']);
     const notes = this.notes.inMind(`${title} ${words}`).map((note) => describeNote(note));
     const before = this.store.before(question.ord, 80, question.place);
@@ -475,7 +483,7 @@ export class Chat {
   private mayGoOut(question: Message, where: string): { title: string; task: string } | 'no' | null {
     const [last] = this.exchange(question);
     const [, shown, to] = (last && SENT_OUT.exec(last[1].text)) ?? [];
-    const answer = shown ? plainAnswer(question.text, { yes: 'Yes', no: 'No' }) : null;
+    const answer = shown ? (plainAnswer(question.text, { yes: 'Yes', no: 'No' }) ?? agreesTo(question.text, shown)) : null;
     if (answer === false) return 'no';
     if (shown && answer) return to === where ? { title: nameOf(shown), task: shown } : null;
     const asked = this.exchange(question).at(-1)?.[0] ?? question;
