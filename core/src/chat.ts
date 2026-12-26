@@ -109,14 +109,15 @@ export class Chat {
     }
   }
 
-  say(input: Parameters<Store['say']>[0]): Message {
+  /** `mayPlugIn` is whether a yes in it can add a plug-in, which not every device may. */
+  say(input: Parameters<Store['say']>[0], mayPlugIn = true): Message {
     const { message, run } = this.store.say(input);
     if (run) {
       if (input.answers) this.unanswered.settle(input.answers, 'answered');
       if (message.place === MAIN) this.notes.mentioned(message.text);
       this.announce({ type: 'message', message });
       // A word can be misheard, so a yes that was spoken doesn't allow anything.
-      if (!input.spoken) this.answersApproval(message);
+      if (!input.spoken) this.answersApproval(message, mayPlugIn);
       this.start(run);
       this.notes.read(message.id);
     }
@@ -329,7 +330,7 @@ export class Chat {
   }
 
   /** Their own plain yes counts as a press, where it can only mean one thing. No model takes part in this. */
-  private answersApproval(question: Message): void {
+  private answersApproval(question: Message, mayPlugIn: boolean): void {
     // It says itself what it answers, and that's something else.
     if (question.answers) return;
     const worker = question.place === MAIN ? null : this.workers.get(question.place);
@@ -339,6 +340,7 @@ export class Chat {
     const before = this.store.before(question.ord, 1, question.place)[0];
     if (!worker && before?.worker !== one.id) return;
     const yes = answerTo(question.text, one.approval);
+    if (yes && !mayPlugIn && this.workers.addsPlugin(one.id, one.approval.id)) return;
     // One that has to be confirmed stays open: words can't do that.
     if (yes !== null) this.workers.decide(one.id, one.approval.id, yes);
   }
