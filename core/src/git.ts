@@ -51,9 +51,10 @@ export function readEntry(line: string): Entry {
 /** The files that git is told to leave out, by the .gitignore files in the folder. */
 export async function ignoredIn(history: string, place: string, paths: string[]): Promise<Set<string>> {
   if (!paths.length) return new Set();
-  const input = Buffer.from(paths.map((path) => `${path}\0`).join(''));
+  // Without the start, git would read a name like ":!x" as a pattern.
+  const input = Buffer.from(paths.map((path) => `./${path}\0`).join(''));
   const { out } = await run(['--git-dir', history, '--work-tree', place, 'check-ignore', '--no-index', '-z', '--stdin'], { input, okay: [0, 1], cwd: place });
-  return new Set(out.split('\0').filter(Boolean));
+  return new Set(out.split('\0').filter(Boolean).map((path) => path.slice(2)));
 }
 
 /** Writes files into the history as they are, and gives the id of each, in the same order. */

@@ -43,7 +43,7 @@ const PARTIAL = '.paper-aero-';
 const NOT_THEIRS = /^(\.DS_Store|\.Trashes|\.Spotlight-V100|\.fseventsd|Thumbs\.db|desktop\.ini|Icon\r|~\$.*)$/i;
 const MADE_AGAIN = new Set(['node_modules', '.build', 'dist', 'target', '.venv', 'venv', '__pycache__', '.terraform', '.next', '.gradle', 'DerivedData']);
 
-const KEY_FOLDER = /^\.(ssh|gnupg|aws|kube|docker|azure|password-store)$/i;
+const KEY_FOLDER = /^(\.(ssh|gnupg|aws|kube|docker|azure|password-store)|[._]?((.+[._\s-])?(secrets?|credentials?|passwords?)|((private|ssh|api)[._\s-]?)?keys?|vault))$/i;
 const KEY_FILE = /^(\.env(\.(?!example$|sample$|template$).+)?|.+\.env|\.netrc|_netrc|\.npmrc|\.pypirc|\.pgpass|\.my\.cnf|\.htpasswd|\.vault[-_]?pass.*|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|(.*[._-])?(credentials?|secrets?|passwords?|passwd|shadow|private[_-]?key)(\.(json|ya?ml|toml|ini|txt|md|conf|cfg|env|csv|xml|plist|properties))?|.+\.(pem|key|p12|pfx|p8|jks|keystore|kdbx?|agekey|ovpn|keytab|tfstate|tfvars|gpg|asc|ppk|1pux|mobileprovision))$/i;
 const BACKUP_FOLDER = /(^|[._\s-])(backups?|bak|dumps?|snapshots?|restic|borg)([._\s-]|$)/i;
 const BACKUP_FILE = /(^|[._\s-])backup([._\s-]|$)|\.(bak([._-].*)?|old|orig|dump|sql|sqlite3?(-wal|-shm)?|db(-wal|-shm)?|mdb|rdb|tar(\..+)?|tgz|tbz2?|txz|zip|7z|rar|gz|bz2|xz|zst|dmg|iso|img|qcow2|vmdk|vhdx?|vma(\..+)?)$/i;
@@ -146,6 +146,7 @@ export class FolderRecord {
         await this.layOut(commit, placed, stage);
         if (!this.write(gone, placed, stage)) return { went: 'moved' };
       } catch (error) {
+        if (error instanceof HalfDone) return { went: 'blocked', why: `something stopped it halfway, and these couldn’t be put back as they were: ${error.paths.join(', ')}. Look at them before you go on.` };
         const code = (error as NodeJS.ErrnoException).code;
         if (!code) throw error;
         return { went: 'blocked', why: code === 'EACCES' || code === 'EPERM' || code === 'EROFS' ? 'a file or folder there may not be changed.' : `the computer said ${code}.` };
@@ -251,7 +252,9 @@ export class FolderRecord {
     // On many computers a new name can be the old file: Readme.md is README.md there.
     const leaving = new Set(gone.map((path) => aboutAt(join(this.folder, path))?.ino));
     const isLeaving = (path: string) => gone.includes(path) || leaving.has(aboutAt(join(this.folder, path))?.ino);
-    const there = unseen.find((path) => aboutAt(join(this.folder, path)) && !isLeaving(path));
+    /** A folder makes room for a file when all that is in it leaves. */
+    const empties = (path: string) => aboutAt(join(this.folder, path))!.isDirectory() && filesIn(join(this.folder, path)).every((each) => gone.includes(`${path}/${each}`));
+    const there = unseen.find((path) => aboutAt(join(this.folder, path)) && !isLeaving(path) && !empties(path));
     if (there) return there;
     const parents = [...new Set(placed.flatMap((path) => upTo(path).slice(0, -1)))].map((path) => path.slice(0, -1));
     return parents.find((path) => aboutAt(join(this.folder, path))?.isDirectory() === false && !isLeaving(path)) ?? null;
@@ -270,30 +273,86 @@ export class FolderRecord {
     }
   }
 
-  /** False when the person changed one of them just now. What was written by then is what it should be, so it can be done again. */
+  /**
+   * Puts all of it in, or nothing. False when the person changed one of the files just now: what was written by then is
+   * put back, except where they went on from it.
+   */
   private write(gone: string[], placed: string[], stage: string): boolean {
+    const undo: { path: string; back: () => void }[] = [];
+    const old = `${stage}-old`;
+    const at = (path: string) => join(this.folder, path);
+    /** Keeps how it was, and remembers how to get back there. */
+    const change = (path: string, act: () => void) => {
+      const before = aboutAt(at(path));
+      const kept = join(old, String(undo.length));
+      const parents = upTo(path).slice(0, -1).map((each) => ({ folder: at(each), mode: aboutAt(at(each))?.mode }));
+      if (before?.isSymbolicLink()) symlinkSync(readlinkSync(at(path)), kept);
+      else if (before) copyFileSync(at(path), kept);
+      act();
+      const after = stampAt(at(path));
+      const back = () => {
+        if (stampAt(at(path)) !== after || !this.isReached(path)) throw new Error('It was changed since.');
+        if (!before) return rmSync(at(path), { force: true });
+        for (const { folder, mode } of parents.filter(({ folder }) => !aboutAt(folder))) mkdirSync(folder, { mode: mode! & 0o777 });
+        inOneStep(at(path), (partial) => {
+          if (before.isSymbolicLink()) return symlinkSync(readlinkSync(kept), partial);
+          copyFileSync(kept, partial);
+          chmodSync(partial, before.mode & 0o777);
+        });
+      };
+      undo.push({ path, back });
+    };
+    const makeRoom = (path: string) => {
+      const made = upTo(path).slice(0, -1).filter((each) => !aboutAt(at(each)));
+      mkdirSync(dirname(at(path)), { recursive: true });
+      undo.push(...made.map((each) => ({ path: each, back: () => void (aboutAt(at(each)) && rmdirSync(at(each))) })));
+    };
     const isAsKept = (path: string) => {
-      const about = aboutAt(join(this.folder, path));
+      if (!this.isReached(path)) return false;
+      const about = aboutAt(at(path));
       const before = this.seen.get(path);
       return before === undefined ? about === null : about !== null && stampOf(about) === before;
     };
-    for (const path of gone) {
-      if (!isAsKept(path)) return false;
-      rmSync(join(this.folder, path));
-      this.sweep(dirname(path));
-    }
-    for (const path of placed) {
-      if (!isAsKept(path)) return false;
-      const [from, to] = [join(stage, path), join(this.folder, path)];
-      const partial = join(dirname(to), `${PARTIAL}${crypto.randomUUID()}`);
-      mkdirSync(dirname(to), { recursive: true });
-      try {
-        place(from, to, partial);
-      } finally {
-        rmSync(partial, { force: true });
+    const putAll = () => {
+      for (const path of gone) {
+        if (!isAsKept(path)) return false;
+        change(path, () => rmSync(at(path)));
+        this.sweep(dirname(path));
       }
+      for (const path of placed) {
+        if (!isAsKept(path)) return false;
+        makeRoom(path);
+        change(path, () => place(join(stage, path), at(path)));
+      }
+      return true;
+    };
+    const putBack = () => {
+      const stuck = undo.splice(0).reverse().filter(({ back }) => {
+        try {
+          back();
+          return false;
+        } catch {
+          return true;
+        }
+      });
+      if (stuck.length) throw new HalfDone(stuck.map(({ path }) => path));
+    };
+    mkdirSync(old, { recursive: true, mode: 0o700 });
+    try {
+      const went = putAll();
+      if (!went) putBack();
+      return went;
+    } catch (error) {
+      putBack();
+      throw error;
+    } finally {
+      rmSync(old, { recursive: true, force: true });
     }
-    return true;
+  }
+
+  /** Whether the way to it is made of folders only. A link in it could lead anywhere, also one that was put there just now. */
+  private isReached(path: string): boolean {
+    return ['', ...upTo(path).slice(0, -1)].every((each) => aboutAt(join(this.folder, each).replace(/\/$/, ''))?.isDirectory() !== false);
   }
 
   /** Folders that are empty now go too. */
@@ -330,21 +389,50 @@ const stampAt = (at: string): string | null => {
 /** Empty for one that isn't text. */
 function textOf(at: string): string {
   const bytes = readFileSync(at);
-  return bytes.subarray(0, 8_000).includes(0) ? '' : bytes.toString('utf8');
+  const start = bytes.subarray(0, 8_000);
+  if (!start.includes(0)) return bytes.toString('utf8');
+  // Notes from Windows can have two bytes for each letter.
+  const isAt = (first: number) => start.length > 3 && start[first] === 0 && start[first + 2] === 0;
+  if ((start[0] === 0xff && start[1] === 0xfe) || isAt(1)) return new TextDecoder('utf-16le').decode(bytes);
+  if ((start[0] === 0xfe && start[1] === 0xff) || isAt(0)) return new TextDecoder('utf-16be').decode(bytes);
+  return '';
 }
 
-/** In one step, so nobody ever reads half of it. A file that was there keeps who may read it, and its labels. */
-function place(from: string, to: string, partial: string): void {
+/** All that is in a folder, by name. An empty folder counts as itself. */
+function filesIn(at: string): string[] {
+  const entries = readdirSync(at, { withFileTypes: true });
+  return entries.length ? entries.flatMap((entry) => (entry.isDirectory() ? filesIn(join(at, entry.name)).map((inside) => `${entry.name}/${inside}`) : [entry.name])) : [''];
+}
+
+/** What couldn't be put back after something went wrong. */
+class HalfDone extends Error {
+  constructor(readonly paths: string[]) {
+    super('It stopped halfway.');
+  }
+}
+
+/** So nobody ever reads half of it. */
+function inOneStep(to: string, make: (partial: string) => void): void {
+  const partial = join(dirname(to), `${PARTIAL}${crypto.randomUUID()}`);
+  try {
+    make(partial);
+    renameSync(partial, to);
+  } finally {
+    rmSync(partial, { force: true });
+  }
+}
+
+/** A file that was there keeps who may read it, and its labels. */
+function place(from: string, to: string): void {
   const before = aboutAt(to);
   const about = lstatSync(from);
-  if (about.isSymbolicLink()) symlinkSync(readlinkSync(from), partial);
-  else {
+  inOneStep(to, (partial) => {
+    if (about.isSymbolicLink()) return symlinkSync(readlinkSync(from), partial);
     if (before?.isFile()) copyFileSync(to, partial);
     writeFileSync(partial, readFileSync(from));
-    const mode = before?.isFile() ? before.mode & 0o777 : 0o644;
+    const mode = before?.isFile() ? before.mode & 0o777 : 0o666 & ~process.umask();
     chmodSync(partial, about.mode & 0o111 ? mode | ((mode & 0o444) >> 2) : mode & ~0o111);
-  }
-  renameSync(partial, to);
+  });
 }
 
 /** Every file in the folder, and what workers don't get, going by names and sizes alone. */

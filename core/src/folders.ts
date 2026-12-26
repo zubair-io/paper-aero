@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, sep } from 'node:path';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { ask } from './git.ts';
 import { remoteOf, topOf, type Project } from './project.ts';
 import { FolderRecord, type LeftOut } from './record.ts';
@@ -105,7 +105,9 @@ export class Folders {
 
   private whyNot(path: string): string | null {
     if (isInside(realpathSync(homedir()), path)) return 'That holds your whole home folder. Pick a folder inside it.';
-    if (existsSync(this.records) && isInside(realpathSync(this.records), path)) return 'Paper Aero keeps its own things in there. Pick another folder.';
+    const records = whereItIs(this.records);
+    const own = basename(records) === RECORDS ? dirname(records) : records;
+    if (isInside(own, path) || isInside(path, own)) return 'Paper Aero keeps its own things in there. Pick another folder.';
     return null;
   }
 
@@ -153,6 +155,12 @@ function about(folder: string): Repository {
 
 function asProblem(error: unknown): never {
   throw new FolderProblem(error instanceof Error ? error.message : 'That folder can’t be read.');
+}
+
+/** The real way to something that may not be there yet. */
+function whereItIs(path: string): string {
+  const at = resolve(path);
+  return existsSync(at) || dirname(at) === at ? realpathSync(at) : join(whereItIs(dirname(at)), basename(at));
 }
 
 const isFolder = (folder: string): boolean => {

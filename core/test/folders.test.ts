@@ -90,6 +90,17 @@ describe('a folder without git', () => {
     await expect(folders.look(join(own, 'nothing'))).rejects.toThrow('no such folder');
   });
 
+  test('its own things can’t be picked the first time either, and odd names and two-byte notes are read', async () => {
+    const own = folder();
+    put(own, { 'data/n.md': 'x\n', 'odd/:!x': 'x\n', 'odd/.gitignore': 'made.txt\n', 'odd/made.txt': 'x\n', 'odd/secrets/db': 'fake-bare\n' });
+    writeFileSync(join(own, 'odd/from windows.txt'), Buffer.from('\uFEFFpassword: fake-Pass-1\n', 'utf16le'));
+    const folders = new Folders(join(own, 'data/copies/.records'));
+    await expect(folders.look(join(own, 'data'))).rejects.toThrow('its own things');
+    const look = await folders.look(join(own, 'odd'));
+    expect(look.files).toBe(2);
+    expect(look.leftOut.map(({ path }) => path).sort()).toEqual(['from windows.txt', 'secrets/']);
+  });
+
   test('keys are told from words', () => {
     const plain = ['token: string', 'password = getPassword()', 'const token = tokens.primary9;', '- token: --color-1a2b3c', 'token: #D94E3B', 'Type your password: then press enter', 'password: ${PASSWORD_1}', 'password: !secret wifi_2'];
     for (const each of plain) expect([each, keyIn(each)]).toEqual([each, null]);
@@ -194,6 +205,43 @@ describe.skipIf(!canShut())('working in a folder without git', () => {
     put(at, { 'b.md': 'b\n' });
     expect((await one.yes(ask!.input)).said).toStartWith('It’s in');
     expect(readFileSync(join(at, 'Read me.md'), 'utf8')).toStartWith('# My lab');
+  });
+
+  // For root, every folder can be written to.
+  test.skipIf(process.getuid?.() === 0)('all of a change goes in or nothing, also when it stops halfway', async () => {
+    const { at, job } = await open();
+    put(at, { 'old/a.md': 'a\n', 'z/b.md': 'b\n' });
+    chmodSync(join(at, 'old'), 0o700);
+    const one = job(1);
+    await one.now();
+    await one.use('run', { command: 'rm -r old && echo new > "Read me.md" && mkdir m && echo new > m/c.md && echo new > z/b.md' });
+    const ask = await one.ask();
+    const before = everything(at);
+    chmodSync(join(at, 'z'), 0o555);
+    const { said, blocked } = await one.yes(ask!.input);
+    chmodSync(join(at, 'z'), 0o755);
+    expect([said, blocked]).toEqual([expect.stringContaining('may not be changed'), true]);
+    expect(everything(at)).toEqual(before);
+    expect(existsSync(join(at, 'm'))).toBe(false);
+    expect(lstatSync(join(at, 'old')).mode & 0o777).toBe(0o700);
+    expect((await one.yes(ask!.input)).blocked).toBeUndefined();
+    expect(readFileSync(join(at, 'm/c.md'), 'utf8')).toBe('new\n');
+    expect(existsSync(join(at, 'old'))).toBe(false);
+  });
+
+  test('a file can take the place of a folder, but not of what workers aren’t shown in it', async () => {
+    const { at, job } = await open();
+    put(at, { 'notes/a.md': 'a\n' });
+    const one = job(1);
+    await one.now();
+    await one.use('run', { command: 'rm -r notes && echo one > notes' });
+    const ask = await one.ask();
+    put(at, { 'notes/.env': 'KEY=fake-secret-1234\n' });
+    expect((await one.yes(ask!.input)).blocked).toBe(true);
+    expect(readFileSync(join(at, 'notes/a.md'), 'utf8')).toBe('a\n');
+    rmSync(join(at, 'notes/.env'));
+    expect((await one.yes(ask!.input)).blocked).toBeUndefined();
+    expect(readFileSync(join(at, 'notes'), 'utf8')).toBe('one\n');
   });
 
   test('what was picked goes along, it stays that way after a restart, and taking it off ends it', async () => {
