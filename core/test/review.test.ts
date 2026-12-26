@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFile
 import { join } from 'node:path';
 import type { Capability } from '../src/capability.ts';
 import type { Home } from '../src/home.ts';
-import type { Turn } from '../src/model.ts';
+import type { Reply, Turn } from '../src/model.ts';
 import { projectAt } from '../src/project.ts';
 import { hostOf, type Hub } from '../src/review.ts';
 import type { Worker } from '../src/workers.ts';
@@ -237,7 +237,7 @@ describe.skipIf(!probe)('work that ends in a pull request', () => {
   });
 
   /** A worker that fixes the project in one go. */
-  const builder = (name: string, more: { looksUp?: boolean } = {}) =>
+  const builder = (name: string, more: { looksUp?: boolean; revises?: () => Partial<Reply> | void } = {}) =>
     scripted(async (turns: Turn[], write, _, tools) => {
       const last = turns.at(-1)!;
       if (has(tools, 'hand_off')) {
@@ -247,13 +247,13 @@ describe.skipIf(!probe)('work that ends in a pull request', () => {
         return write('Subject: Adding\n\nOkay.');
       }
       if (has(tools, 'plan')) return call('plan', { parts: ['Fix it'] });
-      if (has(tools, 'revise')) return call('revise', { rewrite: [] });
+      if (has(tools, 'revise')) return more.revises ? more.revises() : call('revise', { rewrite: [] });
       if (String(last.content).startsWith('Now write the record')) return write('Fixed.');
       if (!has(tools, 'run')) return write('Adding took away. Now it adds.');
       if (last.role !== 'tool') return more.looksUp ? call('search_conversation', { words: 'adding' }) : call('change_file', { path: 'add.ts', old: 'a - b', new: 'a + b' });
       return more.looksUp && !JSON.stringify(turns).includes('"name":"change_file"') ? call('change_file', { path: 'add.ts', old: 'a - b', new: 'a + b' }) : write('Done.');
     });
-  const start = async (theirs = project(), more: { looksUp?: boolean; before?: (home: Home) => Promise<unknown> } = {}) => {
+  const start = async (theirs = project(), more: { looksUp?: boolean; revises?: () => Partial<Reply> | void; before?: (home: Home) => Promise<unknown> } = {}) => {
     const [copies, data] = [folder(), folder()];
     const shop: Capability = { ...workshop({ folder: copies, project: projectAt(theirs.at)!, hub })!, project: 'calculator' };
     const home = openWith(builder(shop.name, more), data, { capabilities: [shop], options: { confirm: async () => false } });
@@ -309,9 +309,10 @@ describe.skipIf(!probe)('work that ends in a pull request', () => {
     expect(said().some((text) => text.startsWith('Adding took away') && text.includes('couldn’t open the pull request'))).toBe(true);
   });
 
-  test('asking for the status leaves a finished change waiting', async () => {
+  test('asking for the status leaves a finished change waiting, without asking a model', async () => {
     const theirs = project('https://code.example/ada/calculator.git');
-    const { home, worker, at } = await start(theirs);
+    let revised = 0;
+    const { home, worker, said, at } = await start(theirs, { revises: () => void revised++ });
     expect(worker()).toMatchObject({ state: 'needs_you', approval: { yes: 'Save changes' } });
     const { question } = worker().approval!;
     home.say('status');
@@ -320,6 +321,17 @@ describe.skipIf(!probe)('work that ends in a pull request', () => {
     home.chat.say({ id: crypto.randomUUID(), place: worker().id, text: 'status?', files: [], tz: 'UTC' });
     await home.idle();
     expect(worker()).toMatchObject({ state: 'needs_you', approval: { question } });
+    expect(revised).toBe(0);
+    expect(said().filter((text) => text.includes('Adding took away'))).toHaveLength(1);
+    expect(said().some((text) => text.startsWith('It’s done, and waits for your answer.'))).toBe(true);
     expect(existsSync(join(at, 'add.ts')) && readFileSync(join(at, 'add.ts'), 'utf8')).toContain('a - b');
+  });
+
+  test('finished work isn’t done again when a model can’t say what a message changes', async () => {
+    const { home, worker } = await start(project('https://code.example/ada/calculator.git'), { revises: () => {} });
+    home.chat.say({ id: crypto.randomUUID(), place: worker().id, text: 'Also say what it was in the notes', files: [], tz: 'UTC' });
+    await home.idle();
+    expect(worker().parts.map(({ title }) => title)).toEqual(['Fix it', 'Also say what it was in the notes']);
+    expect(worker()).toMatchObject({ state: 'needs_you', approval: { yes: 'Save changes' } });
   });
 });
