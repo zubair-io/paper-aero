@@ -156,6 +156,21 @@ pub fn look(address: &str) -> Result<Found, String> {
     }
 }
 
+/// Where the web app shows a piece of work, for what only its page can do. Asked anew, because it may have moved.
+pub fn work_page(home: &Home, worker: &str) -> Result<String, String> {
+    if home.print.is_some() {
+        // A browser wouldn't open its pages, because it doesn't know the certificate.
+        return Err(
+            "Say yes to this on the computer Paper Aero runs on, with your passkey.".into(),
+        );
+    }
+    let paths = about(&access::agent(None), home)?.unwrap_or_default();
+    Ok(home.url(&format!(
+        "{}/work/{worker}",
+        paths.page.trim_end_matches('/')
+    )))
+}
+
 /// A Paper Aero from before homes said what is where.
 fn look_without_word(agent: &ureq::Agent, home: Home) -> Result<Found, String> {
     #[derive(Deserialize)]

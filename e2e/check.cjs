@@ -393,7 +393,7 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.getByRole('link', { name: 'Close' }).click();
   });
 
-  await check('a worker changes a project in a copy, and only a yes to those changes puts them in', async () => {
+  await check('a worker changes a project in a copy, and only a yes with a passkey puts those changes in', async () => {
     const before = git('rev-parse', 'HEAD');
     await mac.goto(origin);
     await say(mac, 'Fix adding in my calculator.');
@@ -412,7 +412,14 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await onPhone.getByText('+echo $(($1 + $2))').waitFor();
     await phone.waitForTimeout(800);
     await phone.screenshot({ path: join(shots, 'phone-16-the-changes.png') });
-    await onPhone.getByRole('button', { name: 'Put it in' }).click();
+    // Being signed in isn't enough for a yes.
+    const { workers } = await (await mac.context().request.get(`${origin}/api/open`)).json();
+    const waiting = workers.find(({ approval }) => approval);
+    const yes = await mac.context().request.post(`${origin}/api/workers/${waiting.id}/approvals/${waiting.approval.id}`, { headers: { origin }, data: { yes: true } });
+    assert.equal(yes.status(), 403);
+    assert.equal(git('rev-parse', 'HEAD'), before);
+    // The Mac used the passkey last, and the server takes no older copy of one.
+    await asked.getByRole('button', { name: 'Put it in' }).click();
     await mac.getByText(/It’s in calculator, on main/).waitFor();
     assert.equal(await asked.count(), 0);
     assert.match(readFileSync(join(project, 'src/add.sh'), 'utf8'), /\+/);

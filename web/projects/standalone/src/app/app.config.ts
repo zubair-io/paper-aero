@@ -21,6 +21,7 @@ export const appConfig: ApplicationConfig = {
           at: '/',
           signedIn: computed(() => session.state() === 'in'),
           lost: () => void session.check(),
+          confirm: (asked) => session.confirmChange(asked),
           links: [{ to: '/devices', name: 'Devices', icon: DEVICES }],
           voice: browserVoice({ runtime: '/voice/', models: '/api/voice/models/' }),
         };

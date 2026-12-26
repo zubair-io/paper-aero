@@ -72,6 +72,20 @@ export function createServer({ home, auth, entry, origin, phones, webFolder }: P
   };
 }
 
+/** For the core: whether the owner showed a passkey for this approval. */
+export function confirmWith(auth: Auth): (proof: unknown, approval: string) => Promise<boolean> {
+  return async (proof, approval) => {
+    if (!proof || typeof proof !== 'object' || !('id' in proof)) return false;
+    try {
+      await auth.check(proof as never, approval);
+      return true;
+    } catch (error) {
+      if (error instanceof Refused) return false;
+      throw error;
+    }
+  };
+}
+
 /** What the phone's camera reads. The app opens the address, and only if the certificate there is the one in here. */
 function pairingLink({ origin, fingerprint }: NonNullable<Parts['phones']>, code: string): string {
   return `paperaero://pair?${new URLSearchParams({ home: origin, code, ...(fingerprint ? { print: fingerprint } : {}) })}`;
@@ -90,7 +104,7 @@ async function letAppIn(auth: Auth, request: Request): Promise<Response> {
   if (purpose === PROJECTS) {
     if (!response || typeof response !== 'object' || !('id' in response)) return refusal('Confirm with your passkey to use a computer.', 403);
     try {
-      await auth.check(response as never);
+      await auth.check(response as never, PROJECTS);
     } catch (error) {
       if (error instanceof Refused) return refusal(error.message, 403);
       throw error;
@@ -124,7 +138,7 @@ async function passkeys(auth: Auth, request: Request, key: string): Promise<Resp
       case 'POST /passkey/save':
         return signedInAs(await auth.register(body['response'] as never, code, deviceName));
       case 'POST /passkey/ask':
-        return Response.json(await auth.signInOptions());
+        return Response.json(await auth.askFor(typeof body['for'] === 'string' ? body['for'] : undefined));
       case 'POST /passkey/check': {
         const response = body['response'];
         if (!response || typeof response !== 'object' || !('id' in response)) return refusal('No passkey was sent.', 400);

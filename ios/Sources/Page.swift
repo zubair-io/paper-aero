@@ -122,12 +122,12 @@ extension Page: WKNavigationDelegate {
 }
 
 extension Page: WKUIDelegate {
-  /// Links in an answer open in a new window, which here is Safari.
+  /// Links in an answer open in a new window, which here is Safari. So does a page of the home's own, where a passkey works.
   func webView(
     _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
-    if let url = action.request.url, url.origin != home.origin { openOutside(url) }
+    if let url = action.request.url { openOutside(url) }
     return nil
   }
 

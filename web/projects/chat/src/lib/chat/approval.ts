@@ -12,7 +12,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { Places } from '../core/host';
+import { Places, Problem } from '../core/host';
 import { reason } from '../core/reason';
 import type { Worker } from '../core/types';
 
@@ -43,6 +43,7 @@ export class ApprovalCard {
   });
   protected readonly shown = signal<{ id: string; lines: Line[] } | null>(null);
   protected readonly problem = signal('');
+  private readonly confirming = signal(false);
 
   protected async look(): Promise<void> {
     const { id } = this.open()!;
@@ -58,10 +59,27 @@ export class ApprovalCard {
   }
 
   protected async say(yes: boolean): Promise<void> {
-    const { id } = this.open()!;
-    this.answered.set(id);
-    await this.attempt(() => firstValueFrom(this.http.post(this.address(id), { yes })));
+    const { id, confirm } = this.open()!;
+    if (this.confirming()) return;
+    await this.attempt(async () => {
+      const asked = yes && confirm ? await this.confirmed(id) : {};
+      if (!asked) return;
+      this.answered.set(id);
+      await firstValueFrom(this.http.post(this.address(id), { yes, ...asked }));
+    });
     if (this.problem()) this.answered.set(null);
+  }
+
+  private async confirmed(approval: string): Promise<{ proof: object } | null> {
+    const { confirm } = this.places.host;
+    if (!confirm) throw new Problem('Say yes to this where you signed in with your passkey.');
+    this.confirming.set(true);
+    try {
+      const proof = await confirm({ worker: this.worker().id, approval });
+      return proof && { proof };
+    } finally {
+      this.confirming.set(false);
+    }
   }
 
   private async attempt(act: () => Promise<unknown>): Promise<void> {
@@ -69,7 +87,9 @@ export class ApprovalCard {
     try {
       await act();
     } catch (error) {
-      this.problem.set(reason(error, 'That didn’t get through. Try again.'));
+      this.problem.set(
+        error instanceof Problem ? error.message : reason(error, 'That didn’t get through. Try again.'),
+      );
     }
   }
 

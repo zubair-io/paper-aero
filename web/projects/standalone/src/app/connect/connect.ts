@@ -35,7 +35,7 @@ export class Connect {
     try {
       const { challenge } = this;
       const asks = this.lends
-        ? { challenge, for: 'projects', response: await this.session.confirm() }
+        ? { challenge, for: 'projects', response: await this.session.confirm('projects') }
         : { challenge };
       const { code } = await firstValueFrom(this.http.post<{ code: string }>('/api/connect', asks));
       this.answer({ home: location.origin, code });

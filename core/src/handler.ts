@@ -42,6 +42,9 @@ export interface Device {
   lends?: 'asking' | 'in';
 }
 
+/** Whether the owner just showed that they're there, for this very approval. `proof` is what the app around Paper Aero had its page send. */
+export type Confirm = (proof: unknown, approval: string) => Promise<boolean>;
+
 export interface Parts {
   store: Store;
   chat: Chat;
@@ -58,6 +61,7 @@ export interface Parts {
   /** Whether workers can make plug-ins here. */
   makesPlugins: boolean;
   voiceModels: VoiceModels;
+  confirm?: Confirm | undefined;
   notices: Notices;
   news: News;
   announce: (update: Update) => void;
@@ -80,7 +84,7 @@ export interface Handler {
   disconnect(device: string): void;
 }
 
-export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins, voiceModels, notices, news, announce, listen }: Parts): Handler {
+export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins, voiceModels, confirm, notices, news, announce, listen }: Parts): Handler {
   const streams = new Map<string, Set<() => void>>();
   return {
     disconnect(device) {
@@ -372,9 +376,12 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
         if (detail === null) throw gone;
         return Response.json({ detail });
       }
-      const { yes } = await json(request);
+      const { yes, proof } = await json(request);
       if (typeof yes !== 'boolean') throw new Bad("That request didn't make sense.");
-      if (!workers.decide(worker, approval, yes)) throw gone;
+      const asks = yes && workers.get(worker)?.approval;
+      const confirmed = asks && asks.id === approval && asks.confirm && confirm ? proof !== undefined && (await confirm(proof, approval)) : false;
+      if (asks && asks.id === approval && asks.confirm && !confirmed) throw new Bad('Confirm that it’s you to put this in.', 403);
+      if (!workers.decide(worker, approval, yes, confirmed)) throw gone;
       return nothing();
     }
     const one = /^(POST|PUT) \/workers\/([^/]+)\/(stop|again|model|role)$/.exec(key);
