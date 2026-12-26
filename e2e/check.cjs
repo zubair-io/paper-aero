@@ -173,7 +173,7 @@ async function check(name, act) {
     assert.ok(conversation.height > talk.height && conversation.y + conversation.height <= talk.y + 1, 'the conversation stays in view');
     assert.ok(await phone.getByText('I’m here.').last().isVisible());
     await phone.screenshot({ path: join(shots, 'phone-9-talk.png') });
-    await phone.getByRole('link', { name: 'Close' }).click();
+    await phone.getByRole('button', { name: 'Close' }).click();
     await phone.getByRole('button', { name: 'Start talking' }).waitFor({ state: 'detached' });
     await box(phone).fill('typing');
     await until('send takes the place of talk', async () => (await phone.getByRole('link', { name: 'Talk' }).count()) === 0);

@@ -176,9 +176,13 @@
       <aero-photo [id]="here.id" />
     }
   }
-  @case ('talk') {
-    @defer (on immediate) {
-      <aero-talk [class.side]="along()" />
-    }
+}
+@if (overlay() === 'talk' || talking()) {
+  @defer (on immediate) {
+    <aero-talk
+      [class.side]="along() && overlay() === 'talk'"
+      [small]="overlay() !== 'talk'"
+      (going)="talking.set($event)"
+    />
   }
 }

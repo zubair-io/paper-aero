@@ -45,8 +45,7 @@ export class WhoseVoice {
   }
 
   private say(): void {
-    const text =
-      this.now === this.eve ? 'Speaking as Eve' : `Speaking with this device’s own voice. ${this.reason()}`;
+    const text = this.now === this.eve ? 'Eve’s voice' : `This device’s own voice. ${this.reason()}`;
     if (text === this.told) return;
     this.told = text;
     this.tell(text);

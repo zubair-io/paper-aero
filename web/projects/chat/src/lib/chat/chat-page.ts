@@ -96,6 +96,7 @@ const PAGES: Readonly<Record<string, string>> = {
     '[class.beside]': 'beside()',
     '[class.along]': 'along()',
     '[class.docked]': 'docked()',
+    '[class.carrying]': "talking() && overlay() !== 'talk'",
     '[class.minding]': "overlay() === 'mind' && !along()",
     '[attr.role]': "places.host.at === '/' ? 'main' : null",
   },
@@ -170,6 +171,9 @@ export class PaperAero {
   });
   /** Talking in a narrow window: below the conversation, in the place of the box. */
   protected readonly docked = computed(() => this.overlay() === 'talk' && !this.along());
+  /** A talk goes on under the pages you open from it. */
+  protected readonly talking = signal(false);
+  private before: string | null = null;
   protected readonly showsConversation = computed(
     () => this.overlay() === null || this.beside() || this.along() || this.docked(),
   );
@@ -210,6 +214,14 @@ export class PaperAero {
       destroyed.onDestroy(() => heights.disconnect());
     });
     effect(() => this.opened.emit(this.showing()));
+    effect(() => {
+      const page = this.overlay();
+      const { before } = this;
+      this.before = page;
+      if (page || !untracked(this.talking)) return;
+      if (before === 'talk') this.talking.set(false);
+      else void this.router.navigate(this.places.to('talk'), { replaceUrl: true });
+    });
     afterRenderEffect(() => {
       this.lines();
       this.beside();
@@ -287,7 +299,10 @@ export class PaperAero {
 
   protected async edit(id: string): Promise<void> {
     const entry = await this.conversation.takeBack(id);
-    if (entry) this.composer().putBack(entry.message.text, entry.files);
+    if (!entry) return;
+    this.composer().putBack(entry.message.text, entry.files);
+    // The box is under the talk in a narrow window.
+    if (this.docked()) void this.router.navigate(this.places.to());
   }
 
   /** Half a card changes nothing, or the list appearing could push a card out and bring itself back forever. */

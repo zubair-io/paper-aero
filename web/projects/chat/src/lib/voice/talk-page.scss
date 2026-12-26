@@ -4,118 +4,134 @@
 }
 section {
   --under: var(--panel);
+  --inset: var(--edge);
   display: flex;
   flex-direction: column;
   height: 100%;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-bottom: calc(env(safe-area-inset-bottom) + 20px);
+  padding: 0 var(--inset) calc(env(safe-area-inset-bottom) + 10px);
 }
-aero-close {
-  display: contents;
-}
-h2,
-.bar,
 .words,
-.foot {
-  width: 100%;
-  max-width: calc(var(--column) + 2 * var(--edge));
-  margin: 0 auto;
-  padding: 0 var(--edge);
-}
-h2 {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding-block: 14px 8px;
-  padding-inline-end: 60px;
-  font: var(--transit-title-font);
-}
-i {
-  flex: none;
-  width: 22px;
-  height: 22px;
-  border: 4px solid var(--transit-ink-1);
-  border-radius: 50%;
-}
 .bar {
-  margin-bottom: 12px;
-
-  b {
-    display: block;
-    height: 4px;
-    min-width: 4px;
-    border-radius: 2px;
-    background: var(--accent-fill);
-    transition: width var(--transit-move);
-  }
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--column);
+  margin-inline: auto;
 }
 .words {
-  /* The same height whatever is said, so the conversation above stays where it is. */
-  height: 105px;
+  display: flex;
   overflow-y: auto;
-  font: 300 27px / 35px var(--transit-sans-family);
+  overscroll-behavior: contain;
+  /* The same height whatever is said, so the conversation above stays where it is. */
+  height: 140px;
   overflow-wrap: anywhere;
 
+  > div {
+    width: 100%;
+    margin: auto 0;
+    padding-block: 16px;
+  }
   p {
-    margin: 0;
-  }
-  .heard {
-    color: var(--transit-ink-2);
-  }
-  /* What it answers now matters more where there's room for only one of them. */
-  .past {
-    display: none;
-  }
-  .about {
     max-width: 44ch;
+    margin: 8px 0 0;
     color: var(--transit-ink-2);
     font: var(--transit-body-font);
   }
+  .lead {
+    max-width: none;
+    margin: 0;
+    color: var(--transit-ink-1);
+    font: 300 27px / 35px var(--transit-sans-family);
+  }
+  .yours {
+    color: var(--transit-ink-2);
+  }
+  .note {
+    margin-top: 12px;
+    color: var(--transit-ink-3);
+    font: var(--transit-caption-font);
+
+    a {
+      margin-inline-start: 0.4em;
+      color: inherit;
+    }
+  }
 }
-.foot {
-  padding-top: 14px;
+[data-mood='off'],
+[data-mood='waking'] {
+  .words {
+    height: auto;
+    min-height: 140px;
+  }
 }
-.problem {
-  margin: 0 0 12px;
-  font: var(--transit-body-font);
+/* As tall as the box for writing, and level with it when they stand side by side. */
+.bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+
+  a {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    min-height: 48px;
+    color: inherit;
+    text-decoration: none;
+  }
+}
+.doing {
+  flex: 1;
+  min-width: 0;
+
+  h2,
+  p {
+    margin: 0;
+  }
+  h2 {
+    font: var(--transit-label-font);
+    font-variant-numeric: tabular-nums;
+  }
+  p {
+    margin-top: 2px;
+    color: var(--transit-ink-3);
+    font: var(--transit-caption-font);
+  }
+  a & p {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 button {
+  flex: none;
   min-height: 48px;
   padding: 0 24px;
   border-radius: var(--transit-radius-pill);
-  background: var(--yours);
   font: var(--transit-label-font);
+}
+.end {
+  margin-inline-start: auto;
+  background: var(--yours);
 }
 .go {
   background: var(--accent-fill);
   color: #fff;
 }
-.buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
 .instead {
-  padding: 0 12px;
-  background: none;
-}
-.note {
-  min-height: 1lh;
-  margin: 12px 0 0;
-  color: var(--transit-ink-3);
-  font: var(--transit-caption-font);
-
-  a {
-    margin-inline-start: 0.4em;
-    color: inherit;
-  }
+  margin-top: 16px;
+  background: var(--yours);
 }
 
-[data-mood='listening'] i,
-[data-mood='hearing'] i,
-[data-mood='speaking'] i {
-  border-color: var(--accent-fill);
+i {
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 3px solid var(--accent-fill);
+  border-radius: 50%;
 }
 [data-mood='hearing'] i,
 [data-mood='speaking'] i {
@@ -124,11 +140,16 @@ button {
 [data-mood='speaking'] i {
   animation: speak 0.7s ease-in-out infinite alternate;
 }
-[data-mood='waking'] i,
 [data-mood='thinking'] i {
   border-color: var(--transit-ink-4);
   border-top-color: var(--accent-fill);
   animation: turn 1.1s linear infinite;
+}
+/* A ring that closes as things arrive. */
+[data-mood='waking'] i {
+  border: 0;
+  background: conic-gradient(var(--accent-fill) calc(var(--arrived, 0) * 1%), var(--transit-ink-4) 0);
+  mask: radial-gradient(closest-side, transparent 62%, #000 66%);
 }
 @keyframes speak {
   to {
@@ -141,29 +162,41 @@ button {
   }
 }
 
-/* Beside the conversation it has the whole height, and the words are what you look at. */
+/* Beside the conversation it has the whole height, and the words stand in the middle of it. */
 :host(.side) {
   section {
-    padding-bottom: calc(env(safe-area-inset-bottom) + 24px);
-  }
-  h2,
-  .bar,
-  .words,
-  .foot {
-    padding-inline: clamp(var(--edge), 9%, 44px);
-  }
-  h2 {
-    padding-block: calc(env(safe-area-inset-top) + 56px) 16px;
-    font: var(--transit-display-s-font);
-    letter-spacing: var(--transit-display-s-tracking);
+    --inset: clamp(24px, 8%, 36px);
+    padding-top: env(safe-area-inset-top);
   }
   .words {
-    flex: 1 0 105px;
+    flex: 1;
     height: auto;
+    min-height: 0;
+  }
+  .lead {
     font: 300 32px / 40px var(--transit-sans-family);
   }
-  .past {
-    display: block;
-    margin-bottom: 24px;
+  .words p:not(.lead, .note) {
+    margin-top: 16px;
+  }
+}
+/* Under another page it's one line, so you always see that it listens. */
+:host(.small) section {
+  justify-content: center;
+  padding-block: 0 env(safe-area-inset-bottom);
+
+  .bar {
+    max-width: calc(var(--column) - 2 * var(--edge));
+  }
+}
+@container aero (min-width: 900px) {
+  :host(.side) {
+    section {
+      padding-bottom: 24px;
+    }
+    .lead {
+      font: var(--transit-display-s-font);
+      letter-spacing: var(--transit-display-s-tracking);
+    }
   }
 }

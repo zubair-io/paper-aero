@@ -1,7 +1,7 @@
 :host {
   position: absolute;
   z-index: 3;
-  inset: 0;
+  inset: 0 0 var(--talk-line, 0px);
 }
 .scrim {
   position: absolute;

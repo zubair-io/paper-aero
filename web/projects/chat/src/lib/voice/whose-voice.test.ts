@@ -17,28 +17,28 @@ test('Eve speaks at once when nothing is being said', () => {
   const { eve, whose, line } = setUp();
   whose.eveIsHere(eve, false);
   expect(whose.speaker).toBe(eve);
-  expect(line()).toBe('Speaking as Eve');
+  expect(line()).toBe('Eve’s voice');
 });
 
 test('Eve waits for the end of an answer, and the line says so', () => {
   const { device, eve, whose, line } = setUp();
   whose.eveIsHere(eve, true);
   expect(whose.speaker).toBe(device);
-  expect(line()).toBe('Speaking with this device’s own voice. Eve speaks from the next answer.');
+  expect(line()).toBe('This device’s own voice. Eve speaks from the next answer.');
   expect(whose.choose()).toBe(eve);
-  expect(line()).toBe('Speaking as Eve');
+  expect(line()).toBe('Eve’s voice');
 });
 
 test('names the voice that is heard while Eve turns too slow and recovers', () => {
   const { device, eve, whose, line } = setUp();
   whose.eveIsHere(eve, false);
   eve.isTooSlow = true;
-  expect(line()).toBe('Speaking as Eve');
+  expect(line()).toBe('Eve’s voice');
   expect(whose.choose()).toBe(device);
-  expect(line()).toBe('Speaking with this device’s own voice. Eve is too slow here.');
+  expect(line()).toBe('This device’s own voice. Eve is too slow here.');
   eve.isTooSlow = false;
   expect(whose.choose()).toBe(eve);
-  expect(line()).toBe('Speaking as Eve');
+  expect(line()).toBe('Eve’s voice');
 });
 
 test('goes back to the device’s voice when Eve breaks, and says a thing only once', () => {
@@ -47,8 +47,5 @@ test('goes back to the device’s voice when Eve breaks, and says a thing only o
   whose.withoutEve('Eve stopped working here.');
   whose.withoutEve('Eve stopped working here.');
   expect(whose.speaker).toBe(device);
-  expect(lines.slice(-2)).toEqual([
-    'Speaking as Eve',
-    'Speaking with this device’s own voice. Eve stopped working here.',
-  ]);
+  expect(lines.slice(-2)).toEqual(['Eve’s voice', 'This device’s own voice. Eve stopped working here.']);
 });

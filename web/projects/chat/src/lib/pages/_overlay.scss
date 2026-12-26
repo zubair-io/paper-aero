@@ -1,7 +1,7 @@
 :host {
   position: absolute;
   z-index: 5;
-  inset: 0;
+  inset: 0 0 var(--talk-line, 0px);
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--transit-base);
