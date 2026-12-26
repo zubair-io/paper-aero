@@ -60,6 +60,7 @@ const SAYS_IT_IS_SET =
   /\b(set|sets|setting|start\w*|schedul\w*|cancel\w*|remov\w*|clear\w*|mov(e|ed|ing)|chang\w*|turn\w* off)\b[^.?!\n]{0,80}\b(timer|reminder|alarm)s?\b|\b(timer|reminder|alarm)s?\b[^.?!\n]{0,80}\b(set|started|scheduled|cancell?ed|gone|removed|cleared|moved|changed)\b|\bI(['’]ll| will) remind you\b/i;
 const NOT_SET = 'You called neither set_later nor cancel_later, so nothing was set, changed or cancelled. If they want that, call it now. If they don’t, answer again without saying that it is.';
 const RETRY_AFTER_MS = [1_000, 4_000];
+const NOTHING_SAID = 'The model had nothing to say.';
 /** A short message that only tells it to do something. Once that is said and done, more words only repeat it. */
 const isOneAsk = (text: string) => !text.includes('?') && text.length < 160 && text.trim().split(/[.!]\s+|\n+/).length <= 2;
 /** What a model sends after using a tool when it has already said everything. Never shown. */
@@ -212,7 +213,9 @@ export class Chat {
 
     for (let round = 0; ; round++) {
       let raw = '';
+      let seen = false;
       const before = working.text;
+      const says = () => Boolean(readHeader(raw, true, known)?.body.trim());
       const show = (complete: boolean) => {
         const header = readHeader(raw, complete, known);
         if (!header || !header.body) return;
@@ -226,9 +229,11 @@ export class Chat {
           this.announce({ type: 'message', message });
         }
         this.write(working, before && `${before}\n\n`, header.body);
+        seen ||= Boolean(header.body.trim());
       };
-      const reply = await this.withRetries(abort.signal, () => raw.length > 0, () =>
-        this.desk.ask(choice, {
+      const reply = await this.withRetries(abort.signal, () => seen, () => {
+        raw = '';
+        return this.desk.ask(choice, {
           purpose: 'chat',
           priority: NOW,
           signal: abort.signal,
@@ -242,13 +247,14 @@ export class Chat {
           },
         }).then((reply) => {
           if (reply.cut && !raw.trim()) throw new Unreadable();
+          if (!reply.cut && !reply.toolCalls.length && !says() && !before.trim() && !fallback) throw new ModelError(NOTHING_SAID, true);
           return reply;
         }).catch((error: unknown): Reply => {
           // What it said stands, and following up does what it promised.
-          if (error instanceof Unreadable && raw.trim()) return { toolCalls: [], tokensIn: 0, tokensOut: 0 };
+          if (error instanceof Unreadable && (says() || (before.trim() && raw.trim()))) return { toolCalls: [], tokensIn: 0, tokensOut: 0 };
           throw error;
-        }),
-      );
+        });
+      });
       if (!this.working.has(run.id)) return;
       if (reply.cut) raw += RAN_OUT;
       show(true);
@@ -298,7 +304,7 @@ export class Chat {
       this.announce({ type: 'message', message: this.store.message(message)! });
       this.write(working, '', fallback);
     }
-    if (!working.text.trim()) throw new ModelError('The model had nothing to say.', true);
+    if (!working.text.trim()) throw new ModelError(NOTHING_SAID, true);
     const answer = working.text.slice(lookingUp.length).trim();
     if (lookingUp && answer) working.text = [repeated ? '' : withoutPromise(lookingUp), answer].filter(Boolean).join('\n\n');
     // Whatever it said about starting isn't true yet, and the question is what they need to see.
@@ -628,7 +634,7 @@ export class Chat {
     }
   }
 
-  /** Retries only while nothing has been said, so words on screen are never taken back. */
+  /** Retries only while they have seen nothing of it, so words on screen are never taken back. */
   private async withRetries<T>(signal: AbortSignal, spoken: () => boolean, attempt: () => Promise<T>): Promise<T> {
     for (let tries = 0; ; tries++) {
       try {
