@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// The same steps in the GPUI app and in the web Chat, each with a home of its own that check.sh started.
@@ -51,12 +52,11 @@ final class SideBySideUITests: XCTestCase {
     app.keyboards.keys["space"].firstMatch.tap()
     write("typed 6 keys in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
     note("typed keys arrive, starting with a capital", waitForValue(box, "Hello "), said(box))
-    app.typeText("teh ")
+    type("teh ")
     Thread.sleep(forTimeInterval: 1)
     write("after typing teh and a space: \(said(box))")
     keep("\(name)-3-typed")
-    app.typeText("weather 👋🏽 café")
-    write("with an emoji and an accent: \(said(box))")
+    if isWeb { app.typeText("weather 👋🏽 café") }
 
     let height = box.exists ? box.frame.midY / app.frame.height : 0.57
     let word = app.coordinate(withNormalizedOffset: CGVector(dx: isWeb ? 0.2 : 0.11, dy: height))
@@ -75,11 +75,16 @@ final class SideBySideUITests: XCTestCase {
     Thread.sleep(forTimeInterval: 2)
     write("after copying the first word and pasting it at the end: \(said(box))")
     keep("\(name)-6-pasted")
+    UIPasteboard.general.string = " weather 👋🏽 café"
+    end.press(forDuration: 1.2)
+    if item("Paste").waitForExistence(timeout: 5) { item("Paste").tap() }
+    Thread.sleep(forTimeInterval: 2)
+    write("after pasting an emoji and an accent: \(said(box))")
     word.press(forDuration: 1.2)
     if item("Select All").waitForExistence(timeout: 5) { item("Select All").tap() }
     Thread.sleep(forTimeInterval: 1)
     keep("\(name)-6-select-all")
-    app.typeText("Hello from the phone")
+    type("Hello from the phone")
     write("in the box before sending: \(said(box))")
 
     let send = app.buttons["Send"]
@@ -102,12 +107,10 @@ final class SideBySideUITests: XCTestCase {
       return true
     }
 
-    for number in 1...7 {
-      if !keys.exists { inBox.tap() }
-      app.typeText("Message number \(number), long enough to take more than a single line on a phone like this one.")
-      if send.waitForExistence(timeout: 5) { send.tap() }
-      Thread.sleep(forTimeInterval: 1.5)
-    }
+    for number in 1...7 { post("Message number \(number), long enough to take more than a single line on a phone like this one.") }
+    Thread.sleep(forTimeInterval: 4)
+    if !keys.exists { inBox.tap() }
+    Thread.sleep(forTimeInterval: 2)
     keep("\(name)-8-many")
     let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
     let above = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
@@ -135,6 +138,24 @@ final class SideBySideUITests: XCTestCase {
 
   private func said(_ box: XCUIElement) -> String {
     box.exists ? "“\(box.value ?? "nothing")”" : "(the box is gone)"
+  }
+
+  /// With real keys: XCTest types only into what says it has the focus, and GPUI's box doesn't.
+  private func type(_ words: String) {
+    if isWeb { return app.typeText(words) }
+    for letter in words { letter == " " ? app.keyboards.keys["space"].firstMatch.tap() : press(String(letter)) }
+  }
+
+  /// Says something from elsewhere, as another device would.
+  private func post(_ words: String) {
+    var request = URLRequest(url: URL(string: "http://localhost:8795/api/messages")!)
+    request.httpMethod = "POST"
+    request.setValue("http://localhost:8795", forHTTPHeaderField: "Origin")
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = try? JSONSerialization.data(withJSONObject: ["id": UUID().uuidString.lowercased(), "place": "main", "text": words, "files": [String](), "tz": "UTC"] as [String: Any])
+    let isDone = expectation(description: words)
+    URLSession.shared.dataTask(with: request) { _, _, _ in isDone.fulfill() }.resume()
+    wait(for: [isDone], timeout: 10)
   }
 
   private func press(_ label: String) {

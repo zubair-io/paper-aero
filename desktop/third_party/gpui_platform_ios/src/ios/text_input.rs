@@ -477,7 +477,7 @@ define_class!(
             let count = bounds.len();
             let rectangles = bounds.into_iter().enumerate().map(|(index, bounds)| {
                     let this = SelectionRect::alloc(self.mtm()).set_ivars(SelectionRectIvars {
-                        rect: native_rect(bounds),
+                        rect: self.native_rect(bounds),
                         contains_start: index == 0,
                         contains_end: index + 1 == count,
                     });
@@ -489,8 +489,10 @@ define_class!(
         }
         #[unsafe(method_id(closestPositionToPoint:))]
         fn closest_position(&self, point: CGPoint) -> Option<Retained<UITextPosition>> {
+            let origin = self.frame().origin;
+            let point = gpui::point(px((point.x + origin.x) as f32), px((point.y + origin.y) as f32));
             self.with_handler(|handler| {
-                let offset = handler.character_index_for_point(gpui::point(px(point.x as f32), px(point.y as f32)))?;
+                let offset = handler.character_index_for_point(point)?;
                 allowed_range(handler, &(offset..offset)).then_some(offset)
             }).flatten()
                 .map(|offset| self.new_position(offset))
@@ -512,9 +514,9 @@ define_class!(
         }
         #[unsafe(method_id(textInputView))]
         fn text_input_view(&self) -> Retained<UIView> {
-            // GPUI's bounds and hit testing use the rendering view's coordinate space,
-            // not the hidden responder's one-point frame.
-            self.superview().unwrap_or_else(|| self.retain().into_super())
+            // Paper Aero: itself, because UIKit draws the caret in here. `native_rect` and
+            // `closestPositionToPoint` go between its coordinates and GPUI's.
+            self.retain().into_super()
         }
     }
 
@@ -669,7 +671,16 @@ impl TextInputView {
             handler.bounds_for_range(range)
         })
         .flatten()
-        .map(native_rect)
+        .map(|bounds| self.native_rect(bounds))
+    }
+
+    /// GPUI's bounds, in the window, as seen from this view.
+    fn native_rect(&self, bounds: gpui::Bounds<gpui::Pixels>) -> CGRect {
+        let mut rect = native_rect(bounds);
+        let origin = self.frame().origin;
+        rect.origin.x -= origin.x;
+        rect.origin.y -= origin.y;
+        rect
     }
 
     fn character_range(&self, offset: usize) -> Option<Retained<UITextRange>> {
