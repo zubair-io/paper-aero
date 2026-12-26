@@ -53,6 +53,8 @@ const MOST_PAST = 5_000;
 const PACKED = 'refs/heads/paper-aero-now';
 /** Beside the copy: which installed packages were put in it. They go when the folder is filled anew. */
 export const PACKAGES = 'packages';
+/** Beside the copy: what its folder is being filled with. When it's there and nobody is at it, that was cut off halfway. */
+const FILLING = 'filling';
 const GENERATED = new Set(['node_modules', '.build', 'dist', 'target']);
 const RUNS_BY_ITSELF = /(^|\/)(\.github\/|\.gitlab-ci|\.husky\/|\.vscode\/|\.idea\/|\.envrc$|\.gitattributes$|\.gitmodules$|package\.json$|Makefile$|Dockerfile|build\.rs$|\.npmrc$|bunfig\.toml$|conftest\.py$|setup\.py$|[^/]+\.(xcodeproj|xcscheme)(\/|$))/i;
 
@@ -63,6 +65,8 @@ const IS_TEST = /(^|\/)(tests?|specs?|__tests__|e2e)\/|[._-](test|spec)s?\.[^/]+
  * settings tell it to, so git here never trusts anything a worker could have written.
  */
 export class Copy {
+  private filling: Promise<void> | null = null;
+
   constructor(
     private readonly project: Project,
     readonly history: string,
@@ -75,10 +79,10 @@ export class Copy {
    * commit, or from how the folder is now when it isn't a repository. Files that were never committed, such as keys, don't come along.
    */
   async open(): Promise<void> {
-    if (existsSync(join(this.history, 'ready'))) return;
+    if (existsSync(join(this.history, 'ready'))) return this.mend();
     await startHistory(this.project, this.history);
-    const start = (await this.startReview()) ?? (await this.head());
-    await this.startFrom(start, null);
+    const start = await this.startReview();
+    await this.startFrom(start ? await this.bring(start) : await this.head(), null);
     writeFileSync(join(this.history, 'ready'), '');
   }
 
@@ -128,7 +132,7 @@ export class Copy {
     const now = await this.head();
     if (now === base || now === commit) return false;
     if (review.link) return true;
-    return git(['--git-dir', this.history, 'merge-tree', '--write-tree', '--name-only', '--no-messages', now, commit]).then(() => false, () => true);
+    return (await this.mergedWith(now, commit)).clashes.length > 0;
   }
 
   /** Opens a pull request with exactly the commit that was made for it, or adds it to the one that is open. */
@@ -256,22 +260,45 @@ export class Copy {
     const { tree } = await this.tree(base);
     const mine = await this.git(['commit-tree', tree, '-p', base, '-m', 'As it was'], { env: NOBODY });
     const next = await this.head();
-    const { out } = await run(['--git-dir', this.history, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', next, mine], { okay: [0, 1] });
-    const [merged, ...clashes] = out.split('\0').filter(Boolean);
-    await this.startFrom(next, merged!);
-    return [...new Set(clashes)];
+    const { tree: merged, clashes } = await this.mergedWith(next, mine);
+    await this.startFrom(next, merged);
+    return clashes;
   }
 
-  /** Fills the folder from a commit, or from a tree that is on its way to one. */
+  /** Both together, and the files that they changed differently. */
+  private async mergedWith(theirs: string, mine: string): Promise<{ tree: string; clashes: string[] }> {
+    const { out, err } = await run(['--git-dir', this.history, 'merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', theirs, mine], { okay: [0, 1] });
+    const [tree, ...clashes] = out.split('\0').filter(Boolean);
+    // Git says 1 for a clash, and also for a commit it hasn't got.
+    if (!tree) throw new Error(err.trim() || 'Git couldn’t put the two together.');
+    return { tree, clashes: [...new Set(clashes)] };
+  }
+
+  /** Fills the folder from a commit, or from a tree that is on its way to one. Nothing goes before it's sure that what comes is there. */
   private async startFrom(base: string, tree: string | null): Promise<void> {
+    const env = { GIT_INDEX_FILE: join(this.history, 'fill') };
+    await this.git(['read-tree', tree ?? base], { env });
+    writeFileSync(join(this.history, FILLING), JSON.stringify({ base, tree }));
+    this.filling = this.fill(base, env).finally(() => (this.filling = null));
+    await this.filling;
+  }
+
+  private async fill(base: string, env: { GIT_INDEX_FILE: string }): Promise<void> {
     for (const name of readdirSync(this.place)) if (name !== '.tmp') rmSync(join(this.place, name), { recursive: true, force: true });
     rmSync(join(this.history, PACKAGES), { force: true });
-    const index = join(this.history, 'fill');
-    const env = { GIT_INDEX_FILE: index };
-    await this.git(['read-tree', tree ?? base], { env });
     await this.git(['--work-tree', this.place, 'checkout-index', '--all', '--force', '--quiet'], { env });
-    rmSync(index, { force: true });
     await this.git(['update-ref', 'refs/paper-aero/base', base]);
+    rmSync(env.GIT_INDEX_FILE, { force: true });
+    rmSync(join(this.history, FILLING), { force: true });
+  }
+
+  /** Finishes filling the folder when that was cut off, so that files which aren't back yet are never taken for deleted ones. */
+  private async mend(): Promise<void> {
+    if (this.filling) return this.filling;
+    const at = join(this.history, FILLING);
+    if (!existsSync(at)) return;
+    const { base, tree } = JSON.parse(readFileSync(at, 'utf8')) as { base: string; tree: string | null };
+    await this.startFrom(base, tree);
   }
 
   private async tree(base: string): Promise<{ tree: string; left: string[] }> {
@@ -295,12 +322,24 @@ export class Copy {
   }
 
   /** The commit the copy was made from. */
-  base(): Promise<string> {
+  async base(): Promise<string> {
+    await this.mend();
     return this.git(['rev-parse', 'refs/paper-aero/base']);
   }
 
   /** The newest of what this work builds on. */
-  private head(): Promise<string> {
+  private async head(): Promise<string> {
+    return this.bring(await this.newest());
+  }
+
+  /** Makes sure a commit of the project is in the history too. A project without all of its own history shares nothing by itself. */
+  private async bring(commit: string): Promise<string> {
+    const isHere = await this.git(['cat-file', '-e', `${commit}^{commit}`]).then(() => true, () => false);
+    if (!isHere) await this.git(['-c', 'protocol.version=2', 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', '--update-shallow', this.project.record?.history ?? this.project.path, commit]);
+    return commit;
+  }
+
+  private async newest(): Promise<string> {
     const { review } = this;
     if (review) return fetchBranch(this.project.path, review.link ? review.branch : review.main);
     if (this.project.record) return this.project.record.now();
@@ -340,7 +379,7 @@ export class Mirror {
       await startHistory(this.project, this.history);
       writeFileSync(join(this.history, 'ready'), '');
     }
-    await this.git(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', this.project.record?.history ?? this.project.path, '+HEAD:refs/heads/theirs']);
+    await this.git(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--update-shallow', this.project.record?.history ?? this.project.path, '+HEAD:refs/heads/theirs']);
     const last = await this.git(['rev-parse', '--verify', '--quiet', PACKED]).catch(() => '');
     const theirs = await this.git(['rev-list', `--max-count=${MOST_KNOWN}`, 'refs/heads/theirs']);
     return [last, ...theirs.split('\n')].filter(Boolean);

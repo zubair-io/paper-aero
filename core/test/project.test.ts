@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Capability } from '../src/capability.ts';
 import type { Turn } from '../src/model.ts';
@@ -189,6 +189,36 @@ describe.skipIf(!probe)('working on a project', () => {
     expect(await copy.catchUp()).toEqual([]);
     expect(existsSync(join(copy.place, 'large.bin'))).toBe(true);
     expect(await copy.changedIn((await copy.offer('New', ''))!.commit)).toEqual(['new.ts']);
+  });
+
+  test('filling its folder can be cut off, and is finished before anything is offered', async () => {
+    const at = project();
+    const copies = folder();
+    const make = () => new Copy(projectAt(at)!, join(copies, 'history'), join(copies, 'place'));
+    const copy = make();
+    mkdirSync(copy.place);
+    await copy.open();
+    const all = await copy.paths();
+    const base = git(at, 'rev-parse', 'HEAD');
+    for (const next of [copy, make()]) {
+      writeFileSync(join(copy.history, 'filling'), JSON.stringify({ base, tree: null }));
+      for (const path of all) rmSync(join(copy.place, path));
+      expect(await next.offer('Nothing', '')).toBeNull();
+      expect(all.every((path) => existsSync(join(copy.place, path)))).toBe(true);
+    }
+  });
+
+  test('a project whose newest commit is missing leaves the folder as it is', async () => {
+    const at = project();
+    const copies = folder();
+    const copy = new Copy(projectAt(at)!, join(copies, 'history'), join(copies, 'place'));
+    mkdirSync(copy.place);
+    await copy.open();
+    writeFileSync(join(copy.place, 'new.ts'), 'export {};\n');
+    const before = readdirSync(copy.place);
+    writeFileSync(join(at, '.git', git(at, 'symbolic-ref', 'HEAD')), `${'1'.repeat(40)}\n`);
+    await expect(copy.catchUp()).rejects.toThrow();
+    expect(readdirSync(copy.place)).toEqual(before);
   });
 
   test('files of the project that can’t be read back stay as they were', async () => {

@@ -85,6 +85,17 @@ function project(address = 'https://github.com/ada/calculator.git', files: Recor
   return { at, bare, elsewhere, sent, on: (branch: string, path: string) => git(bare, 'show', `${branch}:${path}`) };
 }
 
+/** The same project in a folder that was cloned without its older history. */
+function shallow() {
+  const all = project();
+  all.elsewhere('more.ts', 'export {};\n');
+  const at = realpathSync(folder());
+  git(at, 'clone', '-q', '--depth', '1', `file://${all.bare}`, '.');
+  for (const [key, value] of [['user.name', 'Ada'], ['user.email', 'ada@example.com'], ['remote.origin.url', 'https://github.com/ada/calculator.git'], [`url.${all.bare}.insteadOf`, 'https://github.com/ada/calculator.git']] as const) git(at, 'config', key, value);
+  expect(git(at, 'rev-parse', '--is-shallow-repository')).toBe('true');
+  return { ...all, at };
+}
+
 test('a pull request is only promised where there can be one', () => {
   for (const [remote, says] of [['github.com/ada/calculator', 'opens a pull request with it'], ['gitlab.example.com/ada/calculator', 'opens a merge request with it'], ['code.example/ada/calculator', 'there can’t be a pull request'], [null, 'there can’t be a pull request']] as const) {
     expect(describeShop('calculator', [], 'linux', undefined, false, remote).summary).toContain(says);
@@ -154,14 +165,15 @@ describe.skipIf(!probe)('work that ends in a pull request', () => {
     expect(sent()).toHaveLength(2);
   });
 
-  test('a main that moved doesn’t matter unless it clashes, and then the worker sorts it out first', async () => {
-    const one = open();
+  test.each([['a whole one', project], ['one without its older history', shallow]])('a main that moved doesn’t matter unless it clashes, and then the worker sorts it out first: %s', async (_, make) => {
+    const one = open(make());
     await one.fix();
     const first = (await one.ask())!;
     one.elsewhere('other.ts', 'export const one = 2;\n');
     expect((await one.go(first.input)).said).toContain('/pull/1');
+    expect(git(one.bare, 'diff', '--name-only', `main...${one.sent()[0]}`)).toBe('add.ts');
 
-    const two = open();
+    const two = open(make());
     await two.fix();
     const second = (await two.ask())!;
     two.elsewhere('add.ts', 'export const add = (a: number, b: number) => a - b - 0;\n');
@@ -172,6 +184,18 @@ describe.skipIf(!probe)('work that ends in a pull request', () => {
     await two.use('write_file', { path: 'add.ts', text: 'export const add = (a: number, b: number) => a + b - 0;\n' });
     expect((await two.go((await two.ask())!.input)).said).toContain('/pull/2');
     expect(git(two.bare, 'diff', '--name-only', `main...${two.sent()[0]}`)).toBe('add.ts');
+  });
+
+  test('a folder without its older history that is behind starts from the newest main too', async () => {
+    const theirs = shallow();
+    theirs.elsewhere('other.ts', 'export const one = 111;\n');
+    const { shop, worker, use, fix, ask, go } = open(theirs);
+    expect(await use('read_file', { path: 'other.ts' })).toContain('111');
+    await fix();
+    const tried = await shop.tryOut!(worker, (await shop.pack!(worker, await shop.known!(worker)))!, 'cat add.ts other.ts', new AbortController().signal);
+    expect(tried).toContain('a + b');
+    expect(tried).toContain('111');
+    expect((await go((await ask())!.input)).said).toContain('/pull/1');
   });
 
   test('what would have an effect before anybody looked at it is asked about', async () => {
