@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Capability } from '../src/capability.ts';
 import type { Turn } from '../src/model.ts';
-import { projectAt } from '../src/project.ts';
+import { Copy, projectAt } from '../src/project.ts';
 import { describeWorker, type Worker } from '../src/workers.ts';
 import { workshop } from '../src/workshop.ts';
 import { call, cleanUp, folder, has, openWith, scripted } from './help.ts';
@@ -83,7 +83,7 @@ describe.skipIf(!probe)('working on a project', () => {
     await use('change_file', { path: 'src/add.ts', old: 'a - b', new: 'a + b' });
     expect(await use('run', { command: 'bun check.ts; mkdir out; echo x > out/built' })).toBe('It worked.\nright');
     const asked = (await ask())!;
-    expect(asked.question).toBe('Put this change to 1 file in ' + projectAt(at)!.name + '?');
+    expect(asked.question).toBe('Save this change to 1 file in ' + projectAt(at)!.name + '?');
     expect(asked.detail).toContain('+export const add = (a: number, b: number) => a + b;');
     expect(asked.detail).not.toContain('out/built');
     expect(git(at, 'status', '--porcelain')).toBe('');
@@ -132,9 +132,107 @@ describe.skipIf(!probe)('working on a project', () => {
     git(at, 'commit', '-qm', 'Photos');
     const { use, ask } = open(at);
     await use('run', { command: 'echo dump > b.raw; rm c.raw; cp a.raw new.raw; echo x > src/more.ts' });
-    expect((await ask())!.mind).toContain('It changes or takes away files that aren’t text, and what is in them now isn’t shown here: b.raw, c.raw');
+    expect((await ask())!.mind).toContain('It changes or takes away files that aren’t text or are over 10 MB, and what is in them now isn’t shown here: b.raw, c.raw');
     await use('run', { command: 'git --version; cp a.raw b.raw; printf "\\001\\000\\001\\002" > b.raw; printf "\\002\\000\\001\\002" > c.raw' });
     expect((await ask())!.mind.join()).not.toContain('aren’t text');
+  });
+
+  test('large files of the project stay when something else changes, and only new ones are left out', async () => {
+    const at = project();
+    const large = 'one line of many\n'.repeat(700_000);
+    ['kept.bin', 'changed.txt', 'gone.txt'].forEach((name) => writeFileSync(join(at, name), large));
+    writeFileSync(join(at, 'grown.txt'), 'small');
+    writeFileSync(join(at, '.gitattributes'), '*.txt diff\n');
+    git(at, 'add', '-A');
+    git(at, 'commit', '-qm', 'Large files');
+    const { use, ask, yes } = open(at);
+    await use('run', { command: 'true' });
+    expect(await ask()).toBeNull();
+
+    await use('change_file', { path: 'src/add.ts', old: 'a - b', new: 'a + b' });
+    const small = (await ask())!;
+    expect(small.question).toContain('this change to 1 file');
+    expect(small.mind.join()).not.toContain('kept.bin');
+
+    await use('run', { command: 'echo more >> changed.txt; rm gone.txt; cp kept.bin grown.txt; cp kept.bin new.bin' });
+    const asked = (await ask())!;
+    expect(asked.question).toContain('4 files');
+    expect(asked.detail!.length).toBeLessThan(5_000);
+    expect(asked.mind.join('\n')).toContain('over 10 MB, and what is in them now isn’t shown here: changed.txt, gone.txt, grown.txt');
+    expect(asked.mind.join('\n')).toContain('Left out. new.bin: over 10 MB');
+    await yes(asked.input);
+    expect(readFileSync(join(at, 'kept.bin'), 'utf8') === large).toBe(true);
+    expect(readFileSync(join(at, 'changed.txt'), 'utf8') === `${large}more\n`).toBe(true);
+    expect(readFileSync(join(at, 'grown.txt'), 'utf8') === large).toBe(true);
+    expect([existsSync(join(at, 'gone.txt')), existsSync(join(at, 'new.bin'))]).toEqual([false, false]);
+    expect(git(at, 'status', '--porcelain')).toBe('');
+  });
+
+  test('large files stay when the project moved on, and go along to another computer', async () => {
+    const at = project();
+    writeFileSync(join(at, 'large.bin'), new Uint8Array(11_000_000));
+    git(at, 'add', '-A');
+    git(at, 'commit', '-qm', 'Large file');
+    const base = git(at, 'rev-parse', 'HEAD');
+    const copies = folder();
+    const copy = new Copy(projectAt(at)!, join(copies, 'history'), join(copies, 'place'));
+    mkdirSync(copy.place);
+    await copy.open();
+    writeFileSync(join(copy.place, 'new.ts'), 'export {};\n');
+    const pack = (await copy.pack([base]))!;
+    expect(pack.bundle.length).toBeLessThan(5_000);
+    expect(await copy.paths(pack.commit)).toContain('large.bin');
+
+    writeFileSync(join(at, 'other.ts'), 'export {};\n');
+    git(at, 'add', '-A');
+    git(at, 'commit', '-qm', 'Other');
+    expect(await copy.catchUp()).toEqual([]);
+    expect(existsSync(join(copy.place, 'large.bin'))).toBe(true);
+    expect(await copy.changedIn((await copy.offer('New', ''))!.commit)).toEqual(['new.ts']);
+  });
+
+  test('filling its folder can be cut off, and is finished before anything is offered', async () => {
+    const at = project();
+    const copies = folder();
+    const make = () => new Copy(projectAt(at)!, join(copies, 'history'), join(copies, 'place'));
+    const copy = make();
+    mkdirSync(copy.place);
+    await copy.open();
+    const all = await copy.paths();
+    const base = git(at, 'rev-parse', 'HEAD');
+    for (const next of [copy, make()]) {
+      writeFileSync(join(copy.history, 'filling'), JSON.stringify({ base, tree: null }));
+      for (const path of all) rmSync(join(copy.place, path));
+      expect(await next.offer('Nothing', '')).toBeNull();
+      expect(all.every((path) => existsSync(join(copy.place, path)))).toBe(true);
+    }
+  });
+
+  test('a project whose newest commit is missing leaves the folder as it is', async () => {
+    const at = project();
+    const copies = folder();
+    const copy = new Copy(projectAt(at)!, join(copies, 'history'), join(copies, 'place'));
+    mkdirSync(copy.place);
+    await copy.open();
+    writeFileSync(join(copy.place, 'new.ts'), 'export {};\n');
+    const before = readdirSync(copy.place);
+    writeFileSync(join(at, '.git', git(at, 'symbolic-ref', 'HEAD')), `${'1'.repeat(40)}\n`);
+    await expect(copy.catchUp()).rejects.toThrow();
+    expect(readdirSync(copy.place)).toEqual(before);
+  });
+
+  test('files of the project that can’t be read back stay as they were', async () => {
+    const at = project();
+    mkdirSync(join(at, '.tmp'));
+    mkdirSync(join(at, 'docs'));
+    for (const path of ['.tmp/kept', 'two\nlines', 'docs/a.md']) writeFileSync(join(at, path), 'x');
+    git(at, 'add', '-A');
+    git(at, 'commit', '-qm', 'Odd names');
+    const { use, ask } = open(at);
+    await use('run', { command: 'echo a > a.txt; rm -r docs; ln -s /etc docs' });
+    const asked = (await ask())!;
+    expect(asked.question).toContain('1 file');
+    expect(asked.mind.join()).toContain('docs: a link that leads out of the project');
   });
 
   test('what was never committed stays behind, and nothing of the project can be reached from the copy', async () => {
@@ -286,7 +384,7 @@ describe.skipIf(!probe)('saying yes', () => {
 
   test('the work waits, a model can’t say yes, and a plain yes puts it in once', async () => {
     const { at, home, waiting } = await start();
-    expect(waiting()).toMatchObject({ state: 'needs_you', summary: 'It adds now.', approval: { yes: 'Put it in' } });
+    expect(waiting()).toMatchObject({ state: 'needs_you', summary: 'It adds now.', approval: { yes: 'Save changes' } });
     expect(JSON.stringify(waiting())).not.toContain('commit');
     expect(home.workers.detailOf(waiting().id, waiting().approval!.id)).toContain('a + b');
     home.say('I think I approve of that, tell it.');
@@ -303,8 +401,8 @@ describe.skipIf(!probe)('saying yes', () => {
     await home.idle();
     expect(added(at)).toBe(true);
     expect(waiting()).toMatchObject({ state: 'done', approval: null, summary: 'It adds now.' });
-    expect(waiting().basis).toContain('It’s in');
-    expect(describeWorker(waiting())).toMatch(/which counts over the short version: "It’s in /);
+    expect(waiting().basis).toContain('Saved in');
+    expect(describeWorker(waiting())).toMatch(/which counts over the short version: "Saved in /);
     expect(git(at, 'log', '--format=%s')).toBe('Fix adding\nStart');
   });
 
@@ -340,7 +438,7 @@ describe.skipIf(!probe)('saying yes', () => {
     await two.home.idle();
     expect(added(two.at)).toBe(false);
     expect(two.waiting()).toMatchObject({ state: 'done' });
-    expect(two.waiting().basis).toContain('nothing went in');
+    expect(two.waiting().basis).toContain('You said not now');
   });
 
   test('a yes after news came in between doesn’t count for the question before it', async () => {

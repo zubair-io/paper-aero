@@ -20,7 +20,7 @@ afterEach(() => {
 
 const owner: Device = { id: 'mac', mayConnect: true };
 const program: Device = { id: 'program', mayConnect: false };
-const REMOTE = 'git@github.com:ada/calculator.git';
+const REMOTE = 'git@code.example:ada/calculator.git';
 
 const git = (at: string, ...args: string[]) => {
   const { success, stdout, stderr } = Bun.spawnSync(['git', '-C', at, '-c', 'user.name=Ada', '-c', 'user.email=ada@example.com', ...args]);
@@ -107,7 +107,7 @@ describe('another computer', () => {
     const place = open([calculator, repository('notes')]);
     // Shared only after it was added here.
     git(calculator, 'remote', 'add', 'origin', REMOTE);
-    const there = other(place.home, [repository('calc', 'https://ada:fake@github.com/Ada/calculator'), repository('notes')]);
+    const there = other(place.home, [repository('calc', 'https://ada:fake@code.example/Ada/calculator'), repository('notes')]);
     const id = await letIn(place, there);
     const { projects } = await place.all();
     expect(projects.map(({ places }) => places.map(({ computer }) => computer))).toEqual([['home', id], ['home'], [id]]);
@@ -218,7 +218,7 @@ describe.skipIf(!canShut())('work on another computer', () => {
     expect(ask.detail).toContain('+echo $(($1 + $2))');
     expect(readFileSync(join(at, 'sum.sh'), 'utf8')).toContain('-');
     const after = (await shop!.afterYes!(ask.input, context())) as After;
-    expect(after.said).toContain('It’s in calculator, on main');
+    expect(after.said).toContain('Saved in calculator, on main');
     expect(readFileSync(join(at, 'sum.sh'), 'utf8')).toContain('+');
   });
 

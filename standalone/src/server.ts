@@ -32,6 +32,8 @@ export interface Parts {
   webFolder: string;
 }
 
+const THIS_COMPUTER: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+
 /** Paper Aero as an app of its own: one owner, passkeys, and its own pages around the core. */
 export function createServer({ home, auth, entry, origin, phones, webFolder }: Parts) {
   const remove = (id: string, current: string): Response => {
@@ -40,9 +42,11 @@ export function createServer({ home, auth, entry, origin, phones, webFolder }: P
     return new Response(null, { status: 204, headers: id === current ? { 'set-cookie': auth!.cookie(null) } : {} });
   };
   return async (request: Request): Promise<Response> => {
-    const { pathname } = new URL(request.url);
+    const { pathname, hostname } = new URL(request.url);
+    // Any website can point a name of its own at this computer. Without sign-in, the name is all that tells it apart.
+    if (entry === 'anyone' && !THIS_COMPUTER.has(hostname)) return refusal('Paper Aero only answers at localhost here.', 403);
     if (pathname === '/.well-known/paper-aero.json') return Response.json(entry === 'passkey' ? { ...PLACES, connect: '/connect' } : PLACES);
-    if (!pathname.startsWith(API)) return page(webFolder, pathname);
+    if (!pathname.startsWith(API)) return page(webFolder, pathname, request.headers.get('if-none-match'));
     if (request.method !== 'GET' && request.headers.get('origin') !== origin && !isFromAnApp(request)) {
       return refusal("That request didn't come from Paper Aero.", 403);
     }
@@ -159,7 +163,8 @@ async function passkeys(auth: Auth, request: Request, key: string): Promise<Resp
   }
 }
 
-async function page(folder: string, path: string): Promise<Response> {
+/** `known` is the version the browser has, by the ETag it was sent with. */
+async function page(folder: string, path: string, known: string | null): Promise<Response> {
   const wanted = normalize(path).replace(/^(\.\.[/\\])+/, '');
   const asset = Bun.file(join(folder, wanted));
   const isAsset = wanted !== '/' && (await asset.exists());
@@ -168,9 +173,10 @@ async function page(folder: string, path: string): Promise<Response> {
     return new Response('Not found', { status: 404, headers: SAFETY_HEADERS });
   }
   const hashed = isAsset && /-[A-Z0-9]{8}\.\w+$/.test(wanted);
-  return new Response(file, {
-    headers: { ...SAFETY_HEADERS, 'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache' },
-  });
+  const etag = `"${file.size.toString(36)}-${file.lastModified.toString(36)}"`;
+  const headers = { ...SAFETY_HEADERS, etag, 'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache' };
+  // A proxy that compresses the file marks its version as weak.
+  return known?.replace(/^W\//, '') === etag ? new Response(null, { status: 304, headers }) : new Response(file, { headers });
 }
 
 function refusal(error: string, status: number): Response {
