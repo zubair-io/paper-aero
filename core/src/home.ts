@@ -18,6 +18,9 @@ import { Notes } from './notes.ts';
 import { Notices, type Notice, type Why } from './notices.ts';
 import { making } from './making.ts';
 import { Plugins } from './plugins.ts';
+import { github } from './github.ts';
+import { gitlab } from './gitlab.ts';
+import type { TaskProvider } from './tasks.ts';
 import type { WayOutOptions } from './way-out.ts';
 import { Projects, type ProjectsOptions } from './projects.ts';
 import type { ProgramOptions } from './program.ts';
@@ -47,6 +50,8 @@ export interface HomeOptions {
   projects?: ProjectsOptions;
   /** Other harnesses that can do the steps of work on a project, for the person to pick from. */
   harnesses?: OtherHarness[];
+  /** Where the person can keep their tasks, to pick from. GitLab and GitHub when left out. */
+  taskProviders?: TaskProvider[];
   /** What to call this computer. */
   computer?: string;
   /** Decides when workers run and keeps the time for what is set for later. Only for an app that already has something that does. */
@@ -93,7 +98,7 @@ export interface Home extends Handler {
 }
 
 /** One person's Paper Aero: a conversation, what it knows, and the workers beside it. */
-export function openHome({ folder, connections, secret, capabilities = [], programs, makesPlugins = false, reach, projects: work, harnesses = [], computer = nameHere(), connect, download, retryAfter, patienceMs, runner, notify, seen, news: newsOptions, confirm }: HomeOptions): Home {
+export function openHome({ folder, connections, secret, capabilities = [], programs, makesPlugins = false, reach, projects: work, harnesses = [], taskProviders = [gitlab, github], computer = nameHere(), connect, download, retryAfter, patienceMs, runner, notify, seen, news: newsOptions, confirm }: HomeOptions): Home {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const store = new Store(openDatabase(join(folder, 'paper-aero.sqlite')));
   const lock = new Lock(secret);
@@ -123,7 +128,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
     retryAfter?.[0],
   );
   const levels = new Levels(store.db);
-  const plugins = new Plugins(store.db, lock, programs, levels, join(folder, 'made'), reach);
+  const plugins = new Plugins(store.db, lock, programs, levels, join(folder, 'made'), reach, taskProviders);
   const makers = makesPlugins ? making(join(folder, 'making'), plugins) : null;
   const computers: Computers = new Computers(store.db, () => {
     projects.refresh();

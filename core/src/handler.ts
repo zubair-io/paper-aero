@@ -304,6 +304,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
         project,
         projects: projects.names(),
         plugins: plugins.all(project).map((plugin) => ({ ...plugin, url: may ? plugin.url : '' })),
+        tasks: plugins.tasks(project, may),
         mayConnect: may,
         makes: makesPlugins,
         programs: may ? plugins.toConnect() : [],
@@ -316,6 +317,10 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
         await plugins.addProgram(words(body['program']));
         return answer();
       }
+      if (body['tasks'] !== undefined) {
+        await plugins.addTasks({ kind: words(body['tasks']), url: address(body['url']), key: words(body['key'] ?? '').trim() });
+        return answer();
+      }
       const plugin = { name: line(body['name']).slice(0, 40), about: about(body['about']), url: address(body['url']), key: words(body['key'] ?? '').trim() || null };
       return answer(await plugins.connect(plugin, body['back'] === undefined ? null : wayBack(body['back'], request)));
     }
@@ -325,13 +330,18 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       await plugins.signedIn({ state: words(body['state']), code: said('code'), iss: said('iss'), error: said('error'), says: said('says') });
       return answer();
     }
+    if (key === 'PUT /plugins/tasks') {
+      const { plugin, url: link } = await json(request);
+      await plugins.keepTasksIn(plugin === null ? null : identifier(plugin), link === undefined || link === null ? null : address(link), project);
+      return answer();
+    }
     const one = /^(GET|PATCH|DELETE|POST|PUT) \/plugins\/([^/]+)(\/look|\/rule|\/on|\/sign-in|\/key|\/version|\/code)?$/.exec(key);
     if (!one) throw new Bad('There is nothing here.', 404);
     const id = identifier(one[2]);
     const how = `${one[1]}${one[3] ?? ''}`;
     if (how === 'GET/code') return Response.json({ code: plugins.codeOf(id, Number(url.searchParams.get('version'))) });
     if (how === 'DELETE') plugins.remove(id);
-    else if (how === 'PUT/key') plugins.setKey(id, words((await json(request))['key']).trim());
+    else if (how === 'PUT/key') await plugins.setKey(id, words((await json(request))['key']).trim());
     else if (how === 'PUT/version') plugins.useVersion(id, Number((await json(request))['version']));
     else if (how === 'POST/look') await plugins.look(id);
     else if (how === 'POST/sign-in') return answer(await plugins.signInAgain(id, wayBack((await json(request))['back'], request)));

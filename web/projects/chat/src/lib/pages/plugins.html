@@ -19,16 +19,74 @@
         </p>
       }
     }
+    @if (all.mayConnect && (all.tasks.providers.length || keepers().length)) {
+      <section aria-label="Your tasks">
+        <h2>Your tasks</h2>
+        @if (keepers().length) {
+          <label class="where">
+            Kept in
+            <select #kept [disabled]="busy()" (change)="keepTasksIn(kept.value)">
+              @if (all.project) {
+                <option value="" [selected]="!all.tasks.isOwn">Same: {{ placeOf(all.tasks.general) }}</option>
+              } @else {
+                <option value="" [selected]="!all.tasks.pick">Nowhere yet</option>
+              }
+              @for (each of keepers(); track each.id) {
+                <option
+                  [value]="each.id"
+                  [selected]="(!all.project || all.tasks.isOwn) && all.tasks.pick?.plugin === each.id"
+                >
+                  {{ each.name }}
+                </option>
+              }
+            </select>
+          </label>
+          @if (!all.project || all.tasks.isOwn) {
+            @if (all.tasks.pick; as pick) {
+              <form (submit)="$event.preventDefault(); keepTasksIn(pick.plugin, link.value)">
+                <label>
+                  <span>Link to the project they’re in</span>
+                  <input #link type="url" required autocomplete="off" [value]="pick.url" />
+                </label>
+                <button type="submit" [disabled]="busy()">Save the link</button>
+              </form>
+            }
+          }
+          <p class="quiet explain">
+            Ask in Chat what is still to do, or to note a task, and it goes here. Looking goes ahead by
+            itself. Adding or changing something asks you first, until you set that below.
+          </p>
+        } @else {
+          <p class="quiet explain">
+            Say where you keep your tasks and issues, and Chat can look them up, add new ones and close them
+            there.
+          </p>
+        }
+        @if (isAboutTasks() && problem(); as words) {
+          <p role="alert">{{ words }}</p>
+        }
+        @if (!all.project && provider()) {
+          @if (keepers().length) {
+            <details>
+              <summary>Connect another place</summary>
+              <ng-container [ngTemplateOutlet]="tasksForm" [ngTemplateOutletContext]="{ $implicit: all }" />
+            </details>
+          } @else {
+            <ng-container [ngTemplateOutlet]="tasksForm" [ngTemplateOutletContext]="{ $implicit: all }" />
+          }
+        }
+      </section>
+    }
     @if (!all.plugins.length) {
       <p class="quiet explain">
-        A plug-in lets workers use something else you have, like a calendar or a list of tasks. Anything that
-        speaks MCP at a web address can be one.
+        A plug-in lets workers use something else you have, like a calendar. Anything that speaks MCP at a web
+        address can be one.
       </p>
     }
     @if (all.makes && !all.project) {
       <p class="quiet explain">
-        You can also ask for a new one in the conversation, such as “make a plug-in for train times”. A worker
-        makes it, and you see what it can reach before it’s added.
+        You can also ask for a new plug-in in the conversation, such as “make a plug-in for train times”. A
+        worker makes it, and you see what it can reach before it’s added.
       </p>
     }
     @for (plugin of all.plugins; track plugin.id) {
@@ -171,6 +229,12 @@
               }
             } @else {
               <p class="address">{{ plugin.url }}</p>
+              @if (plugin.tasks) {
+                <ng-container
+                  [ngTemplateOutlet]="keyForm"
+                  [ngTemplateOutletContext]="{ $implicit: plugin }"
+                />
+              }
             }
             <div class="buttons">
               @if (!plugin.made) {
@@ -215,7 +279,7 @@
       </section>
     }
     @if (all.mayConnect && all.project) {
-      @if (problem(); as words) {
+      @if (!isAboutTasks() && problem(); as words) {
         <p role="alert">{{ words }}</p>
       }
     } @else if (all.mayConnect) {
@@ -239,7 +303,7 @@
             <input name="key" type="password" autocomplete="off" />
           </label>
           <button type="submit" class="go" [disabled]="busy()">{{ busy() ? 'Looking…' : 'Connect' }}</button>
-          @if (problem(); as words) {
+          @if (!isAboutTasks() && problem(); as words) {
             <p role="alert">{{ words }}</p>
           }
         </form>
@@ -251,7 +315,7 @@
       </section>
     } @else {
       <p class="quiet explain">Plug-ins can’t be connected from this app.</p>
-      @if (problem(); as words) {
+      @if (!isAboutTasks() && problem(); as words) {
         <p role="alert">{{ words }}</p>
       }
     }
@@ -261,6 +325,33 @@
     <p role="alert">{{ problem() }}</p>
   }
 </section>
+
+<ng-template #tasksForm let-all>
+  @if (provider(); as chosen) {
+    <form #form class="stack" (submit)="$event.preventDefault(); addTasks(form)">
+      <label>
+        <span>Where</span>
+        <select #kind name="tasks" (change)="choose(kind.value)">
+          @for (each of all.tasks.providers; track each.id) {
+            <option [value]="each.id" [selected]="each.id === chosen.id">{{ each.name }}</option>
+          }
+        </select>
+      </label>
+      <label>
+        <span>Link to the project</span>
+        <input name="url" type="url" required autocomplete="off" [placeholder]="chosen.example" />
+      </label>
+      <label>
+        <span>Access token</span>
+        <input name="key" type="password" required autocomplete="off" />
+      </label>
+      <p class="quiet explain">{{ chosen.keyHelp }}</p>
+      <button type="submit" class="go" [disabled]="busy()">
+        {{ busy() ? 'Looking…' : 'Connect ' + chosen.name }}
+      </button>
+    </form>
+  }
+</ng-template>
 
 <ng-template #keyForm let-plugin>
   <form #form (submit)="$event.preventDefault(); key(plugin, form)">
