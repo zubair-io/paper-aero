@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Job, Lent, LentProject, Order } from './computers.ts';
 import { nameHere, systemHere } from './here.ts';
-import { projectAt, remoteOf } from './project.ts';
+import { Folders, RECORDS, remoteFor } from './folders.ts';
 import { NO_WALLS } from './projects.ts';
 import type { Worker } from './workers.ts';
 import { canShut, carryOut, toolsHere, workshop, type Shop } from './workshop.ts';
@@ -20,13 +20,12 @@ export interface LendOptions {
   retryMs?: number;
 }
 
-
 /** What a home is told of these folders, with what is wrong with one in `why`. */
-export const offeredFrom = (folders: string[]): LentProject[] =>
+export const offeredFrom = (folders: string[], known: Folders): LentProject[] =>
   folders.map((folder) => {
-    const project = projectAt(folder);
-    const why = !existsSync(folder) ? 'Its folder isn’t there now.' : project ? null : 'Its folder isn’t the top of a git repository with a commit in it.';
-    return { folder, name: project?.name ?? folder.split(/[/\\]/).at(-1)!, remote: project && remoteOf(project.path), works: canShut() && why === null, why: why ?? (canShut() ? null : NO_WALLS) };
+    const project = known.at(folder);
+    const why = !existsSync(folder) ? 'Its folder isn’t there now.' : project?.path === folder ? null : 'Its folder isn’t a git repository with a commit in it any more. Remove it and add it again.';
+    return { folder, name: project?.name ?? folder.split(/[/\\]/).at(-1)!, remote: project && remoteFor(project), works: canShut() && why === null, why: why ?? (canShut() ? null : NO_WALLS) };
   });
 
 const RETRY_MS = 3_000;
@@ -38,6 +37,7 @@ class Ended extends Error {}
 /** Lets a home on another computer have work done in folders here. It's this side that connects, and this side that shuts commands in. */
 export function lend({ call, folders, copies, name = nameHere(), tell = () => {}, retryMs = RETRY_MS }: LendOptions): { close: () => void; done: Promise<void> } {
   const closing = new AbortController();
+  const known = new Folders(join(copies, RECORDS));
   const shops = new Map<string, Shop>();
   const doing = new Map<string, AbortController>();
   /** Finished, and not handed over yet. */
@@ -49,16 +49,18 @@ export function lend({ call, folders, copies, name = nameHere(), tell = () => {}
     works: canShut(),
     why: canShut() ? null : NO_WALLS,
     tools: toolsHere(),
-    projects: offeredFrom(folders()),
+    projects: offeredFrom(folders(), known),
   });
 
   const shopAt = (folder: string): Shop => {
-    const project = folders().includes(folder) ? projectAt(folder) : null;
+    const project = folders().includes(folder) ? known.at(folder) : null;
     if (!project) throw new Error('That folder isn’t one that was picked on this computer.');
-    const known = shops.get(folder) ?? workshop({ folder: join(copies, new Bun.CryptoHasher('sha256').update(folder).digest('hex').slice(0, 16)), project });
-    if (!known) throw new Error(NO_WALLS);
-    shops.set(folder, known);
-    return known;
+    // It can have become a git repository since, or stopped being one.
+    const key = JSON.stringify([folder, Boolean(project.record)]);
+    const shop = shops.get(key) ?? workshop({ folder: join(copies, new Bun.CryptoHasher('sha256').update(folder).digest('hex').slice(0, 16)), project });
+    if (!shop) throw new Error(NO_WALLS);
+    shops.set(key, shop);
+    return shop;
   };
 
   const handOver = async (id: string) => {

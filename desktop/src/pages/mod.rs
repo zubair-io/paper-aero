@@ -1,4 +1,5 @@
 //! Pages that open on top of the conversation: a worker's work, notes, connections, models and search.
+mod add_folder;
 mod connections;
 mod models;
 mod notes;
@@ -9,15 +10,18 @@ use crate::chat::Chat;
 use crate::exchange::Exchange;
 use crate::lending::Lending;
 use crate::models::ModelChoices;
+use crate::select::ring;
 use crate::theme::{LIGHT, Theme};
 use gpui::{
-    AnyElement, AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
-    Role, ScrollHandle, SharedString, Subscription, Window, actions, div, prelude::*, px,
+    AnyElement, AnyView, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, KeyBinding, Role, ScrollHandle, SharedString, Stateful, Subscription, Window,
+    actions, div, prelude::*, px,
 };
 
 actions!(pages, [Close, OpenSearch, NextStop, PreviousStop]);
 
 pub use crate::exchange::COLUMN;
+pub use add_folder::{Look, Taker};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Page {
@@ -54,6 +58,34 @@ pub struct OpenPage {
     /// What holds everything the keyboard can reach in it.
     pub focus: FocusHandle,
     _going: Subscription,
+}
+
+fn quiet(theme: &Theme, words: impl Into<SharedString>) -> Div {
+    div()
+        .text_size(px(15.0))
+        .line_height(px(21.0))
+        .text_color(theme.ink_3)
+        .child(words.into())
+}
+
+fn button(theme: &Theme, id: String, words: impl Into<SharedString>) -> Stateful<Div> {
+    let ink = theme.ink;
+    ring(div().id(SharedString::from(id)), theme)
+        .role(Role::Button)
+        .tab_index(0)
+        .min_h(px(44.0))
+        .mx(px(-8.0))
+        .px(px(6.0))
+        .rounded(px(6.0))
+        .flex()
+        .flex_none()
+        .items_center()
+        .cursor_pointer()
+        .text_size(px(13.0))
+        .font_weight(FontWeight::BOLD)
+        .text_color(theme.ink_2)
+        .hover(move |button| button.text_color(ink))
+        .child(words.into())
 }
 
 pub fn bind_keys(cx: &mut App) {

@@ -2,7 +2,8 @@ import { constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { copyFile, mkdir, readdir, readlink, rm, symlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { PACKAGES, quietly, type Project } from './project.ts';
+import { quietly } from './git.ts';
+import { historyOf, PACKAGES, type Project } from './project.ts';
 
 /** Where a copy keeps what Rust and Node need. Nothing in `.tmp` is ever part of a change. */
 const TOOLS = '.tmp/tools';
@@ -158,13 +159,13 @@ function recordIn(beside: string): { stamp: string; folders: string[] } | null {
 }
 
 async function planFor(project: Project, compilers: Found): Promise<Plan> {
-  const paths = (await output(['-C', project.path, 'ls-tree', '-r', '-z', '--name-only', 'HEAD'])).split('\0').filter(Boolean);
+  const paths = (await output([...historyOf(project), 'ls-tree', '-r', '-z', '--name-only', 'HEAD'])).split('\0').filter(Boolean);
   const inCommit = (folder: string) => paths.some((path) => path.startsWith(`${folder}/`));
   const folders = paths
     .filter((path) => basename(path) === 'package.json')
     .map((path) => join(dirname(path), DOWNLOADED))
     .filter((folder) => !inCommit(folder) && isOwnFolder(project.path, folder));
-  const locks = await Promise.all(paths.filter((path) => basename(path) === 'Cargo.lock').map((path) => output(['-C', project.path, 'show', `HEAD:${path}`])));
+  const locks = await Promise.all(paths.filter((path) => basename(path) === 'Cargo.lock').map((path) => output([...historyOf(project), 'show', `HEAD:${path}`])));
   const items: Item[] = [...folders.map((folder): Item => ({ from: join(project.path, folder), to: folder, as: 'packages' })), ...(await cratesIn(locks))];
   const metal = locks.length ? await findMetal() : null;
   const parts = [items.map(({ from }) => from), folders.map((folder) => marksOf(join(project.path, folder))), compilers, metal];

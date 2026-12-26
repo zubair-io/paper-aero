@@ -1,11 +1,18 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { ask, AS_THEY_ARE, git, ignoredIn, keep, NOBODY, readEntry, run, treeOf, type Entry, type Options } from './git.ts';
+import type { FolderRecord } from './record.ts';
 
-/** A git repository on this computer that workers may change, each in a copy of its own. */
+/** A folder on this computer that workers may change, each in a copy of its own. */
 export interface Project {
   name: string;
   path: string;
+  /** For a folder that isn't a git repository: the history kept of it, outside it. */
+  record?: FolderRecord;
 }
+
+/** How to point git at a project's own history. */
+export const historyOf = ({ path, record }: Project): string[] => (record ? ['--git-dir', record.history] : ['-C', path]);
 
 export interface Offer {
   /** Exactly what would go in. The yes is for this commit and no other. */
@@ -43,12 +50,6 @@ const RUNS_BY_ITSELF = /(^|\/)(\.github\/|\.gitlab-ci|\.husky\/|\.vscode\/|\.ide
 
 const IS_TEST = /(^|\/)(tests?|specs?|__tests__|e2e)\/|[._-](test|spec)s?\.[^/]+$|(^|\/)test_[^/]+$|Tests?\.\w+$/;
 
-interface Entry {
-  mode: string;
-  sha: string;
-  path: string;
-}
-
 /**
  * The history of one worker's copy. It's kept beside the worker's folder, never in it: git runs what a repository's own
  * settings tell it to, so git here never trusts anything a worker could have written.
@@ -60,7 +61,7 @@ export class Copy {
     readonly place: string,
   ) {}
 
-  /** Makes the copy the first time, from the last commit. Files that were never committed, such as keys, don't come along. */
+  /** Makes the copy the first time, from the last commit, or from how the folder is now when it isn't a repository. Files that were never committed, such as keys, don't come along. */
   async open(): Promise<void> {
     if (existsSync(join(this.history, 'ready'))) return;
     await startHistory(this.project, this.history);
@@ -111,6 +112,7 @@ export class Copy {
 
   /** Puts in exactly the commit that was shown, only on top of what it was made from. */
   async merge({ commit, base, branch }: Pick<Offer, 'commit' | 'base' | 'branch'>): Promise<Merged> {
+    if (this.project.record) return this.project.record.putIn(this.history, commit, base);
     const theirs = (args: string[]) => git(['-C', this.project.path, '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args], { own: true });
     const now = await this.head();
     const isIn = () => theirs(['merge-base', '--is-ancestor', commit, 'HEAD']).then(() => true, () => false);
@@ -175,31 +177,19 @@ export class Copy {
     const before = (await this.git(['ls-tree', '-r', '-z', base])).split('\0').filter(Boolean).map(readEntry);
     const known = new Set(before.map(({ path }) => path));
     const { files, left } = walk(this.place, known);
-    const ignored = await this.ignored(files.filter((path) => !known.has(path)));
-    const index = join(this.history, 'snapshot');
-    const env = { GIT_INDEX_FILE: index };
-    rmSync(index, { force: true });
-    const entries = before.filter(({ mode }) => mode === '160000').map(({ mode, sha, path }) => `${mode} ${sha}\t${path}`);
+    const ignored = await ignoredIn(this.history, this.place, files.filter((path) => !known.has(path)));
     const kept = files.filter((path) => !ignored.has(path)).map((path) => ({ path, at: join(this.place, path), about: lstatSync(join(this.place, path)) }));
-    for (const { path, at } of kept.filter(({ about }) => about.isSymbolicLink())) {
-      entries.push(`120000 ${await this.git(['hash-object', '-w', '--stdin'], { input: Buffer.from(readlinkSync(at)) })}\t${path}`);
-    }
+    const links = await Promise.all(
+      kept.filter(({ about }) => about.isSymbolicLink()).map(async ({ path, at }) => ({ mode: '120000', sha: await this.git(['hash-object', '-w', '--stdin'], { input: Buffer.from(readlinkSync(at)) }), path })),
+    );
     const plain = kept.filter(({ about }) => about.isFile());
-    if (plain.length) {
-      const shas = (await this.git(['hash-object', '-w', '--no-filters', '--stdin-paths'], { input: Buffer.from(plain.map(({ at }) => `${at}\n`).join('')) })).split('\n');
-      plain.forEach(({ path, about }, i) => entries.push(`${about.mode & 0o111 ? '100755' : '100644'} ${shas[i]}\t${path}`));
-    }
-    await this.git(['update-index', '-z', '--add', '--index-info'], { env, input: Buffer.from(entries.map((entry) => `${entry}\0`).join('')) });
-    const tree = await this.git(['write-tree'], { env });
-    rmSync(index, { force: true });
-    return { tree, left };
-  }
-
-  private async ignored(paths: string[]): Promise<Set<string>> {
-    if (!paths.length) return new Set();
-    const input = Buffer.from(paths.map((path) => `${path}\0`).join(''));
-    const { out } = await run(['--git-dir', this.history, '--work-tree', this.place, 'check-ignore', '--no-index', '-z', '--stdin'], { input, okay: [0, 1], cwd: this.place });
-    return new Set(out.split('\0').filter(Boolean));
+    const shas = await keep(this.history, plain.map(({ at }) => at));
+    const entries = [
+      ...before.filter(({ mode }) => mode === '160000'),
+      ...links,
+      ...plain.map(({ path, about }, i): Entry => ({ mode: about.mode & 0o111 ? '100755' : '100644', sha: shas[i]!, path })),
+    ];
+    return { tree: await treeOf(this.history, entries), left };
   }
 
   /** The commit the copy was made from. */
@@ -208,10 +198,13 @@ export class Copy {
   }
 
   private head(): Promise<string> {
+    if (this.project.record) return this.project.record.now();
     return git(['-C', this.project.path, 'rev-parse', '--verify', 'HEAD^{commit}']);
   }
 
-  private branch(): Promise<string> {
+  /** Empty where there is none to speak of. */
+  private async branch(): Promise<string> {
+    if (this.project.record) return '';
     return git(['-C', this.project.path, 'symbolic-ref', '--short', 'HEAD']).catch(() => '');
   }
 
@@ -241,7 +234,7 @@ export class Mirror {
       await startHistory(this.project, this.history);
       writeFileSync(join(this.history, 'ready'), '');
     }
-    await this.git(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', this.project.path, '+HEAD:refs/heads/theirs']);
+    await this.git(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', this.project.record?.history ?? this.project.path, '+HEAD:refs/heads/theirs']);
     const last = await this.git(['rev-parse', '--verify', '--quiet', PACKED]).catch(() => '');
     const theirs = await this.git(['rev-list', `--max-count=${MOST_KNOWN}`, 'refs/heads/theirs']);
     return [last, ...theirs.split('\n')].filter(Boolean);
@@ -273,37 +266,32 @@ export class Mirror {
 async function startHistory(project: Project, history: string): Promise<void> {
   rmSync(history, { recursive: true, force: true });
   mkdirSync(dirname(history), { recursive: true, mode: 0o700 });
-  await git(['clone', '--quiet', '--bare', '--shared', '--no-tags', project.path, history]);
-  // Files are kept byte for byte, whatever the project says about line endings and filters.
+  await git(['clone', '--quiet', '--bare', '--shared', '--no-tags', project.record?.history ?? project.path, history]);
   mkdirSync(join(history, 'info'), { recursive: true });
-  writeFileSync(join(history, 'info/attributes'), '* -text -eol -ident -filter -working-tree-encoding\n');
+  writeFileSync(join(history, 'info/attributes'), AS_THEY_ARE);
 }
 
 /** Null when the folder isn't the top of a git repository with something in it. */
 export function projectAt(folder: string): Project | null {
   if (!existsSync(folder)) return null;
   const path = realpathSync(folder);
-  const top = Bun.spawnSync(['git', '-C', path, 'rev-parse', '--show-toplevel'], { env: quietly(), stderr: 'ignore' });
-  const head = Bun.spawnSync(['git', '-C', path, 'rev-parse', '--verify', 'HEAD'], { env: quietly(), stdout: 'ignore', stderr: 'ignore' });
-  return top.success && head.success && realpathSync(top.stdout.toString().trim()) === path ? { name: basename(path), path } : null;
+  return topOf(path) === path ? { name: basename(path), path } : null;
+}
+
+/** The top of the git repository that a folder is in, when something was ever committed to it. */
+export function topOf(folder: string): string | null {
+  const top = ask('-C', folder, 'rev-parse', '--show-toplevel');
+  return top && ask('-C', folder, 'rev-parse', '--verify', 'HEAD') ? realpathSync(top) : null;
 }
 
 /** Where a project is shared, without a sign-in someone may have put in the address. Null when it's nowhere, or only on this computer. */
 export function remoteOf(path: string): string | null {
-  const { stdout } = Bun.spawnSync(['git', '-C', path, 'config', '--get', 'remote.origin.url'], { env: quietly(), stderr: 'ignore' });
-  const address = stdout.toString().trim();
+  const address = ask('-C', path, 'config', '--get', 'remote.origin.url') ?? '';
   const [, host, rest] = /^(?:\w+:\/\/(?:[^@/]*@)?|[^@/:]+@)([^/:]+)(?::\d+(?=\/))?[/:](.+)$/.exec(address) ?? [];
   return host && rest ? `${host.toLowerCase()}/${rest.replace(/[?#].*$/, '').replace(/^\/+|\/+$/g, '').replace(/\.git$/, '')}` : null;
 }
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const NOBODY = { GIT_AUTHOR_NAME: 'Paper Aero', GIT_AUTHOR_EMAIL: 'paper-aero@localhost', GIT_COMMITTER_NAME: 'Paper Aero', GIT_COMMITTER_EMAIL: 'paper-aero@localhost' };
-
-function readEntry(line: string): Entry {
-  const [about, path] = [line.slice(0, line.indexOf('\t')), line.slice(line.indexOf('\t') + 1)];
-  const [mode, , sha] = about.split(' ');
-  return { mode: mode!, sha: sha!, path };
-}
 
 /** Everything in the folder that could go in, and what never may, with why it stays behind. */
 function walk(place: string, known: Set<string>): { files: string[]; left: string[] } {
@@ -331,31 +319,4 @@ function walk(place: string, known: Set<string>): { files: string[]; left: strin
   };
   look(place);
   return { files, left };
-}
-
-interface Options {
-  env?: Record<string, string>;
-  input?: Uint8Array;
-  cwd?: string;
-  /** Exit codes that aren't failures. */
-  okay?: number[];
-  /** With the person's own settings: for their name, and for changing their own files the way they set git up to. */
-  own?: boolean;
-}
-
-export function quietly(): Record<string, string> {
-  return { PATH: process.env['PATH'] ?? '/usr/bin:/bin', HOME: process.env['HOME'] ?? '/', LANG: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1' };
-}
-
-async function git(args: string[], options: Options = {}): Promise<string> {
-  const { out } = await run(args, options);
-  return out.replace(/\n$/, '');
-}
-
-async function run(args: string[], { env = {}, input, cwd, okay = [0], own }: Options = {}): Promise<{ out: string }> {
-  const { GIT_CONFIG_GLOBAL: _, GIT_CONFIG_NOSYSTEM: __, ...theirs } = quietly();
-  const child = Bun.spawn(['git', '-c', 'core.protectHFS=true', '-c', 'core.protectNTFS=true', ...args], { env: { ...(own ? theirs : quietly()), ...env }, ...(cwd ? { cwd } : {}), stdin: input ?? 'ignore', stdout: 'pipe', stderr: 'pipe' });
-  const [out, wrong, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  if (!okay.includes(code)) throw new Error(wrong.trim().split('\n').slice(0, 6).join(' ') || `git ${args[0]} failed`);
-  return { out };
 }

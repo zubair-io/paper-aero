@@ -1,20 +1,23 @@
 //! Everything the home is connected to: computers, the projects on them, and data.
+use super::add_folder::{AddFolder, Closed, Look, Taker};
 use super::{Go, Page, sheet};
 use crate::conversation::{Conversation, News};
 use crate::home::Client;
 use crate::lending::{Lending, State};
-use crate::select::ring;
 use crate::sign_in::{self, Place as Typed};
 use crate::theme::{LIGHT, Theme};
 use crate::when::describe_time;
 use gpui::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    PathPromptOptions, Role, SharedString, Stateful, Subscription, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, PathPromptOptions,
+    Role, SharedString, Stateful, Subscription, Window, div, prelude::*, px,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::sync::Arc;
 
 const NOT_READ: &str = "This home couldn’t say what it’s connected to.";
+const TOO_OLD: &str =
+    "This home can’t show what’s in a folder yet. Update Paper Aero there, and then add it.";
 const NOT_CHANGED: &str = "That didn’t work. Try once more.";
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -131,6 +134,36 @@ impl Computer {
     }
 }
 
+struct Adding {
+    view: Entity<AddFolder>,
+    /// It's lent to a home elsewhere, not added to the home on this computer.
+    lent: bool,
+    _closing: Subscription,
+}
+
+/// The home, for a folder on the computer it runs on.
+struct AtHome(Client);
+
+impl Taker for AtHome {
+    fn look(&self, folder: &str, bring: &[String]) -> Result<Look, String> {
+        let body = json!({ "folder": folder, "bring": bring });
+        self.0
+            .ask("POST", "/projects/look", Some(&body), NOT_CHANGED)
+            // What a home from before this was there says.
+            .map_err(|problem| match problem.as_str() {
+                "There is nothing here." => TOO_OLD.into(),
+                _ => problem,
+            })
+    }
+
+    fn add(&self, folder: &str, bring: &[String]) -> Result<(), String> {
+        let body = json!({ "folder": folder, "bring": bring });
+        self.0
+            .ask::<serde_json::Value>("POST", "/projects", Some(&body), NOT_CHANGED)
+            .map(|_| ())
+    }
+}
+
 pub struct ConnectionsPage {
     theme: Theme,
     focus: FocusHandle,
@@ -143,6 +176,8 @@ pub struct ConnectionsPage {
     /// How often the home was asked. An older answer that comes in later is dropped.
     asked: usize,
     problem: Option<String>,
+    /// A folder that was picked, before it's added.
+    adding: Option<Adding>,
     _watching: [Subscription; 2],
 }
 
@@ -180,6 +215,7 @@ impl ConnectionsPage {
             around: None,
             asked: 0,
             problem: None,
+            adding: None,
             _watching: [news, lent],
         };
         page.read(cx);
@@ -249,17 +285,13 @@ impl ConnectionsPage {
         .detach();
     }
 
-    /// Lets someone pick a folder on this computer.
-    fn pick(
-        &mut self,
-        cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, &str, &mut Context<Self>) + 'static,
-    ) {
+    /// Lets someone pick a folder on this computer, and shows what workers would get of it.
+    fn pick(&mut self, lent: bool, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Add".into()),
+            prompt: Some("Choose".into()),
         });
         cx.spawn(async move |page, cx| {
             let Ok(Ok(Some(folders))) = picked.await else {
@@ -269,7 +301,7 @@ impl ConnectionsPage {
                 return;
             };
             let _ = page.update(cx, |page, cx| match folder.to_str() {
-                Some(folder) => then(page, folder, cx),
+                Some(folder) => page.show(folder, lent, cx),
                 None => {
                     page.problem = Some("That folder’s name can’t be used.".into());
                     cx.notify();
@@ -277,6 +309,36 @@ impl ConnectionsPage {
             });
         })
         .detach();
+    }
+
+    fn show(&mut self, folder: &str, lent: bool, cx: &mut Context<Self>) {
+        let taker: Arc<dyn Taker> = match self.lending.read(cx).program() {
+            Some(program) if lent => Arc::new(program),
+            _ => Arc::new(AtHome(self.client.clone())),
+        };
+        let view = cx.new(|cx| AddFolder::new(folder.into(), taker, cx));
+        let closing = cx.subscribe(&view, move |page, _, Closed(added), cx| {
+            page.adding = None;
+            match (*added, lent) {
+                (true, true) => page
+                    .lending
+                    .update(cx, |lending, cx| lending.look_again(cx)),
+                (true, false) => page.read(cx),
+                (false, _) => {}
+            }
+            cx.notify();
+        });
+        self.adding = Some(Adding {
+            view,
+            lent,
+            _closing: closing,
+        });
+        cx.notify();
+    }
+
+    fn adding(&self, lent: bool) -> Option<Entity<AddFolder>> {
+        let adding = self.adding.as_ref().filter(|adding| adding.lent == lent)?;
+        Some(adding.view.clone())
     }
 
     fn add(&mut self, folder: &str, cx: &mut Context<Self>) {
@@ -340,11 +402,7 @@ impl ConnectionsPage {
     }
 
     fn quiet(&self, words: impl Into<SharedString>) -> Div {
-        div()
-            .text_size(px(15.0))
-            .line_height(px(21.0))
-            .text_color(self.theme.ink_3)
-            .child(words.into())
+        super::quiet(&self.theme, words)
     }
 
     fn wrong(&self, words: &str) -> Div {
@@ -370,23 +428,7 @@ impl ConnectionsPage {
     }
 
     fn button(&self, id: String, words: impl Into<SharedString>) -> Stateful<Div> {
-        let ink = self.theme.ink;
-        ring(div().id(SharedString::from(id)), &self.theme)
-            .role(Role::Button)
-            .tab_index(0)
-            .min_h(px(44.0))
-            .mx(px(-8.0))
-            .px(px(6.0))
-            .rounded(px(6.0))
-            .flex()
-            .flex_none()
-            .items_center()
-            .cursor_pointer()
-            .text_size(px(13.0))
-            .font_weight(FontWeight::BOLD)
-            .text_color(self.theme.ink_2)
-            .hover(move |button| button.text_color(ink))
-            .child(words.into())
+        super::button(&self.theme, id, words)
     }
 
     fn render_computer(
@@ -538,13 +580,7 @@ impl ConnectionsPage {
         let add = self
             .button("lend-folder".into(), "Add a folder")
             .text_color(self.theme.accent)
-            .on_click(cx.listener(|page, _, _, cx| {
-                page.pick(cx, |page, folder, cx| {
-                    let folder = folder.to_string();
-                    page.lending
-                        .update(cx, |lending, cx| lending.add(folder, cx))
-                })
-            }));
+            .on_click(cx.listener(|page, _, _, cx| page.pick(true, cx)));
         let stop = self
             .button("stop-lending".into(), "Stop using this computer")
             .on_click(cx.listener(|page, _, _, cx| {
@@ -554,6 +590,7 @@ impl ConnectionsPage {
         Some(
             section
                 .children(folders)
+                .children(self.adding(true))
                 .child(div().flex().gap(px(28.0)).child(add).child(stop)),
         )
     }
@@ -597,10 +634,12 @@ impl ConnectionsPage {
             let pick = self
                 .button("pick".into(), "Add a project")
                 .text_color(self.theme.accent)
-                .on_click(cx.listener(|page, _, _, cx| {
-                    page.pick(cx, |page, folder, cx| page.add(folder, cx))
-                }));
-            return Some(div().flex().child(pick));
+                .on_click(cx.listener(|page, _, _, cx| page.pick(false, cx)));
+            return Some(
+                div()
+                    .children(self.adding(false))
+                    .child(div().flex().child(pick)),
+            );
         }
         let around = self.around.as_ref()?;
         if !around.within {

@@ -1,13 +1,14 @@
 import type { Database } from 'bun:sqlite';
-import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { basename, join, sep } from 'node:path';
 import type { Capability } from './capability.ts';
 import type { Answers, Computers, LentProject, OtherComputer, Task } from './computers.ts';
+import { Folders, remoteFor, repositoriesIn, RECORDS, type Look } from './folders.ts';
 import { asText } from './form.ts';
 import type { Levels } from './levels.ts';
 import { systemHere } from './here.ts';
 import { ModelError, type Tool } from './model.ts';
-import { projectAt, remoteOf } from './project.ts';
+import type { Project } from './project.ts';
 import { hasOwnRole, pickRole, roleIn, type Role } from './roles.ts';
 import type { Worker } from './workers.ts';
 import { asRun, canShut, carryOut, describeShop, isSeveral, SWIFT_SHUT_IN, toolsHere, TOO_OLD, workshop, type Shop } from './workshop.ts';
@@ -74,10 +75,6 @@ const PACKAGES = 'packages ';
 /** How long a command of a worker may run. The first is for a project where nothing was picked. */
 export const MAY_RUN = [2, 10, 30, 60];
 const MINUTE_MS = 60_000;
-const DEEPEST = 3;
-const MOST_LOOKED_AT = 3_000;
-const MOST_FOUND = 300;
-const NOT_LOOKED_IN = new Set(['node_modules', 'dist', 'target', 'build', 'Library']);
 
 /** A computer that doesn't know this yet does without. */
 const unlessTooOld = (error: unknown): null => {
@@ -96,6 +93,8 @@ export class Projects {
   private readonly tried = new Map<string, Tried[]>();
   private readonly last = new Map<string, Map<string, Tried>>();
   private able: Capability[] = [];
+  /** Null when the app around this one has no place for workers to work in. */
+  private readonly folders: Folders | null;
 
   constructor(
     private readonly db: Database,
@@ -104,11 +103,12 @@ export class Projects {
     private readonly name: string,
     private readonly levels: Levels,
   ) {
-    const listed = (options?.listed ?? []).flatMap((folder) => projectAt(folder) ?? []);
+    this.folders = options && new Folders(join(options.copies, RECORDS));
+    const listed = (options?.listed ?? []).flatMap((folder) => this.folders!.addListed(folder) ?? []);
     db.transaction(() => {
       const kept = new Set(listed.map(({ path }) => path));
       this.places(HOME).filter(({ listed, folder }) => listed && !kept.has(folder)).forEach((place) => this.forget(place));
-      listed.forEach(({ path }) => this.enterHere(path, true));
+      listed.forEach((project) => this.enterHere(project, true));
     })();
     this.refresh();
   }
@@ -137,29 +137,27 @@ export class Projects {
   /** Projects in the folders that may be looked in, that aren't there yet. */
   found(): { folder: string; name: string }[] {
     const known = new Set(this.places(HOME).map(({ folder }) => folder));
-    const found: string[] = [];
-    let level = this.parents();
-    let looked = 0;
-    for (let depth = 0; depth <= DEEPEST && level.length; depth++) {
-      const next: string[] = [];
-      for (const folder of level) {
-        if (++looked > MOST_LOOKED_AT || found.length >= MOST_FOUND) break;
-        const inside = foldersIn(folder);
-        // A second working folder of the same repository has a file there instead, and isn't another project.
-        if (inside.includes('.git')) found.push(folder);
-        else next.push(...inside.filter((name) => !name.startsWith('.') && !NOT_LOOKED_IN.has(name)).map((name) => join(folder, name)));
-      }
-      level = next;
-    }
-    return [...new Set(found)].filter((folder) => !known.has(folder)).map((folder) => ({ folder, name: basename(folder) })).sort((a, b) => a.name.localeCompare(b.name));
+    return repositoriesIn(this.parents()).filter((folder) => !known.has(folder)).map((folder) => ({ folder, name: basename(folder) }));
   }
 
-  add(folder: string): void {
-    const path = existsSync(folder) ? realpathSync(folder) : null;
-    if (!path || !this.isAllowed(path)) throw new ProjectProblem('That folder isn’t in a place Paper Aero may look for projects. Name the folder it’s in under PROJECTS_IN in the app’s settings, start the app again, and then add it.');
-    if (projectAt(path)?.path !== path) throw new ProjectProblem('That isn’t the top folder of a git repository with a commit in it, so workers can’t change it.');
-    this.enterHere(path, false);
+  /** What workers would get of a folder, before it's added. */
+  look(folder: string, bring: string[]): Promise<Look> {
+    return this.pickable(folder).look(folder, bring);
+  }
+
+  async add(folder: string, bring: string[] = []): Promise<void> {
+    const folders = this.pickable(folder);
+    const { folder: path } = await folders.look(folder, bring);
+    // It can be the repository around the one that was picked.
+    this.pickable(path);
+    this.enterHere(await folders.add(path, bring), false);
     this.refresh();
+  }
+
+  private pickable(folder: string): Folders {
+    if (!this.folders) throw new ProjectProblem(NOT_ON);
+    if (!existsSync(folder) || !this.isAllowed(realpathSync(folder))) throw new ProjectProblem('That folder isn’t in a place Paper Aero may look for projects. Name the folder it’s in under PROJECTS_IN in the app’s settings, start the app again, and then add it.');
+    return this.folders;
   }
 
   /** What holds for projects that have no pick of their own. */
@@ -230,6 +228,7 @@ export class Projects {
     if (computer !== HOME) throw new ProjectProblem('That folder was picked on the other computer, so it has to be taken away there.');
     if (place.listed) throw new ProjectProblem('That project is in the settings of the app, so it has to be taken out there.');
     this.db.transaction(() => this.forget(place))();
+    this.folders?.remove(place.folder);
     this.refresh();
   }
 
@@ -238,7 +237,10 @@ export class Projects {
     const others = this.computers.all().filter(({ isIn }) => isIn);
     this.db.transaction(() => {
       // Someone may have shared it since it was added, and it's that address another computer is matched by.
-      this.places(HOME).filter(({ folder }) => existsSync(folder)).forEach(({ folder, project }) => this.db.query('UPDATE projects SET remote = ? WHERE id = ?').run(remoteOf(folder), project));
+      this.places(HOME).forEach(({ folder, project }) => {
+        const here = this.folders?.at(folder);
+        if (here) this.db.query('UPDATE projects SET remote = ? WHERE id = ?').run(remoteFor(here), project);
+      });
       const lent = new Set(others.flatMap(({ id, projects }) => projects.map(({ folder }) => keyOf(id, folder))));
       this.places().filter(({ computer, folder }) => computer !== HOME && !lent.has(keyOf(computer, folder))).forEach((place) => this.forget(place));
       others.forEach(({ id, projects }) => projects.forEach((each) => this.enter(id, each)));
@@ -377,8 +379,8 @@ export class Projects {
     return first;
   }
 
-  private enterHere(path: string, listed: boolean): void {
-    this.enter(HOME, { folder: path, name: basename(path), remote: remoteOf(path) }, listed);
+  private enterHere(project: Project, listed: boolean): void {
+    this.enter(HOME, { folder: project.path, name: project.name, remote: remoteFor(project) }, listed);
   }
 
   /** The same remote on another computer is the same project. A second clone on one computer is one of its own. */
@@ -413,15 +415,16 @@ export class Projects {
   }
 
   private shopFor({ project, folder, listed }: Place): Shop | string {
-    if (!this.options) return NOT_ON;
+    if (!this.options || !this.folders) return NOT_ON;
     if (!canShut()) return NO_WALLS;
     if (!existsSync(folder)) return 'Its folder isn’t there now.';
     if (!listed && !this.isAllowed(folder)) return 'Its folder isn’t in a place Paper Aero may use any more.';
-    if (projectAt(folder)?.path !== folder) return 'Its folder isn’t a git repository with a commit in it any more.';
+    const here = this.folders.at(folder);
+    if (here?.path !== folder) return 'Its folder isn’t a git repository with a commit in it any more. Take it off and add it again.';
     const before = this.shops.get(folder);
     if (typeof before === 'object') return before;
     const { name } = this.rows().find(({ id }) => id === project)!;
-    return workshop({ folder: join(this.options.copies, project), project: { name, path: folder }, longestMs: () => this.minutesOf(project) * MINUTE_MS, withPackages: () => this.mayUsePackages(project) })!;
+    return workshop({ folder: join(this.options.copies, project), project: { ...here, name }, longestMs: () => this.minutesOf(project) * MINUTE_MS, withPackages: () => this.mayUsePackages(project) })!;
   }
 
   private isAllowed(path: string): boolean {
@@ -470,13 +473,4 @@ function whyNot(there: OtherComputer | undefined, folder: string): string | null
   const lent = there.projects.find((each) => each.folder === folder);
   if (!lent?.works) return lent?.why ?? 'Its folder was taken away.';
   return there.on ? null : `${there.name} is off.`;
-}
-
-function foldersIn(folder: string): string[] {
-  try {
-    return readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map(({ name }) => name);
-  } catch {
-    // Not every folder may be read.
-    return [];
-  }
 }

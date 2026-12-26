@@ -153,14 +153,28 @@ describe('what is connected', () => {
     home.close();
   });
 
-  test('a folder in a repository, or one without a commit, can’t be added', async () => {
+  test('a folder in a repository adds the repository, and one without a commit is looked at like any other', async () => {
     const within = realpathSync(folder());
     const at = repository(join(within, 'app'));
     mkdirSync(join(at, 'src'));
     mkdirSync(join(within, 'empty'));
     Bun.spawnSync(['git', '-C', join(within, 'empty'), 'init', '-q']);
-    const { ask, home } = open({ within: [within] });
-    for (const folder of [join(at, 'src'), join(within, 'empty')]) expect((await ask('POST', '/projects', { folder })).status).toBe(422);
+    const { ask, all, home } = open({ within: [within] });
+    writeFileSync(join(within, 'empty/.env'), 'KEY=fake-secret-1234');
+    writeFileSync(join(within, 'empty/a.md'), 'a');
+    expect(await (await ask('POST', '/projects/look', { folder: join(at, 'src') })).json()).toMatchObject({ folder: at, repository: { name: 'app' } });
+    expect((await ask('POST', '/projects', { folder: join(at, 'src') })).status).toBe(200);
+    const empty = join(within, 'empty');
+    expect(await (await ask('POST', '/projects/look', { folder: empty })).json()).toMatchObject({ files: 1, leftOut: [{ path: '.env', may: true }] });
+    expect((await ask('POST', '/projects', { folder: empty, bring: 'all' })).status).toBe(400);
+    expect((await all()).projects.map(({ name }) => name)).toEqual(['app']);
+    expect((await ask('POST', '/projects', { folder: empty, bring: ['.env'] })).status).toBe(200);
+    expect((await all()).projects.map(({ name, places }) => [name, places[0]!.works, places[0]!.why])).toEqual([['app', true, null], ['empty', true, null]]);
+    // The repository around a folder is only used when Paper Aero may look there too.
+    const narrow = open({ within: [join(at, 'src')] });
+    expect((await narrow.ask('POST', '/projects', { folder: join(at, 'src') })).status).toBe(422);
+    expect((await narrow.ask('POST', '/projects/look', { folder: within })).status).toBe(422);
+    narrow.home.close();
     home.close();
   });
 

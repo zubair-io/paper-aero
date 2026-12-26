@@ -169,13 +169,22 @@ describe('the program on another computer', () => {
     expect(keys.traded).toBe(0);
   }, 20_000);
 
-  test('only takes the top folder of a repository', async () => {
+  test('says what workers would get of a folder, and takes a repository or any other one', async () => {
     const at = repository('garden');
     mkdirSync(join(at, 'src'));
-    const { run } = program();
-    for (const each of [join(at, 'src'), folder(), '/nowhere']) expect(await run('add', each)).toMatchObject({ code: 1 });
-    await run('add', at);
-    expect((await run('remove', at)).said).toContain('taken away');
+    const papers = folder();
+    writeFileSync(join(papers, 'plan.md'), 'Grow things.\n');
+    writeFileSync(join(papers, '.env'), 'KEY=fake-secret-1234\n');
+    const { data, run, type } = program();
+    expect((await run('look', papers)).said).toMatch(/Workers get 1 file .*\nLeft out:\n {2}\.env {2}looks like a key\n$/);
+    expect(JSON.parse((await type('.env\n', 'look', '--json', '--bring', papers)).said)).toMatchObject({ folder: papers, repository: null, files: 2, leftOut: [] });
     expect((await run('list')).said.trim()).toBe('None yet.');
+    for (const each of [data, '/nowhere', '/']) expect(await run('add', each)).toMatchObject({ code: 1 });
+    expect((await run('add', join(at, 'src'))).said).toContain('garden can be worked on');
+    expect(await type('.env\n', 'add', '--bring', papers)).toMatchObject({ code: 0, said: expect.stringContaining('isn’t in git') });
+    expect(JSON.parse((await run('list', '--json')).said).folders.map(({ folder, why }: { folder: string; why: string | null }) => [folder, why])).toEqual([[at, null], [papers, null]]);
+    for (const each of [at, papers]) expect((await run('remove', each)).said).toContain('taken away');
+    expect((await run('list')).said.trim()).toBe('None yet.');
+    expect((await run('look', papers)).said).toContain('.env');
   }, 20_000);
 });

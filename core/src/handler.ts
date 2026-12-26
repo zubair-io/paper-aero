@@ -12,6 +12,7 @@ import type { News } from './news.ts';
 import type { Notes } from './notes.ts';
 import type { Notices } from './notices.ts';
 import { isRule, PluginProblem, type Plugins } from './plugins.ts';
+import { FolderProblem } from './folders.ts';
 import { ProjectProblem, type Projects } from './projects.ts';
 import { isRole, type Role } from './roles.ts';
 import { MAIN, MissingFile, type Store } from './store.ts';
@@ -105,7 +106,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
         if (error instanceof Bad) return Response.json({ error: error.message }, { status: error.status });
         if (error instanceof MissingFile) return Response.json({ error: error.message, file: error.file }, { status: 409 });
         if (error instanceof UnreadableFile) return Response.json({ error: error.message }, { status: 415 });
-        if (error instanceof PluginProblem || error instanceof ProjectProblem || error instanceof ComputerProblem) return Response.json({ error: error.message }, { status: 422 });
+        if (error instanceof PluginProblem || error instanceof ProjectProblem || error instanceof FolderProblem || error instanceof ComputerProblem) return Response.json({ error: error.message }, { status: 422 });
         if (error instanceof ModelError) return Response.json({ error: error.message }, { status: 502 });
         console.error(`${key} failed:`, error);
         return Response.json({ error: 'Something went wrong on the server.' }, { status: 500 });
@@ -238,7 +239,14 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
     const picked = /^PUT \/projects\/([^/]+)\/(harness|minutes|packages|role)$/.exec(key);
     const general = /^PUT \/everywhere\/(harness|minutes|role)$/.exec(key);
     const computer = /^(POST|DELETE) \/computers\/([^/]+)(\/let-in)?$/.exec(key);
-    if (key === 'POST /projects') projects.add(words((await json(request))['folder']));
+    if (key === 'POST /projects/look') {
+      const { folder, bring } = await json(request);
+      return Response.json(await projects.look(words(folder), asPaths(bring)));
+    }
+    if (key === 'POST /projects') {
+      const { folder, bring } = await json(request);
+      await projects.add(words(folder), asPaths(bring));
+    }
     else if (picked?.[2] === 'packages') projects.share(identifier(picked[1]), (await json(request))['packages'] === true);
     else if ((picked?.[2] ?? general?.[1]) === 'role') {
       const role = asPickedRole(await json(request));
@@ -640,6 +648,13 @@ function identifiers(value: unknown): string[] {
 function words(value: unknown): string {
   if (typeof value !== 'string') throw new Bad("That request didn't make sense.");
   if (value.length > MAX_TEXT) throw new Bad('That is too long to send as a message.', 413);
+  return value;
+}
+
+/** Where things are in a folder, as someone picked them from a list. */
+function asPaths(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 1_000 || !value.every((each) => typeof each === 'string' && each.length <= 4_096)) throw new Bad("That request didn't make sense.");
   return value;
 }
 
