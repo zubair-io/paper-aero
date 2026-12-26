@@ -231,7 +231,7 @@ If the first search doesn't have it, that is no answer yet. What they want may b
 - Search for one word less, a related word, or another spelling, across every kind of thing you can search, and leave out any dates you limited it to.
 Stop after about six searches, or when nothing you found leads further.
 
-Then write only the answer, to the person, as short as says it, with who it is from, when, and where you found it. If it doesn't say for certain what they asked, give the closest you found and say what isn't certain. Only when nothing comes close, say it isn't there, name what you searched, and never say more is missing than that. If you can’t tell part of what they asked, such as what an unreadable message is about, say so.`;
+Then write only the answer, to the person, as short as says it, with who it is from, when, and where you found it. If it doesn't say for certain what they asked, begin with the closest you found all the same, and only then say what isn't certain. Only when nothing comes close, say it isn't there, name what you searched, and never say more is missing than that. If you can’t tell part of what they asked, such as what an unreadable message is about, say so.`;
 
 const READ_UP = `Before anything is planned or written, find out what the work rests on. You may remember it wrongly, and everything after this is built on it.
 
