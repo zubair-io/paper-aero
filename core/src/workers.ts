@@ -2,7 +2,7 @@ import type { Ask, Capability, Use } from './capability.ts';
 import { faultOf, isNamedIn, recordOf } from './check.ts';
 import { privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
-import { describeFiles, namesOf, pathIn, pathsIn, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
+import { describeFiles, namesOf, pathIn, pathsIn, showFiles, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
 import { asList, asQuestion, asText, fillIn, findObject, fingerprint, readArguments, type Fields } from './form.ts';
 import { PUT_AWAY, RECORD, UNFINISHED, withRoomToAnswer, type Harness, type Held, type OtherHarness, type Outcome, type Step, type Words } from './harness.ts';
 import { LATER, SteppedAside } from './lane.ts';
@@ -182,6 +182,8 @@ const MOST_REMINDED = 2;
 const MOST_STEPS = 12;
 /** How much of the space that is left at the start of a step goes to its files. The rest is for what it does. */
 const FILES_SHARE = 0.6;
+/** For a question about the code, which leaves more room to look further. */
+const ASKED_SHARE = 0.35;
 /** One file that has to be changed may take more, because the step is for nothing else. */
 const ONE_FILE_SHARE = 0.8;
 const LEAST_ROOM = 1_500;
@@ -229,6 +231,7 @@ const MOST_TALK = 2;
 const UNCHECKED = MOST_CHECKS + 1;
 /** A shorter wait than this isn't worth a word. */
 const IN_LINE_MS = 2_000;
+const FROM_CODE = 'Answered from a copy of the project’s code. Nothing was run to test it.';
 const NOT_CHECKED = 'The model didn’t manage to check this piece.';
 const FINISH = `Then call check. In "problems", only what would mislead them, worst first. In "confirmed", the facts a page you opened bears out. Give the page's link as "source" for both. Leave style alone.`;
 
@@ -351,7 +354,7 @@ const ASK_PERSON: Tool = {
 };
 
 /** What was handed to it. Without a project, it's asked before there is any work. */
-type Given = Pick<Worker, 'can'> & Partial<Pick<Worker, 'project' | 'id'>>;
+type Given = Pick<Worker, 'can'> & Partial<Pick<Worker, 'project' | 'id' | 'task'>>;
 
 interface Start {
   title: string;
@@ -891,10 +894,30 @@ export class Workers {
     return kept && difficulty <= EASY && isOneQuestion(words);
   }
 
+  /**
+   * They only asked something about the code of a project, so far. Then it's looked up once and answered, instead of being
+   * planned, built, run and checked. Once they want something done it's work like any other. `without` leaves out
+   * what they said just now.
+   */
+  private onlyAsks({ id, task, can = [] }: Partial<Given>, without: Message[] = []): boolean {
+    if (!id || !task || !this.capabilities.some(({ name, project, aboutLooking }) => project && aboutLooking && can.includes(name))) return false;
+    if (WANTS_IT_DONE.test(task) || !asksAboutCode(theirPart(task))) return false;
+    return this.store
+      .before(Number.MAX_SAFE_INTEGER, 40, id)
+      .filter((message) => message.author !== 'chat' && !without.some((other) => other.id === message.id))
+      .slice(1)
+      .every(({ id, text }) => HOW_IT_GOES.test(text) || asksAboutCode(text) || (this.wasAsked(id) && !WANTS_IT_DONE.test(text) && !MORE_THAN_ASKING.test(text)));
+  }
+
+  /** One look answers it, so it's one part, and what it writes is the answer. */
+  private takesOneLook(worker: Worker): boolean {
+    return this.isLookup({ ...worker, words: theirPart(worker.task) }) || this.onlyAsks(worker);
+  }
+
   private async plan(worker: Worker, signal: AbortSignal): Promise<void> {
     const length = this.handsOn(worker) ? null : lengthAsked(theirPart(worker.task));
     const most = length ? Math.min(MOST_PARTS, Math.max(1, Math.round(length / 130))) : MOST_PARTS;
-    if (!this.pending(worker.id).length && this.isLookup({ ...worker, words: theirPart(worker.task) })) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]);
+    if (!this.pending(worker.id).length && this.takesOneLook(worker)) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]);
     const seen = this.pending(worker.id);
     if (this.having(worker).some(({ makesPlugins }) => makesPlugins)) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]), this.applied(seen);
     this.set(worker.id, { state: 'working', doing: 'Planning the work' });
@@ -939,6 +962,15 @@ export class Workers {
   /** Where its files can be looked up, for one that makes things. */
   private filesOf(worker: Worker): Capability | undefined {
     return this.having(worker).find(({ handsOn, filesFor, filesNow }) => handsOn && filesFor && filesNow);
+  }
+
+  /** What a question about the code is most likely about, so that most need no more looking. */
+  private async likelyFiles(worker: Worker, given: Capability[], room: number): Promise<string> {
+    const shop = given.find(({ onlyLooks, filesFor, filesNow }) => onlyLooks && filesFor && filesNow);
+    const files = await shop?.filesFor!(worker, [theirPart(worker.task), worker.title, worker.task]);
+    if (!shop || !files?.found.length) return '';
+    const now = await shop.filesNow!(worker, files.found.slice(0, MOST_CHOSEN).map(({ path }) => path), room);
+    return showFiles(now, room);
   }
 
   private toolsOf(worker: Worker): Tool[] {
@@ -1057,6 +1089,13 @@ export class Workers {
   private async reconsider(worker: Worker, changes: Message[], signal: AbortSignal): Promise<void> {
     const wasWaiting = this.store.setting(WAITED + worker.id) !== null && worker.parts.every(({ state }) => state === 'done');
     if (wasWaiting && changes.every(({ text }) => HOW_IT_GOES.test(text)) && this.waitAgain(worker.id)) return this.applied(changes);
+    // It has only looked so far, so what they want done now is still to be done, whatever was written before.
+    if (this.onlyAsks(worker, changes) && !this.onlyAsks(worker)) {
+      const title = changes.map(({ text }) => text).join(' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+      this.savePlan(worker.id, [...worker.parts.filter(({ state }) => state === 'done'), { title, text: '', state: 'waiting', fault: '' }]);
+      this.set(worker.id, { state: 'working', checked: 0 });
+      return this.applied(changes);
+    }
     this.set(worker.id, { state: 'working', doing: 'Working out what that changes' });
     const parts = worker.parts.map(({ title, text, state }, i) => {
       const has = state === 'waiting' && !text ? 'not written yet' : `${JSON.stringify(text.slice(0, 1_200))}`;
@@ -1157,7 +1196,7 @@ export class Workers {
 
   /** Building is checked by running it, and a short piece by whoever reads it. */
   private isChecked(worker: Worker): boolean {
-    return this.timesChecked(worker) >= MOST_CHECKS || worker.parts.length === 1 || this.handsOn(worker) || (this.usesPrivate(worker) && isShort(worker));
+    return this.timesChecked(worker) >= MOST_CHECKS || worker.parts.length === 1 || this.handsOn(worker) || this.onlyAsks(worker) || (this.usesPrivate(worker) && isShort(worker));
   }
 
   /**
@@ -1601,6 +1640,8 @@ export class Workers {
     const look = async (): Promise<FileNow[]> => (chosen ? shop!.filesNow!(worker, [...new Set([...chosen.change, ...chosen.make, ...chosen.read])], forFiles) : []);
     let filesNow = await look();
     const stand = (await Promise.all(web.map((each) => each.now?.(worker, chosen && each.name === shop?.name ? Math.floor(space / 5) : undefined) ?? ''))).filter(Boolean).join('\n\n');
+    const asks = !held && this.onlyAsks(worker);
+    const likely = asks ? await this.likelyFiles(worker, web, Math.floor(space * ASKED_SHARE)) : '';
     const standing = (room: number) => (chosen ? [stand, describeFiles(chosen, filesNow, room), OTHER_FILES].filter(Boolean).join('\n\n') : stand);
     const taskWith = (room: number) => handsOn
       ? `Do step ${position + 1} now, "${part.title}", with your tools. ${standing(room)}\n\nRun what you make. When the step really works, or you have tried hard and it doesn't, stop using tools.`
@@ -1608,6 +1649,8 @@ export class Workers {
         ? `Do part ${position + 1} now, "${part.title}", with your tools. Then write in a sentence or two what you did and what came of it, without a title.`
       : worker.parts.length > 1
         ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. ${length ? `They want about ${length} words in all, so at most ${Math.round(length / worker.parts.length)} here, tables included.` : 'About 80 to 250 words, and shorter if that says it. A table or code can come on top.'}`
+        : asks
+          ? `Answer it from the code now.${likely ? `\n\n${likely}\n\n` : ' '}Look up only what is still missing, and stop looking as soon as you know. Then write only the answer, to the person, in plain words and as short as says it, with the file it’s in.${length ? ` They want about ${length} words at most.` : ''} If you can’t tell part of it from the code, say so.`
         : this.isLookup({ ...worker, words: theirPart(worker.task) })
           ? 'Look it up now, and stop looking as soon as you have it. If you find nothing, look once more across every kind of thing you can search, and leave out any dates you limited it to. Then write only the answer, to the person, as short as says it, with who it is from, when, and where you found it. If it isn’t there, name what you searched, and never say more is missing than that. If you can’t tell part of what they asked, such as what an unreadable message is about, say so.'
           : `Do the work now. Write only the finished piece.${length ? ` They want about ${length} words at most.` : ''}`;
@@ -1886,7 +1929,7 @@ export class Workers {
     const summary = this.isItsOwnSummary(worker) ? worker.parts[0]!.text : await this.shorten(worker, signal);
     if (this.pending(worker.id).length) return false;
     const text = this.onlyOpened(worker, summary.trim()) || inShort(worker);
-    if (!this.handsOn(worker)) this.set(worker.id, { basis: [describeBasis(this.get(worker.id)!, this.usesOf(worker)), this.timesChecked(worker) === UNCHECKED && NOT_CHECKED].filter(Boolean).join(' ') });
+    if (!this.handsOn(worker)) this.set(worker.id, { basis: [this.onlyAsks(worker) ? FROM_CODE : describeBasis(this.get(worker.id)!, this.usesOf(worker)), this.timesChecked(worker) === UNCHECKED && NOT_CHECKED].filter(Boolean).join(' ') });
     const finished = { ...this.get(worker.id)!, summary: text };
     for (const capability of this.having(worker)) {
       const ask = await capability.whenDone?.(finished, signal);
@@ -1919,7 +1962,7 @@ export class Workers {
   private isItsOwnSummary(worker: Worker): boolean {
     const [part, another] = worker.parts;
     if (!part || another || worker.summary || part.text.length > LONGEST_ANSWER || this.unmade(worker).length > 0 || this.isCall(worker, part.text)) return false;
-    return this.isLookup({ ...worker, words: theirPart(worker.task) });
+    return this.takesOneLook(worker);
   }
 
   /** The steps that came to nothing, as this program saw it. */
@@ -2073,13 +2116,15 @@ export class Workers {
   }
 
   /** What there is, the way the person set it for the project this work is for. */
-  private ableIn({ id, project }: Partial<Pick<Worker, 'project' | 'id'>>): Capability[] {
+  private ableIn({ id, project, task, can }: Partial<Given>): Capability[] {
     if (project === undefined) return this.capabilities;
     const able = this.capabilities.flatMap((each) => (each.within ? (each.within(project) ?? []) : [each]));
     if (id === undefined) return able;
     const now = () => roleOf(this.levels, { id, project });
     const role = now();
-    return able.flatMap((each) => heldTo(each, role, now) ?? []);
+    const asks = able.some((each) => each.project && can?.includes(each.name)) && this.onlyAsks({ id, task, can });
+    const nowAsking = () => (this.onlyAsks({ id, task, can }) ? 'look' : now());
+    return able.flatMap((each) => (asks && each.project ? heldTo(each, 'look', nowAsking) : heldTo(each, role, now)) ?? []);
   }
 
   private projectIn(can: string[]): string | null {
@@ -2145,8 +2190,13 @@ export class Workers {
 
   /** "Tonight" means nothing without what was asked. */
   private withQuestion({ id, text }: Message): string {
-    const row = this.db.query('SELECT asked FROM changes WHERE message = ?').get(id) as { asked: string | null } | null;
-    return row?.asked ? `${JSON.stringify(text)}, when you asked ${JSON.stringify(row.asked)}` : JSON.stringify(text);
+    const asked = this.wasAsked(id);
+    return asked ? `${JSON.stringify(text)}, when you asked ${JSON.stringify(asked)}` : JSON.stringify(text);
+  }
+
+  /** The worker's question that this message answered. */
+  private wasAsked(message: string): string | null {
+    return (this.db.query('SELECT asked FROM changes WHERE message = ?').get(message) as { asked: string | null } | null)?.asked ?? null;
   }
 
   private applied(changes: Message[]): void {
@@ -2242,6 +2292,28 @@ export function isOneQuestion(text: string): boolean {
 const SAME_THING =
   /\b(and|also)\b[\s,]+(also )?(how|what|when|who|whom|whose|where|which|why|is|are|was|were|do|does|did|has|have)\b((?=[^,;]*\b(it|that|this|they|them|he|she|him|her)\b)(\s+[\w’']+){1,5}|(\s+(from|for|about|with|to))?)[\s?.!]*$/i;
 const AND_ANOTHER = /;|\b(and|then|also|plus)\b[\s,]+(also |then |please )?(how|what|when|who|whom|whose|where|which|why|is|are|was|were|do|does|did|has|have|can|could|will|would|tell|show|give|find|check|look|list|compare|write|add|send)\b/i;
+
+/**
+ * Whether this is a question about how the code is, that reading it answers. Only a clear one counts. What sounds like a
+ * wish or a fault, or can only be told by running something, is work like any other, because an answer alone could miss it.
+ */
+export function asksAboutCode(text: string): boolean {
+  const words = text.trim().replace(/^(?:(?:hey|hi|so|and|ok|okay|also)\b[\s,]*)+/i, '');
+  const asks = /^(how|what|where|which|when|who|why)\b.*\?$/is.test(words) || /^((how|where|when|why|what|who)(\s+(else|exactly|\w+ly))?\s+)?(is|are|was|were|does|do|did|has)\s/i.test(words);
+  return asks && isOneQuestion(words) && !MORE_THAN_ASKING.test(words);
+}
+const MORE_THAN_ASKING = new RegExp(
+  [
+    String.raw`\b(please|let['’]?s|should|shouldn['’]?t|possible|able|want|wants|need|needs|like to|instead|supposed|how about|what about|what if|way to)\b`,
+    String.raw`\b(can|could|will|would|do|did|have|are) you\b|\b(can|could|do|would) (we|i)\b|\bit take\b`,
+    String.raw`\b(not|never|cannot|no longer|wrong|broken|breaks?|fail(s|ed|ing)?|crash\w*|errors?|bugs?|slow|stuck|missing|weird|still|twice)\b|n['’]t\b`,
+    String.raw`\b(how (long|fast|quick\w*|slow)|compiles?|pass(es|ing)?)\b`,
+    String.raw`(\b(and|then|also|so|or)\b|[,:–—-])[\s,]+(also |then |please |just )*(add|build|change|correct|create|delete|do|fix|implement|make|move|open|put|refactor|remove|rename|repair|replace|rewrite|set|test|turn|update|use|write)\b`,
+  ].join('|'),
+  'i',
+);
+/** How the main conversation hands over something to be done, whatever the person’s own words sound like. */
+const WANTS_IT_DONE = /^\W*(please )?(add|build|change|correct|create|delete|fix|implement|make|move|refactor|remove|rename|repair|replace|rewrite|set|update)\b/i;
 
 /** The likeliest files, as many as fit in `room`. */
 function listed(files: Sized[], room: number): string {
