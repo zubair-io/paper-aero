@@ -11,7 +11,8 @@ import { systemHere } from './here.ts';
 import type { Tool } from './model.ts';
 import { bringPackages, compilersAtHome, hasPackages, takePackages, toolSettings, toolsPaths, whyNotCopied } from './packages.ts';
 import { Copy, Mirror, type Offer, type Pack, type Project } from './project.ts';
-import type { LeftOut } from './record.ts';
+import { keyIn, type LeftOut } from './record.ts';
+import { ReviewProblem, type Hub, type Review } from './review.ts';
 import type { Worker } from './workers.ts';
 
 export interface WorkshopOptions {
@@ -27,6 +28,8 @@ export interface WorkshopOptions {
   checkMs?: number;
   /** Work on this project, in a copy of its own, instead of starting from nothing. */
   project?: Project;
+  /** What GitHub is asked with. For tests. */
+  hub?: Hub;
 }
 
 /** What a project's folder can do for workers, also for one whose own copy is on another computer. */
@@ -121,9 +124,9 @@ export function describeShop(project: string | undefined, tools: string[], syste
   return {
     name: project ? `project:${project}` : 'build',
     summary: project
-      ? `change the code of ${project}. Hand over the change just as they asked for it: they are shown it, and it only goes in with their yes, without anyone asking for that`
+      ? `change the code of ${project}. Hand over the change just as they asked for it. When it’s done, Paper Aero itself opens a pull request with it and gives them the link, or asks them first where it can’t. No worker can open one, so never say that one is doing it, and never give a link you didn’t get`
       : 'write and run code in a folder of its own, to build and test an app, a tool or a script',
-    about: `${project ? `You work on ${project}. Your folder holds a copy of it, made from its last commit, or from the files as they were when it isn’t in git. When your work is done, the person is shown every change you made to it and decides whether it goes in, so change its files where they are, never in a second copy beside them, and leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${tools.join(', ') || 'a plain shell'}).${withPackages ? ' The packages the project has installed are in your folder too: node_modules, and the crates its Cargo.lock names. If the work needs one that isn’t there, don’t work around it: say in your record which one, so that the person can install it.' : ''}
+    about: `${project ? `You work on ${project}. Your folder holds a copy of it, made from its newest version. When your work is done, Paper Aero opens a pull request with every change you made to it, or asks the person whether to save them in their folder. You can’t do either, so don’t say that you did or will. Change its files where they are, never in a second copy beside them. Leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${tools.join(', ') || 'a plain shell'}).${withPackages ? ' The packages the project has installed are in your folder too: node_modules, and the crates its Cargo.lock names. If the work needs one that isn’t there, don’t work around it: say in your record which one, so that the person can install it.' : ''}
 Build small, then run it, then build on it. Look at what a command printed before you decide it worked. Measure when a number is asked for.
 A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.${system === 'mac' ? `\n${NO_PORTS}` : ''}${system === 'mac' && tools.includes('swiftc') ? `\n${SWIFT_SHUT_IN}` : ''}`,
     ...(project && { aboutLooking: `You can read the code of ${project}: your folder holds a copy of it, made from its last commit, or from the files as they were when it isn’t in git. You can’t change it or run anything, so say what you found and where, with the file and line.` }),
@@ -149,7 +152,7 @@ A test you made with the same numbers and beliefs as the code proves nothing, be
  */
 export function workshop(options: WorkshopOptions & { project: Project }): Shop | null;
 export function workshop(options: WorkshopOptions): Capability | null;
-export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK_TIMEOUT_MS, withPackages = () => false, checkWith = () => '', project }: WorkshopOptions): Capability | null {
+export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK_TIMEOUT_MS, withPackages = () => false, checkWith = () => '', project, hub }: WorkshopOptions): Capability | null {
   const shut = findShut();
   if (!shut) return null;
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -180,7 +183,7 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
   const copyFor = async (worker: Worker): Promise<Copy> => {
     const place = placeOf(worker);
     const known = copies.get(worker.id);
-    const copy = known?.copy ?? new Copy(project!, join(root, '.history', basename(place)), place);
+    const copy = known?.copy ?? new Copy(project!, join(root, '.history', basename(place)), place, hub);
     const opened = known?.opened ?? copy.open();
     copies.set(worker.id, { copy, opened });
     await opened.catch((error: unknown) => {
@@ -445,23 +448,38 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
         if (!offer) return null;
         const wrong = failed.get(worker.id);
         const checked = await checkOf(worker, signal);
+        const { review } = copy;
         const next = partsFor(await checkFor(copy, offer.commit), await copy.changedIn(offer.commit));
+        const changes = checked ? changeOf(checked.command, commandOf(next)) : '';
+        if (review) return proposing(project, review, offer, worker, checked, [changes, wrong ?? ''].filter(Boolean));
         const ask = asking(project, offer);
-        return { ...ask, mind: [...ask.mind, ...(checked ? [noteOf(checked), changeOf(checked.command, commandOf(next))] : []).filter(Boolean), ...(wrong ? [wrong] : [])] };
+        const instead = copy.noReview ? [`There’s no pull request for this, because ${copy.noReview}.`] : [];
+        return { ...ask, mind: [...instead, ...ask.mind, ...(checked ? [noteOf(checked)] : []), changes, wrong ?? ''].filter(Boolean) };
       },
       async afterYes(input: Record<string, unknown>, { worker }: Use): Promise<After> {
         const copy = await copyFor(worker);
         const { commit, base, branch } = input as Pick<Offer, 'commit' | 'base' | 'branch'>;
+        const { review } = copy;
+        if (review) {
+          const { body, notes } = input as { body: string; notes: string[] };
+          const sent = await copy.propose({ commit, base, title: worker.title, body }).catch((error: unknown) => {
+            if (error instanceof ReviewProblem) return error.message;
+            throw error;
+          });
+          if (typeof sent === 'string') return { said: `The work is done, but I couldn’t open the ${wordFor(review)}: ${sent}`, blocked: true };
+          if (sent.went === 'moved') {
+            const on = review.link ? 'The branch of this work' : review.main;
+            return upToDate(await copy.catchUp(), `${on} changed meanwhile, and that clashes with this. I’m bringing the work up to date first.`, on);
+          }
+          await clear(worker, copy, commit);
+          return { said: [sent.isNew ? `Ready for you to review: ${linkTo(sent.review)}` : `Added to ${linkTo(sent.review)}, ready for you to review`, listOf(notes)].filter(Boolean).join('\n\n') };
+        }
         const merged = await copy.merge({ commit, base, branch });
         if (merged.went === 'in') await clear(worker, copy, commit);
-        if (merged.went === 'in') return { said: `It’s in ${project.name}${branch && `, on ${branch}`}${project.record ? '' : `, as ${commit.slice(0, 8)}`}.` };
+        if (merged.went === 'in') return { said: `Saved in ${project.name}${branch && `, on ${branch}`}${project.record ? '' : `, as ${commit.slice(0, 8)}`}.` };
         if (merged.went === 'half') return { said: `Something stopped it halfway, and not all of it could be undone. ${merged.why}`, blocked: true };
-        if (merged.went === 'blocked') return { said: `Nothing was changed. ${project.record ? 'It couldn’t go in' : 'Git wouldn’t put it in'}: ${merged.why}`, blocked: true };
-        const clashes = await copy.catchUp();
-        return {
-          said: `${project.name} changed since I asked, so nothing went in yet. I’m bringing my work up to date and will ask again.`,
-          task: `${project.name} changed while you worked. Your folder now holds the newest version with your changes on top. ${clashes.length ? `Both changed these, and they now hold both versions between <<<<<<< and >>>>>>> marks. Keep what each was for and take the marks out: ${clashes.join(', ')}.` : 'Nothing clashed.'} Run the tests again and put right what broke.`,
-        };
+        if (merged.went === 'blocked') return { said: `Nothing was changed. ${project.record ? 'It couldn’t be saved' : 'Git wouldn’t take it'}: ${merged.why}`, blocked: true };
+        return upToDate(await copy.catchUp(), `${project.name} changed since I asked, so nothing was saved yet. I’m bringing my work up to date and will ask again.`, project.name);
       },
     }),
   };
@@ -525,17 +543,64 @@ function notShown(leftOut: LeftOut[]): string {
   return `These are in their folder and not in your copy, because they look like keys or backups or can’t be copied. Never make files with these names: ${some.join(', ')}${leftOut.length > some.length ? ` and ${leftOut.length - some.length} more` : ''}.`;
 }
 
+const upToDate = (clashes: string[], said: string, what: string): After => ({
+  said,
+  task: `${what} changed while you worked. Your folder now holds the newest version with your changes on top. ${clashes.length ? `Both changed these, and they now hold both versions between <<<<<<< and >>>>>>> marks. Keep what each was for and take the marks out: ${clashes.join(', ')}.` : 'Nothing clashed.'} Run the tests again and put right what broke.`,
+});
+
+const wordFor = ({ kind }: Pick<Review, 'kind'>): string => (kind === 'gitlab' ? 'merge request' : 'pull request');
+const linkTo = (review: Review): string => `[${wordFor(review).replace(/^./, (first) => first.toUpperCase())}${review.number ? ` ${review.number}` : ''} in ${review.path.split('/').at(-1)}](${review.link})`;
+const listOf = (notes: string[]): string => notes.map((note) => `- ${note}`).join('\n');
+const some = (paths: string[]): string => `${paths.slice(0, 8).join(', ')}${paths.length > 8 ? ` and ${paths.length - 8} more` : ''}`;
+
+/** What starts by itself on the other side as soon as a branch is there, before anybody has looked at it. */
+const STARTS_THERE = /^(\.github\/(workflows|actions)\/|\.gitlab-ci\.yml$|\.gitlab\/)/i;
+
+/**
+ * A pull request changes nothing until the person merges it, so it needs no yes. What does have an effect right away, or
+ * isn't ready to be looked at, is asked about first.
+ */
+function proposing(project: Project, review: Review, { commit, base, branch, files, diff, runs, left, tests }: Offer, { title, summary }: Worker, checked: Checked | null, more: string[]): Ask {
+  const starts = runs.filter((path) => STARTS_THERE.test(path));
+  const added = diff.split('\n').filter((line) => line.startsWith('+')).join('\n');
+  const failed = checked?.how === 'failed' || (checked?.how !== 'passed' && more.some((each) => each.startsWith('The last command')));
+  const why = [
+    ...(starts.length ? [`This changes what ${review.host} runs by itself, as soon as the ${wordFor(review)} is there: ${some(starts)}`] : []),
+    ...(keyIn(`${title}\n${summary ?? ''}\n${added}`) ? ['Something in it looks like a key or a password, and others may be able to see it there'] : []),
+    ...(checked?.how === 'failed' ? [noteOf(checked)] : []),
+  ];
+  const notes = [
+    ...(checked && !['failed', 'passed'].includes(checked.how) ? [checked.how === 'none' && !checked.said ? 'Paper Aero didn’t test it, because this project has no check. You can set one under Connections.' : noteOf(checked)] : []),
+    ...(tests.length ? [`It changes tests that were there: ${some(tests)}`] : []),
+    ...(left.length ? [`Left out. ${left.slice(0, 8).join('; ')}`] : []),
+    ...(review.unshared && !review.link ? [`Your folder has ${review.unshared === 1 ? 'a commit that isn’t' : `${review.unshared} commits that aren’t`} on ${review.host}, so this was made without ${review.unshared === 1 ? 'it' : 'them'}, from the newest ${review.main}.`] : []),
+    ...more,
+  ];
+  const passed = checked?.how === 'passed' ? noteOf(checked) : '';
+  const body = [summary ?? '', listOf([passed, ...why, ...notes.filter((note) => !note.startsWith('Your folder'))].filter(Boolean)), 'Made by a worker in Paper Aero.'].filter(Boolean).join('\n\n');
+  const changes = files === 1 ? '1 changed file' : `${files} changed files`;
+  return {
+    question: review.link ? `Add ${changes} to the ${wordFor(review)} for ${project.name}?` : `Open a ${wordFor(review)} with ${changes} for ${project.name}?`,
+    detail: `${title}\n\n${body}\n\n${diff}`,
+    mind: [...why, ...notes],
+    yes: review.link ? 'Add them' : `Open ${wordFor(review)}`,
+    no: 'Not now',
+    input: { commit, base, branch, body, notes: [...why, ...notes] },
+    ...(!why.length && !failed && { proposes: true }),
+  };
+}
+
 function asking(project: Project, { commit, base, branch, files, diff, runs, left, tests, notText }: Offer): Ask {
   return {
-    question: `Put ${files === 1 ? 'this change to 1 file' : `these changes to ${files} files`} in ${project.name}?`,
+    question: `Save ${files === 1 ? 'this change to 1 file' : `these changes to ${files} files`} in ${project.name}?`,
     detail: diff,
     mind: [
-      ...(runs.length ? [`These can run commands by themselves on this computer once they’re in: ${runs.slice(0, 8).join(', ')}${runs.length > 8 ? ` and ${runs.length - 8} more` : ''}`] : []),
+      ...(runs.length ? [`These can run commands by themselves on this computer once they’re saved: ${runs.slice(0, 8).join(', ')}${runs.length > 8 ? ` and ${runs.length - 8} more` : ''}`] : []),
       ...(notText.length ? [`It changes or takes away files that aren’t text, and what is in them now isn’t shown here: ${notText.slice(0, 8).join(', ')}${notText.length > 8 ? ` and ${notText.length - 8} more` : ''}`] : []),
       ...(tests.length ? [`It changes tests that were there: ${tests.slice(0, 8).join(', ')}${tests.length > 8 ? ` and ${tests.length - 8} more` : ''}`] : []),
       ...(left.length ? [`Left out. ${left.slice(0, 8).join('; ')}`] : []),
     ],
-    yes: 'Put it in',
+    yes: 'Save changes',
     no: 'Not now',
     input: { commit, base, branch },
   };

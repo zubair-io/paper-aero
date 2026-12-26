@@ -6,6 +6,8 @@ export interface Options {
   okay?: number[];
   /** With the person's own settings: for their name, and for changing their own files the way they set git up to. */
   own?: boolean;
+  /** For what goes over a network: it's stopped after this long. */
+  lastsMs?: number;
 }
 
 export const NOBODY = { GIT_AUTHOR_NAME: 'Paper Aero', GIT_AUTHOR_EMAIL: 'paper-aero@localhost', GIT_COMMITTER_NAME: 'Paper Aero', GIT_COMMITTER_EMAIL: 'paper-aero@localhost' };
@@ -19,12 +21,13 @@ export async function git(args: string[], options: Options = {}): Promise<string
   return out.replace(/\n$/, '');
 }
 
-export async function run(args: string[], { env = {}, input, cwd, okay = [0], own }: Options = {}): Promise<{ out: string }> {
+export async function run(args: string[], { env = {}, input, cwd, okay = [0], own, lastsMs }: Options = {}): Promise<{ out: string; err: string }> {
   const { GIT_CONFIG_GLOBAL: _, GIT_CONFIG_NOSYSTEM: __, ...theirs } = quietly();
-  const child = Bun.spawn(['git', '-c', 'core.protectHFS=true', '-c', 'core.protectNTFS=true', ...args], { env: { ...(own ? theirs : quietly()), ...env }, ...(cwd ? { cwd } : {}), stdin: input ?? 'ignore', stdout: 'pipe', stderr: 'pipe' });
+  const child = Bun.spawn(['git', '-c', 'core.protectHFS=true', '-c', 'core.protectNTFS=true', ...args], { env: { ...(own ? theirs : quietly()), ...env }, ...(cwd ? { cwd } : {}), ...(lastsMs && { timeout: lastsMs }), stdin: input ?? 'ignore', stdout: 'pipe', stderr: 'pipe' });
   const [out, wrong, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  if (lastsMs && child.signalCode) throw new Error('it took too long to answer');
   if (!okay.includes(code)) throw new Error(wrong.trim().split('\n').slice(0, 6).join(' ') || `git ${args[0]} failed`);
-  return { out };
+  return { out, err: wrong };
 }
 
 /** What git says of a repository, or null when it says no. */

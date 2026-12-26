@@ -443,8 +443,9 @@ impl ConnectionsPage {
         under.extend(computer.why.as_deref().map(|why| self.wrong(why)));
         if let Some(offers) = &computer.asks {
             under.push(self.wrong(
-                "It wants to be used for your projects. Workers could then change these there, \
-                 each in a copy, and nothing goes in without your yes.",
+                "It wants to be used for your projects. Workers could then work on these \
+                 there, each in a copy. What they make comes to you as a pull request, or is saved \
+                 with your yes.",
             ));
             if offers.is_empty() {
                 under.push(self.quiet("No project was picked on it yet."));
@@ -537,8 +538,9 @@ impl ConnectionsPage {
                 )
                 .child(self.quiet(
                     "Paper Aero can work on projects on this computer too, while this app is open. \
-                     You pick the folders. Workers change them in a copy, and nothing goes in \
-                     without your yes.",
+                     You pick the folders. Workers change them in a copy. What they make comes \
+                     to you as a pull request, opened with your sign-in here, or is saved with \
+                     your yes.",
                 ))
                 .children(by_link.then(|| self.quiet(how)));
             return Some(section.child(div().flex().child(begin("Use this computer"))));
@@ -693,8 +695,8 @@ impl ConnectionsPage {
         let mut projects = self.section("Projects");
         if connected.projects.is_empty() {
             projects = projects.child(self.quiet(
-                "None yet. Workers can change the projects you add, each in a copy, and nothing \
-                 goes in without your yes.",
+                "None yet. Workers can change the projects you add, each in a copy. What they \
+                 make comes to you as a pull request, or is saved with your yes.",
             ));
         }
         let mut data = self.section("Data");

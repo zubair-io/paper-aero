@@ -18,7 +18,7 @@
         </label>
         <p class="quiet explain">
           This holds for everything they do. A project can have its own, and one piece of work can be held to
-          less. Whatever you pick, a change to a project only goes in with your yes.
+          less. Whatever you pick, your own files only change with your yes.
         </p>
       </section>
     }
@@ -36,8 +36,8 @@
               }
               @if (computer.asks; as asks) {
                 <p class="asks">
-                  It wants to be used for your projects. Workers could then change these there, each in a
-                  copy, and nothing goes in without your yes.
+                  It wants to be used for your projects. Workers could then work on these there, each in a
+                  copy. What they make comes to you as a pull request, or is saved with your yes.
                 </p>
                 @for (project of asks; track $index) {
                   <span>{{ project.name }}{{ project.folder ? ': ' + project.folder : '' }}</span>
@@ -259,8 +259,9 @@
       </ul>
       @if (!all.projects.length) {
         <p class="quiet explain">
-          Workers change a project in a copy of their own, and nothing goes in until you’ve seen the change
-          and said yes. Git repositories can be added here, and any other folder in the desktop app.
+          Workers change a project in a copy of their own. What they make comes to you as a pull request, or
+          is saved in the folder once you’ve said yes. Git repositories can be added here, and any other
+          folder in the desktop app.
         </p>
       }
       @if (all.mayAdd && home()?.works) {

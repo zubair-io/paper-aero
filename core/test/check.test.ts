@@ -257,7 +257,7 @@ describe.skipIf(!canShut())('checking work', () => {
       if (step === 'add.ts') return '';
       return turns.at(-1)!.role === 'tool' ? 'Changed.' : swap('twice.ts', 'export', 'export ');
     });
-    expect(worker.approval!.question).toStartWith('This isn’t finished. Put this change to 1 file in ');
+    expect(worker.approval!.question).toStartWith('This isn’t finished. Save this change to 1 file in ');
     expect(worker.approval!.mind[0]).toContain('it wasn’t finished, in: add.ts');
   });
 
