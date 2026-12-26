@@ -18,7 +18,7 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-ios-sim && rustup default 1.100.1
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -27,6 +27,16 @@ jobs:
           key: gpui-ios-${{ hashFiles('desktop/Cargo.lock') }}
       - run: gem list -i xcodeproj || gem install xcodeproj --no-document
       - run: for each in core standalone web; do (cd $each && bun install --frozen-lockfile); done && (cd web && bun run build)
+      - run: desktop/ios/build.sh
+      - uses: actions/cache/save@v4
+        # The build is the slow part, so it's kept whatever the tests say.
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target/aarch64-apple-ios-sim
+            desktop/target/release
+          key: gpui-ios-${{ hashFiles('desktop/Cargo.lock') }}
       - run: desktop/ios/check.sh
       - uses: actions/upload-artifact@v4
         if: always()

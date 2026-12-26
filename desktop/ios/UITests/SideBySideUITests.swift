@@ -8,7 +8,7 @@ final class SideBySideUITests: XCTestCase {
   private var found: [String] = []
 
   private var isWeb = false
-  private var app = XCUIApplication()
+  private var app: XCUIApplication!
 
   func testGPUI() throws {
     app = XCUIApplication(bundleIdentifier: "aero.paper.gpui")
@@ -34,7 +34,7 @@ final class SideBySideUITests: XCTestCase {
     let box = app.textViews.firstMatch
     note("the message box is there for VoiceOver", box.waitForExistence(timeout: patience))
     keep("\(name)-1-open")
-    attach(app.debugDescription, "\(name)-tree-open")
+    attach(app!.debugDescription, "\(name)-tree-open")
 
     // By place, so a missing accessibility tree doesn't stop the rest.
     let inBox = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: box.exists ? box.frame.midY / app.frame.height : 0.93))
@@ -81,7 +81,7 @@ final class SideBySideUITests: XCTestCase {
     note("the message can be read by VoiceOver", text("Hello from the phone").waitForExistence(timeout: patience))
     note("the answer can be read by VoiceOver", text("I’m here.").waitForExistence(timeout: patience))
     keep("\(name)-7-sent")
-    attach(app.debugDescription, "\(name)-tree-sent")
+    attach(app!.debugDescription, "\(name)-tree-sent")
     note("the keyboard stays up after sending", keys.exists)
 
     for number in 1...7 {
