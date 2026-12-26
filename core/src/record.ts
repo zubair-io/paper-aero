@@ -1,4 +1,5 @@
 import { accessSync, chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { ask, AS_THEY_ARE, git, ignoredIn, keep, NOBODY, readEntry, treeOf, type Entry } from './git.ts';
 import type { Merged } from './project.ts';
@@ -43,7 +44,7 @@ const PARTIAL = '.paper-aero-';
 const NOT_THEIRS = /^(\.DS_Store|\.Trashes|\.Spotlight-V100|\.fseventsd|Thumbs\.db|desktop\.ini|Icon\r|~\$.*)$/i;
 const MADE_AGAIN = new Set(['node_modules', '.build', 'dist', 'target', '.venv', 'venv', '__pycache__', '.terraform', '.next', '.gradle', 'DerivedData']);
 
-const KEY_FOLDER = /^(\.(ssh|gnupg|aws|kube|docker|azure|password-store)|[._]?((.+[._\s-])?(secrets?|credentials?|passwords?)|((private|ssh|api)[._\s-]?)?keys?|vault))$/i;
+const KEY_FOLDER = /^(\.(ssh|gnupg|aws|kube|docker|azure|password-store)|[._]?((.+[._\s-])?(secrets?|credentials?)|passwords?|((private|ssh|api)[._\s-]?)?keys?|vault))$/i;
 const KEY_FILE = /^(\.env(\.(?!example$|sample$|template$).+)?|.+\.env|\.netrc|_netrc|\.npmrc|\.pypirc|\.pgpass|\.my\.cnf|\.htpasswd|\.vault[-_]?pass.*|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|(.*[._-])?(credentials?|secrets?|passwords?|passwd|shadow|private[_-]?key)(\.(json|ya?ml|toml|ini|txt|md|conf|cfg|env|csv|xml|plist|properties))?|.+\.(pem|key|p12|pfx|p8|jks|keystore|kdbx?|agekey|ovpn|keytab|tfstate|tfvars|gpg|asc|ppk|1pux|mobileprovision))$/i;
 const BACKUP_FOLDER = /(^|[._\s-])(backups?|bak|dumps?|snapshots?|restic|borg)([._\s-]|$)/i;
 const BACKUP_FILE = /(^|[._\s-])backup([._\s-]|$)|\.(bak([._-].*)?|old|orig|dump|sql|sqlite3?(-wal|-shm)?|db(-wal|-shm)?|mdb|rdb|tar(\..+)?|tgz|tbz2?|txz|zip|7z|rar|gz|bz2|xz|zst|dmg|iso|img|qcow2|vmdk|vhdx?|vma(\..+)?)$/i;
@@ -146,7 +147,10 @@ export class FolderRecord {
         await this.layOut(commit, placed, stage);
         if (!this.write(gone, placed, stage)) return { went: 'moved' };
       } catch (error) {
-        if (error instanceof HalfDone) return { went: 'blocked', why: `something stopped it halfway, and these couldn’t be put back as they were: ${error.paths.join(', ')}. Look at them before you go on.` };
+        if (error instanceof HalfDone) {
+          const kept = error.kept?.replace(homedir(), '~');
+          return { went: 'half', why: `These couldn’t be put back, so look at them before you go on: ${error.paths.join(', ')}.${kept ? ` How they were before is on the computer with that folder, in ${kept}.` : ''}` };
+        }
         const code = (error as NodeJS.ErrnoException).code;
         if (!code) throw error;
         return { went: 'blocked', why: code === 'EACCES' || code === 'EPERM' || code === 'EROFS' ? 'a file or folder there may not be changed.' : `the computer said ${code}.` };
@@ -278,7 +282,7 @@ export class FolderRecord {
    * put back, except where they went on from it.
    */
   private write(gone: string[], placed: string[], stage: string): boolean {
-    const undo: { path: string; back: () => void }[] = [];
+    const undo: { path: string; kept?: string; back: () => void }[] = [];
     const old = `${stage}-old`;
     const at = (path: string) => join(this.folder, path);
     /** Keeps how it was, and remembers how to get back there. */
@@ -300,7 +304,7 @@ export class FolderRecord {
           chmodSync(partial, before.mode & 0o777);
         });
       };
-      undo.push({ path, back });
+      undo.push({ path, ...(before && { kept }), back });
     };
     const makeRoom = (path: string) => {
       const made = upTo(path).slice(0, -1).filter((each) => !aboutAt(at(each)));
@@ -335,7 +339,14 @@ export class FolderRecord {
           return true;
         }
       });
-      if (stuck.length) throw new HalfDone(stuck.map(({ path }) => path));
+      if (!stuck.length) return;
+      const place = join(this.history, `kept-${crypto.randomUUID()}`);
+      const had = stuck.filter(({ kept }) => kept);
+      for (const { path, kept } of had) {
+        mkdirSync(dirname(join(place, path)), { recursive: true, mode: 0o700 });
+        renameSync(kept!, join(place, path));
+      }
+      throw new HalfDone(stuck.map(({ path }) => path), had.length ? place : null);
     };
     mkdirSync(old, { recursive: true, mode: 0o700 });
     try {
@@ -406,7 +417,11 @@ function filesIn(at: string): string[] {
 
 /** What couldn't be put back after something went wrong. */
 class HalfDone extends Error {
-  constructor(readonly paths: string[]) {
+  constructor(
+    readonly paths: string[],
+    /** Where the copies of how they were are. */
+    readonly kept: string | null,
+  ) {
     super('It stopped halfway.');
   }
 }

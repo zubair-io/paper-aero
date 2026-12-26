@@ -3,7 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Folders } from '../src/folders.ts';
-import { keyIn } from '../src/record.ts';
+import { FolderRecord, keyIn } from '../src/record.ts';
 import type { Worker } from '../src/workers.ts';
 import { canShut, workshop } from '../src/workshop.ts';
 import { cleanUp, folder } from './help.ts';
@@ -92,12 +92,12 @@ describe('a folder without git', () => {
 
   test('its own things can’t be picked the first time either, and odd names and two-byte notes are read', async () => {
     const own = folder();
-    put(own, { 'data/n.md': 'x\n', 'odd/:!x': 'x\n', 'odd/.gitignore': 'made.txt\n', 'odd/made.txt': 'x\n', 'odd/secrets/db': 'fake-bare\n' });
+    put(own, { 'data/n.md': 'x\n', 'odd/:!x': 'x\n', 'odd/.gitignore': 'made.txt\n', 'odd/made.txt': 'x\n', 'odd/secrets/db': 'fake-bare\n', 'odd/forgot-password/page.ts': 'x\n' });
     writeFileSync(join(own, 'odd/from windows.txt'), Buffer.from('\uFEFFpassword: fake-Pass-1\n', 'utf16le'));
     const folders = new Folders(join(own, 'data/copies/.records'));
     await expect(folders.look(join(own, 'data'))).rejects.toThrow('its own things');
     const look = await folders.look(join(own, 'odd'));
-    expect(look.files).toBe(2);
+    expect(look.files).toBe(3);
     expect(look.leftOut.map(({ path }) => path).sort()).toEqual(['from windows.txt', 'secrets/']);
   });
 
@@ -227,6 +227,31 @@ describe.skipIf(!canShut())('working in a folder without git', () => {
     expect((await one.yes(ask!.input)).blocked).toBeUndefined();
     expect(readFileSync(join(at, 'm/c.md'), 'utf8')).toBe('new\n');
     expect(existsSync(join(at, 'old'))).toBe(false);
+  });
+
+  test('what they went on with meanwhile stays, and they hear where the version before it is', async () => {
+    const { at, copies, job } = await open();
+    put(at, { 'b.md': 'b\n' });
+    const one = job(1);
+    await one.now();
+    await one.use('run', { command: 'echo new > "Read me.md" && echo new > b.md' });
+    const ask = await one.ask();
+    // They write in the first file right after the change came into it, and in the second one too.
+    const sent = FolderRecord.prototype as unknown as { isReached(path: string): boolean };
+    const { isReached } = sent;
+    sent.isReached = function (path) {
+      if (path === 'b.md') put(at, { 'Read me.md': 'Mine.\n', 'b.md': 'Mine too.\n' });
+      return isReached.call(this, path);
+    };
+    const { said, blocked } = await one.yes(ask!.input);
+    sent.isReached = isReached;
+    expect(blocked).toBe(true);
+    expect(said).toContain('look at them before you go on: Read me.md.');
+    expect(said).not.toContain('Nothing was changed');
+    expect([readFileSync(join(at, 'Read me.md'), 'utf8'), readFileSync(join(at, 'b.md'), 'utf8')]).toEqual(['Mine.\n', 'Mine too.\n']);
+    const kept = /in ([^ ]+)\.$/.exec(said)![1]!.replace('~', homedir());
+    expect(realpathSync(kept)).toStartWith(realpathSync(copies));
+    expect(readFileSync(join(kept, 'Read me.md'), 'utf8')).toStartWith('# Lab');
   });
 
   test('a file can take the place of a folder, but not of what workers aren’t shown in it', async () => {
