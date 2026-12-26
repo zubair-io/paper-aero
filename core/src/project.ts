@@ -29,7 +29,7 @@ export interface Offer {
   left: string[];
   /** Tests that were there before and that this changes or takes away. */
   tests: string[];
-  /** Pictures and the like that were there before and that this changes or takes away. The diff can't show what became of them. */
+  /** Pictures, very large files and the like that were there before and that this changes or takes away. The diff can't show what became of them. */
   notText: string[];
 }
 
@@ -44,6 +44,8 @@ export type Merged = { went: 'in'; commit: string } | { went: 'moved' } | { went
 
 const MOST_FILE = 10_000_000;
 const MOST_PACKED = 10_000_000;
+/** The diff only names files this large, as it does with pictures. Attributes could have them shown whole, so they don't count. */
+const SHOWN = ['-c', `core.bigFileThreshold=${MOST_FILE}`, '-c', 'core.attributesFile=/dev/null'];
 const MOST_KNOWN = 1_000;
 /** How many past changes are looked at. Older ones are about files as they no longer are. */
 const MOST_PAST = 5_000;
@@ -83,16 +85,17 @@ export class Copy {
     const commit = await this.git(['commit-tree', tree, '-p', base, '-m', title, '-m', message], { env: who });
     await this.git(['update-ref', 'refs/heads/paper-aero-offer', commit]);
     const changed = await this.changedIn(commit);
+    const env = { GIT_ATTR_SOURCE: await this.git(['hash-object', '-t', 'tree', '--stdin'], { input: new Uint8Array() }) };
     return {
       commit,
       base,
       branch: await this.branch(),
       files: changed.length,
-      diff: await this.git(['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--stat', '--patch', base, commit]),
+      diff: await this.git([...SHOWN, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--stat', '--patch', base, commit], { env }),
       runs: changed.filter((path) => RUNS_BY_ITSELF.test(path)),
       left,
       tests: (await this.git(['diff', '--name-only', '--no-renames', '--diff-filter=MD', '-z', base, commit])).split('\0').filter((path) => IS_TEST.test(path)),
-      notText: (await this.git(['diff', '--numstat', '--no-ext-diff', '--no-textconv', '--no-renames', '--diff-filter=MD', '-z', base, commit])).split('\0').filter((line) => line.startsWith('-\t-\t')).map((line) => line.slice(4)),
+      notText: (await this.git([...SHOWN, 'diff', '--numstat', '--no-ext-diff', '--no-textconv', '--no-renames', '--diff-filter=MD', '-z', base, commit], { env })).split('\0').filter((line) => line.startsWith('-\t-\t')).map((line) => line.slice(4)),
     };
   }
 
@@ -156,7 +159,7 @@ export class Copy {
   }
 
   /** All of it as it is now, for a computer that has the commits in `known`. Null when it has none that this project has. */
-  async pack(known: string[]): Promise<Pack | null> {
+  async pack(known: string[], most = MOST_PACKED): Promise<Pack | null> {
     const base = await this.base();
     const { tree } = await this.tree(base);
     // The same files make the same commit, so nothing is sent twice.
@@ -170,7 +173,7 @@ export class Copy {
     await this.git(['bundle', 'create', '--quiet', file, PACKED, ...shared.map((each) => `^${each}`)]);
     const bytes = readFileSync(file);
     rmSync(file, { force: true });
-    if (bytes.length > MOST_PACKED) throw new Error('What changed is over 10 MB, too much to send to another computer.');
+    if (bytes.length > most) throw new Error('What changed is over 10 MB, too much to send to another computer.');
     return { commit, bundle: bytes.toString('base64') };
   }
 
@@ -201,7 +204,7 @@ export class Copy {
   private async tree(base: string): Promise<{ tree: string; left: string[] }> {
     const before = (await this.git(['ls-tree', '-r', '-z', base])).split('\0').filter(Boolean).map(readEntry);
     const known = new Set(before.map(({ path }) => path));
-    const { files, left } = walk(this.place, known);
+    const { files, left, unread } = walk(this.place, known);
     const ignored = await ignoredIn(this.history, this.place, files.filter((path) => !known.has(path)));
     const kept = files.filter((path) => !ignored.has(path)).map((path) => ({ path, at: join(this.place, path), about: lstatSync(join(this.place, path)) }));
     const links = await Promise.all(
@@ -210,7 +213,8 @@ export class Copy {
     const plain = kept.filter(({ about }) => about.isFile());
     const shas = await keep(this.history, plain.map(({ at }) => at));
     const entries = [
-      ...before.filter(({ mode }) => mode === '160000'),
+      // What the walk didn't read isn't gone: it stays as it was.
+      ...before.filter(({ mode, path }) => mode === '160000' || unread.some((each) => path === each || path.startsWith(`${each}/`))),
       ...links,
       ...plain.map(({ path, about }, i): Entry => ({ mode: about.mode & 0o111 ? '100755' : '100644', sha: shas[i]!, path })),
     ];
@@ -327,30 +331,35 @@ export function remoteOf(path: string): string | null {
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-/** Everything in the folder that could go in, and what never may, with why it stays behind. */
-function walk(place: string, known: Set<string>): { files: string[]; left: string[] } {
+/** Everything in the folder that could go in, and what never may, with why it stays behind. `unread` is where it didn't look. */
+function walk(place: string, known: Set<string>): { files: string[]; left: string[]; unread: string[] } {
   const files: string[] = [];
   const left: string[] = [];
+  const unread = ['.tmp'];
+  const leave = (path: string, why: string, shown = path) => {
+    left.push(`${shown}: ${why}`);
+    unread.push(path);
+  };
   const hasKnown = (folder: string) => [...known].some((path) => path.startsWith(`${folder}/`));
   const look = (folder: string) => {
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
       const at = join(folder, entry.name);
       const path = relative(place, at).split(sep).join('/');
       if (path === '.tmp') continue;
-      if (/[\n\r]/.test(entry.name)) left.push(`${JSON.stringify(path)}: a line break in its name`);
-      else if (/^\.git$/i.test(entry.name)) left.push(`${path}: a repository's own settings can run commands`);
+      if (/[\n\r]/.test(entry.name)) leave(path, 'a line break in its name', JSON.stringify(path));
+      else if (/^\.git$/i.test(entry.name)) leave(path, "a repository's own settings can run commands");
       else if (entry.isDirectory()) {
         if (!GENERATED.has(entry.name) || hasKnown(path)) look(at);
       } else if (entry.isSymbolicLink()) {
         const to = resolve(dirname(at), readlinkSync(at));
         if (to === place || to.startsWith(place + sep)) files.push(path);
         else if (known.has(path)) files.push(path);
-        else left.push(`${path}: a link that leads out of the project`);
-      } else if (!entry.isFile()) left.push(`${path}: not a file`);
-      else if (lstatSync(at).size > MOST_FILE) left.push(`${path}: over 10 MB`);
+        else leave(path, 'a link that leads out of the project');
+      } else if (!entry.isFile()) leave(path, 'not a file');
+      else if (lstatSync(at).size > MOST_FILE && !known.has(path)) leave(path, 'over 10 MB');
       else files.push(path);
     }
   };
   look(place);
-  return { files, left };
+  return { files, left, unread };
 }
