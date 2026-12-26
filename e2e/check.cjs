@@ -131,6 +131,14 @@ async function check(name, act) {
     await stranger.close();
   });
 
+  await check('the speech programs are sent again only when they changed', async () => {
+    const url = `${origin}/voice/phonon_tts_simd_bg.wasm`;
+    const etag = (await phoneContext.request.get(url)).headers()['etag'];
+    const again = (known) => phoneContext.request.get(url, { headers: { 'if-none-match': known } });
+    assert.equal((await again(etag)).status(), 304);
+    assert.equal((await again('"older"')).status(), 200);
+  });
+
   await check('a pasted document folds to a page and keeps its headings and lists', async () => {
     const html = `<h1>Native RAW viewer</h1><p>${'A fast viewer for a photographer. '.repeat(80)}</p><h2>Must</h2><ul><li>Open a RAW in one frame</li><li>Never change the original</li></ul><table><tr><th>Camera</th><th>Size</th></tr><tr><td>L3D</td><td>100 MP</td></tr></table>`;
     await box(phone).focus();

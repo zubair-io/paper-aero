@@ -42,7 +42,7 @@ export function createServer({ home, auth, entry, origin, phones, webFolder }: P
   return async (request: Request): Promise<Response> => {
     const { pathname } = new URL(request.url);
     if (pathname === '/.well-known/paper-aero.json') return Response.json(entry === 'passkey' ? { ...PLACES, connect: '/connect' } : PLACES);
-    if (!pathname.startsWith(API)) return page(webFolder, pathname);
+    if (!pathname.startsWith(API)) return page(webFolder, pathname, request.headers.get('if-none-match'));
     if (request.method !== 'GET' && request.headers.get('origin') !== origin && !isFromAnApp(request)) {
       return refusal("That request didn't come from Paper Aero.", 403);
     }
@@ -159,7 +159,8 @@ async function passkeys(auth: Auth, request: Request, key: string): Promise<Resp
   }
 }
 
-async function page(folder: string, path: string): Promise<Response> {
+/** `known` is the version the browser has, by the ETag it was sent with. */
+async function page(folder: string, path: string, known: string | null): Promise<Response> {
   const wanted = normalize(path).replace(/^(\.\.[/\\])+/, '');
   const asset = Bun.file(join(folder, wanted));
   const isAsset = wanted !== '/' && (await asset.exists());
@@ -168,9 +169,9 @@ async function page(folder: string, path: string): Promise<Response> {
     return new Response('Not found', { status: 404, headers: SAFETY_HEADERS });
   }
   const hashed = isAsset && /-[A-Z0-9]{8}\.\w+$/.test(wanted);
-  return new Response(file, {
-    headers: { ...SAFETY_HEADERS, 'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache' },
-  });
+  const etag = `"${file.size.toString(36)}-${file.lastModified.toString(36)}"`;
+  const headers = { ...SAFETY_HEADERS, etag, 'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache' };
+  return known === etag ? new Response(null, { status: 304, headers }) : new Response(file, { headers });
 }
 
 function refusal(error: string, status: number): Response {

@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import start, { Model } from 'phonon-tts/raw';
 import type { FromEve, ToEve } from './eve-messages';
+import { keptProgram } from './kept-files';
 
 /** Describes the model to `phonon-tts`, from Kyutai's `english_2026-10.yaml`. */
 const EVE_CONFIG = {
@@ -69,7 +70,7 @@ const nextTurn = () =>
   });
 
 async function load(message: Extract<ToEve, { type: 'load' }>): Promise<void> {
-  await start({ module_or_path: new URL('phonon_tts_simd_bg.wasm', message.runtime) });
+  await start({ module_or_path: await keptProgram(`${message.runtime}phonon_tts_simd_bg.wasm`) });
   const config = new TextEncoder().encode(JSON.stringify(EVE_CONFIG));
   const [weights, tokenizer] = [new Uint8Array(message.model), new Uint8Array(message.tokenizer)];
   model = await Model.load(weights, tokenizer, config, 'q8', 'en', 'default', [], 'cpu');

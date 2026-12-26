@@ -1,4 +1,5 @@
 import { askPatiently } from './ask-patiently';
+import { keptIn } from './kept-files';
 
 const FILES = 'kyutai/pocket-tts-without-voice-cloning/languages/english_2026-10/';
 const KEPT_IN = 'paper-aero-eve';
@@ -34,7 +35,7 @@ export class EveFiles {
   constructor(
     private readonly models: string,
     private readonly ask: AskForPiece,
-    private readonly cache: () => Promise<Cache | null> = keptFiles,
+    private readonly cache: () => Promise<Cache | null> = () => keptIn(KEPT_IN),
   ) {}
 
   /** How much of her has arrived, from 0 to 1. */
@@ -134,9 +135,4 @@ function pieceOf(url: string, from: number): string {
 
 function totalOf(kept: Response | undefined): number {
   return Number(kept?.headers.get(TOTAL) ?? 0);
-}
-
-/** Null where a browser has no such place, such as in a private window. */
-function keptFiles(): Promise<Cache | null> {
-  return 'caches' in window ? caches.open(KEPT_IN).catch(() => null) : Promise.resolve(null);
 }
