@@ -120,6 +120,8 @@ export interface Ask {
   yes: string;
   no: string;
   input: Record<string, unknown>;
+  /** It only proposes, and the person decides where it's proposed. So nobody has to be asked, unless they want to be each time. */
+  proposes?: boolean;
 }
 
 export interface After {

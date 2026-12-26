@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Capability } from '../src/capability.ts';
 import type { Turn } from '../src/model.ts';
@@ -83,7 +83,7 @@ describe.skipIf(!probe)('working on a project', () => {
     await use('change_file', { path: 'src/add.ts', old: 'a - b', new: 'a + b' });
     expect(await use('run', { command: 'bun check.ts; mkdir out; echo x > out/built' })).toBe('It worked.\nright');
     const asked = (await ask())!;
-    expect(asked.question).toBe('Put this change to 1 file in ' + projectAt(at)!.name + '?');
+    expect(asked.question).toBe('Save this change to 1 file in ' + projectAt(at)!.name + '?');
     expect(asked.detail).toContain('+export const add = (a: number, b: number) => a + b;');
     expect(asked.detail).not.toContain('out/built');
     expect(git(at, 'status', '--porcelain')).toBe('');
@@ -189,6 +189,36 @@ describe.skipIf(!probe)('working on a project', () => {
     expect(await copy.catchUp()).toEqual([]);
     expect(existsSync(join(copy.place, 'large.bin'))).toBe(true);
     expect(await copy.changedIn((await copy.offer('New', ''))!.commit)).toEqual(['new.ts']);
+  });
+
+  test('filling its folder can be cut off, and is finished before anything is offered', async () => {
+    const at = project();
+    const copies = folder();
+    const make = () => new Copy(projectAt(at)!, join(copies, 'history'), join(copies, 'place'));
+    const copy = make();
+    mkdirSync(copy.place);
+    await copy.open();
+    const all = await copy.paths();
+    const base = git(at, 'rev-parse', 'HEAD');
+    for (const next of [copy, make()]) {
+      writeFileSync(join(copy.history, 'filling'), JSON.stringify({ base, tree: null }));
+      for (const path of all) rmSync(join(copy.place, path));
+      expect(await next.offer('Nothing', '')).toBeNull();
+      expect(all.every((path) => existsSync(join(copy.place, path)))).toBe(true);
+    }
+  });
+
+  test('a project whose newest commit is missing leaves the folder as it is', async () => {
+    const at = project();
+    const copies = folder();
+    const copy = new Copy(projectAt(at)!, join(copies, 'history'), join(copies, 'place'));
+    mkdirSync(copy.place);
+    await copy.open();
+    writeFileSync(join(copy.place, 'new.ts'), 'export {};\n');
+    const before = readdirSync(copy.place);
+    writeFileSync(join(at, '.git', git(at, 'symbolic-ref', 'HEAD')), `${'1'.repeat(40)}\n`);
+    await expect(copy.catchUp()).rejects.toThrow();
+    expect(readdirSync(copy.place)).toEqual(before);
   });
 
   test('files of the project that can’t be read back stay as they were', async () => {
@@ -354,7 +384,7 @@ describe.skipIf(!probe)('saying yes', () => {
 
   test('the work waits, a model can’t say yes, and a plain yes puts it in once', async () => {
     const { at, home, waiting } = await start();
-    expect(waiting()).toMatchObject({ state: 'needs_you', summary: 'It adds now.', approval: { yes: 'Put it in' } });
+    expect(waiting()).toMatchObject({ state: 'needs_you', summary: 'It adds now.', approval: { yes: 'Save changes' } });
     expect(JSON.stringify(waiting())).not.toContain('commit');
     expect(home.workers.detailOf(waiting().id, waiting().approval!.id)).toContain('a + b');
     home.say('I think I approve of that, tell it.');
@@ -371,8 +401,8 @@ describe.skipIf(!probe)('saying yes', () => {
     await home.idle();
     expect(added(at)).toBe(true);
     expect(waiting()).toMatchObject({ state: 'done', approval: null, summary: 'It adds now.' });
-    expect(waiting().basis).toContain('It’s in');
-    expect(describeWorker(waiting())).toMatch(/which counts over the short version: "It’s in /);
+    expect(waiting().basis).toContain('Saved in');
+    expect(describeWorker(waiting())).toMatch(/which counts over the short version: "Saved in /);
     expect(git(at, 'log', '--format=%s')).toBe('Fix adding\nStart');
   });
 
@@ -408,7 +438,7 @@ describe.skipIf(!probe)('saying yes', () => {
     await two.home.idle();
     expect(added(two.at)).toBe(false);
     expect(two.waiting()).toMatchObject({ state: 'done' });
-    expect(two.waiting().basis).toContain('nothing went in');
+    expect(two.waiting().basis).toContain('You said not now');
   });
 
   test('a yes after news came in between doesn’t count for the question before it', async () => {
