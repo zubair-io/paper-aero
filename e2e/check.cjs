@@ -166,52 +166,86 @@ async function check(name, act) {
     assert.ok(width > 0);
   });
 
-  await check('an empty box offers talking, which fills a phone and stands beside the conversation where there is room', async () => {
-    await phone.getByRole('link', { name: 'Talk' }).click();
-    await phone.getByRole('button', { name: 'Start talking' }).waitFor();
-    const size = phone.viewportSize();
-    const talk = phone.locator('aero-talk');
-    assert.equal((await talk.boundingBox()).height, size.height);
-    await phone.setViewportSize({ width: 890, height: 626 });
-    await until('it makes room for the conversation', async () => (await talk.boundingBox()).width < 890 / 2);
-    assert.ok(await phone.getByText('I’m here.').last().isVisible());
-    await phone.setViewportSize(size);
-    await until('it fills the phone again', async () => (await talk.boundingBox()).width === size.width);
-    await phone.screenshot({ path: join(shots, 'phone-9-talk.png') });
-    await phone.getByRole('button', { name: 'Close' }).click();
-    await phone.getByRole('button', { name: 'Start talking' }).waitFor({ state: 'detached' });
+  await check('an empty box offers talking, and send takes its place when you type', async () => {
+    const talk = phone.getByRole('button', { name: 'Talk' });
+    await talk.waitFor();
     await box(phone).fill('typing');
-    await until('send takes the place of talk', async () => (await phone.getByRole('link', { name: 'Talk' }).count()) === 0);
+    await until('send takes the place of talk', async () => (await talk.count()) === 0);
     await box(phone).fill('');
+    await talk.waitFor();
   });
 
-  await check('a talk goes on under a page opened from it', async () => {
-    const size = phone.viewportSize();
+  await check('a talk happens in the conversation: your words as you say them, and the answer as it is read out', async () => {
     await phone.evaluate(() => {
       window.Worker = class {
-        postMessage({ type }) {
-          if (type === 'start' || type === 'load') setTimeout(() => this.onmessage({ data: { type: 'ready' } }));
+        send(data) {
+          setTimeout(() => this.onmessage({ data }));
+        }
+        postMessage({ type, id }) {
+          if (type === 'start') window.ear = this;
+          if (type === 'start' || type === 'load') this.send({ type: 'ready' });
+          if (type === 'say') {
+            this.send({ type: 'sound', id, samples: new Float32Array(24_000 * 3) });
+            this.send({ type: 'said', id, ms: 100 });
+          }
         }
         terminate() {}
       };
-      navigator.mediaDevices.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream;
+      navigator.mediaDevices.getUserMedia = async () =>
+        (window.microphone = new AudioContext().createMediaStreamDestination().stream);
     });
     await phone.route('**/voice/models/**', (route) => route.fulfill({ body: 'x' }));
-    await phone.getByRole('link', { name: 'Talk' }).click();
-    await phone.getByRole('button', { name: 'Start talking' }).click();
-    const talk = phone.locator('aero-talk');
+    await phone.getByRole('button', { name: 'Talk' }).click();
+    const talk = phone.locator('aero-talk-line');
     await talk.getByText('Listening', { exact: true }).waitFor();
+    assert.equal(new URL(phone.url()).pathname, '/', 'it is no page of its own');
+    const hear = (type, text) => phone.evaluate((data) => window.ear.send(data), { type, text });
+    await hear('started');
+    await hear('held');
+    await hear('hearing', 'Where should the');
+    const live = phone.locator('aero-spoken');
+    await live.getByText('Where should the').waitFor();
+    await talk.getByText('Hearing you', { exact: true }).waitFor();
+    await hear('heard', 'Where should the lemon tree stand?');
+    await live.waitFor({ state: 'detached' });
+    await phone.locator('aero-said').last().getByText('Where should the lemon tree stand?').waitFor();
+    await talk.getByText('Speaking', { exact: true }).waitFor();
+    const unsaid = () =>
+      phone.evaluate(() =>
+        ['aero-unsaid-lead', 'aero-unsaid'].flatMap((name) => [...(CSS.highlights.get(name) ?? [])]).join(' '),
+      );
+    await until('the sentence being read is bright, and what comes later is dim', async () => {
+      const dim = await unsaid();
+      return dim.includes('first frost') && !dim.includes('warm spot');
+    });
+    await phone.screenshot({ path: join(shots, 'phone-9-talk.png') });
+  });
+
+  await check('a talk can be muted and paused, and goes on under a page opened from it', async () => {
+    const size = phone.viewportSize();
+    const talk = phone.locator('aero-talk-line');
+    const hears = () => phone.evaluate(() => window.microphone.getAudioTracks()[0].enabled);
+    await talk.getByRole('button', { name: 'Pause speaking' }).click();
+    await talk.getByText('Paused', { exact: true }).waitFor();
+    await talk.getByRole('button', { name: 'Mute the microphone' }).click();
+    assert.equal(await hears(), false);
+    await talk.getByRole('button', { name: 'Unmute the microphone' }).click();
+    assert.equal(await hears(), true);
+    await talk.getByRole('button', { name: 'Resume speaking' }).click();
+    await talk.getByText('Speaking', { exact: true }).waitFor();
     await phone.setViewportSize({ width: 890, height: 626 });
     await phone.getByRole('link', { name: 'Notes' }).click();
     const notes = phone.locator('aero-notes');
     await notes.waitFor();
-    assert.ok(await talk.getByText('Listening', { exact: true }).isVisible());
-    const [line, page] = await Promise.all([talk.boundingBox(), notes.boundingBox()]);
+    const under = phone.locator('aero-talk-line.under');
+    assert.ok(await under.getByText('Speaking', { exact: true }).isVisible());
+    const [line, page] = await Promise.all([under.boundingBox(), notes.boundingBox()]);
     assert.ok(line.height < 80 && page.y + page.height <= line.y + 1, 'it is one line below the page');
     await notes.getByRole('link', { name: 'Close' }).click();
-    await talk.getByText('Go ahead.').waitFor();
+    await under.waitFor({ state: 'detached' });
     await talk.getByRole('button', { name: 'End' }).click();
     await talk.waitFor({ state: 'detached' });
+    assert.equal(await phone.evaluate(() => CSS.highlights.get('aero-unsaid').size), 0, 'all of the answer reads the same again');
     await phone.setViewportSize(size);
     await phone.unroute('**/voice/models/**');
   });

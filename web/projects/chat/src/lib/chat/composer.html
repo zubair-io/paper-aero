@@ -1,7 +1,13 @@
 @if (problem(); as words) {
   <p class="problem" role="alert">{{ words }}</p>
 }
+@if (mayTalk() && talking.problem(); as words) {
+  <p class="problem" role="alert">{{ words }}</p>
+}
 <form class="box" [class.dropping]="dropping()" (submit)="$event.preventDefault(); send()">
+  @if (mayTalk() && talking.isOn()) {
+    <aero-talk-line (ended)="focus()" />
+  }
   @if (files().length) {
     <ul>
       @for (file of files(); track file.id) {
@@ -38,13 +44,13 @@
       (keydown)="key($event)"
       (paste)="paste($event)"
     ></textarea>
-    @if (talkTo && !ready()) {
-      <a class="send talk" [routerLink]="talkTo" routerLinkActive="on" aria-label="Talk" title="Talk">
+    @if (mayTalk() && !talking.isOn() && !ready()) {
+      <button type="button" class="send talk" aria-label="Talk" title="Talk" (click)="talk()">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <rect x="9" y="3" width="6" height="11" rx="3" />
           <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
         </svg>
-      </a>
+      </button>
     } @else {
       <button
         type="submit"

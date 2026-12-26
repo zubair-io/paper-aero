@@ -27,6 +27,13 @@ const TURN_S = 8;
 const KEEP_BEFORE = Math.ceil(300 / FRAME_MS);
 const SHORTEST = Math.ceil(250 / FRAME_MS);
 const LONGEST_S = 30;
+/** How often the words so far are shown, at most. Working them out holds up the listening, so it may take a quarter of the time. */
+const SHOW_EVERY_MS = 500;
+const SHARE_FOR_SHOWING = 0.25;
+/** Taking longer than this would keep someone waiting who has just finished. The words then come at the end. */
+const LONGEST_TO_SHOW_MS = 700;
+/** Working out fewer seconds than this takes about as long as working out this many. */
+const LEAST_S = 2;
 const SPEECH_MODEL = 'onnx-community/moonshine-base-ONNX';
 const VAD_FILE = 'onnx-community/silero-vad/onnx/model.onnx';
 const TURN_FILE = 'pipecat-ai/smart-turn-v3/smart-turn-v3.2-cpu.onnx';
@@ -70,6 +77,11 @@ let quietFrames = 0;
 let talking = false;
 let heldSent = false;
 let askedThisPause = false;
+/** Words from before the last pause, which are only worked out once while speaking. */
+let settled = { text: '', frames: 0 };
+let showAgainAt = 0;
+/** What working out a second of speech last took here. */
+let msPerSecond = 0;
 let busy: Promise<void> = Promise.resolve();
 
 async function load(models: string, runtime: string): Promise<void> {
@@ -136,6 +148,7 @@ async function hear(frame: Float32Array): Promise<void> {
     quietFrames = 0;
     turn = before;
     before = [];
+    settled = { text: '', frames: 0 };
     post({ type: 'started' });
     return;
   }
@@ -147,6 +160,8 @@ async function hear(frame: Float32Array): Promise<void> {
     heldSent = true;
     post({ type: 'held' });
   }
+  const isNew = turn.length - settled.frames >= HELD_AFTER;
+  if (heldSent && isNew && quietFrames === 0 && performance.now() >= showAgainAt) await showWords();
   const tooLong = turn.length * FRAME >= LONGEST_S * RATE;
   if (!tooLong && quietFrames < TURN_ENDS_AFTER && !(await soundsFinished())) return;
   const audio = join(turn);
@@ -162,12 +177,34 @@ async function soundsFinished(): Promise<boolean> {
   askedThisPause = true;
   const finished = (await finishedChance(join(turn))) >= DONE;
   if (!finished && !heldSent) post({ type: 'passed' });
+  if (!finished && heldSent) await settle();
   return finished;
+}
+
+/** Shows the turn so far. Null when that would take too long. */
+async function showWords(): Promise<string | null> {
+  const audio = join(turn.slice(settled.frames));
+  if ((audio.length / RATE) * msPerSecond > LONGEST_TO_SHOW_MS) return null;
+  const started = performance.now();
+  // It ends even half a sentence with a full stop.
+  const words = (await toText(audio)).replace(/[.…]+$/, '');
+  const text = [settled.text, words].filter(Boolean).join(' ');
+  const took = performance.now() - started;
+  showAgainAt = performance.now() + Math.max(SHOW_EVERY_MS, took / SHARE_FOR_SHOWING - took);
+  post({ type: 'hearing', text });
+  return text;
+}
+
+async function settle(): Promise<void> {
+  const text = await showWords();
+  if (text !== null) settled = { text, frames: turn.length };
 }
 
 async function toText(audio: Float32Array): Promise<string> {
   const seconds = audio.length / RATE;
+  const started = performance.now();
   const result = await transcribe!(audio, { max_new_tokens: Math.ceil(seconds * 6) + 10 });
+  msPerSecond = (performance.now() - started) / Math.max(seconds, LEAST_S);
   const text = (Array.isArray(result) ? result[0]?.text : result.text) ?? '';
   return text.trim();
 }

@@ -21,6 +21,10 @@ class FakeVoice implements Voice {
     this.hushes++;
     this.queue = [];
   }
+  muted = false;
+  mute(isMuted: boolean): void {
+    this.muted = isMuted;
+  }
   end(): void {
     this.ended = true;
   }
@@ -382,4 +386,266 @@ test('sends nothing that was said before it was ready', async () => {
   voice.events.heard('What is on today?');
   expect(sent).toEqual(['What is on today?']);
   talk.end();
+});
+
+describe('Paused', () => {
+  test('goes quiet at once, and goes on from the start of the sentence it was in', async () => {
+    const { voice, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('What trains go to Leeds?');
+    answer('q1', 'The 9:10 goes direct. The 9:40 changes at York. ');
+    voice.finishOne();
+    talk.pause();
+    expect(voice.queue).toEqual([]);
+    expect(talk.now).toMatchObject({
+      mood: 'listening',
+      isPaused: true,
+      saying: 'The 9:40 changes at York.',
+    });
+    answer('q1', 'The 9:10 goes direct. The 9:40 changes at York. Both are on time.', true);
+    expect(voice.queue).toEqual([]);
+    expect(talk.now).toMatchObject({ saying: 'The 9:40 changes at York.' });
+    talk.goOn();
+    expect(voice.queue).toEqual(['The 9:40 changes at York.', 'Both are on time.']);
+    expect(talk.now).toMatchObject({ mood: 'speaking', isPaused: false });
+  });
+
+  test('still hears you, who could read the rest, and stays quiet about the next answer too', async () => {
+    const { voice, heards, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('What trains go to Leeds?');
+    answer('q1', 'The 9:10 goes direct. The 9:40 changes at York. ');
+    voice.finishOne();
+    talk.pause();
+    await say('Which one is cheaper?');
+    expect(heards).toEqual([undefined, undefined]);
+    expect(talk.now.mood).toBe('thinking');
+    answer('q2', 'The later one.', true);
+    expect(voice.queue).toEqual([]);
+    expect(talk.now).toMatchObject({ mood: 'listening', saying: 'The later one.' });
+    talk.goOn();
+    expect(voice.queue).toEqual(['The later one.']);
+  });
+
+  test('keeps what is left when a cough comes in, or when paused while someone speaks', async () => {
+    const { voice, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('Is it raining?');
+    answer('q1', 'No, it is dry.', true);
+    voice.events.speechStarted();
+    talk.pause();
+    voice.events.speechPassed();
+    voice.events.heard('');
+    await Bun.sleep(0);
+    expect(voice.queue).toEqual([]);
+    expect(talk.now).toMatchObject({ mood: 'listening', saying: 'No, it is dry.' });
+    talk.goOn();
+    expect(voice.queue).toEqual(['No, it is dry.']);
+  });
+
+  test('sends none of its own words when they were still being heard', async () => {
+    const { voice, sent, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('What trains go to Leeds?');
+    answer('q1', 'The 9:10 goes direct.', true);
+    const { now } = Date;
+    try {
+      voice.events.speechStarted();
+      talk.pause();
+      voice.events.speechHeld();
+      Date.now = () => now() + 2600;
+      voice.events.heard('the 9:10 goes direct');
+      await Bun.sleep(0);
+    } finally {
+      Date.now = now;
+    }
+    expect(sent).toEqual(['What trains go to Leeds?']);
+    expect(talk.now).toMatchObject({ mood: 'listening', saying: 'The 9:10 goes direct.' });
+  });
+
+  test('goes on with the answer, without how it was going before that came', async () => {
+    const { voice, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('What trains go to Leeds?');
+    talk.pause();
+    await say('How is it going?');
+    answer('q1', 'The 9:10 goes direct.', true);
+    talk.goOn();
+    expect(voice.queue).toEqual(['The 9:10 goes direct.']);
+  });
+
+  test('fills no silence and tells no news until it goes on', async () => {
+    const { voice, talk, answer, say } = setUp({ acknowledge: 5, still: 5 });
+    await talk.begin();
+    talk.pause();
+    await say('Can you look at the viewer?');
+    await Bun.sleep(30);
+    talk.tell(() => 'The viewer is done.');
+    expect(voice.queue).toEqual([]);
+    answer('q1', 'It works.', true);
+    talk.goOn();
+    expect(voice.queue).toEqual(['It works.']);
+    voice.finishOne();
+    await Bun.sleep(5);
+    expect(voice.queue).toEqual(['The viewer is done.']);
+    talk.end();
+  });
+});
+
+test('muting reaches the microphone, leaves the voice alone, and is over with the talk', async () => {
+  const { voice, talk, answer, say } = setUp();
+  await talk.begin();
+  await say('Is it raining?');
+  answer('q1', 'No, it is dry.', true);
+  talk.mute(true);
+  expect(voice.muted).toBe(true);
+  expect(voice.queue).toEqual(['No, it is dry.']);
+  expect(talk.now).toMatchObject({ mood: 'speaking', isMuted: true });
+  talk.end();
+  expect(talk.now.isMuted).toBe(false);
+});
+
+describe('what the chat shows of a talk', () => {
+  test('shows your words while you say them, until the chat has them', async () => {
+    const { voice, talk } = setUp();
+    await talk.begin();
+    voice.events.speechStarted();
+    voice.events.speechHeld();
+    voice.events.hearing('Where should the');
+    expect(talk.now.yours).toEqual({ text: 'Where should the', isDone: false });
+    voice.events.heard('Where should the lemon tree stand?');
+    expect(talk.now.yours).toEqual({ text: 'Where should the lemon tree stand?', isDone: true });
+    await Bun.sleep(0);
+    expect(talk.now.yours).toBeNull();
+  });
+
+  test('never shows its own voice, an "mm" or noise as your words', async () => {
+    const { voice, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('What trains go to Leeds?');
+    answer('q1', 'The 9:10 goes direct. ');
+    voice.events.speechStarted();
+    voice.events.speechHeld();
+    voice.events.hearing('the 9:10 goes');
+    expect(talk.now.yours).toBeNull();
+    voice.events.hearing('Mm-hmm');
+    expect(talk.now.yours).toBeNull();
+    voice.events.hearing('Wait, what');
+    expect(talk.now.yours).not.toBeNull();
+    voice.events.heard('');
+    expect(talk.now.yours).toBeNull();
+  });
+
+  test('knows which sentences it has started on, and keeps that when it is cut off', async () => {
+    const { voice, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('What trains go to Leeds?');
+    answer('q1', 'The 9:10 goes direct. The 9:40 changes at York.', true);
+    expect(talk.now.read['a-q1']).toEqual({ begun: ['The 9:10 goes direct.'], state: 'reading' });
+    talk.pause();
+    talk.goOn();
+    expect(talk.now.read['a-q1']!.begun).toEqual(['The 9:10 goes direct.']);
+    voice.events.speechHeld();
+    voice.events.heard('And back?');
+    await Bun.sleep(0);
+    expect(talk.now.read['a-q1']).toEqual({ begun: ['The 9:10 goes direct.'], state: 'cut' });
+    answer('q2', 'At six. Or at eight.', true);
+    voice.finishOne();
+    expect(talk.now.read['a-q2']).toEqual({ begun: ['At six.', 'Or at eight.'], state: 'reading' });
+    voice.finishOne();
+    expect(talk.now.read['a-q2']!.state).toBe('done');
+    talk.end();
+    expect(talk.now.read).toEqual({});
+  });
+
+  test('stops for something typed, and reads out the answer to that', async () => {
+    const { voice, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('What trains go to Leeds?');
+    answer('q1', 'The 9:10 goes direct. ');
+    talk.follow('typed');
+    expect(voice.queue).toEqual([]);
+    expect(talk.now.mood).toBe('thinking');
+    answer('q1', 'The 9:10 goes direct. The 9:40 changes at York.', true);
+    expect(voice.queue).toEqual([]);
+    answer('typed', 'Six pounds.', true);
+    expect(voice.queue).toEqual(['Six pounds.']);
+  });
+
+  test('shows a question about work and its answer, which the chat never gets', async () => {
+    const { sent, talk, say } = setUp({}, () => 'The report is half done.');
+    await talk.begin();
+    await say('How is it going?');
+    expect(sent).toEqual([]);
+    expect(talk.now).toMatchObject({
+      yours: { text: 'How is it going?', isDone: true },
+      told: 'The report is half done.',
+    });
+  });
+
+  test('never takes its own voice for yours after something was typed over it', async () => {
+    for (const isHeardFirst of [true, false]) {
+      const { voice, sent, talk, answer, say } = setUp();
+      await talk.begin();
+      await say('What trains go to Leeds?');
+      answer('q1', 'The 9:10 goes direct. ');
+      if (isHeardFirst) voice.events.speechStarted();
+      talk.follow('typed');
+      if (!isHeardFirst) voice.events.speechStarted();
+      if (isHeardFirst) await Bun.sleep(1600);
+      voice.events.heard('the 9:10 goes direct');
+      await Bun.sleep(0);
+      expect(sent).toEqual(['What trains go to Leeds?']);
+    }
+  });
+});
+
+describe('words on their way to the chat', () => {
+  const setUpSlowly = async () => {
+    const voice = new FakeVoice();
+    const replies = new Map<string, Reply>();
+    const sending = Promise.withResolvers<string>();
+    const talk = new Talk(
+      voice,
+      { send: () => sending.promise, reply: (id) => replies.get(id) ?? null },
+      () => {},
+      { acknowledge: NEVER, still: NEVER, gap: 0 },
+    );
+    await talk.begin();
+    voice.events.speechStarted();
+    voice.events.heard('What trains go to Leeds?');
+    const answer = (id: string) =>
+      replies.set(id, { id: `a-${id}`, text: `${id}.`, done: true, failed: false });
+    return { voice, talk, sending, answer };
+  };
+
+  test('give way to something typed in the meantime', async () => {
+    const { voice, talk, sending, answer } = await setUpSlowly();
+    talk.follow('typed');
+    sending.resolve('spoken');
+    await Bun.sleep(0);
+    answer('spoken');
+    answer('typed');
+    talk.refresh();
+    expect(voice.queue).toEqual(['typed.']);
+    expect(talk.now.yours).toBeNull();
+  });
+
+  test('are not answered out loud after "stop"', async () => {
+    const { voice, talk, sending, answer } = await setUpSlowly();
+    voice.events.heard('Stop.');
+    answer('spoken');
+    sending.resolve('spoken');
+    await Bun.sleep(0);
+    expect(voice.queue).toEqual([]);
+    expect(talk.now.mood).toBe('listening');
+  });
+
+  test('leave a talk that ended ended, also when they could not be kept', async () => {
+    const { talk, sending } = await setUpSlowly();
+    talk.end();
+    sending.reject(new Error('No room'));
+    await Bun.sleep(0);
+    expect(talk.now.mood).toBe('off');
+  });
 });
