@@ -582,4 +582,70 @@ describe('what the chat shows of a talk', () => {
       told: 'The report is half done.',
     });
   });
+
+  test('never takes its own voice for yours after something was typed over it', async () => {
+    for (const isHeardFirst of [true, false]) {
+      const { voice, sent, talk, answer, say } = setUp();
+      await talk.begin();
+      await say('What trains go to Leeds?');
+      answer('q1', 'The 9:10 goes direct. ');
+      if (isHeardFirst) voice.events.speechStarted();
+      talk.follow('typed');
+      if (!isHeardFirst) voice.events.speechStarted();
+      if (isHeardFirst) await Bun.sleep(1600);
+      voice.events.heard('the 9:10 goes direct');
+      await Bun.sleep(0);
+      expect(sent).toEqual(['What trains go to Leeds?']);
+    }
+  });
+});
+
+describe('words on their way to the chat', () => {
+  const setUpSlowly = async () => {
+    const voice = new FakeVoice();
+    const replies = new Map<string, Reply>();
+    const sending = Promise.withResolvers<string>();
+    const talk = new Talk(
+      voice,
+      { send: () => sending.promise, reply: (id) => replies.get(id) ?? null },
+      () => {},
+      { acknowledge: NEVER, still: NEVER, gap: 0 },
+    );
+    await talk.begin();
+    voice.events.speechStarted();
+    voice.events.heard('What trains go to Leeds?');
+    const answer = (id: string) =>
+      replies.set(id, { id: `a-${id}`, text: `${id}.`, done: true, failed: false });
+    return { voice, talk, sending, answer };
+  };
+
+  test('give way to something typed in the meantime', async () => {
+    const { voice, talk, sending, answer } = await setUpSlowly();
+    talk.follow('typed');
+    sending.resolve('spoken');
+    await Bun.sleep(0);
+    answer('spoken');
+    answer('typed');
+    talk.refresh();
+    expect(voice.queue).toEqual(['typed.']);
+    expect(talk.now.yours).toBeNull();
+  });
+
+  test('are not answered out loud after "stop"', async () => {
+    const { voice, talk, sending, answer } = await setUpSlowly();
+    voice.events.heard('Stop.');
+    answer('spoken');
+    sending.resolve('spoken');
+    await Bun.sleep(0);
+    expect(voice.queue).toEqual([]);
+    expect(talk.now.mood).toBe('listening');
+  });
+
+  test('leave a talk that ended ended, also when they could not be kept', async () => {
+    const { talk, sending } = await setUpSlowly();
+    talk.end();
+    sending.reject(new Error('No room'));
+    await Bun.sleep(0);
+    expect(talk.now.mood).toBe('off');
+  });
 });

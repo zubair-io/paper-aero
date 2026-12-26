@@ -32,6 +32,8 @@ const SHOW_EVERY_MS = 500;
 const SHARE_FOR_SHOWING = 0.25;
 /** Taking longer than this would keep someone waiting who has just finished. The words then come at the end. */
 const LONGEST_TO_SHOW_MS = 700;
+/** Working out fewer seconds than this takes about as long as working out this many. */
+const LEAST_S = 2;
 const SPEECH_MODEL = 'onnx-community/moonshine-base-ONNX';
 const VAD_FILE = 'onnx-community/silero-vad/onnx/model.onnx';
 const TURN_FILE = 'pipecat-ai/smart-turn-v3/smart-turn-v3.2-cpu.onnx';
@@ -202,7 +204,7 @@ async function toText(audio: Float32Array): Promise<string> {
   const seconds = audio.length / RATE;
   const started = performance.now();
   const result = await transcribe!(audio, { max_new_tokens: Math.ceil(seconds * 6) + 10 });
-  msPerSecond = (performance.now() - started) / seconds;
+  msPerSecond = (performance.now() - started) / Math.max(seconds, LEAST_S);
   const text = (Array.isArray(result) ? result[0]?.text : result.text) ?? '';
   return text.trim();
 }

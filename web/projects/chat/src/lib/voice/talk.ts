@@ -156,6 +156,8 @@ export class Talk {
   private interrupted = false;
   /** Between the start of a turn and its words. */
   private isHearing = false;
+  /** Counts what was asked for, so that words still on their way know when something else came after. */
+  private asked = 0;
   private paused = false;
   private falseStarts = 0;
   private quietAt = 0;
@@ -248,6 +250,13 @@ export class Talk {
   /** Something was typed instead. That comes first now, and its answer is read out too. */
   follow(question: string): void {
     if (this.state.mood === 'off' || this.isWaking) return;
+    // Its last sentence may still be on its way to the microphone.
+    const [cut] = [...this.held, ...this.pending];
+    if (cut) this.remember(cut.text);
+    if (this.pending.length) {
+      this.quietAt = Date.now();
+      if (this.isHearing) this.interrupted = true;
+    }
     this.makeWay();
     this.set({ mood: this.state.mood === 'hearing' ? 'hearing' : 'thinking', saying: '' });
     this.startWaiting();
@@ -412,6 +421,7 @@ export class Talk {
       !this.state.isPaused && this.answer !== null && unheard.some(({ kind }) => kind === 'answer');
     const heard = cutShort ? { message: this.answer!, upTo: this.heardUpTo } : undefined;
     this.makeWay();
+    const { asked } = this;
     const yours = { text, isDone: true };
     this.set({ mood: 'thinking', yours, told: '', saying: '', problem: null });
     this.startWaiting();
@@ -420,9 +430,9 @@ export class Talk {
       const id = await this.talker.send(text, heard);
       // The chat shows them now.
       if (this.state.yours === yours) this.set({ yours: null });
-      if (this.state.mood === 'off') return;
-      this.expect(id);
+      if (asked === this.asked) this.expect(id);
     } catch (error) {
+      if (asked !== this.asked) return;
       this.stopWaiting();
       this.set({ mood: 'listening', problem: error instanceof Error ? error.message : String(error) });
     }
@@ -527,7 +537,7 @@ export class Talk {
   }
 
   private said(sentence: string): void {
-    this.recent = [...this.recent, normalise(sentence)].slice(-REMEMBERED);
+    this.remember(sentence);
     const [line, ...rest] = this.pending;
     if (line?.end != null) this.heardUpTo = line.end;
     this.lastSaid = line ?? null;
@@ -535,6 +545,10 @@ export class Talk {
     this.startOn(rest[0]);
     this.noticeEnd();
     if (this.state.mood === 'speaking') this.set({ saying: rest[0]?.text ?? '' });
+  }
+
+  private remember(sentence: string): void {
+    this.recent = [...this.recent, normalise(sentence)].slice(-REMEMBERED);
   }
 
   private quiet(): void {
@@ -564,6 +578,7 @@ export class Talk {
   }
 
   private clear(): void {
+    this.asked++;
     this.pending = [];
     this.held = [];
     this.lastSaid = null;
