@@ -1,11 +1,11 @@
 <div class="chat">
-  @if (beside()) {
+  @if (hasRoomBeside()) {
     <h2>Chat</h2>
   }
   <nav aria-label="Paper Aero" [inert]="overlay() !== null && !along()">
     <aero-model-picker />
     <i class="space"></i>
-    <a [routerLink]="along() ? places.to() : places.to('mind')">
+    <a [routerLink]="along() && overlay() === 'mind' ? places.to() : places.to('mind')">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M10.5 6H20M10.5 12H20M10.5 18H20" />
         <circle cx="5.5" cy="6" r="1.8" />
@@ -50,7 +50,7 @@
   <section
     aria-label="Conversation"
     #scroller
-    [inert]="overlay() !== null && !beside() && !along()"
+    [inert]="!showsConversation()"
     (scroll)="scrolled()"
     [class.empty]="conversation.opened() && !lines().length"
   >
@@ -78,7 +78,7 @@
       }
     </div>
   </section>
-  <footer [inert]="overlay() !== null && overlay() !== 'mind'">
+  <footer [inert]="overlay() !== null && !minding() && !along()">
     @if (!atEnd()) {
       <button type="button" class="latest" (click)="toEnd()">Latest</button>
     }
@@ -128,7 +128,7 @@
   }
   @case ('mind') {
     @defer (on immediate) {
-      <aero-mind-panel />
+      <aero-mind-panel [class.full]="full()" />
     }
   }
   @case ('notes') {
@@ -176,9 +176,13 @@
       <aero-photo [id]="here.id" />
     }
   }
-  @case ('talk') {
-    @defer (on immediate) {
-      <aero-talk />
-    }
+}
+@if (overlay() === 'talk' || talking()) {
+  @defer (on immediate) {
+    <aero-talk
+      [class.side]="along() && overlay() === 'talk'"
+      [small]="overlay() !== 'talk'"
+      (going)="talking.set($event)"
+    />
   }
 }

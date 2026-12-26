@@ -46,6 +46,8 @@ const NEAR_END = 120;
 const NEAR_START = 600;
 /** Wide enough for the conversation to stay next to a worker you opened. */
 const ROOM_FOR_TWO = 1100;
+/** Talking shows few words at a time, so it stands next to the conversation on a tablet or an open Duo too. */
+const ROOM_FOR_TALK = 720;
 
 const PAGES: Readonly<Record<string, string>> = {
   work: 'Work',
@@ -91,9 +93,12 @@ const PAGES: Readonly<Record<string, string>> = {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class: 'paper-aero',
-    '[class.beside]': 'beside()',
-    '[class.along]': 'along()',
-    '[class.minding]': "overlay() === 'mind' && !along()",
+    '[class.beside]': 'hasRoomBeside()',
+    '[class.along]': 'hasRoomAlong()',
+    '[class.full]': 'full()',
+    '[class.talk]': "overlay() === 'talk'",
+    '[class.carrying]': "talking() && overlay() !== 'talk'",
+    '[class.minding]': 'minding()',
     '[attr.role]': "places.host.at === '/' ? 'main' : null",
   },
 })
@@ -110,6 +115,8 @@ export class PaperAero {
   readonly opened = output<string | null>();
   /** Words typed elsewhere in the app, put in the box for the person to send. A draft that's there stays below them. */
   readonly words = input<string | null>(null);
+  /** The open page takes the whole width, also where it has room beside the conversation. */
+  readonly full = input(false);
   /** The words are in the box, so the app can let go of them. */
   readonly tookWords = output<void>();
 
@@ -157,15 +164,34 @@ export class PaperAero {
     return Object.hasOwn(PAGES, page) ? page : null;
   });
   private readonly width = signal(0);
-  protected readonly beside = computed(() => this.overlay() === 'work' && this.width() >= ROOM_FOR_TWO);
+  /** These two set how wide the conversation is, so a page that covers it for a while doesn't move it. */
+  protected readonly hasRoomBeside = computed(
+    () => this.overlay() === 'work' && this.width() >= ROOM_FOR_TWO,
+  );
+  protected readonly hasRoomAlong = computed(() => {
+    const page = this.overlay();
+    return (
+      (page === 'mind' && this.width() >= ROOM_FOR_TWO) || (page === 'talk' && this.width() >= ROOM_FOR_TALK)
+    );
+  });
+  protected readonly beside = computed(() => this.hasRoomBeside() && !this.full());
   /** The panel next to the conversation, which you can go on using. */
-  protected readonly along = computed(() => this.overlay() === 'mind' && this.width() >= ROOM_FOR_TWO);
+  protected readonly along = computed(() => this.hasRoomAlong() && !this.full());
+  /** In mind as a sheet, with the box in view below it. */
+  protected readonly minding = computed(
+    () => this.overlay() === 'mind' && !this.hasRoomAlong() && !this.full(),
+  );
+  /** A talk goes on under the pages you open from it. */
+  protected readonly talking = signal(false);
+  private before: string | null = null;
+  protected readonly showsConversation = computed(
+    () => this.overlay() === null || this.beside() || this.along(),
+  );
   /** The conversations that can be read right now. */
   private readonly inView = computed(
     () => {
-      const page = this.overlay();
-      const worker = page === 'work' ? [this.places.here().id] : [];
-      return page === null || this.beside() || this.along() ? [MAIN, ...worker] : worker;
+      const worker = this.overlay() === 'work' ? [this.places.here().id] : [];
+      return this.showsConversation() ? [MAIN, ...worker] : worker;
     },
     { equal: (a, b) => a.join() === b.join() },
   );
@@ -177,15 +203,35 @@ export class PaperAero {
     return worker ? worker.title : PAGES[page]!;
   });
   private loading = false;
+  /** Of the conversation, when it was last scrolled into place. */
+  private height = 0;
 
   constructor() {
     this.conversation.start();
+    const destroyed = inject(DestroyRef);
     const stopLooking = inject(Looking).start(this.inView);
-    inject(DestroyRef).onDestroy(stopLooking);
+    destroyed.onDestroy(stopLooking);
     const sizes = new ResizeObserver(([entry]) => this.width.set(entry!.contentRect.width));
     sizes.observe(inject<ElementRef<HTMLElement>>(ElementRef).nativeElement);
-    inject(DestroyRef).onDestroy(() => sizes.disconnect());
+    destroyed.onDestroy(() => sizes.disconnect());
+    afterNextRender(() => {
+      const { nativeElement: scroller } = this.scroller();
+      const heights = new ResizeObserver(() => {
+        this.height = scroller.clientHeight;
+        this.resized();
+      });
+      heights.observe(scroller);
+      destroyed.onDestroy(() => heights.disconnect());
+    });
     effect(() => this.opened.emit(this.showing()));
+    effect(() => {
+      const page = this.overlay();
+      const { before } = this;
+      this.before = page;
+      if (page || !untracked(this.talking)) return;
+      if (before === 'talk') this.talking.set(false);
+      else void this.router.navigate(this.places.to('talk'), { replaceUrl: true });
+    });
     afterRenderEffect(() => {
       this.lines();
       this.beside();
@@ -209,7 +255,7 @@ export class PaperAero {
     });
     // The box is ready to type in the moment a page on top of it closes.
     afterRenderEffect(() => {
-      if (!this.overlay()) this.composer().focus();
+      if (!this.overlay() && !untracked(this.talking)) this.composer().focus();
     });
     // After the page is drawn, when the box has its draft back.
     afterRenderEffect(() => {
@@ -236,6 +282,8 @@ export class PaperAero {
 
   protected scrolled(): void {
     const { nativeElement: el } = this.scroller();
+    // It moved because its room changed, and not because someone scrolled.
+    if (el.clientHeight !== this.height) return;
     this.atEnd.set(el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END);
     if (el.scrollTop < NEAR_START && this.conversation.more()) void this.loadEarlier();
   }

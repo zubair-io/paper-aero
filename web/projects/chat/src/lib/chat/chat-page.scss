@@ -11,7 +11,7 @@ aero-work {
 }
 .chat {
   position: relative;
-  height: 100%;
+  height: calc(100% - var(--talk-line, 0px));
   display: flex;
   flex-direction: column;
 }
@@ -188,14 +188,36 @@ footer {
     display: none;
   }
 }
+:host(.carrying) {
+  --talk-line: calc(env(safe-area-inset-bottom) + 64px);
+
+  aero-talk {
+    inset: auto 0 0;
+    height: var(--talk-line);
+    border-top: 1px solid var(--transit-line);
+  }
+}
+aero-talk {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+}
+/* The words being spoken are large in Talk, and only there. */
+:host(.talk.along) .chat {
+  --lead: var(--transit-body-font);
+}
 :host(.along) {
-  --side: clamp(380px, 34%, 480px);
+  --side: clamp(min(380px, 40%), 34%, 480px);
 
   .chat {
     width: calc(100% - var(--side));
   }
-  aero-mind-panel {
+  aero-mind-panel:not(.full) {
     left: auto;
+    width: var(--side);
+  }
+  aero-talk.side {
+    inset: 0 0 0 auto;
     width: var(--side);
   }
 }
@@ -206,9 +228,6 @@ footer {
     --lead: var(--transit-body-font);
     width: var(--side);
     border-right: 1px solid var(--transit-line);
-  }
-  aero-work {
-    left: var(--side);
   }
   nav,
   footer {
@@ -222,6 +241,9 @@ footer {
   section {
     padding-top: 0;
   }
+}
+:host(.beside:not(.full)) aero-work {
+  left: var(--side);
 }
 @container aero (min-width: 900px) {
   .chat,

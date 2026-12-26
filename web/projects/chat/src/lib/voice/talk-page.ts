@@ -1,16 +1,19 @@
+import { NgTemplateOutlet } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
   computed,
   effect,
   inject,
+  input,
   type OnDestroy,
+  output,
   signal,
 } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
 import { Conversation } from '../core/conversation';
 import { Places } from '../core/host';
 import { MAIN, type Message } from '../core/types';
-import { Close } from '../pages/close';
 import { Talk, type Reply, type TalkState } from './talk';
 import { WorkAloud } from './work-aloud';
 
@@ -20,22 +23,39 @@ const MOODS: Readonly<Record<TalkState['mood'], string>> = {
   off: 'Talk',
   waking: 'Getting ready',
   listening: 'Listening',
-  hearing: 'Go on',
+  hearing: 'Hearing you',
   thinking: 'Thinking',
   speaking: 'Speaking',
+};
+
+/** What the panel says large while neither of you says anything. */
+const LEADS: Readonly<Record<TalkState['mood'], string>> = {
+  off: 'Say it instead of typing it.',
+  waking: 'One moment.',
+  listening: 'Go ahead.',
+  hearing: 'Go on.',
+  thinking: '',
+  speaking: '',
 };
 
 /** Talking to the conversation out loud. What's said goes into the chat as messages, like typing. */
 @Component({
   selector: 'aero-talk',
-  imports: [Close],
+  imports: [NgTemplateOutlet, RouterLink],
   templateUrl: './talk-page.html',
   styleUrl: './talk-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '[class.small]': 'small()', '(document:keydown.escape)': 'escape()' },
 })
 export class TalkPage implements OnDestroy {
   private readonly conversation = inject(Conversation);
-  protected readonly voice = inject(Places).host.voice;
+  private readonly router = inject(Router);
+  protected readonly places = inject(Places);
+  protected readonly voice = this.places.host.voice;
+  /** One line under another page, while the talk goes on. */
+  readonly small = input(false);
+  /** Whether there's something to keep in view when another page opens. */
+  readonly going = output<boolean>();
   protected readonly state = signal<TalkState>({
     mood: 'off',
     heard: '',
@@ -51,6 +71,24 @@ export class TalkPage implements OnDestroy {
     return mood === 'waking' && loading !== null
       ? `${MOODS.waking} ${Math.round(loading * 100)}%`
       : MOODS[mood];
+  });
+  /** The one thing to look at. */
+  protected readonly lead = computed(() => {
+    const { mood, heard, saying, voiceShare } = this.state();
+    if (!this.voice) return 'This app has no way to talk yet.';
+    if (voiceShare !== null) return 'The first time takes a moment.';
+    return mood === 'speaking' ? saying : mood === 'thinking' ? heard : LEADS[mood];
+  });
+  protected readonly caption = computed(() => {
+    const { problem, speaksAs, voiceShare } = this.state();
+    if (this.small() && problem) return problem;
+    return voiceShare === null ? speaksAs : null;
+  });
+  /** In percent, while something is still on its way. */
+  protected readonly arrived = computed(() => {
+    const { mood, loading, voiceShare } = this.state();
+    const share = voiceShare ?? loading;
+    return mood === 'waking' && share !== null ? Math.max(1, Math.round(share * 100)) : null;
   });
   private readonly talk = this.voice
     ? new Talk(
@@ -75,6 +113,10 @@ export class TalkPage implements OnDestroy {
       const { mood } = this.state();
       this.work.notice(mood !== 'off' && mood !== 'waking');
     });
+    effect(() => {
+      const { mood, problem } = this.state();
+      this.going.emit(mood !== 'off' || problem !== null);
+    });
   }
 
   protected start(): void {
@@ -85,8 +127,14 @@ export class TalkPage implements OnDestroy {
     this.talk?.beginWithout();
   }
 
-  protected stop(): void {
+  protected leave(): void {
     this.talk?.end();
+    if (!this.small()) void this.router.navigate(this.places.to());
+  }
+
+  /** The page on top closes on the same key. */
+  protected escape(): void {
+    if (!this.small()) this.leave();
   }
 
   ngOnDestroy(): void {

@@ -186,7 +186,7 @@ export class Talk {
     this.clear();
     this.news = [];
     this.falseStarts = 0;
-    this.set({ mood: 'off', saying: '' });
+    this.set({ mood: 'off', heard: '', saying: '', problem: null });
   }
 
   /** Call whenever the conversation changes, so new words of the answer get spoken. */
@@ -303,7 +303,7 @@ export class Talk {
     this.clear();
     this.question = null;
     this.answer = null;
-    this.set({ mood: 'thinking', heard: text, saying: '' });
+    this.set({ mood: 'thinking', heard: text, saying: '', problem: null });
     this.awaiting = true;
     this.saidStill = false;
     this.waitFor(this.pace.acknowledge, () => this.acknowledge(text));

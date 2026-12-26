@@ -1,134 +1,202 @@
-@use '../pages/overlay';
-
 :host {
-  container-type: size;
+  display: block;
+  background: var(--panel);
 }
-
-.stage {
-  --mark: clamp(64px, 24cqh, 168px);
-  min-height: 100%;
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: clamp(8px, 2.8cqh, 20px);
-  padding: calc(env(safe-area-inset-top) + clamp(16px, 7cqh, 56px)) var(--edge)
-    calc(env(safe-area-inset-bottom) + clamp(16px, 5cqh, 40px));
-  text-align: center;
+section {
+  --under: var(--panel);
+  --inset: var(--edge);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: env(safe-area-inset-top) var(--inset) calc(env(safe-area-inset-bottom) + 10px);
 }
-
-.mark {
-  position: relative;
-  width: var(--mark);
-  height: var(--mark);
-  margin-bottom: 12px;
-  border-radius: 50%;
-  border: 1.5px solid color-mix(in srgb, var(--transit-ink) 22%, transparent);
-  transition: border-color 0.3s;
-
-  i {
-    position: absolute;
-    inset: calc(var(--mark) / 6);
-    border-radius: 50%;
-    background: color-mix(in srgb, var(--transit-ink) 10%, transparent);
-    transition:
-      inset 0.25s,
-      background 0.25s;
-  }
+.words,
+.bar {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--column);
+  margin-inline: auto;
 }
-
-[data-mood='listening'] .mark {
-  border-color: var(--accent);
-  animation: breathe 3.2s ease-in-out infinite;
-}
-[data-mood='hearing'] .mark i {
-  inset: calc(var(--mark) / 12);
-  background: var(--accent-fill);
-}
-[data-mood='thinking'] .mark {
-  border-color: transparent;
-  border-top-color: var(--accent);
-  animation: turn 1.1s linear infinite;
-}
-[data-mood='speaking'] .mark {
-  border-color: var(--accent);
-  i {
-    inset: calc(var(--mark) / 8);
-    background: color-mix(in srgb, var(--accent-fill) 55%, transparent);
-    animation: breathe 1.4s ease-in-out infinite;
-  }
-}
-
-h1 {
-  margin: 0;
-  font: var(--transit-display-s-font);
-  letter-spacing: var(--transit-display-s-tracking);
-}
-
 .words {
-  max-width: 34ch;
-  min-height: 3lh;
-  font: var(--transit-title-font);
+  display: flex;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+  min-height: 0;
+  overflow-wrap: anywhere;
+
+  > div {
+    width: 100%;
+    margin: auto 0;
+    padding-block: 16px;
+  }
+  p {
+    max-width: 44ch;
+    margin: 16px 0 0;
+    color: var(--transit-ink-2);
+    font: var(--transit-body-font);
+  }
+  .asked {
+    max-width: none;
+    margin: 0 0 16px;
+  }
+  .lead {
+    max-width: none;
+    margin: 0;
+    color: var(--transit-ink-1);
+    font: 300 32px / 40px var(--transit-sans-family);
+  }
+  .yours {
+    color: var(--transit-ink-2);
+  }
+  .note {
+    margin-top: 12px;
+    color: var(--transit-ink-3);
+    font: var(--transit-caption-font);
+
+    a {
+      margin-inline-start: 0.4em;
+      color: inherit;
+      text-decoration: underline;
+    }
+  }
+}
+/* As tall as the box for writing, and level with it when they stand side by side. */
+.bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+
+  a {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    min-height: 48px;
+    color: inherit;
+    text-decoration: none;
+  }
+}
+.doing {
+  flex: 1;
+  min-width: 0;
+
+  h2,
   p {
     margin: 0;
   }
-  .heard {
-    color: var(--transit-ink-2);
+  h2 {
+    font: var(--transit-label-font);
+    font-variant-numeric: tabular-nums;
+  }
+  p {
+    margin-top: 2px;
+    color: var(--transit-ink-3);
+    font: var(--transit-caption-font);
+  }
+  a & p {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
-@container (max-height: 640px) {
-  .words {
-    min-height: 2lh;
-  }
+button {
+  flex: none;
+  min-height: 48px;
+  padding: 0 24px;
+  border-radius: var(--transit-radius-pill);
+  font: var(--transit-label-font);
 }
-
-.problem {
-  margin: 0;
-  max-width: 40ch;
-  color: var(--transit-red, #e5484d);
-}
-
-.go,
 .end {
-  min-width: 200px;
-  padding: 14px 28px;
-  border-radius: 999px;
-  font: var(--transit-heading-font);
+  margin-inline-start: auto;
+  background: var(--yours);
 }
 .go {
   background: var(--accent-fill);
   color: #fff;
 }
-.end {
+.instead {
+  margin-top: 16px;
   background: var(--yours);
 }
 
-.quiet,
-.credit {
-  margin: 0;
-  max-width: 40ch;
-  color: var(--transit-ink-2);
-  font: var(--transit-callout-font);
+i {
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 3px solid var(--accent-fill);
+  border-radius: 50%;
 }
-
-.instead {
-  min-height: 44px;
-  color: var(--transit-ink-2);
-  font: var(--transit-callout-font);
-  text-decoration: underline;
+[data-mood='hearing'] i,
+[data-mood='speaking'] i {
+  background: var(--accent-fill);
 }
-
-.credit a {
-  margin-inline-start: 0.4em;
-  color: inherit;
+[data-mood='speaking'] i {
+  animation: speak 0.7s ease-in-out infinite alternate;
 }
-
-@keyframes breathe {
-  50% {
-    transform: scale(1.06);
+[data-mood='thinking'] i {
+  border-color: var(--transit-ink-4);
+  border-top-color: var(--accent-fill);
+  animation: turn 1.1s linear infinite;
+}
+/* A ring that closes as things arrive. */
+[data-mood='waking'] i {
+  border: 0;
+  background: conic-gradient(var(--accent-fill) calc(var(--arrived, 0) * 1%), var(--transit-ink-4) 0);
+  mask: radial-gradient(closest-side, transparent 62%, #000 66%);
+}
+@keyframes speak {
+  to {
+    transform: scale(0.6);
   }
 }
 @keyframes turn {
   to {
     transform: rotate(1turn);
+  }
+}
+
+/* Beside the conversation, which shows what you said. */
+:host(.side) {
+  section {
+    --inset: clamp(24px, 8%, 36px);
+  }
+  .asked {
+    display: none;
+  }
+}
+/* Under another page it's one line, so you always see that it listens. */
+:host(.small) section {
+  justify-content: center;
+  padding-block: 0 env(safe-area-inset-bottom);
+
+  .bar {
+    max-width: calc(var(--column) - 2 * var(--edge));
+  }
+}
+@container aero (min-width: 900px) {
+  section {
+    padding-bottom: 24px;
+  }
+  .words .lead {
+    font: var(--transit-display-s-font);
+    letter-spacing: var(--transit-display-s-tracking);
+  }
+}
+/* With the whole of a wide window to itself, the words are what fills it. */
+@container aero (min-width: 720px) {
+  :host(:not(.side)) .words .lead {
+    font: 300 48px / 56px var(--transit-sans-family);
+    letter-spacing: -0.01em;
+  }
+}
+@container aero (min-width: 1100px) {
+  :host(:not(.side)) .words .lead {
+    font: var(--transit-display-font);
+    letter-spacing: var(--transit-display-tracking);
   }
 }
