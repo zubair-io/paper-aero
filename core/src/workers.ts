@@ -164,10 +164,14 @@ const SHORT_BUILT = `Write what the person reads first, in under 100 words and w
 2. A line starting "**Doesn’t yet:**" with each thing they asked for that isn't there, failed or was never tried.
 3. A line starting "**Do first:**" with the one next step you suggest.
 Leave out a line that has nothing to say.`;
-const SHORT_CHANGED = `Write what the person reads first, in under 80 words and with no heading. Others may read it too, beside the change, so write only about the change and nothing about the person:
-1. What you changed, in one to three plain sentences: what is different now, and what was wrong if you found that out.
-2. A line starting "**Not done:**" with each thing they asked for that isn't there, failed or was never tried.
+/** Starts the line about the code. It goes with the change, for who reviews it, and not into the conversation. */
+const HOW = '**How:**';
+const SHORT_CHANGED = `Write what the person reads first, in under 100 words and with no heading. Others may read it too, beside the change, so write only about the change and nothing about the person:
+1. What is different now for somebody who uses the project, and what was wrong if you found that out, in one or two short everyday sentences. No names of functions, settings or files here, only what can be seen on the screen or in how it behaves.
+2. A line starting "${HOW}" with one or two sentences for whoever reads the code: what you changed, what you ran to see that it works, and what you couldn't run or left alone.
+3. Only when something they asked for in their own words is still missing or doesn't work: a line starting "**Not done:**" that says what, in everyday words. Never put a check, a build or anything they didn't ask for here.
 Leave out a line that has nothing to say.`;
+const withoutHow = (said: string): string => said.replace(/^[ \t]*\*\*How:\*\*.*(\n(?![ \t]*(\n|\*\*)).+)*\n?/gm, '').replace(/\n{3,}/g, '\n\n').trim();
 const SHORT_CHANGE = `Paper Aero gives them the change itself, right under this, as a pull request or with a question. So don't write that you open one, that it waits for them or that they should approve it.`;
 const SHORT_READ = `Write what the person reads first, in under 60 words and with no heading: what you found that the work needs, and anything left for them to decide. The other worker starts by itself with your report, so don't give them anything to do or say that the work isn't done.`;
 const TURNED_DOWN =
@@ -805,7 +809,7 @@ export class Workers {
     // What they said meanwhile comes first.
     const more = this.pending(id).length > 0;
     if (after.blocked && more) return false;
-    const said = approval.proposes ? `${worker.summary}\n\n${after.said}` : after.said;
+    const said = approval.proposes ? `${withoutHow(worker.summary ?? '') || worker.title}\n\n${after.said}` : after.said;
     if (after.blocked) {
       const { answer: _, proposes: __, ...open } = approval;
       this.set(id, { state: 'needs_you', doing: 'Waiting for your yes', asks: open.question, approval: JSON.stringify({ ...open, id: crypto.randomUUID() }) });
@@ -1952,7 +1956,7 @@ export class Workers {
         ...ask.mind,
       ];
       this.askFor(worker, capability, null, { ...ask, question, mind });
-      this.post(worker, text);
+      this.post(worker, withoutHow(text) || text);
       return true;
     }
     this.finish(worker.id, 'done', null, text);
