@@ -198,6 +198,28 @@ impl Exchange {
         );
     }
 
+    /// Only a browser can ask for the home's passkey, so a yes that needs it is given on the home's own page.
+    fn say_yes_in_browser(&mut self, worker: String, approval: String, cx: &mut Context<Self>) {
+        self.problems.remove(&approval);
+        self.redrawn(&worker, cx);
+        let client = self.client.clone();
+        cx.spawn(async move |exchange, cx| {
+            let of = worker.clone();
+            let page = cx
+                .background_executor()
+                .spawn(async move { client.work_page(&of) })
+                .await;
+            let _ = exchange.update(cx, |exchange, cx| {
+                match page {
+                    Ok(page) => cx.open_url(&page),
+                    Err(problem) => exchange.note(approval, Err(problem)),
+                }
+                exchange.redrawn(&worker, cx);
+            });
+        })
+        .detach();
+    }
+
     fn decide(&mut self, worker: String, approval: String, yes: bool, cx: &mut Context<Self>) {
         self.problems.remove(&approval);
         self.given.approvals.insert(approval.clone());
@@ -662,9 +684,13 @@ impl<'a> Draw<'a> {
         } else {
             "Show the details"
         };
+        let in_browser = approval.confirm;
         let decide = |yes: bool| {
             let (worker, approval) = (worker.id.clone(), approval.id.clone());
-            self.on(move |exchange, cx| exchange.decide(worker.clone(), approval.clone(), yes, cx))
+            self.on(move |exchange, cx| match yes && in_browser {
+                true => exchange.say_yes_in_browser(worker.clone(), approval.clone(), cx),
+                false => exchange.decide(worker.clone(), approval.clone(), yes, cx),
+            })
         };
         let key = |index: usize| format!("approval-{}-{index}", approval.id);
         let (from, about) = (worker.id.clone(), approval.id.clone());
@@ -704,6 +730,14 @@ impl<'a> Draw<'a> {
                                 })),
                         ),
                 )
+                .children(in_browser.then(|| {
+                    div()
+                        .mb(px(4.0))
+                        .text_size(px(15.0))
+                        .line_height(px(22.0))
+                        .text_color(theme.ink_2)
+                        .child("You say yes in your browser, with your passkey.")
+                }))
                 .children(detail.map(|lines| self.detail(&approval.id, lines)))
                 .children(self.problem(&approval.id))
                 .into_any_element(),

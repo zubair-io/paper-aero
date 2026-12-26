@@ -1,6 +1,7 @@
 //! The home Paper Aero talks to: the core's HTTP API, the same one the web app uses.
 use crate::access::{self, Access, Trouble, Wait};
 use crate::homes::Home;
+use crate::sign_in;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader};
@@ -116,6 +117,9 @@ pub struct Approval {
     pub mind: Vec<String>,
     pub yes: String,
     pub no: String,
+    /// The home wants its owner to show their passkey for a yes, which only works in a browser.
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -324,6 +328,11 @@ impl Client {
             "The details didn't load",
         )
         .map(|detail| detail.detail)
+    }
+
+    /// The page in the browser where the person says yes with their passkey.
+    pub fn work_page(&self, worker: &str) -> Result<String, String> {
+        sign_in::work_page(&self.access.home, worker)
     }
 
     pub fn decide(&self, worker: &str, approval: &str, yes: bool) -> Result<(), String> {

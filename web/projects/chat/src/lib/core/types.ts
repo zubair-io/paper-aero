@@ -45,6 +45,8 @@ export interface Approval {
   mind: string[];
   yes: string;
   no: string;
+  /** A yes needs the owner to show that they're there. */
+  confirm?: true;
 }
 
 /** How much a worker may do: only look, act after a yes each time, or as each thing it uses is set. */

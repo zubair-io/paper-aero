@@ -14,6 +14,8 @@ const PLACES = { version: 1, page: '/', api: '/api', pair: '/api/pair', leave: '
 const CHALLENGE = /^[\w-]{43}$/;
 /** What an app says it's for when it only lends a computer. */
 const PROJECTS = 'projects';
+/** The id of one approval. */
+const APPROVAL = /^[0-9a-f-]{36}$/;
 
 export interface Parts {
   home: Home;
@@ -72,6 +74,20 @@ export function createServer({ home, auth, entry, origin, phones, webFolder }: P
   };
 }
 
+/** For the core: whether the owner showed a passkey for this approval. */
+export function confirmWith(auth: Auth): (proof: unknown, approval: string) => Promise<boolean> {
+  return async (proof, approval) => {
+    if (!proof || typeof proof !== 'object' || !('id' in proof)) return false;
+    try {
+      await auth.check(proof as never, approval);
+      return true;
+    } catch (error) {
+      if (error instanceof Refused) return false;
+      throw error;
+    }
+  };
+}
+
 /** What the phone's camera reads. The app opens the address, and only if the certificate there is the one in here. */
 function pairingLink({ origin, fingerprint }: NonNullable<Parts['phones']>, code: string): string {
   return `paperaero://pair?${new URLSearchParams({ home: origin, code, ...(fingerprint ? { print: fingerprint } : {}) })}`;
@@ -90,7 +106,7 @@ async function letAppIn(auth: Auth, request: Request): Promise<Response> {
   if (purpose === PROJECTS) {
     if (!response || typeof response !== 'object' || !('id' in response)) return refusal('Confirm with your passkey to use a computer.', 403);
     try {
-      await auth.check(response as never);
+      await auth.check(response as never, PROJECTS);
     } catch (error) {
       if (error instanceof Refused) return refusal(error.message, 403);
       throw error;
@@ -124,7 +140,10 @@ async function passkeys(auth: Auth, request: Request, key: string): Promise<Resp
       case 'POST /passkey/save':
         return signedInAs(await auth.register(body['response'] as never, code, deviceName));
       case 'POST /passkey/ask':
-        return Response.json(await auth.signInOptions());
+        // Anyone can ask, and what it's for is remembered, so only what there can be is taken.
+        const to = body['for'];
+        if (to !== undefined && to !== PROJECTS && !(typeof to === 'string' && APPROVAL.test(to))) return refusal('A passkey isn’t asked for that.', 400);
+        return Response.json(await auth.askFor(to));
       case 'POST /passkey/check': {
         const response = body['response'];
         if (!response || typeof response !== 'object' || !('id' in response)) return refusal('No passkey was sent.', 400);

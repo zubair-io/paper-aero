@@ -242,6 +242,46 @@ describe.skipIf(!probe)('saying yes', () => {
     await home.idle();
     return { at, home, openAgain, waiting: () => home.workers.all()[0]! };
   };
+  test('with something to confirm with, neither being signed in nor a typed yes puts it in', async () => {
+    const at = project();
+    const [copies, data] = [folder(), folder()];
+    const proofs: [unknown, string][] = [];
+    const confirm = async (proof: unknown, approval: string) => (proofs.push([proof, approval]), proof === 'me');
+    // What makes it a project is the id that Projects gives it.
+    const shop: Capability = { ...workshop({ folder: copies, project: projectAt(at)! })!, project: 'calculator' };
+    const home = openWith(builder(shop.name), data, { capabilities: [shop], options: { confirm } });
+    home.say('Fix adding.');
+    await home.idle();
+    const waiting = () => home.workers.all()[0]!;
+    const { id, approval } = waiting();
+    expect(approval!.confirm).toBe(true);
+    expect(describeWorker(waiting())).toContain('A yes they write doesn’t count');
+    const answer = (body: object) => home.handle(new Request('http://home/', { method: 'POST', body: JSON.stringify(body) }), `/workers/${id}/approvals/${approval!.id}`, { id: 'phone', mayConnect: true });
+    expect((await answer({ yes: true })).status).toBe(403);
+    expect((await answer({ yes: true, proof: 'someone' })).status).toBe(403);
+    home.say('Yes');
+    await home.idle();
+    expect(home.workers.decide(id, approval!.id, true)).toBe(false);
+    expect(added(at)).toBe(false);
+    expect(waiting().approval!.id).toBe(approval!.id);
+    expect((await answer({ yes: true, proof: 'me' })).status).toBe(204);
+    await home.idle();
+    expect(added(at)).toBe(true);
+    expect(proofs).toEqual([['someone', approval!.id], ['me', approval!.id]]);
+  });
+
+  test('a no needs nothing to confirm it', async () => {
+    const at = project();
+    const shop: Capability = { ...workshop({ folder: folder(), project: projectAt(at)! })!, project: 'calculator' };
+    const home = openWith(builder(shop.name), folder(), { capabilities: [shop], options: { confirm: async () => false } });
+    home.say('Fix adding.');
+    await home.idle();
+    home.say('Not now.');
+    await home.idle();
+    expect(home.workers.all()[0]).toMatchObject({ state: 'done', approval: null });
+    expect(added(at)).toBe(false);
+  });
+
   const added = (at: string) => readFileSync(join(at, 'src/add.ts'), 'utf8').includes('a + b');
 
   test('the work waits, a model can’t say yes, and a plain yes puts it in once', async () => {

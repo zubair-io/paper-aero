@@ -18,6 +18,9 @@ pub struct Home {
 /// What a home says about itself. Each path belongs to its own address.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct Paths {
+    /// The web app.
+    #[serde(default = "top")]
+    pub page: String,
     pub api: String,
     pub pair: String,
     /// The page that lets an app in.
@@ -31,6 +34,7 @@ impl Paths {
     /// Whether they all stay at the home's own address.
     pub fn stay_home(&self) -> bool {
         [
+            Some(&self.page),
             Some(&self.api),
             Some(&self.pair),
             self.connect.as_ref(),
@@ -45,10 +49,15 @@ impl Paths {
     }
 }
 
+fn top() -> String {
+    "/".into()
+}
+
 impl Default for Paths {
     /// Where the server in `standalone/` has them.
     fn default() -> Self {
         Self {
+            page: top(),
             api: "/api".into(),
             pair: "/api/pair".into(),
             connect: None,

@@ -71,6 +71,8 @@ export interface Approval extends Pick<Ask, 'question' | 'mind' | 'yes' | 'no'> 
   id: string;
   /** The work stopped before it was finished, so only pressing the button puts it in. "Okay" could also mean carry on. */
   unfinished?: true;
+  /** A yes only counts once the owner has shown that they're there. */
+  confirm?: true;
 }
 
 /** An approval with what it's for. The rest of it stays on the server. */
@@ -382,6 +384,7 @@ export class Workers {
     private readonly runner?: Runner,
     private readonly others: OtherHarness[] = [],
     private readonly levels = new Levels(store.db),
+    private readonly confirms = false,
   ) {
     desk.onWait = (signal) => this.waitsFor(signal);
   }
@@ -516,10 +519,11 @@ export class Workers {
   }
 
   /** Their yes or no to exactly what was shown. An answer to an older question does nothing. */
-  decide(id: string, approval: string, yes: boolean): boolean {
+  decide(id: string, approval: string, yes: boolean, confirmed = false): boolean {
     const worker = this.get(id);
     const pending = this.approvalOf(id);
     if (worker?.state !== 'needs_you' || !pending || pending.id !== approval || pending.answer) return false;
+    if (yes && !confirmed && this.needsOwner(pending)) return false;
     this.db.transaction(() => {
       this.saveApproval(id, { ...pending, answer: yes ? 'yes' : 'no' });
       if (!yes && pending.tool) this.store.saveSetting(REFUSED + id, JSON.stringify([...this.refusals(id), sameCall(pending.tool, pending.input)]));
@@ -535,6 +539,18 @@ export class Workers {
   detailOf(id: string, approval: string): string | null {
     const pending = this.approvalOf(id);
     return pending?.id === approval ? pending.detail : null;
+  }
+
+  private shown(pending: Pending): Approval {
+    const { id, question, mind, yes, no, unfinished } = pending;
+    return { id, question, mind, yes, no, ...(unfinished && { unfinished }), ...(this.needsOwner(pending) && { confirm: true }) };
+  }
+
+  /** A change that goes into a project ends up in a folder on one of their computers. When it can't be told what it is, it counts as one. */
+  private needsOwner({ tool, capability }: Pending): boolean {
+    if (!this.confirms || tool) return false;
+    const known = this.capabilities.find(({ name }) => name === capability);
+    return !known || known.project !== undefined;
   }
 
   private approvalOf(id: string): Pending | null {
@@ -2127,12 +2143,8 @@ export class Workers {
     const name = this.db.query('SELECT name FROM models WHERE id = ?').get(row.model) as { name: string } | null;
     const { held: _, approval, ...plain } = row;
     const doing = row.state === 'working' && this.inLine.has(row.id) ? `${row.doing}. Waiting for its turn with the model` : row.doing;
-    return { ...plain, doing, role: roleOf(this.levels, row), roleSet: roleIn(this.levels, row.project), approval: approval ? shown(JSON.parse(approval) as Pending) : null, can: JSON.parse(row.can) as string[], replies: JSON.parse(row.replies) as string[], pages: JSON.parse(row.pages) as string[], facts: row.facts === null ? null : (JSON.parse(row.facts) as Fact[]), modelName: name?.name ?? null, parts: parts as Part[] };
+    return { ...plain, doing, role: roleOf(this.levels, row), roleSet: roleIn(this.levels, row.project), approval: approval ? this.shown(JSON.parse(approval) as Pending) : null, can: JSON.parse(row.can) as string[], replies: JSON.parse(row.replies) as string[], pages: JSON.parse(row.pages) as string[], facts: row.facts === null ? null : (JSON.parse(row.facts) as Fact[]), modelName: name?.name ?? null, parts: parts as Part[] };
   }
-}
-
-function shown({ id, question, mind, yes, no, unfinished }: Pending): Approval {
-  return { id, question, mind, yes, no, ...(unfinished && { unfinished }) };
 }
 
 /** What a worker is told: the model's account of it, and what they really said. */
@@ -2207,6 +2219,8 @@ export function shortReplies(given: unknown, question: string): string[] {
 }
 
 /** The true state of a worker, in words a model can repeat. */
+const CONFIRMED = 'A yes they write doesn’t count here either: they press it and confirm with their passkey.';
+
 export function describeWorker(worker: Worker, now = Date.now()): string {
   const { number, title, state, doing, parts, asks, summary, error, at, ended, approval, can, basis } = worker;
   const minutes = Math.max(1, Math.round((now - at) / 60_000));
@@ -2221,7 +2235,7 @@ export function describeWorker(worker: Worker, now = Date.now()): string {
   if (state === 'failed') return `${name}: failed ${ago}. ${error}`;
   if (state === 'stopped') return `${name}: stopped by them ${ago}.`;
   if (state === 'needs_you' && approval) {
-    return `${name}: waiting for them to press "${approval.yes}" or "${approval.no}" for ${JSON.stringify(approval.question)}. Nothing has happened yet, and nobody can press it for them.${summary ? ` Its short version: ${JSON.stringify(summary)}` : ''}`;
+    return `${name}: waiting for them to press "${approval.yes}" or "${approval.no}" for ${JSON.stringify(approval.question)}. Nothing has happened yet, and nobody can press it for them.${approval.confirm ? ` ${CONFIRMED}` : ''}${summary ? ` Its short version: ${JSON.stringify(summary)}` : ''}`;
   }
   if (state === 'needs_you') return `${name}: waiting for their answer to ${JSON.stringify(asks)}`;
   return [

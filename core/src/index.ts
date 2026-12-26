@@ -4,7 +4,7 @@ export type { Update } from './chat.ts';
 export type { Harness, OtherHarness, Outcome, Step } from './harness.ts';
 export { pi } from './pi.ts';
 export { MAX_FILE_BYTES } from './files.ts';
-export type { Device } from './handler.ts';
+export type { Confirm, Device } from './handler.ts';
 export { fenced, web, type WebOptions } from './web.ts';
 export { nameHere } from './here.ts';
 export { lend, offeredFrom, type LendOptions } from './lend.ts';

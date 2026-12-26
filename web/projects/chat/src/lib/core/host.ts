@@ -17,9 +17,17 @@ export interface Host {
   connectAt?: string;
   /** More links for the top bar: an icon path, 24 by 24. */
   links?: { to: string; name: string; icon: string }[];
+  /**
+   * Has the owner show that they're there before a change goes in, and gives what the server wants to see of it. Null when
+   * they stopped, or do it somewhere else. What it throws is shown when it's a `Problem`.
+   */
+  confirm?: (asked: { worker: string; approval: string }) => Promise<object | null>;
   /** Speech, for talking to the conversation out loud. Without it there's no way to talk. */
   voice?: Voice;
 }
+
+/** Something went wrong in a way that can be told to the person. */
+export class Problem extends Error {}
 
 /** The iPhone app says so in its web view. It opens `paperaero://` links itself. */
 export const inPhoneApp = /\bPaperAero\//.test(navigator.userAgent);

@@ -1,7 +1,7 @@
 import { HttpClient, HttpErrorResponse, type HttpInterceptorFn } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
-import { inPhoneApp } from 'paper-aero-chat';
+import { inPhoneApp, Problem } from 'paper-aero-chat';
 import { firstValueFrom, tap } from 'rxjs';
 
 const SIGNED_IN = 'paper-aero.signed-in';
@@ -45,9 +45,28 @@ export class Session {
   }
 
   /** Has the person show their passkey, also when they're signed in already. */
-  async confirm(): Promise<object> {
-    const optionsJSON = await this.post('/api/passkey/ask', {});
+  async confirm(to?: string): Promise<object> {
+    const optionsJSON = await this.post('/api/passkey/ask', to ? { for: to } : {});
     return startAuthentication({ optionsJSON: optionsJSON as never });
+  }
+
+  /** The same before a change goes in. Null when they stopped, or do it in the browser. */
+  async confirmChange({ worker, approval }: { worker: string; approval: string }): Promise<object | null> {
+    if (!this.passkeys())
+      throw new Problem(
+        'Your passkey doesn’t work here. Say yes to this on the computer Paper Aero runs on.',
+      );
+    if (inPhoneApp) {
+      // A passkey doesn't work inside an app, so this opens in Safari.
+      window.open(`/work/${worker}`, '_blank');
+      throw new Problem('Say yes to it in your browser. If that didn’t open, update this app.');
+    }
+    try {
+      return await this.confirm(approval);
+    } catch (error) {
+      if (error instanceof Error && error.name === 'NotAllowedError') return null;
+      throw error;
+    }
   }
 
   left(): void {

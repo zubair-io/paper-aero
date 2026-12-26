@@ -4,7 +4,7 @@ import { MAX_FILE_BYTES, openHome, pi, projectAt, web, workshop } from '../../co
 import { Auth, newSetupCode } from './auth.ts';
 import { certificateFor } from './certificate.ts';
 import { programsIn } from './programs.ts';
-import { createServer } from './server.ts';
+import { confirmWith, createServer } from './server.ts';
 
 const env = process.env;
 const here = import.meta.dir;
@@ -30,8 +30,12 @@ if (env['BUILD_FOLDER'] && !build) console.log('Workers can’t build here: ther
 const folders = (names?: string) => (names ?? '').split(delimiter).filter(Boolean).map((path) => resolve(path));
 const listed = folders(env['PROJECTS']);
 listed.filter((path) => !projectAt(path)).forEach((path) => console.log(`${path} isn’t the top folder of a git repository with a commit in it, so workers can’t change it.`));
+const setupCode = newSetupCode();
+const auth = withoutSignIn && !phonesAt ? null : new Auth(join(folder, 'sign-in.sqlite'), origin, setupCode);
 const home = openHome({
   folder,
+  // Without passkeys there's nothing to confirm with.
+  ...(auth && !withoutSignIn ? { confirm: confirmWith(auth) } : {}),
   ...(env['SECRET'] ? { secret: env['SECRET'] } : {}),
   capabilities: [...(env['LOOK_UP'] === 'no' ? [] : [web({ searchKey: env['BRAVE_SEARCH_KEY'] })]), ...(build ? [build] : [])],
   projects: { copies: resolve(env['BUILD_FOLDER'] ?? join(folder, 'copies')), listed, within: folders(env['PROJECTS_IN']) },
@@ -41,8 +45,6 @@ const home = openHome({
   programs: env['PROGRAMS'] ? programsIn(resolve(env['PROGRAMS'])) : [],
   connections: url && model ? [{ id: 'env', name: env['MODEL_FROM'] ?? providerAt(url), url, key: key || null, slots: Number(env['MODEL_SLOTS']) || undefined, models: [model] }] : [],
 });
-const setupCode = newSetupCode();
-const auth = withoutSignIn && !phonesAt ? null : new Auth(join(folder, 'sign-in.sqlite'), origin, setupCode);
 const certificate = phonesAt && (await certificateFor(phonesAt.hostname, join(folder, 'phones.json')));
 const phones = phonesAt && certificate ? { origin: phonesAt.origin, fingerprint: certificate.fingerprint } : origin.startsWith('https:') ? { origin } : null;
 const parts = { home, auth, phones, webFolder: resolve(env['WEB'] ?? join(here, '../../web/dist/standalone/browser')) };

@@ -5,10 +5,10 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect as connectPlainly } from 'node:net';
 import { connect } from 'node:tls';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { openHome, type Home } from '../../core/src/index.ts';
 import { Auth, Refused } from '../src/auth.ts';
-import { createServer } from '../src/server.ts';
+import { confirmWith, createServer } from '../src/server.ts';
 
 const folders: string[] = [];
 const servers: Bun.Subprocess[] = [];
@@ -219,6 +219,13 @@ describe('a key that only lends a computer', () => {
       for (const path of ['/passkey/new', '/passkey/save']) expect((await ask(path, { ...who, body: { code: 'CODE', response: { id: 'made up' } } })).status).toBe(403);
   });
 
+  test('a passkey is only asked for what there can be', async () => {
+    const { ask, setUp } = site();
+    setUp();
+    for (const to of [undefined, 'projects', crypto.randomUUID()]) expect((await ask('/passkey/ask', { cookie: 'x=y', body: { for: to } })).status).toBe(200);
+    for (const to of ['', 'sign in', 7, 'x'.repeat(1_000_000), `${crypto.randomUUID()}\n`]) expect((await ask('/passkey/ask', { cookie: 'x=y', body: { for: to } })).status).toBe(400);
+  });
+
   test('isn’t given to someone who is only signed in', async () => {
     const { auth, ask } = site();
     // What a browser gets after a passkey, without going through one here.
@@ -228,6 +235,39 @@ describe('a key that only lends a computer', () => {
     expect((await ask('/connect', { cookie, body: { challenge, for: 'projects', response: { id: 'made up' } } })).status).toBe(403);
     expect((await ask('/connect', { cookie, body: { challenge, for: 'everything' } })).status).toBe(400);
   });
+});
+
+/** A passkey kept in memory. */
+function passkeyIn(folder: string, rpID: string, origin: string) {
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const { x, y } = publicKey.export({ format: 'jwk' });
+  const cose = Buffer.concat([Buffer.from('a5010203262001215820', 'hex'), Buffer.from(x!, 'base64url'), Buffer.from('225820', 'hex'), Buffer.from(y!, 'base64url')]);
+  const db = new Database(join(folder, 'sign-in.sqlite'));
+  db.query("INSERT INTO passkeys VALUES ('b3duZXI', ?, 0, '[]', 0)").run(cose);
+  db.close();
+  return ({ challenge }: { challenge: string }) => {
+    const clientData = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge, origin, crossOrigin: false }));
+    const authenticatorData = Buffer.concat([createHash('sha256').update(rpID).digest(), Buffer.from('0500000000', 'hex')]);
+    const signature = sign('sha256', Buffer.concat([authenticatorData, createHash('sha256').update(clientData).digest()]), privateKey);
+    const response = { clientDataJSON: clientData.toString('base64url'), authenticatorData: authenticatorData.toString('base64url'), signature: signature.toString('base64url') };
+    return { id: 'b3duZXI', rawId: 'b3duZXI', type: 'public-key' as const, clientExtensionResults: {}, response };
+  };
+}
+
+test('a passkey shown for one thing says yes to nothing else, and only once', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'paper-aero-phones-'));
+  folders.push(folder);
+  const auth = new Auth(join(folder, 'sign-in.sqlite'), 'https://aero.example.com', 'CODE');
+  const show = passkeyIn(folder, 'aero.example.com', 'https://aero.example.com');
+  const confirm = confirmWith(auth);
+  expect(await confirm(show(await auth.askFor()), 'this change')).toBe(false);
+  expect(await confirm(show(await auth.askFor('that change')), 'this change')).toBe(false);
+  await expect(auth.signInWith(show(await auth.askFor('this change')), 'Mac')).rejects.toThrow(Refused);
+  expect(await confirm('me', 'this change')).toBe(false);
+  const shown = show(await auth.askFor('this change'));
+  expect(await confirm(shown, 'this change')).toBe(true);
+  expect(await confirm(shown, 'this change')).toBe(false);
+  expect(await auth.signInWith(show(await auth.askFor()), 'Mac')).toBeString();
 });
 
 test('it says where everything is, and leaving ends the sign-in', async () => {

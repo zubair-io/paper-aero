@@ -31,6 +31,7 @@ const TABLES = `
 const CHALLENGE_MS = 5 * 60_000;
 const PAIRING_MS = 5 * 60_000;
 const PAIRING_TRIES = 10;
+const SIGN_IN = 'sign in';
 const YEAR_S = 365 * 24 * 3600;
 const SETUP_TRIES = 10;
 
@@ -54,7 +55,8 @@ const USED_CODE = 'That code was used already or ran out. Get a new one on the c
  * apart from the conversation, because a passkey belongs to one address and the conversation can move.
  */
 export class Auth {
-  private readonly challenges = new Map<string, number>();
+  /** Each is for one thing only, so what was shown to sign in can't be used to say yes. */
+  private readonly challenges = new Map<string, { until: number; to: string }>();
   private readonly rpID: string;
   private readonly db: Database;
   private setupTries = 0;
@@ -84,7 +86,7 @@ export class Auth {
       attestationType: 'none',
       authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
     });
-    this.remember(options.challenge);
+    this.remember(options.challenge, 'register');
     return options;
   }
 
@@ -92,7 +94,7 @@ export class Auth {
     this.checkMayRegister(code);
     const { verified, registrationInfo } = await verifyRegistrationResponse({
       response,
-      expectedChallenge: (challenge) => this.spend(challenge),
+      expectedChallenge: (challenge) => this.spend(challenge, 'register'),
       expectedOrigin: this.origin,
       expectedRPID: this.rpID,
       requireUserVerification: true,
@@ -106,19 +108,20 @@ export class Auth {
     return this.signIn(deviceName);
   }
 
-  async signInOptions() {
+  /** `to` is what the passkey is shown for: to sign in, or what is being said yes to. */
+  async askFor(to: string = SIGN_IN) {
     const options = await generateAuthenticationOptions({ rpID: this.rpID, userVerification: 'required' });
-    this.remember(options.challenge);
+    this.remember(options.challenge, to);
     return options;
   }
 
   async signInWith(response: AuthenticationResponseJSON, deviceName: string): Promise<string> {
-    await this.check(response);
+    await this.check(response, SIGN_IN);
     return this.signIn(deviceName);
   }
 
   /** That the owner is here right now, whoever is signed in. */
-  async check(response: AuthenticationResponseJSON): Promise<void> {
+  async check(response: AuthenticationResponseJSON, to: string): Promise<void> {
     const passkey = this.db.query('SELECT * FROM passkeys WHERE id = ?').get(response.id) as {
       id: string;
       public_key: Uint8Array<ArrayBuffer>;
@@ -128,7 +131,7 @@ export class Auth {
     if (!passkey) throw new Refused("This server doesn't know that passkey.");
     const { verified, authenticationInfo } = await verifyAuthenticationResponse({
       response,
-      expectedChallenge: (challenge) => this.spend(challenge),
+      expectedChallenge: (challenge) => this.spend(challenge, to),
       expectedOrigin: this.origin,
       expectedRPID: this.rpID,
       requireUserVerification: true,
@@ -221,17 +224,17 @@ export class Auth {
     }
   }
 
-  private remember(challenge: string): void {
+  private remember(challenge: string, to: string): void {
     const now = Date.now();
-    for (const [old, until] of this.challenges) if (until < now) this.challenges.delete(old);
+    for (const [old, { until }] of this.challenges) if (until < now) this.challenges.delete(old);
     if (this.challenges.size >= 1_000) this.challenges.delete(this.challenges.keys().next().value!);
-    this.challenges.set(challenge, now + CHALLENGE_MS);
+    this.challenges.set(challenge, { until: now + CHALLENGE_MS, to });
   }
 
-  private spend(challenge: string): boolean {
-    const until = this.challenges.get(challenge);
+  private spend(challenge: string, to: string): boolean {
+    const asked = this.challenges.get(challenge);
     this.challenges.delete(challenge);
-    return until !== undefined && until >= Date.now();
+    return asked !== undefined && asked.to === to && asked.until >= Date.now();
   }
 }
 

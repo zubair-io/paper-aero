@@ -339,6 +339,7 @@ export class Chat {
     const before = this.store.before(question.ord, 1, question.place)[0];
     if (!worker && before?.worker !== one.id) return;
     const yes = answerTo(question.text, one.approval);
+    // One that has to be confirmed stays open: words can't do that.
     if (yes !== null) this.workers.decide(one.id, one.approval.id, yes);
   }
 

@@ -82,6 +82,12 @@ A refusal is a 4xx with `{ error }`, a sentence the app may show.
 
 `pair` is called without a cookie, and an app that isn't a browser may leave out `Origin`.
 
+### Confirming a change
+
+A home can want its owner to be there when a change goes into a project, because being signed in isn't enough for what then runs on a computer. The host hands the core a `confirm`, and such an approval has `confirm: true`. A yes to it needs a `proof` beside it, `POST <api>/workers/<worker>/approvals/<approval>` with `{ yes: true, proof }`, and gets a 403 without one. What a `proof` is stays between the host and its own page: in `standalone/` it's an answer from a passkey that was asked for this approval and nothing else. A no needs none, and a yes that is typed in the conversation doesn't count.
+
+An app that can't use the home's passkey opens `<page>/work/<worker>` in the system's browser, where the person reads the change and says yes. The app hears of it like of any answer.
+
 ## 4. Leaving
 
 `POST <leave>` with the Bearer token, or with the cookie and the home's own `Origin`, ends that sign-in and no other.
