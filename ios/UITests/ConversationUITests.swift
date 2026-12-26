@@ -30,6 +30,23 @@ final class ConversationUITests: XCTestCase {
     yes.tap()
   }
 
+  /// The page can be read before it's shown, and a tap on it is lost until then. The app gives up on a page after
+  /// 15 seconds, which a cold start on GitHub's Macs can take, so this presses Try again as a person would. A picture tells.
+  private func waitForPage(with element: XCUIElement) {
+    let again = app.buttons["Try again"]
+    let end = Date(timeIntervalSinceNow: patience)
+    repeat {
+      if again.exists {
+        keep("tried-again")
+        again.tap()
+      }
+      if element.waitForExistence(timeout: 5), app.activityIndicators["Opening Paper Aero"].waitForNonExistence(timeout: 5), !again.exists {
+        return
+      }
+    } while Date() < end
+    XCTFail("The page never opened")
+  }
+
   func testACodeOpensTheConversationAndItStaysOpen() throws {
     app.launch()
     XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: patience))
@@ -43,10 +60,8 @@ final class ConversationUITests: XCTestCase {
 
     connect(try link("LINK"))
     let box = app.webViews.textViews.firstMatch
-    XCTAssertTrue(box.waitForExistence(timeout: patience))
+    waitForPage(with: box)
     XCTAssertTrue(app.webViews.staticTexts["What’s on your mind?"].waitForExistence(timeout: patience))
-    // The page can be read before it's shown, and a tap on it is lost until then.
-    XCTAssertTrue(app.activityIndicators["Opening Paper Aero"].waitForNonExistence(timeout: patience))
     keep("3-conversation")
     box.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: patience))
@@ -81,9 +96,8 @@ final class ConversationUITests: XCTestCase {
 
     app.terminate()
     app.launch()
-    XCTAssertTrue(app.webViews.staticTexts["Hello from the phone"].waitForExistence(timeout: patience))
+    waitForPage(with: app.webViews.staticTexts["Hello from the phone"])
 
-    XCTAssertTrue(app.activityIndicators["Opening Paper Aero"].waitForNonExistence(timeout: patience))
     app.webViews.links["Switch"].tap()
     let isListed = app.staticTexts["Open now"].waitForExistence(timeout: patience)
     keep("6-homes")
