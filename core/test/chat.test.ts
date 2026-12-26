@@ -132,6 +132,48 @@ describe('when things go wrong', () => {
     expect(store.latest(1)[0]!.text).toBe('Here');
   });
 
+  test('an answer that broke off before you could see any of it is tried again', async () => {
+    let calls = 0;
+    const { chat, store, say } = open(
+      scripted(async (_, write) => {
+        if (++calls === 1) {
+          write('Subject: Dinner\n');
+          throw new ModelError('The answer was cut off.', true);
+        }
+        write('Subject: Dinner\n\nPasta.');
+      }),
+    );
+    say('What should I cook?');
+    await chat.idle();
+    expect(calls).toBe(2);
+    expect(store.latest(5).map(({ text, state }) => ({ text, state }))).toEqual([
+      { text: 'What should I cook?', state: 'answered' },
+      { text: 'Pasta.', state: 'done' },
+    ]);
+  });
+
+  test('an empty answer is tried again, and only fails when it stays empty', async () => {
+    let calls = 0;
+    let empty = 1;
+    const { chat, store, say } = open(
+      scripted(async (_, write) => {
+        calls++;
+        write(calls <= empty ? 'Subject: Dinner\n' : 'Subject: Dinner\n\nPasta.');
+      }),
+    );
+    say('What should I cook?');
+    await chat.idle();
+    expect(calls).toBe(2);
+    expect(store.latest(1)[0]).toMatchObject({ text: 'Pasta.', state: 'done' });
+
+    empty = Infinity;
+    calls = 0;
+    const question = say('And after that?');
+    await chat.idle();
+    expect(calls).toBe(3);
+    expect(store.message(question.id)).toMatchObject({ state: 'failed', error: 'The model had nothing to say.' });
+  });
+
   test('an answer cut off halfway is not started over behind your back', async () => {
     let calls = 0;
     const { chat, store, say } = open(
