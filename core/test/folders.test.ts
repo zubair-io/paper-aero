@@ -250,7 +250,7 @@ describe.skipIf(!canShut())('working in a folder without git', () => {
     expect(said).not.toContain('Nothing was changed');
     expect([readFileSync(join(at, 'Read me.md'), 'utf8'), readFileSync(join(at, 'b.md'), 'utf8')]).toEqual(['Mine.\n', 'Mine too.\n']);
     const kept = /in ([^ ]+)\.$/.exec(said)![1]!.replace('~', homedir());
-    expect(kept).toStartWith(realpathSync(copies));
+    expect(realpathSync(kept)).toStartWith(realpathSync(copies));
     expect(readFileSync(join(kept, 'Read me.md'), 'utf8')).toStartWith('# Lab');
   });
 
