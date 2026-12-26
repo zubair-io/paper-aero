@@ -14,7 +14,7 @@ function home(statuses: number[]) {
   return {
     asked: () => asked,
     clock: () => clock,
-    get: (isWanted = () => true) => askPatiently(ask, isWanted, wait, () => clock),
+    get: () => askPatiently(ask, wait, () => clock),
   };
 }
 
@@ -28,12 +28,6 @@ test('takes a real no for an answer', async () => {
   const closed = home([404]);
   await expect(closed.get()).rejects.toEqual({ status: 404 });
   expect(closed.asked()).toBe(1);
-});
-
-test('stops asking once the talk is over', async () => {
-  const slow = home([0, 0, 0]);
-  await expect(slow.get(() => slow.clock() === 0)).rejects.toEqual({ status: 0 });
-  expect(slow.asked()).toBe(1);
 });
 
 test('gives up after ten minutes', async () => {

@@ -352,3 +352,15 @@ describe('Talk', () => {
     expect(talk.now).toMatchObject({ mood: 'off', problem: 'Microphone blocked.' });
   });
 });
+
+test('shows how far the voice is only while it waits for it', async () => {
+  const voice = new FakeVoice();
+  voice.begin = async (events) => void (voice.events = events);
+  const talk = new Talk(voice, { send: async () => 'q', reply: () => null }, () => undefined);
+  await talk.begin();
+  voice.events.voiceArriving(0.25);
+  expect(talk.now).toMatchObject({ mood: 'waking', voiceShare: 0.25 });
+  voice.events.ready();
+  voice.events.voiceArriving(0.5);
+  expect(talk.now).toMatchObject({ mood: 'listening', voiceShare: null });
+});

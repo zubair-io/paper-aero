@@ -93,6 +93,8 @@ export interface TalkState {
   /** What is being spoken now. */
   saying: string;
   loading: number | null;
+  /** How much of the voice has arrived, while that is all it waits for. */
+  voiceShare: number | null;
   /** Whose voice speaks, in words to show. */
   speaksAs: string;
   problem: string | null;
@@ -109,6 +111,7 @@ export class Talk {
     heard: '',
     saying: '',
     loading: null,
+    voiceShare: null,
     speaksAs: '',
     problem: null,
   };
@@ -149,10 +152,13 @@ export class Talk {
   }
 
   async begin(): Promise<void> {
-    this.set({ mood: 'waking', speaksAs: '', problem: null });
+    this.set({ mood: 'waking', loading: null, voiceShare: null, speaksAs: '', problem: null });
     const events: VoiceEvents = {
       loading: (share) => this.set({ loading: share }),
-      ready: () => this.set({ mood: 'listening', loading: null }),
+      voiceArriving: (voiceShare) => {
+        if (this.state.mood === 'waking') this.set({ voiceShare });
+      },
+      ready: () => this.set({ mood: 'listening', loading: null, voiceShare: null }),
       speaksAs: (speaksAs) => this.set({ speaksAs }),
       speechStarted: () => this.speechStarted(),
       speechHeld: () => this.speechHeld(),
@@ -167,6 +173,11 @@ export class Talk {
     } catch (error) {
       this.set({ mood: 'off', problem: error instanceof Error ? error.message : String(error) });
     }
+  }
+
+  /** Begins with the voice there is, instead of waiting for the right one. */
+  beginWithout(): void {
+    this.voice.beginWithout?.();
   }
 
   end(): void {

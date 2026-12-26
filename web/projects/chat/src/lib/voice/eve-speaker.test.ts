@@ -62,7 +62,8 @@ async function setUp() {
   const lost: Unsaid[] = [];
   const eve = await EveSpeaker.load(
     audio as unknown as AudioContext,
-    { runtime: '/voice/', models: '/models/', fetch: async () => new ArrayBuffer(0) },
+    '/voice/',
+    { model: new ArrayBuffer(0), tokenizer: new ArrayBuffer(0), voice: new ArrayBuffer(0) },
     (unsaid) => lost.push(unsaid),
   );
   const worker = FakeWorker.last;

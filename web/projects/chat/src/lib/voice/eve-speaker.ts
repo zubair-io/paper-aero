@@ -1,22 +1,12 @@
+import type { EveParts } from './eve-files';
 import type { FromEve, ToEve } from './eve-messages';
 import type { Speaker } from './speaker';
 
 const RATE = 24_000;
-const FILES = 'kyutai/pocket-tts-without-voice-cloning/languages/english_2026-10/';
-const KEPT_IN = 'paper-aero-eve';
 /** Sound is lined up this far ahead, so a piece that comes a little late isn't heard as a gap. */
 const LEAD_S = 0.08;
 /** Sentences in a row that took longer to make than to say, before this device counts as too slow. */
 const MOST_SLOW = 2;
-
-export interface EveFiles {
-  /** Where the app serves the program that runs the model. */
-  runtime: string;
-  /** Where the server hands out the speech models. */
-  models: string;
-  /** Fetches the way the app does, with its sign-in. */
-  fetch(url: string): Promise<ArrayBuffer>;
-}
 
 interface Sentence {
   text: string;
@@ -39,23 +29,16 @@ export class EveSpeaker implements Speaker {
   private endsAt = 0;
   private slow = 0;
 
-  /** Whether all of it is on this device already, so that starting takes seconds and not minutes. */
-  static async isHere(models: string): Promise<boolean> {
-    const kept = await keptFiles();
-    return !!(await kept?.match(`${models}${FILES}model.gguf`));
-  }
-
-  /** `audio` has to be started from a tap. `lost` is called when it broke and can't speak any more. */
-  static async load(
+  /**
+   * `audio` has to be started from a tap, and `runtime` is where the app serves the program that runs the
+   * model. The parts go to that program. `lost` is called when it broke and can't speak any more.
+   */
+  static load(
     audio: AudioContext,
-    files: EveFiles,
+    runtime: string,
+    { model, tokenizer, voice }: EveParts,
     lost: (unsaid: Unsaid) => void,
   ): Promise<EveSpeaker> {
-    const [model, tokenizer, voice] = await Promise.all(
-      ['model.gguf', 'tokenizer.json', 'embeddings/eve.safetensors'].map((file) =>
-        fetchOnce(`${files.models}${FILES}${file}`, files.fetch),
-      ),
-    );
     const eve = new EveSpeaker(audio, lost);
     return new Promise((resolve, reject) => {
       eve.worker.onerror = ({ message }) => {
@@ -69,10 +52,7 @@ export class EveSpeaker implements Speaker {
           eve.fail();
         } else eve.take(data);
       };
-      eve.tell(
-        { type: 'load', runtime: files.runtime, model: model!, tokenizer: tokenizer!, voice: voice! },
-        [model!, tokenizer!, voice!],
-      );
+      eve.tell({ type: 'load', runtime, model, tokenizer, voice }, [model, tokenizer, voice]);
     });
   }
 
@@ -159,20 +139,4 @@ export class EveSpeaker implements Speaker {
   private tell(message: ToEve, transfer: Transferable[] = []): void {
     this.worker.postMessage(message, transfer);
   }
-}
-
-/** Browsers don't keep a file this big in their ordinary cache. */
-async function fetchOnce(url: string, get: EveFiles['fetch']): Promise<ArrayBuffer> {
-  const kept = await keptFiles();
-  const here = await kept?.match(url);
-  if (here) return here.arrayBuffer();
-  const bytes = await get(url);
-  // Without room for it, it's fetched again next time.
-  await kept?.put(url, new Response(bytes)).catch(() => undefined);
-  return bytes;
-}
-
-/** Null where a browser has no such place, such as in a private window. */
-function keptFiles(): Promise<Cache | null> {
-  return 'caches' in window ? caches.open(KEPT_IN).catch(() => null) : Promise.resolve(null);
 }

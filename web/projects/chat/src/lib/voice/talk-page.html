@@ -28,6 +28,14 @@
     }
   } @else {
     <button type="button" class="end" (click)="stop()">End</button>
-    <p class="quiet">{{ now.speaksAs }}</p>
+    @if (now.voiceShare !== null) {
+      <p class="quiet">
+        This happens once on each device. It goes on while the app is open, and picks up where it was if you
+        leave.
+      </p>
+      <button type="button" class="instead" (click)="beginWithout()">Start with this device’s voice</button>
+    } @else {
+      <p class="quiet">{{ now.speaksAs }}</p>
+    }
   }
 </div>

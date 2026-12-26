@@ -7,6 +7,8 @@ export interface Voice {
   readonly credit?: { text: string; links: { name: string; url: string }[] };
   /** Opens the microphone and starts listening. Events arrive until `end`. */
   begin(events: VoiceEvents): Promise<void>;
+  /** Stops waiting for the voice to arrive, and begins with whatever voice there is. */
+  beginWithout?(): void;
   /** Speaks one sentence, after any still waiting. */
   say(sentence: string): void;
   /** Stops speaking at once and drops whatever was waiting. */
@@ -25,6 +27,8 @@ export interface Voice {
 export interface VoiceEvents {
   /** How much of the speech models has arrived, from 0 to 1, while they load. */
   loading(share: number): void;
+  /** How much of the voice itself has arrived, from 0 to 1. `ready` waits for it, unless told `beginWithout`. */
+  voiceArriving(share: number): void;
   /** Listening for real. */
   ready(): void;
   /** Whose voice speaks from here on, in words to show, and why if it isn't the one it should be. */

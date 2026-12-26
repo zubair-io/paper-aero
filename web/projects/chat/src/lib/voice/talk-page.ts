@@ -41,11 +41,13 @@ export class TalkPage implements OnDestroy {
     heard: '',
     saying: '',
     loading: null,
+    voiceShare: null,
     speaksAs: '',
     problem: null,
   });
   protected readonly title = computed(() => {
-    const { mood, loading } = this.state();
+    const { mood, loading, voiceShare } = this.state();
+    if (mood === 'waking' && voiceShare !== null) return `Getting the voice ${Math.round(voiceShare * 100)}%`;
     return mood === 'waking' && loading !== null
       ? `${MOODS.waking} ${Math.round(loading * 100)}%`
       : MOODS[mood];
@@ -77,6 +79,10 @@ export class TalkPage implements OnDestroy {
 
   protected start(): void {
     void this.talk?.begin();
+  }
+
+  protected beginWithout(): void {
+    this.talk?.beginWithout();
   }
 
   protected stop(): void {
