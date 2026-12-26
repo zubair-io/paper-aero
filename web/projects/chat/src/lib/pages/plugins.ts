@@ -1,17 +1,18 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { firstValueFrom, type Observable } from 'rxjs';
 import { Places } from '../core/host';
 import { reason } from '../core/reason';
-import type { Plugin, PluginTool, Rule } from '../core/types';
+import type { Plugin, PluginTool, Rule, Tasks } from '../core/types';
 import { Close } from './close';
 
 interface Answer {
   /** Where to sign in first, before it can be used. */
   signIn: string | null;
   plugins: Plugin[];
+  tasks: Tasks;
   /** The project they are shown for. Null is everywhere. */
   project: string | null;
   projects: { id: string; name: string }[];
@@ -53,9 +54,18 @@ export class PluginsPage {
   } | null>(null);
   /** The one that is about to go, once it's pressed again. What was made here is gone for good then. */
   protected readonly leaving = signal<string | null>(null);
+  /** Which kind of place for tasks is about to be connected. */
+  private readonly kind = signal('');
+  protected readonly provider = computed(() => {
+    const providers = this.all()?.tasks.providers ?? [];
+    return providers.find(({ id }) => id === this.kind()) ?? providers[0];
+  });
+  protected readonly keepers = computed(() => this.all()?.plugins.filter(({ tasks }) => tasks) ?? []);
   protected readonly busy = signal(false);
   protected readonly finishing = signal(false);
   protected readonly problem = signal<string | null>(null);
+  /** What went wrong is said where it was tried. */
+  protected readonly isAboutTasks = signal(false);
 
   constructor() {
     void this.open();
@@ -87,6 +97,32 @@ export class PluginsPage {
 
   protected addProgram(program: string): void {
     void this.act(this.http.post<Answer>(this.url(), { program }));
+  }
+
+  protected choose(kind: string): void {
+    this.kind.set(kind);
+  }
+
+  protected async addTasks(form: HTMLFormElement): Promise<void> {
+    const isAdded = await this.act(
+      this.http.post<Answer>(this.url(), Object.fromEntries(new FormData(form))),
+      true,
+    );
+    if (!isAdded) return;
+    form.querySelectorAll('input').forEach((input) => (input.value = ''));
+    form.closest('details')?.removeAttribute('open');
+  }
+
+  /** Without a link it's where that one was connected to. Nothing picked takes the project's own pick back. */
+  protected keepTasksIn(plugin: string, url: string | null = null): void {
+    void this.act(this.http.put<Answer>(this.url('/tasks'), { plugin: plugin || null, url }), true);
+  }
+
+  /** `GitLab, ada/boat` */
+  protected placeOf(pick: Tasks['pick']): string {
+    const name = this.all()?.plugins.find(({ id }) => id === pick?.plugin)?.name;
+    if (!pick || !name) return 'nowhere';
+    return pick.url ? `${name}, ${new URL(pick.url).pathname.slice(1)}` : name;
   }
 
   protected async show(project: string): Promise<void> {
@@ -179,8 +215,9 @@ export class PluginsPage {
     return this.places.api(`/plugins${path}${project ? `?project=${encodeURIComponent(project)}` : ''}`);
   }
 
-  private async act(change: Observable<Answer>): Promise<boolean> {
+  private async act(change: Observable<Answer>, isAboutTasks = false): Promise<boolean> {
     this.busy.set(true);
+    this.isAboutTasks.set(isAboutTasks);
     try {
       const answer = await firstValueFrom(change);
       this.all.set(answer);
