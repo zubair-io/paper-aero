@@ -1,7 +1,10 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { partsOf, type Part } from './check.ts';
+import type { System } from './computers.ts';
 import { ask, AS_THEY_ARE, git, ignoredIn, keep, NOBODY, readEntry, run, treeOf, type Entry, type Options } from './git.ts';
 import type { FolderRecord } from './record.ts';
+import type { PastChange } from './step-files.ts';
 
 /** A folder on this computer that workers may change, each in a copy of its own. */
 export interface Project {
@@ -42,6 +45,8 @@ export type Merged = { went: 'in'; commit: string } | { went: 'moved' } | { went
 const MOST_FILE = 10_000_000;
 const MOST_PACKED = 10_000_000;
 const MOST_KNOWN = 1_000;
+/** How many past changes are looked at. Older ones are about files as they no longer are. */
+const MOST_PAST = 5_000;
 const PACKED = 'refs/heads/paper-aero-now';
 /** Beside the copy: which installed packages were put in it. They go when the folder is filled anew. */
 export const PACKAGES = 'packages';
@@ -77,7 +82,7 @@ export class Copy {
     const who = await this.who();
     const commit = await this.git(['commit-tree', tree, '-p', base, '-m', title, '-m', message], { env: who });
     await this.git(['update-ref', 'refs/heads/paper-aero-offer', commit]);
-    const changed = (await this.git(['diff', '--name-only', '--no-renames', '-z', base, commit])).split('\0').filter(Boolean);
+    const changed = await this.changedIn(commit);
     return {
       commit,
       base,
@@ -94,6 +99,26 @@ export class Copy {
   /** A file as it was before the worker began, or as it is in `commit`. Null when it isn't there. */
   async fileIn(path: string, commit?: string): Promise<string | null> {
     return this.git(['show', `${commit ?? (await this.base())}:${path}`]).catch(() => null);
+  }
+
+  /** All its files, as they were before the worker began, or as they are in `commit`. */
+  async paths(commit?: string): Promise<string[]> {
+    return pathsAt(['--git-dir', this.history], commit ?? (await this.base()));
+  }
+
+  /** The files that `commit` has differently. */
+  async changedIn(commit: string): Promise<string[]> {
+    return (await this.git(['diff', '--name-only', '--no-renames', '-z', await this.base(), commit])).split('\0').filter(Boolean);
+  }
+
+  /** The changes that led to where the worker began, the newest first. A folder that isn't in git has none that say something. */
+  async past(): Promise<PastChange[]> {
+    if (this.project.record) return [];
+    const said = await this.git(['-c', 'core.quotePath=false', 'log', '--no-merges', '--no-renames', '--name-only', `--max-count=${MOST_PAST}`, '--format=%x02%s', await this.base()]);
+    return said.split('\u0002').slice(1).map((each) => {
+      const [title, ...paths] = each.split('\n');
+      return { title: title!, paths: paths.filter(Boolean) };
+    });
   }
 
   /**
@@ -260,6 +285,15 @@ export class Mirror {
   private git(args: string[], options: Options = {}): Promise<string> {
     return git(['--git-dir', this.history, ...args], options);
   }
+}
+
+const pathsAt = async (history: string[], commit: string): Promise<string[]> => (await git([...history, 'ls-tree', '--full-tree', '-r', '-z', '--name-only', commit])).split('\0').filter(Boolean);
+
+/** How a project checks itself, as a worker that starts now would find it. */
+export async function partsNow(project: Project, system: System): Promise<Part[]> {
+  const history = historyOf(project);
+  const commit = await (project.record?.now() ?? git([...history, 'rev-parse', '--verify', 'HEAD^{commit}']));
+  return partsOf((file) => git([...history, 'show', `${commit}:${file}`]).catch(() => null), await pathsAt(history, commit), system);
 }
 
 /** A history beside the project's own, that reads the project's objects and never writes there. */

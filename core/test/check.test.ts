@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { commandOf, firstError, isNamedIn } from '../src/check.ts';
+import { addedError, commandOf, firstError, isNamedIn, lineOf, partsFor, partsOf } from '../src/check.ts';
 import type { Turn } from '../src/model.ts';
 import { projectAt } from '../src/project.ts';
 import type { Worker } from '../src/workers.ts';
@@ -32,17 +32,48 @@ function project(files: Record<string, string> = FILES): string {
 }
 
 describe('a project’s own check', () => {
-  const of = (files: Record<string, string>, system: 'linux' | 'mac' = 'linux') => commandOf(async (path) => files[path] ?? null, system);
+  const of = (files: Record<string, string>, system: 'linux' | 'mac' = 'linux') => partsOf(async (path) => files[path] ?? null, Object.keys(files), system);
+  const command = async (...args: Parameters<typeof of>) => commandOf(await of(...args));
 
   test('is found in its own files, and what it says itself comes first', async () => {
-    expect(await of({ '.paper-aero/check': 'cd core && bun test\n', 'Cargo.toml': '' })).toBe('cd core && bun test');
-    expect(await of({ 'package.json': '{"scripts":{"typecheck":"tsc --noEmit","test":"bun test"}}' })).toEndWith('(tsc --noEmit) && (bun test)');
-    expect(await of({ 'package.json': '{"scripts":{"test":"echo \\"Error: no test specified\\" && exit 1"}}' })).toBeNull();
-    expect(await of({ 'package.json': 'not json', 'Cargo.toml': '' })).toBe('cargo test --offline --quiet');
-    expect(await of({ 'Package.swift': 'targets: [.testTarget(name: "A")]' }, 'mac')).toBe('swift test --disable-sandbox --build-system native');
-    expect(await of({ 'Package.swift': '' })).toBe('swift build');
-    expect(await of({ Makefile: 'test := 1\ncheck: build\n\ttrue\n' })).toBe('make check');
-    expect(await of({ 'README.md': 'make test' })).toBeNull();
+    expect(await command({ '.paper-aero/check': 'cd core && bun test\n', 'Cargo.toml': '' })).toBe('cd core && bun test');
+    expect(await command({ 'package.json': '{"scripts":{"typecheck":"tsc --noEmit","test":"bun test"}}' })).toBe('(tsc --noEmit) && (bun test)');
+    expect(await command({ 'package.json': '{"scripts":{"test":"echo \\"Error: no test specified\\" && exit 1"}}' })).toBe('');
+    expect(await command({ 'package.json': 'not json', 'Cargo.toml': '' })).toBe('cargo test --offline --quiet');
+    expect(await command({ 'Package.swift': 'targets: [.testTarget(name: "A")]' }, 'mac')).toBe('swift test --disable-sandbox --build-system native');
+    expect(await command({ 'Package.swift': '' })).toBe('swift build');
+    expect(await command({ Makefile: 'test := 1\ncheck: build\n\ttrue\n' })).toBe('make check');
+    expect(await command({ 'README.md': 'make test' })).toBe('');
+  });
+
+  test('is looked for in the folders when the top doesn’t say, and only those that were changed count', async () => {
+    const files = {
+      'package.json': '{"name":"all"}',
+      'core/package.json': '{"scripts":{"typecheck":"tsc --noEmit","test":"bun test"}}',
+      'core/deep/package.json': '{"scripts":{"test":"not this one"}}',
+      'src/the app/Cargo.toml': '',
+      'docs/package.json': '{}',
+      'node_modules/a/package.json': '{"scripts":{"test":"nor this"}}',
+      'core/test/fixtures/Cargo.toml': '',
+      '.hidden/Cargo.toml': '',
+      'a/b/c/d/e/Cargo.toml': '',
+    };
+    const parts = await of(files);
+    expect(commandOf(parts)).toBe("(cd core && (tsc --noEmit) && (bun test)) && (cd 'src/the app' && cargo test --offline --quiet)");
+    expect(lineOf(parts[1]!)).toBe('cd ./core || exit 1; export PATH="$PWD/node_modules/.bin:$PATH"; (bun test)');
+    expect(commandOf(partsFor(parts, ['src/the app/main.rs', 'docs/a.md']))).toBe("(cd 'src/the app' && cargo test --offline --quiet)");
+    expect(partsFor(parts, ['corer/a.ts', 'README.md'])).toEqual([]);
+    expect(await command({ ...files, '.paper-aero/check': 'make all' })).toBe('make all');
+  });
+
+  test('an error that was there before isn’t new when its line, its place or its time moves', () => {
+    const before = 'a.ts(3,1): error TS2304: Cannot find name "x".\n(fail) adds [0.12ms]\n2 fail\nerror[E0308]: mismatched types\n  --> src/a.rs:3:1\nFound 1 error.';
+    const moved = '\u001b[31ma.ts(9,1): error TS2304: Cannot find name "x".\u001b[0m\n(fail) adds [7ms]\n3 fail\nerror[E0308]: mismatched types\n  --> src/a.rs:88:1\nFound 2 errors.';
+    expect(addedError(before, moved)).toBeNull();
+    expect(addedError(before, `${moved}\nb.ts(1,1): error TS2304: Cannot find name "y".`)).toContain('b.ts(1,1)');
+    expect(addedError(before, `${moved}\nerror[E0308]: mismatched types\n  --> src/b.rs:1:1`)).toContain('src/b.rs');
+    // The same words once more are one more error.
+    expect(addedError(before, `${moved}\na.ts(12,1): error TS2304: Cannot find name "x".`)).toContain('a.ts(12,1)');
   });
 
   test('only the first error is passed on', () => {
@@ -103,6 +134,48 @@ describe.skipIf(!canShut())('checking work', () => {
     await broken.use('change_file', { path: 'add.ts', old: 'a - b', new: 'a + b' });
     expect(await broken.check()).toMatchObject({ how: 'passed' });
   });
+
+  test('where the check failed before, only what the work added is told', async () => {
+    const files = { 'package.json': JSON.stringify({ scripts: { typecheck: 'bun types.ts', test: 'bun tests.ts' } }), 'types.ts': 'console.log("ok");\n', 'tests.ts': "import { readdirSync } from 'node:fs';\nconst wrong = readdirSync('.').filter((name) => name.endsWith('.bad'));\nwrong.forEach((name, i) => console.log(`${i + 1}: (fail) ${name}`));\nprocess.exit(wrong.length ? 1 : 0);\n", 'old.bad': '' };
+    const { use, check, mind } = open(project(files));
+    await use('write_file', { path: 'a.bad', text: 'x' });
+    expect(await check()).toMatchObject({ how: 'failed', isAdded: true });
+    expect((await check())!.said).toContain('a.bad');
+    expect(await mind()).toContain('fails without it too, but not with this');
+    await use('run', { command: 'rm a.bad' });
+    await use('write_file', { path: 'a.md', text: 'x' });
+    expect(await check()).toMatchObject({ how: 'before' });
+    // Stopping earlier than it did before is the work's doing, whatever came later then.
+    await use('write_file', { path: 'types.ts', text: 'throw new Error("no such name");\n' });
+    expect(await check()).toMatchObject({ how: 'failed', isAdded: true });
+    expect((await check())!.said).toContain('no such name');
+
+    // Getting further than before isn't a reason to blame it for what it meets there.
+    const further = open(project({ ...files, 'types.ts': 'throw new Error("no such name");\n' }));
+    await further.use('write_file', { path: 'types.ts', text: 'console.log("ok");\n' });
+    expect(await further.check()).toMatchObject({ how: 'before' });
+  }, 30_000);
+
+  test('a folder is checked when something in it changed, and the person can pick a command instead', async () => {
+    const files = Object.fromEntries(Object.entries(FILES).map(([path, text]) => [`maths/${path}`, text]));
+    const at = project({ ...files, 'README.md': 'Maths.\n' });
+    const { use, check, mind } = open(at);
+    await use('write_file', { path: 'README.md', text: 'x\n' });
+    expect(await check()).toMatchObject({ how: 'none' });
+    expect(await mind()).toContain('changes nothing in them: maths.');
+    await use('change_file', { path: 'maths/add.ts', old: 'a + b', new: 'a - b' });
+    expect(await check()).toMatchObject({ how: 'failed', command: '(cd maths && (bun tests/run.ts))' });
+    expect((await check())!.said).toContain('twice 2 is 0');
+
+    let picked = 'test ! -f wrong.md';
+    const shop = workshop({ folder: folder(), project: projectAt(at)!, checkWith: () => picked })!;
+    const worker = { id: 'w', number: 1, title: 'Change', summary: 'Changed.' } as Worker;
+    const { signal } = new AbortController();
+    await shop.use('write_file', { path: 'wrong.md', text: 'x' }, { worker, signal });
+    expect(await shop.check!(worker, signal)).toMatchObject({ how: 'failed', command: picked });
+    picked = 'true';
+    expect(await shop.check!(worker, signal)).toMatchObject({ how: 'passed' });
+  }, 30_000);
 
   test('can’t be made easier by the work: not by its command, its ignored files, or quietly by its tests', async () => {
     const { use, check, mind } = open(project({ ...FILES, '.gitignore': 'extra.ts\n' }));
