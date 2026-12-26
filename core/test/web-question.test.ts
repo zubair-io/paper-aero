@@ -61,6 +61,27 @@ describe('one short question for the web', () => {
     expect(worker.summary).not.toContain('Example 5');
   });
 
+  test('once Chat has said that it’s being looked up, it isn’t asked for more', async () => {
+    let rounds = 0;
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'hand_off')) {
+          rounds++;
+          write('Subject: Phones\n\nA worker is looking that up.');
+          return call('hand_off', { title: 'Phones', task: 'Find them', difficulty: 2, needs: ['web'] });
+        }
+        return turns.at(-1)!.role === 'tool' ? write('The Example 9.') : call('web_search', { words: 'example phones' });
+      }),
+      folder(),
+      { capabilities: [webWith([])] },
+    );
+    const { id } = home.say('What are the latest Example phones?');
+    await home.idle();
+    expect(rounds).toBe(1);
+    expect(home.store.answerTo(id)!.text).toBe('A worker is looking that up.');
+    expect(home.workers.all()).toHaveLength(1);
+  });
+
   test('research still gets all of it', async () => {
     for (const [question, difficulty] of [['Research the latest Example phones', 3], ['What are the latest Example phones?', 4]] as const) {
       const { asked, atOnce } = await ask(question, difficulty);
