@@ -22,6 +22,12 @@ export interface FileNow {
   text: string | null;
 }
 
+/** A change from the project's history: what it was called, and the files it was in. */
+export interface PastChange {
+  title: string;
+  paths: string[];
+}
+
 /** What one step works with. */
 export interface StepFiles {
   change: string[];
@@ -41,7 +47,10 @@ const AT_ONCE = 32;
 export const NEW_FILE = 3_500;
 /** Part of the room stays free for looking at something else as well. */
 const FOR_CHANGES = 0.75;
-const NAMED = 1_000;
+/** How many of the past changes that are most like the work are looked at. */
+const MOST_ALIKE = 20;
+/** Dampens the lead of the first few in a ranking when two are put together. */
+const EVEN_OUT = 30;
 const NOT_WRITTEN = /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|go\.sum|Package\.resolved|[^/]+\.(min\.(js|css)|map|snap|svg))$/i;
 const COMMON = new Set(
   'the and for with from this that then them they their have has had was were are you your not but all any can will would should could into when what which who how its about make makes made making use uses used using add adds change changes work works working step steps part parts file files folder project code app new own one two only also than more most after before where there here just like need needs want wants let get gets set does done test tests'.split(' '),
@@ -67,10 +76,11 @@ function termsIn(texts: string[]): Map<string, number> {
 }
 
 /**
- * The files these texts point to. A file that is named comes first, then the ones with their words in the path or in
- * the text, where a word that is in few files counts more.
+ * The files these texts point to. A file that is named comes first. The others are ranked in two ways that are put
+ * together: by the words in their path and text, where a word that is in few files counts more, and by the past
+ * changes with a title like these texts.
  */
-export async function findFiles(place: string, all: string[], texts: string[]): Promise<Files> {
+export async function findFiles(place: string, all: string[], texts: string[], past: PastChange[] = []): Promise<Files> {
   const terms = termsIn(texts);
   const names = [...terms.keys()];
   const said = texts.join('\n');
@@ -98,19 +108,40 @@ export async function findFiles(place: string, all: string[], texts: string[]): 
   }
 
   const rare = new Map(names.map((name) => [name, Math.log(1 + texty.length / (1 + texty.filter(({ times, inName }) => times.has(name) || inName.includes(name)).length))]));
-  const worth = ({ path, named, inName, times, size }: (typeof files)[number]) =>
-    (named ? NAMED : 0) +
+  const byWords = ({ path, inName, times, size }: (typeof files)[number]) =>
     names.reduce((sum, name) => {
       const count = times.get(name) ?? 0;
       const inPath = !inName.includes(name) ? 0 : basename(path).toLowerCase().includes(name) ? 2.5 : 1;
       return sum + terms.get(name)! * rare.get(name)! * (inPath + count / (count + 1 + size / 20_000));
     }, 0);
+  const before = byPast(past, terms);
+  const words = placesOf(texty.map((file) => [file.path, byWords(file)]));
+  const changes = placesOf(texty.map(({ path }) => [path, before.get(path) ?? 0]));
+  const worth = ({ path, named }: (typeof files)[number]) => (named ? 1 : 0) + (words.get(path) ?? 0) + (changes.get(path) ?? 0);
   const ranked = texty.map((file) => ({ file, worth: worth(file) })).filter((each) => each.worth > 0 || texty.length <= MOST_FOUND);
   return {
     count: texty.length,
     found: ranked.toSorted((a, b) => b.worth - a.worth || a.file.path.localeCompare(b.file.path)).slice(0, MOST_FOUND).map(({ file: { path, size } }) => ({ path, size })),
   };
 }
+
+/** How much the past changes most like these words point to each file. */
+function byPast(past: PastChange[], terms: Map<string, number>): Map<string, number> {
+  const titles = past.map(({ title, paths }) => ({ title: title.toLowerCase(), paths }));
+  const rare = new Map([...terms.keys()].map((name) => [name, Math.log(1 + titles.length / (1 + titles.filter(({ title }) => title.includes(name)).length))]));
+  const alike = titles
+    .map(({ title, paths }) => ({ paths, worth: [...terms].reduce((sum, [name, counts]) => sum + (title.includes(name) ? counts * rare.get(name)! : 0), 0) }))
+    .filter(({ worth }) => worth > 0)
+    .toSorted((a, b) => b.worth - a.worth)
+    .slice(0, MOST_ALIKE);
+  const found = new Map<string, number>();
+  for (const { paths, worth } of alike) for (const path of paths) found.set(path, (found.get(path) ?? 0) + worth / Math.sqrt(paths.length));
+  return found;
+}
+
+/** What a place in a ranking is worth, so that two rankings can be added up. All of them together stay under one. */
+const placesOf = (worth: [string, number][]): Map<string, number> =>
+  new Map(worth.filter(([, each]) => each > 0).toSorted(([a, x], [b, y]) => y - x || a.localeCompare(b)).map(([path], i) => [path, 1 / (EVEN_OUT + i)]));
 
 /** A path as it would be in the folder, or empty when it leads out of it. */
 export function pathIn(given: string): string {

@@ -501,6 +501,13 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await page.getByRole('region', { name: 'Workers' }).getByLabel('Workers may').selectOption('set');
     await until('its own stays', async () => (await picked(may)) === 'only look');
     await may.selectOption('everywhere');
+    const command = garden.getByLabel('After each step, check it with');
+    await command.fill('make all');
+    await command.press('Enter');
+    await garden.getByText('You picked this.').waitFor();
+    await command.fill('');
+    await command.press('Enter');
+    await garden.getByText('Its files don’t say how it’s checked.').waitFor();
     const minutes = garden.getByLabel('A command may run for');
     await until('it follows', async () => (await picked(minutes)) === 'As everywhere: 30 minutes');
     await minutes.selectOption('60');
