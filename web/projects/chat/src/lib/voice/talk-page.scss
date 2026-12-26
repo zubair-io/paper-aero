@@ -37,6 +37,7 @@ section {
     font: var(--transit-body-font);
   }
   .asked {
+    max-width: none;
     margin: 0 0 16px;
   }
   .lead {
@@ -184,5 +185,18 @@ i {
   .words .lead {
     font: var(--transit-display-s-font);
     letter-spacing: var(--transit-display-s-tracking);
+  }
+}
+/* With the whole of a wide window to itself, the words are what fills it. */
+@container aero (min-width: 720px) {
+  :host(:not(.side)) .words .lead {
+    font: 300 48px / 56px var(--transit-sans-family);
+    letter-spacing: -0.01em;
+  }
+}
+@container aero (min-width: 1100px) {
+  :host(:not(.side)) .words .lead {
+    font: var(--transit-display-font);
+    letter-spacing: var(--transit-display-tracking);
   }
 }
