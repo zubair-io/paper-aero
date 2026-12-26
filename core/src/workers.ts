@@ -1821,7 +1821,7 @@ export class Workers {
       worker.tz,
     );
     const what = worked ? 'What your script gave back' : 'What your script gave back before it failed';
-    return said ? fenced(what, said) : 'The script gave nothing back. Use return for what you want to see.';
+    return said ? fenced(what, said) : 'The script gave nothing back. Use return for what you want to see. A function you write in it only runs when you call it.';
   }
 
   /** A record can name files that were never made, and the steps after it would count on them. */

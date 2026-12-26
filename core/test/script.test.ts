@@ -29,6 +29,14 @@ describe('a script', () => {
     expect((await run('return typeof kept', use)).said).toBe('undefined');
   });
 
+  test('may be a whole function instead of what is in one, and may read JSON twice', async () => {
+    const use = async () => '{"n":2}';
+    const made = 'const { n } = JSON.parse(await tools.look()); return n + JSON.parse("1");';
+    for (const whole of [`async function main() { ${made} }`, `async function() { ${made} }`, `async () => { ${made} };`, `(async () => { ${made} })();\n`]) expect(await run(whole, use)).toEqual({ said: '3', worked: true });
+    expect((await run(`async function main() { ${made} }\nreturn await main();`, use)).said).toBe('3');
+    expect((await run('async () => {\nnull.length;\n}')).said).toContain('(line 2)');
+  });
+
   test('has nothing but its tools, and no way out of its engine', async () => {
     const { said } = await run(
       `const all = Function('return this')();

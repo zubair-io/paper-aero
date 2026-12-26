@@ -3,9 +3,9 @@
  * their answers were written before the first run of each. `known` may be used to improve things, `fresh` only to see whether
  * that helped. `large` has more to go through than fits in a few calls.
  *
- *   bun e2e/many-lookups.ts http://localhost:11434/v1 qwen3:4b known|fresh|large [times] [most minutes for one]
+ *   bun e2e/many-lookups.ts http://localhost:11434/v1 qwen3:4b known|fresh|large|last [times] [most minutes for one]
  *
- * To compare two versions, run this same file in a copy of each. Everything in it is made up, and nothing leaves this
+ * ANSWERS=1 only prints the right answers. To compare two versions, run this same file in a copy of each. Everything in it is made up, and nothing leaves this
  * computer but what goes to the model.
  */
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -15,17 +15,19 @@ import { openHome, type Capability } from '../core/src/index.ts';
 import { CompatibleModel } from '../core/src/model.ts';
 
 const [url, model, which = 'known', times = '1', minutes = '8'] = process.argv.slice(2);
-if (!url || !model || !['known', 'fresh', 'large'].includes(which)) throw new Error('Give the address of a provider, the name of a model, and known, fresh or large.');
+if (!url || !model || !['known', 'fresh', 'large', 'last'].includes(which)) throw new Error('Give the address of a provider, the name of a model, and known, fresh, large or last.');
 
 /** The same numbers every time, so every run gets the same things to look through. */
 function dice(seed: number): (below: number) => number {
   let state = seed;
   return (below) => {
-    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
-    return Math.floor((state / 2_147_483_648) * below);
+    state = (state + 0x6d2b79f5) | 0;
+    const once = Math.imul(state ^ (state >>> 15), state | 1);
+    const twice = once ^ (once + Math.imul(once ^ (once >>> 7), once | 61));
+    return Math.floor((((twice ^ (twice >>> 14)) >>> 0) / 4_294_967_296) * below);
   };
 }
-const roll = dice(20_261_225);
+const roll = dice(20_261_226);
 const pick = <T>(from: readonly T[]): T => from[roll(from.length)]!;
 const two = (n: number) => String(n).padStart(2, '0');
 const day = (month: number, date: number) => `2026-${two(month)}-${two(date)}`;
@@ -55,6 +57,12 @@ for (let i = 0; i < 90; i++) {
   const subject = pick(['Notes from Tuesday', 'A question about the shed', 'Two books are due', 'Photos from the lake', 'Parking on Friday', 'Volunteers needed', 'New opening hours', 'Minutes of the meeting']);
   mail(`${day(1 + roll(11), 1 + roll(27))} ${two(7 + roll(13))}:${two(roll(60))}`, from, subject, `Hi,\n\n${pick(['Just a short note.', 'Sorry for the late answer.', 'This is for everyone on the list.'])} ${pick(['Nothing to do for you.', 'Let me know what you think.', 'It costs $12.00 this time.', 'See the poster by the door.'])}\n\n${from}`);
 }
+
+mail(`${day(9, 2)} 11:20`, 'Atlantic Air', 'Your booking to Lisbon', 'Booking QX4T7\n\nOut: 14 January 2027, flight AA 218, leaves 10:35, lands 22:10. Seat 21C.\nBack: 23 January 2027, flight AA 219, leaves 13:05.\n\nOne bag of up to 23 kg is included.');
+mail(`${day(11, 19)} 16:42`, 'Atlantic Air', 'A change to your flight', 'Booking QX4T7\n\nYour flight AA 218 on 14 January 2027 now leaves at 12:50 and lands at 00:25 the next day. Your seat is now 17A. Your flight back stays as it is.');
+mail(`${day(10, 5)} 09:12`, 'Reed Plumbing', 'Quote for your bathroom', 'Thank you for showing us the bathroom.\n\nWork: $4,150.00\nTiles and pipes: $1,900.00\nTaking the old bath away: $250.00\n\nWe can start on 11 January.');
+mail(`${day(10, 7)} 18:30`, 'Hollis & Sons', 'Bathroom quote', 'As promised, our price.\n\nWork, tiles and pipes together: $5,980.00\nTaking the old bath away is not in this, that is another $450.00.\n\nWe can start on 4 January.');
+mail(`${day(10, 9)} 07:55`, 'Marlow Baths', 'Your bathroom: our quote', 'All in, with tiles, pipes and taking the old bath away: $6,720.00. If you say yes before December, we take $500.00 off.\n\nWe can start on 18 January.');
 
 const INVITED = ['Dana', 'Omar', 'Priya', 'Felix', 'Noor', 'Jonas', 'Mei', 'Carla', 'Sven', 'Aisha', 'Pavel', 'Ruth'];
 const PARTY: Record<string, string> = { Dana: 'Count me in for the winter party!', Omar: 'Can’t make the winter party, I’m in Lisbon', Felix: 'Winter party: yes, bringing Ida', Noor: 'yes to the winter party', Mei: 'The winter party sounds lovely, I’ll be there', Carla: 'Sorry, no winter party for me this year', Aisha: 'I’ll come to the winter party after work', Pavel: 'winter party yes!', Ruth: 'Maybe on the winter party, will tell you Monday' };
@@ -162,6 +170,12 @@ const writer = ranked(messages.filter(({ who }) => INVITED.includes(who)).map(({
 const fullest = ranked(events.map(({ at }) => monthOf(at)));
 const out = MONTHS.map((name, i) => ({ name, cents: spent([i + 1], ({ category }) => category === 'Eating out') })).sort((a, b) => b.cents - a.cents);
 const outInAll = money(out.reduce((sum, { cents }) => sum + cents, 0));
+const inMonths = ({ date }: Payment, months: number[]) => months.includes(Number(date.slice(5, 7)));
+const shopSpent = (shop: string) => spent([8, 9, 10], ({ merchant }) => merchant === shop);
+const [books, health] = [shopSpent('Page & Co'), shopSpent('City Pharmacy')];
+const atCafe = new Set(payments.filter((each) => each.merchant === 'Bluebird Cafe' && inMonths(each, [9, 10, 11, 12])).map(({ date }) => date)).size;
+const teamCalls = events.filter(({ title }) => title === 'Team call');
+const callMonth = ranked(teamCalls.map(({ at }) => monthOf(at)));
 const SETS: Record<string, Question[]> = {
   large: [
     { ask: 'Which of my friends wrote me the most messages in 2026, and how many? Count only what they wrote, not what I wrote. My friends are Dana, Omar, Priya, Felix, Noor, Jonas, Mei, Carla, Sven, Aisha, Pavel and Ruth.', needs: 'things', right: (answer) => answer.includes(writer.key) && says(answer, String(writer.count)), answer: `${writer.key}, ${writer.count}` },
@@ -181,6 +195,20 @@ const SETS: Record<string, Question[]> = {
     { ask: 'What did Omar say about the boat?', needs: 'things', right: (answer) => /pump/i.test(answer) && /340/.test(answer), answer: 'in the yard until April, needs a pump, about 340 dollars' },
   ],
 };
+
+SETS['last'] = [
+  { ask: 'How much more did I pay Page & Co than City Pharmacy from August to October 2026?', needs: 'plugin:bank', right: (answer) => says(answer, money(books - health)), answer: money(books - health) },
+  { ask: 'On how many different days did I pay at Bluebird Cafe from September to December 2026?', needs: 'plugin:bank', right: (answer) => says(answer, String(atCafe)), answer: String(atCafe) },
+  { ask: 'How many team calls are in my calendar for all of 2026, and which month has the most of them?', needs: 'things', right: (answer) => says(answer, String(teamCalls.length)) && answer.includes(callMonth.key), answer: `${teamCalls.length}, ${callMonth.key}` },
+  { ask: 'When does my flight to Lisbon leave, and which seat do I have?', needs: 'things', right: (answer) => /12:50/.test(answer) && /17A/.test(answer), answer: '14 January 2027, 12:50, seat 17A' },
+  { ask: 'Three companies sent me a quote for the bathroom by mail. Which one is cheapest with everything, taking the old bath away included, if I say yes today, December 25? And when could they start?', needs: 'things', right: (answer) => /Reed/.test(answer) && says(answer, '6300') && /(January 11|11 January|Jan\.? 11|11 Jan)/.test(answer), answer: 'Reed Plumbing, 6300.00, 11 January' },
+  { ask: 'What has Ms. Vogel written to me this autumn, and is there anything I should have brought?', needs: 'things', right: (answer) => /blue book/i.test(answer) && /(ill|sick|no (piano )?lesson|called off|cancel)/i.test(answer), answer: 'three lessons called off, bring the blue book on 27 October' },
+];
+
+if (process.env['ANSWERS']) {
+  console.log(Object.fromEntries(Object.entries(SETS).map(([name, questions]) => [name, questions.map(({ answer }) => answer)])));
+  process.exit(0);
+}
 
 const folder = mkdtempSync(join(tmpdir(), 'paper-aero-many-lookups-'));
 let asked: { in: number; out: number; script: string | null; tools: string[] }[] = [];

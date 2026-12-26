@@ -39,6 +39,9 @@ globalThis.tools = new Proxy({}, {
 });
 // Models leave the \`tools.\` out now and then.
 for (const name of Object.keys(names)) globalThis[name] ??= tools[name];
+// They also read JSON a second time.
+const parse = JSON.parse;
+JSON.parse = (text, ...more) => text && typeof text === 'object' ? text : parse(text, ...more);
 const placeOf = (error) => { const line = /script\\.js:(\\d+)/.exec(error?.stack ?? '')?.[1]; return line > 1 ? ' (line ' + (line - 1) + ')' : ''; };
 globalThis.finish = (value, error, failed) => {
   if (error?.name === 'InternalError' && error.message === 'interrupted') error = new Error('it took too long.');
@@ -92,6 +95,11 @@ if (process.send) {
       else if (state.type === 'rejected') end(state.error, true);
       else if (!waiting.size) end(vm.newError('It waits for something that never comes.'), true);
     };
+    const parses = (code: string): boolean => {
+      const read = vm.evalCode(`() => ${code}`, 'script.js');
+      (read.error ?? read.value).dispose();
+      return !read.error;
+    };
     let over: ReturnType<typeof vm.newObject> | null = null;
     process.on('message', (answer: Answer) => {
       const promise = waiting.get(answer.id);
@@ -100,7 +108,11 @@ if (process.send) {
       run(() => ('refused' in answer ? vm.newError(answer.refused).consume((error) => promise.reject(error)) : vm.newString(answer.said).consume((said) => promise.resolve(said))));
     });
     run(() => {
-      const started = vm.evalCode(`(async () => {\n${script}\n})()`, 'script.js');
+      const body = `(async () => {\n${script}\n})()`;
+      // Some write a whole function where only what is in it was asked for. Left alone, that would do nothing and say nothing.
+      const whole = `(async () => { const made = (\n${script.replace(/[;\s]+$/, '')}\n); return typeof made === 'function' ? made() : made; })()`;
+      const isWhole = /^\s*(async\b|function\b|\()/.test(script) && parses(whole);
+      const started = vm.evalCode(isWhole ? whole : body, 'script.js');
       if (started.error) return void end(started.error, true);
       over = started.value;
     });
