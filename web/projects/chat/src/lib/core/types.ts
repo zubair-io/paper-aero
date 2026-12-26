@@ -206,6 +206,18 @@ export interface PluginTool {
   changed: boolean;
 }
 
+/** Where you keep your tasks. */
+export interface Tasks {
+  /** What can be connected. */
+  providers: { id: string; name: string; example: string; keyHelp: string }[];
+  /** For work on the project that is shown, or for everything. `url` is the link to them. */
+  pick: { plugin: string; url: string } | null;
+  /** That was picked for the project that is shown. */
+  isOwn: boolean;
+  /** Where they are when no project has its own pick. */
+  general: { plugin: string; url: string } | null;
+}
+
 export interface Plugin {
   id: string;
   name: string;
@@ -220,6 +232,8 @@ export interface Plugin {
   ownOn: boolean;
   /** For one that was made here: which version is in use, and all there are, newest first. */
   made: { number: number; versions: { number: number; at: number; worker: string }[] } | null;
+  /** Which kind it is, for one that tasks can be kept in. */
+  tasks: string | null;
   /** It can't be used before its key is typed in. */
   needsKey: boolean;
   /** Whether it's on where no project has its own pick. */
