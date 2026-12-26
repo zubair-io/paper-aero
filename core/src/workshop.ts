@@ -11,6 +11,7 @@ import { systemHere } from './here.ts';
 import type { Tool } from './model.ts';
 import { bringPackages, compilersAtHome, hasPackages, takePackages, toolSettings, toolsPaths, whyNotCopied } from './packages.ts';
 import { Copy, Mirror, type Offer, type Pack, type Project } from './project.ts';
+import type { LeftOut } from './record.ts';
 import type { Worker } from './workers.ts';
 
 export interface WorkshopOptions {
@@ -102,10 +103,10 @@ export function describeShop(project: string | undefined, tools: string[], syste
     summary: project
       ? `change the code of ${project}. Hand over the change just as they asked for it: they are shown it, and it only goes in with their yes, without anyone asking for that`
       : 'write and run code in a folder of its own, to build and test an app, a tool or a script',
-    about: `${project ? `You work on ${project}. Your folder holds a copy of it, made from its last commit. When your work is done, the person is shown every change you made to it and decides whether it goes in, so change its files where they are, never in a second copy beside them, and leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${tools.join(', ') || 'a plain shell'}).${withPackages ? ' The packages the project has installed are in your folder too: node_modules, and the crates its Cargo.lock names. If the work needs one that isn’t there, don’t work around it: say in your record which one, so that the person can install it.' : ''}
+    about: `${project ? `You work on ${project}. Your folder holds a copy of it, made from its last commit, or from the files as they were when it isn’t in git. When your work is done, the person is shown every change you made to it and decides whether it goes in, so change its files where they are, never in a second copy beside them, and leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${tools.join(', ') || 'a plain shell'}).${withPackages ? ' The packages the project has installed are in your folder too: node_modules, and the crates its Cargo.lock names. If the work needs one that isn’t there, don’t work around it: say in your record which one, so that the person can install it.' : ''}
 Build small, then run it, then build on it. Look at what a command printed before you decide it worked. Measure when a number is asked for.
 A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.${system === 'mac' ? `\n${NO_PORTS}` : ''}${system === 'mac' && tools.includes('swiftc') ? `\n${SWIFT_SHUT_IN}` : ''}`,
-    ...(project && { aboutLooking: `You can read the code of ${project}: your folder holds a copy of it, made from its last commit. You can’t change it or run anything, so say what you found and where, with the file and line.` }),
+    ...(project && { aboutLooking: `You can read the code of ${project}: your folder holds a copy of it, made from its last commit, or from the files as they were when it isn’t in git. You can’t change it or run anything, so say what you found and where, with the file and line.` }),
     tools: toolsFor(longestMs),
     looks: ['list_files', 'search_files', 'read_file'],
     readsOutside: false,
@@ -330,9 +331,10 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
       const without = lacks && `${lacks} Go on without them where you can, and say in your record what couldn’t be tested.`;
       const place = placeOf(worker);
       before.set(worker.id, versions(place));
-      if (guide !== undefined) return [without, project ? guideIn(place, Math.min(guide, MOST_GUIDE)) : ''].filter(Boolean).join('\n\n');
+      const missing = project?.record ? notShown(await project.record.leftOut()) : '';
+      if (guide !== undefined) return [without, missing, project ? guideIn(place, Math.min(guide, MOST_GUIDE)) : ''].filter(Boolean).join('\n\n');
       const files = list(place);
-      return [without, files ? `Your folder now:\n${files}` : 'Your folder is empty.', project ? guideIn(place) : ''].filter(Boolean).join('\n\n');
+      return [without, files ? `Your folder now:\n${files}` : 'Your folder is empty.', missing, project ? guideIn(place) : ''].filter(Boolean).join('\n\n');
     },
     async filesFor(worker, texts) {
       if (project) await copyFor(worker);
@@ -402,7 +404,7 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
         const { commit, base, branch } = input as Pick<Offer, 'commit' | 'base' | 'branch'>;
         const merged = await copy.merge({ commit, base, branch });
         if (merged.went === 'in') await clear(worker, copy, commit);
-        if (merged.went === 'in') return { said: `It’s in ${project.name}${branch && `, on ${branch}`}, as ${commit.slice(0, 8)}.` };
+        if (merged.went === 'in') return { said: `It’s in ${project.name}${branch && `, on ${branch}`}${project.record ? '' : `, as ${commit.slice(0, 8)}`}.` };
         if (merged.went === 'blocked') return { said: `Nothing was changed. Git wouldn’t put it in: ${merged.why}`, blocked: true };
         const clashes = await copy.catchUp();
         return {
@@ -464,6 +466,13 @@ export const isSeveral = (command: string): boolean =>
 
 /** A command and what came of it, for the person. */
 export const asRun = (command: string, how: string): string => `${asCode(command)} ${how === 'worked' && isSeveral(command) ? BY_ITS_END : how}`;
+
+/** So that a worker doesn't take what is missing for something to make. */
+function notShown(leftOut: LeftOut[]): string {
+  if (!leftOut.length) return '';
+  const some = leftOut.slice(0, 20).map(({ path }) => path);
+  return `These are in their folder and not in your copy, because they look like keys or backups or can’t be copied. Never make files with these names: ${some.join(', ')}${leftOut.length > some.length ? ` and ${leftOut.length - some.length} more` : ''}.`;
+}
 
 function asking(project: Project, { commit, base, branch, files, diff, runs, left, tests, notText }: Offer): Ask {
   return {

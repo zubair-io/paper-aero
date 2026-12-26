@@ -1,6 +1,6 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
-import { MAX_FILE_BYTES, openHome, pi, projectAt, web, workshop } from '../../core/src/index.ts';
+import { MAX_FILE_BYTES, openHome, pi, web, workshop } from '../../core/src/index.ts';
 import { Auth, newSetupCode } from './auth.ts';
 import { certificateFor } from './certificate.ts';
 import { programsIn } from './programs.ts';
@@ -29,7 +29,6 @@ const build = env['BUILD_FOLDER'] ? workshop({ folder: resolve(env['BUILD_FOLDER
 if (env['BUILD_FOLDER'] && !build) console.log('Workers can’t build here: there is no way to shut their commands in. Linux needs bubblewrap.');
 const folders = (names?: string) => (names ?? '').split(delimiter).filter(Boolean).map((path) => resolve(path));
 const listed = folders(env['PROJECTS']);
-listed.filter((path) => !projectAt(path)).forEach((path) => console.log(`${path} isn’t the top folder of a git repository with a commit in it, so workers can’t change it.`));
 const setupCode = newSetupCode();
 const auth = withoutSignIn && !phonesAt ? null : new Auth(join(folder, 'sign-in.sqlite'), origin, setupCode);
 const home = openHome({
@@ -63,6 +62,8 @@ if (phonesAt && certificate) {
 }
 
 console.log(`Paper Aero is at ${origin} (listening on ${server.hostname}:${server.port})`);
+const used = new Set(home.projects.all().flatMap(({ places }) => places.map(({ folder }) => folder)));
+listed.filter((path) => !existsSync(path) || !used.has(realpathSync(path))).forEach((path) => console.log(`${path} can’t be a project: it isn’t there, it’s a part of a git repository, or it holds a whole home folder.`));
 home.projects.all().forEach(({ name, places }) => places.forEach(({ why }) => why && console.log(`${name}: ${why}`)));
 if (auth && !withoutSignIn && !auth.isSetUp) console.log(`Setup code: ${setupCode}`);
 if (!home.desk.models().some(({ inUse }) => inUse)) console.log('No model is connected yet. Add one under Models.');

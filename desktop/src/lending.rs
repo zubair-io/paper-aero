@@ -2,6 +2,7 @@
 //! and has a key of its own; this starts it, stops it and keeps what it says.
 use crate::home::encoded;
 use crate::homes::Home;
+use crate::pages::{Look, Taker};
 use crate::sign_in::{self, Approval};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -145,6 +146,19 @@ impl Program {
     }
 }
 
+impl Taker for Program {
+    fn look(&self, folder: &str, bring: &[String]) -> Result<Look, String> {
+        let said = self.ask(&["look", "--json", "--bring", folder], &bring.join("\n"))?;
+        serde_json::from_str(&said)
+            .map_err(|error| format!("What’s in that folder can’t be read. ({error})"))
+    }
+
+    fn add(&self, folder: &str, bring: &[String]) -> Result<(), String> {
+        self.ask(&["add", "--bring", folder], &bring.join("\n"))
+            .map(|_| ())
+    }
+}
+
 /// The program while it stays connected. It ends when this goes.
 struct Running(Option<Child>);
 
@@ -212,10 +226,12 @@ impl Lending {
         self.lent.home.is_some()
     }
 
-    pub fn add(&mut self, folder: String, cx: &mut Context<Self>) {
-        self.ask(cx, move |program| {
-            program.ask(&["add", &folder], "").map(|_| None)
-        });
+    pub fn program(&self) -> Option<Program> {
+        self.program.clone()
+    }
+
+    pub fn look_again(&mut self, cx: &mut Context<Self>) {
+        self.ask(cx, |_| Ok(None));
     }
 
     pub fn remove(&mut self, folder: String, cx: &mut Context<Self>) {
@@ -382,7 +398,8 @@ mod tests {
 mkdir -p "$DATA"; cd "$DATA"
 case "$1" in
   connect) read -r link; case "$link" in *code=good*) echo > home;; *) echo "That code is no good." >&2; exit 1;; esac;;
-  add) echo "$2" > folder;;
+  add) echo "$3" > folder; cat > brought;;
+  look) echo "{\"folder\":\"$4\",\"name\":\"$(cat)\",\"repository\":null,\"files\":1,\"bytes\":2,\"leftOut\":[],\"more\":0,\"inside\":[]}";;
   disconnect) rm -f home folder;;
   list)
     home=null; [ -e home ] && home='"https://home.example"'
@@ -414,6 +431,22 @@ esac
         assert_eq!(program.list(), Ok(Lent::default()));
         program.connect("paperaero://pair?code=good\n").unwrap();
         assert!(program.list().unwrap().home.is_some());
+    }
+
+    #[test]
+    fn a_folder_goes_with_what_comes_along() {
+        let program = program();
+        let look = program.look("/work", &[".env".into()]).unwrap();
+        assert_eq!(
+            (look.folder.as_str(), look.name.as_str()),
+            ("/work", ".env")
+        );
+        program
+            .add("/work", &[".env".into(), "old/".into()])
+            .unwrap();
+        assert_eq!(program.list().unwrap().folders[0].folder, "/work");
+        let brought = fs::read_to_string(program.data.join("brought")).unwrap();
+        assert_eq!(brought, ".env\nold/");
     }
 
     #[test]

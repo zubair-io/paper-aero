@@ -2218,9 +2218,9 @@ export function shortReplies(given: unknown, question: string): string[] {
   return yesOrNo ? ['Yes', 'No'] : [];
 }
 
-/** The true state of a worker, in words a model can repeat. */
 const CONFIRMED = 'A yes they write doesn’t count here either: they press it and confirm with their passkey.';
 
+/** The true state of a worker, in words a model can repeat. */
 export function describeWorker(worker: Worker, now = Date.now()): string {
   const { number, title, state, doing, parts, asks, summary, error, at, ended, approval, can, basis } = worker;
   const minutes = Math.max(1, Math.round((now - at) / 60_000));
