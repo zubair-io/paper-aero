@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Capability } from '../src/capability.ts';
@@ -9,6 +9,9 @@ import { hostOf, type Hub } from '../src/review.ts';
 import type { Worker } from '../src/workers.ts';
 import { describeShop, workshop, type WorkshopOptions } from '../src/workshop.ts';
 import { call, cleanUp, folder, has, openWith, scripted, until } from './help.ts';
+
+// Each of these runs git dozens of times, which takes long on a busy computer.
+setDefaultTimeout(30_000);
 
 const git = (at: string, ...args: string[]) => {
   const { success, stdout, stderr } = Bun.spawnSync(['git', '-C', at, '-c', 'user.name=Ada', '-c', 'user.email=ada@example.com', ...args]);
