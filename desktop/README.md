@@ -75,14 +75,16 @@ Colours, type and fonts come from Transit in the Maple repo: `scripts/pull-trans
 
 ## Packages
 
-`.github/workflows/desktop.yml` checks and builds all of these when `desktop/`, `core/` or `standalone/` changes, starts the Linux and Windows ones, and keeps them as artifacts of the run. On macOS it only builds and tests. Nothing is published, and **nothing is signed**: Windows SmartScreen warns before it opens the installer or the app.
+`.github/workflows/desktop.yml` checks and builds all of these when `desktop/`, `core/` or `standalone/` changes, starts the Linux and Windows ones, and keeps them as artifacts of the run. On macOS it makes the app without a certificate and doesn't start it. Nothing is published. Only the Mac app made on your own Mac is signed; Windows SmartScreen warns before it opens the installer or the app.
 
 | System | Files | Made by |
 | --- | --- | --- |
 | Linux, x86-64 | `.deb`, `.AppImage` | `packaging/linux/package.sh` |
 | Windows 10 and later, x64 | portable `.zip`, installer for the current user | `packaging/windows/package.ps1` |
+| macOS, this Mac's processor | `Paper Aero Desktop.app`, signed | `packaging/macos/package.sh` |
 
 Build with `cargo build --release` from this folder first; each script says what else it needs and writes to `target/packages/`. `smoke.sh` and `smoke.ps1` next to them start the result and check that its window opens and it stays up.
 
 - The Linux packages need glibc 2.39 (Ubuntu 24.04, Debian 13) or later, because they are built on Ubuntu 24.04, and a Vulkan driver.
+- On a Mac, always open the app that `packaging/macos/package.sh` makes, not `cargo run` or a bundle signed by hand, when you sign in to a home. macOS remembers "Always Allow" for the keychain by the app's signature, and one without a certificate is a new app after every build, so it asks again. The script needs a Developer ID Application certificate and stops without one. It isn't notarized, so it is for the Mac that made it.
 - The icon is the web app's; `packaging/icon.sh` copies it again when that changes.
