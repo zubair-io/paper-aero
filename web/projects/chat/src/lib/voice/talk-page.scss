@@ -65,6 +65,7 @@ section {
 .bar {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   min-height: 56px;
@@ -105,14 +106,42 @@ section {
 }
 button {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   min-height: 48px;
   padding: 0 24px;
+  background: var(--yours);
   border-radius: var(--transit-radius-pill);
   font: var(--transit-label-font);
 }
+svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.on {
+  background: var(--transit-ink-1);
+  color: var(--panel);
+}
 .end {
   margin-inline-start: auto;
-  background: var(--yours);
+}
+/* While talking, how it goes stands above three buttons that share the width, so none is hard to hit. */
+:host(:not(.small)) .doing {
+  flex-basis: calc(100% - 28px);
+
+  & ~ button {
+    flex: 1 1 0;
+    margin: 0;
+    padding: 0 12px;
+  }
 }
 .go {
   background: var(--accent-fill);
@@ -120,7 +149,6 @@ button {
 }
 .instead {
   margin-top: 16px;
-  background: var(--yours);
 }
 
 i {
@@ -142,6 +170,10 @@ i {
   border-color: var(--transit-ink-4);
   border-top-color: var(--accent-fill);
   animation: turn 1.1s linear infinite;
+}
+/* Nobody is heard. */
+.muted[data-mood='listening'] i {
+  border-color: var(--transit-ink-4);
 }
 /* A ring that closes as things arrive. */
 [data-mood='waking'] i {
@@ -165,7 +197,8 @@ i {
   section {
     --inset: clamp(24px, 8%, 36px);
   }
-  .asked {
+  .asked,
+  .after {
     display: none;
   }
 }
@@ -175,7 +208,17 @@ i {
   padding-block: 0 env(safe-area-inset-bottom);
 
   .bar {
+    flex-wrap: nowrap;
+    gap: 8px;
     max-width: calc(var(--column) - 2 * var(--edge));
+  }
+  button:not(.end) {
+    width: 48px;
+    padding: 0;
+
+    span {
+      display: none;
+    }
   }
 }
 @container aero (min-width: 900px) {

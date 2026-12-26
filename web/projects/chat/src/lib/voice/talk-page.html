@@ -1,5 +1,5 @@
 @let now = state();
-<section aria-label="Talk" [attr.data-mood]="now.mood">
+<section aria-label="Talk" [attr.data-mood]="now.mood" [class.muted]="now.isMuted">
   @if (!small()) {
     <div class="words">
       <div aria-live="polite">
@@ -9,6 +9,9 @@
         <p class="lead" [class.yours]="now.mood === 'thinking'">
           {{ lead() }}
         </p>
+        @if (now.mood === 'listening' && now.after) {
+          <p class="after">{{ now.after }}</p>
+        }
         @if (now.problem; as problem) {
           <p role="alert">{{ problem }}</p>
         }
@@ -32,7 +35,7 @@
               }
             </p>
           }
-        } @else if (now.mood === 'listening' && !now.heard) {
+        } @else if (now.mood === 'listening' && !now.heard && !now.isMuted && !now.isPaused) {
           <p>Talk over it to cut in, or say “stop” to make it quiet.</p>
         }
       </div>
@@ -47,6 +50,34 @@
       <ng-container [ngTemplateOutlet]="doing" />
     } @else if (voice) {
       <button type="button" class="go" (click)="start()">Start talking</button>
+    }
+    @if (now.mood !== 'off' && now.mood !== 'waking') {
+      <button
+        type="button"
+        [class.on]="now.isMuted"
+        [attr.aria-label]="now.isMuted ? 'Unmute the microphone' : 'Mute the microphone'"
+        (click)="mute()"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="9" y="3" width="6" height="11" rx="3" />
+          <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+          @if (now.isMuted) {
+            <path d="M4 4l16 16" />
+          }
+        </svg>
+        <span>{{ now.isMuted ? 'Unmute' : 'Mute' }}</span>
+      </button>
+      <button
+        type="button"
+        [class.on]="now.isPaused"
+        [attr.aria-label]="now.isPaused ? 'Resume speaking' : 'Pause speaking'"
+        (click)="pause()"
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path [attr.d]="now.isPaused ? 'M8 5.5v13l10.5-6.5z' : 'M8.5 5.5v13M15.5 5.5v13'" />
+        </svg>
+        <span>{{ now.isPaused ? 'Resume' : 'Pause' }}</span>
+      </button>
     }
     <button type="button" class="end" (click)="leave()">{{ now.mood === 'off' ? 'Close' : 'End' }}</button>
   </div>

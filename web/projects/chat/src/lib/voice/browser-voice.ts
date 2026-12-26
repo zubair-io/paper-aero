@@ -120,6 +120,11 @@ class BrowserVoice implements Voice {
     this.whose.speaker.resume();
   }
 
+  /** The worker goes on getting sound, only silent, so words cut off by this end as a turn of their own. */
+  mute(isMuted: boolean): void {
+    this.stream?.getAudioTracks().forEach((track) => (track.enabled = !isMuted));
+  }
+
   end(): void {
     this.hush();
     this.screen.stop();

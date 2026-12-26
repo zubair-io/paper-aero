@@ -90,13 +90,18 @@ export interface TalkState {
   mood: Mood;
   /** The last thing the person said. */
   heard: string;
-  /** What is being spoken now. */
+  /** What is being spoken now, or where it goes on when paused. */
   saying: string;
+  /** While paused, what comes after that, to read instead. */
+  after: string;
   loading: number | null;
   /** How much of the voice has arrived, while that is all it waits for. */
   voiceShare: number | null;
   /** Whose voice speaks, in words to show. */
   speaksAs: string;
+  isMuted: boolean;
+  /** Asked to be quiet for now. */
+  isPaused: boolean;
   problem: string | null;
 }
 
@@ -110,9 +115,12 @@ export class Talk {
     mood: 'off',
     heard: '',
     saying: '',
+    after: '',
     loading: null,
     voiceShare: null,
     speaksAs: '',
+    isMuted: false,
+    isPaused: false,
     problem: null,
   };
   private question: string | null = null;
@@ -152,7 +160,15 @@ export class Talk {
   }
 
   async begin(): Promise<void> {
-    this.set({ mood: 'waking', loading: null, voiceShare: null, speaksAs: '', problem: null });
+    this.set({
+      mood: 'waking',
+      loading: null,
+      voiceShare: null,
+      speaksAs: '',
+      isMuted: false,
+      isPaused: false,
+      problem: null,
+    });
     const events: VoiceEvents = {
       loading: (share) => this.set({ loading: share }),
       voiceArriving: (voiceShare) => {
@@ -180,13 +196,45 @@ export class Talk {
     this.voice.beginWithout?.();
   }
 
+  mute(isMuted: boolean): void {
+    this.voice.mute(isMuted);
+    this.set({ isMuted });
+  }
+
+  /** Goes quiet, and keeps what is left to say for when it goes on, from the start of the sentence it was in. */
+  pause(): void {
+    if (this.state.isPaused) return;
+    const left = [...this.held, ...this.pending];
+    // By the time it goes on, "let me look" is no longer true.
+    this.held = this.awaiting ? left.filter(({ kind }) => kind !== 'aside') : left;
+    this.pending = [];
+    this.quietAt = Date.now();
+    this.hush();
+    this.set({ isPaused: true });
+    if (this.state.mood !== 'hearing') this.rest();
+  }
+
+  goOn(): void {
+    if (!this.state.isPaused) return;
+    this.set({ isPaused: false, after: '' });
+    if (this.state.mood !== 'hearing') this.carryOn();
+  }
+
   end(): void {
     this.voice.end();
     this.question = null;
     this.clear();
     this.news = [];
     this.falseStarts = 0;
-    this.set({ mood: 'off', heard: '', saying: '', problem: null });
+    this.set({
+      mood: 'off',
+      heard: '',
+      saying: '',
+      after: '',
+      isMuted: false,
+      isPaused: false,
+      problem: null,
+    });
   }
 
   /** Call whenever the conversation changes, so new words of the answer get spoken. */
@@ -225,7 +273,7 @@ export class Talk {
 
   private tellNews(): void {
     clearTimeout(this.newsTimer);
-    if (!this.news.length || this.state.mood !== 'listening') return;
+    if (!this.news.length || this.state.isPaused || this.state.mood !== 'listening') return;
     const wait = this.pace.gap - (Date.now() - this.quietAt);
     if (wait > 0) {
       this.newsTimer = setTimeout(() => this.tellNews(), wait);
@@ -242,9 +290,23 @@ export class Talk {
       this.held = [...this.held, ...lines];
       return;
     }
+    if (this.state.isPaused) {
+      this.held = [...this.held, ...lines];
+      return this.rest();
+    }
     this.pending = [...this.pending, ...lines];
     lines.forEach(({ text }) => this.voice.say(text));
     if (this.state.mood !== 'hearing') this.set({ mood: 'speaking', saying: this.pending[0]!.text });
+  }
+
+  /** What it does while paused, and nobody speaks. */
+  private rest(): void {
+    const [next = '', ...after] = this.held.map(({ text }) => text);
+    this.set({
+      mood: !this.held.length && this.waiting() ? 'thinking' : 'listening',
+      saying: next,
+      after: after.join(' '),
+    });
   }
 
   private speechStarted(): void {
@@ -288,7 +350,7 @@ export class Talk {
       this.hush();
       this.clear();
       this.question = null;
-      return this.set({ mood: 'listening', heard: text, saying: '' });
+      return this.set({ mood: 'listening', heard: text, saying: '', after: '' });
     }
     const status =
       this.talker.status?.(text) ?? (this.awaiting && asksHowItGoes(text) ? STILL_THINKING : null);
@@ -303,7 +365,7 @@ export class Talk {
     this.clear();
     this.question = null;
     this.answer = null;
-    this.set({ mood: 'thinking', heard: text, saying: '', problem: null });
+    this.set({ mood: 'thinking', heard: text, saying: '', after: '', problem: null });
     this.awaiting = true;
     this.saidStill = false;
     this.waitFor(this.pace.acknowledge, () => this.acknowledge(text));
@@ -321,6 +383,7 @@ export class Talk {
   }
 
   private acknowledge(text: string): void {
+    if (this.state.isPaused) return;
     const line = acknowledge(text, this.acknowledged);
     if (!line) return this.waitFor(this.pace.still, () => this.sayStill());
     this.acknowledged = line;
@@ -329,6 +392,7 @@ export class Talk {
 
   /** Once for each wait. Saying it again and again is worse than the silence. */
   private sayStill(): void {
+    if (this.state.isPaused) return;
     this.saidStill = true;
     this.speak([{ text: STILL_THINKING, end: null, kind: 'aside' }]);
   }
@@ -366,6 +430,7 @@ export class Talk {
   /** Picks up where it was cut off, or goes back to whatever it was doing. */
   private carryOn(): void {
     this.resume();
+    if (this.state.isPaused) return this.rest();
     if (this.held.length) {
       const again = this.held;
       this.held = [];

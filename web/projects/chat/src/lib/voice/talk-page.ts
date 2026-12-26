@@ -60,13 +60,18 @@ export class TalkPage implements OnDestroy {
     mood: 'off',
     heard: '',
     saying: '',
+    after: '',
     loading: null,
     voiceShare: null,
     speaksAs: '',
+    isMuted: false,
+    isPaused: false,
     problem: null,
   });
   protected readonly title = computed(() => {
-    const { mood, loading, voiceShare } = this.state();
+    const { mood, loading, voiceShare, isMuted, isPaused } = this.state();
+    if (mood === 'listening' && isPaused) return 'Paused';
+    if (mood === 'listening' && isMuted) return 'Microphone off';
     if (mood === 'waking' && voiceShare !== null) return `Getting the voice ${Math.round(voiceShare * 100)}%`;
     return mood === 'waking' && loading !== null
       ? `${MOODS.waking} ${Math.round(loading * 100)}%`
@@ -74,9 +79,10 @@ export class TalkPage implements OnDestroy {
   });
   /** The one thing to look at. */
   protected readonly lead = computed(() => {
-    const { mood, heard, saying, voiceShare } = this.state();
+    const { mood, heard, saying, voiceShare, isMuted } = this.state();
     if (!this.voice) return 'This app has no way to talk yet.';
     if (voiceShare !== null) return 'The first time takes a moment.';
+    if (mood === 'listening' && (saying || isMuted)) return saying || 'Your microphone is off.';
     return mood === 'speaking' ? saying : mood === 'thinking' ? heard : LEADS[mood];
   });
   protected readonly caption = computed(() => {
@@ -125,6 +131,15 @@ export class TalkPage implements OnDestroy {
 
   protected beginWithout(): void {
     this.talk?.beginWithout();
+  }
+
+  protected mute(): void {
+    this.talk?.mute(!this.state().isMuted);
+  }
+
+  protected pause(): void {
+    if (this.state().isPaused) this.talk?.goOn();
+    else this.talk?.pause();
   }
 
   protected leave(): void {

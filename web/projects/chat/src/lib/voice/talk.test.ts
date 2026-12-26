@@ -21,6 +21,10 @@ class FakeVoice implements Voice {
     this.hushes++;
     this.queue = [];
   }
+  muted = false;
+  mute(isMuted: boolean): void {
+    this.muted = isMuted;
+  }
   end(): void {
     this.ended = true;
   }
@@ -382,4 +386,92 @@ test('sends nothing that was said before it was ready', async () => {
   voice.events.heard('What is on today?');
   expect(sent).toEqual(['What is on today?']);
   talk.end();
+});
+
+describe('Paused', () => {
+  test('goes quiet at once, and goes on from the start of the sentence it was in', async () => {
+    const { voice, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('What trains go to Leeds?');
+    answer('q1', 'The 9:10 goes direct. The 9:40 changes at York. ');
+    voice.finishOne();
+    talk.pause();
+    expect(voice.queue).toEqual([]);
+    expect(talk.now).toMatchObject({
+      mood: 'listening',
+      isPaused: true,
+      saying: 'The 9:40 changes at York.',
+    });
+    answer('q1', 'The 9:10 goes direct. The 9:40 changes at York. Both are on time.', true);
+    expect(voice.queue).toEqual([]);
+    expect(talk.now).toMatchObject({ saying: 'The 9:40 changes at York.', after: 'Both are on time.' });
+    talk.goOn();
+    expect(voice.queue).toEqual(['The 9:40 changes at York.', 'Both are on time.']);
+    expect(talk.now).toMatchObject({ mood: 'speaking', isPaused: false });
+  });
+
+  test('still hears you, and stays quiet about the next answer too', async () => {
+    const { voice, heards, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('What trains go to Leeds?');
+    const first = 'The 9:10 goes direct. ';
+    answer('q1', first);
+    answer('q1', `${first}The 9:40 changes at York. `);
+    voice.finishOne();
+    talk.pause();
+    await say('Which one is cheaper?');
+    expect(heards[1]).toEqual({ message: 'a-q1', upTo: first.length });
+    expect(talk.now.mood).toBe('thinking');
+    answer('q2', 'The later one.', true);
+    expect(voice.queue).toEqual([]);
+    expect(talk.now).toMatchObject({ mood: 'listening', saying: 'The later one.' });
+    talk.goOn();
+    expect(voice.queue).toEqual(['The later one.']);
+  });
+
+  test('keeps what is left when a cough comes in, or when paused while someone speaks', async () => {
+    const { voice, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('Is it raining?');
+    answer('q1', 'No, it is dry.', true);
+    voice.events.speechStarted();
+    talk.pause();
+    voice.events.speechPassed();
+    voice.events.heard('');
+    await Bun.sleep(0);
+    expect(voice.queue).toEqual([]);
+    expect(talk.now).toMatchObject({ mood: 'listening', saying: 'No, it is dry.' });
+    talk.goOn();
+    expect(voice.queue).toEqual(['No, it is dry.']);
+  });
+
+  test('fills no silence and tells no news until it goes on', async () => {
+    const { voice, talk, answer, say } = setUp({ acknowledge: 5, still: 5 });
+    await talk.begin();
+    talk.pause();
+    await say('Can you look at the viewer?');
+    await Bun.sleep(30);
+    talk.tell(() => 'The viewer is done.');
+    expect(voice.queue).toEqual([]);
+    answer('q1', 'It works.', true);
+    talk.goOn();
+    expect(voice.queue).toEqual(['It works.']);
+    voice.finishOne();
+    await Bun.sleep(5);
+    expect(voice.queue).toEqual(['The viewer is done.']);
+    talk.end();
+  });
+});
+
+test('muting reaches the microphone, leaves the voice alone, and is over with the talk', async () => {
+  const { voice, talk, answer, say } = setUp();
+  await talk.begin();
+  await say('Is it raining?');
+  answer('q1', 'No, it is dry.', true);
+  talk.mute(true);
+  expect(voice.muted).toBe(true);
+  expect(voice.queue).toEqual(['No, it is dry.']);
+  expect(talk.now).toMatchObject({ mood: 'speaking', isMuted: true });
+  talk.end();
+  expect(talk.now.isMuted).toBe(false);
 });

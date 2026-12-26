@@ -20,6 +20,8 @@ export interface Voice {
   pause?(): void;
   /** Goes on where `pause` held it. */
   resume?(): void;
+  /** Hears nothing until told otherwise. What was said just before still counts. */
+  mute(isMuted: boolean): void;
   /** Closes the microphone and stops speaking. */
   end(): void;
 }

@@ -194,12 +194,23 @@ async function check(name, act) {
         }
         terminate() {}
       };
-      navigator.mediaDevices.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream;
+      navigator.mediaDevices.getUserMedia = async () =>
+        (window.microphone = new AudioContext().createMediaStreamDestination().stream);
     });
     await phone.route('**/voice/models/**', (route) => route.fulfill({ body: 'x' }));
     await phone.getByRole('link', { name: 'Talk' }).click();
     await phone.getByRole('button', { name: 'Start talking' }).click();
     const talk = phone.locator('aero-talk');
+    await talk.getByText('Listening', { exact: true }).waitFor();
+    const hears = () => phone.evaluate(() => window.microphone.getAudioTracks()[0].enabled);
+    await talk.getByRole('button', { name: 'Mute the microphone' }).click();
+    await talk.getByText('Microphone off', { exact: true }).waitFor();
+    assert.equal(await hears(), false);
+    await talk.getByRole('button', { name: 'Unmute the microphone' }).click();
+    assert.equal(await hears(), true);
+    await talk.getByRole('button', { name: 'Pause speaking' }).click();
+    await talk.getByText('Paused', { exact: true }).waitFor();
+    await talk.getByRole('button', { name: 'Resume speaking' }).click();
     await talk.getByText('Listening', { exact: true }).waitFor();
     await phone.setViewportSize({ width: 890, height: 626 });
     await phone.getByRole('link', { name: 'Notes' }).click();
