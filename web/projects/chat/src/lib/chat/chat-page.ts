@@ -179,10 +179,7 @@ export class PaperAero {
   private readonly inView = computed(
     () => {
       const worker = this.overlay() === 'work' ? [this.places.here().id] : [];
-      // What's answered during a talk is heard, also when it covers the conversation.
-      return this.showsConversation() || (this.overlay() === 'talk' && this.talking())
-        ? [MAIN, ...worker]
-        : worker;
+      return this.showsConversation() ? [MAIN, ...worker] : worker;
     },
     { equal: (a, b) => a.join() === b.join() },
   );
