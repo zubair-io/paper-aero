@@ -165,8 +165,8 @@ Leave out a line that has nothing to say.`;
 const HOW = '**How:**';
 const SHORT_CHANGED = `Write what the person reads first, in under 100 words and with no heading. Others may read it too, beside the change, so write only about the change and nothing about the person:
 1. What is different now for somebody who uses the project, and what was wrong if you found that out, in one or two short everyday sentences. No names of functions, settings or files here, only what can be seen on the screen or in how it behaves.
-2. A line starting "${HOW}" with one or two sentences for whoever reads the code: what you changed and what you ran to see that it works.
-3. A line starting "**Not done:**" with each thing they asked for that isn't there, failed or was never tried, in everyday words. Leave it out when they have all they asked for, and don't list what nobody asked for.
+2. A line starting "${HOW}" with one or two sentences for whoever reads the code: what you changed, what you ran to see that it works, and what you couldn't run or left alone.
+3. Only when something they asked for in their own words is still missing or doesn't work: a line starting "**Not done:**" that says what, in everyday words. Never put a check, a build or anything they didn't ask for here.
 Leave out a line that has nothing to say.`;
 const withoutHow = (said: string): string => said.replace(/^[ \t]*\*\*How:\*\*.*(\n(?![ \t]*(\n|\*\*)).+)*\n?/gm, '').replace(/\n{3,}/g, '\n\n').trim();
 const SHORT_CHANGE = `Paper Aero gives them the change itself, right under this, as a pull request or with a question. So don't write that you open one, that it waits for them or that they should approve it.`;
