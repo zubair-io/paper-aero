@@ -32,6 +32,8 @@ export interface Parts {
   webFolder: string;
 }
 
+const THIS_COMPUTER: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+
 /** Paper Aero as an app of its own: one owner, passkeys, and its own pages around the core. */
 export function createServer({ home, auth, entry, origin, phones, webFolder }: Parts) {
   const remove = (id: string, current: string): Response => {
@@ -40,7 +42,9 @@ export function createServer({ home, auth, entry, origin, phones, webFolder }: P
     return new Response(null, { status: 204, headers: id === current ? { 'set-cookie': auth!.cookie(null) } : {} });
   };
   return async (request: Request): Promise<Response> => {
-    const { pathname } = new URL(request.url);
+    const { pathname, hostname } = new URL(request.url);
+    // Any website can point a name of its own at this computer. Without sign-in, the name is all that tells it apart.
+    if (entry === 'anyone' && !THIS_COMPUTER.has(hostname)) return refusal('Paper Aero only answers at localhost here.', 403);
     if (pathname === '/.well-known/paper-aero.json') return Response.json(entry === 'passkey' ? { ...PLACES, connect: '/connect' } : PLACES);
     if (!pathname.startsWith(API)) return page(webFolder, pathname);
     if (request.method !== 'GET' && request.headers.get('origin') !== origin && !isFromAnApp(request)) {
