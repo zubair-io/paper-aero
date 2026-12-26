@@ -59,6 +59,12 @@ const ASKS_WHAT_IS_SET = /^\W*(what|which|when|how|do|does|did|is|are)\b[^?]*\?\
 const SAYS_IT_IS_SET =
   /\b(set|sets|setting|start\w*|schedul\w*|cancel\w*|remov\w*|clear\w*|mov(e|ed|ing)|chang\w*|turn\w* off)\b[^.?!\n]{0,80}\b(timer|reminder|alarm)s?\b|\b(timer|reminder|alarm)s?\b[^.?!\n]{0,80}\b(set|started|scheduled|cancell?ed|gone|removed|cleared|moved|changed)\b|\bI(['’]ll| will) remind you\b/i;
 const NOT_SET = 'You called neither set_later nor cancel_later, so nothing was set, changed or cancelled. If they want that, call it now. If they don’t, answer again without saying that it is.';
+const WANTS_DONE = /\b(add|book|cancel|close|create|delete|dim|lock|move|open|pause|play|post|put|remove|rename|reply|save|schedule|send|switch|turn|unlock|write (it|this|that) (down|up|to|in))\b/i;
+/** "Turning on the kitchen light", "I've added it", "Done". What it wrote in its answer it can say it wrote. */
+const SAYS_IT_DID =
+  /^\W*(done|all set)\b|\b(I['’]?ve|I have|I['’]?m|I am|I['’]?ll|I will|just|now) (now |just |going to |already )?(add|book|cancel|clos|creat|delet|dimm?|lock|mov|open|paus|play|post|put|remov|renam|repl|sav|schedul|send|sent|switch|turn|unlock)\w*|(^|[.!?\n]\s*)(adding|booking|cancell?ing|closing|creating|deleting|dimming|locking|moving|opening|posting|putting|removing|renaming|saving|scheduling|sending|switching|turning|unlocking)\b/i;
+const NOT_DONE =
+  'You called no tool, so nothing outside this conversation was done, and nothing is being done. If they want that and a worker can do it, call hand_off now. If no worker can do that very thing, answer again and say so in the first sentence. If you only meant what you wrote here, answer again and make that clear.';
 const RETRY_AFTER_MS = [1_000, 4_000];
 const NOTHING_SAID = 'The model had nothing to say.';
 /** A short message that only tells it to do something. Once that is said and done, more words only repeat it. */
@@ -265,10 +271,11 @@ export class Chat {
         const unseen = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && CANT_SAY.test(working.text);
         const again = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !question.text.includes('?') && this.wasAsked(question, lastQuestion(working.text));
         const unset = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !ASKS_WHAT_IS_SET.test(question.text) && SAYS_IT_IS_SET.test(working.text);
-        if (!again && !unseen && !unset) break;
+        const undone = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && WANTS_DONE.test(question.text) && SAYS_IT_DID.test(working.text);
+        if (!again && !unseen && !unset && !undone) break;
         repeated = true;
         lookingUp = working.text;
-        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `(Not from them: ${unseen ? lookAgain(places) : unset ? NOT_SET : ASKED_ALREADY})` });
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `(Not from them: ${unseen ? lookAgain(places) : unset ? NOT_SET : undone ? NOT_DONE : ASKED_ALREADY})` });
         continue;
       }
       const calls = this.withProject(reply.toolCalls, question);
@@ -514,6 +521,15 @@ export class Chat {
     return `${off.join(' and ')} ${off.length > 1 ? 'are' : 'is'} switched off for ${where}. You can change that under Plug-ins.`;
   }
 
+  /** Said when work on their own things starts, so they aren't told more than can happen. */
+  private whatItMayDo(can: string[]): string {
+    const given = this.workers.onOffer().filter(({ name }) => can.includes(name));
+    if (!given.length || !given.every(({ isPrivate, readsOutside, handsOn }) => isPrivate && !readsOutside && !handsOn)) return '';
+    return given.some(({ acts, onlyLooks }) => acts?.length && !onlyLooks)
+      ? 'Nothing has been changed yet, and they are asked before anything is. So say that you are getting it ready, never that it’s done or being done. '
+      : 'It only looks things up and changes nothing. If they asked for something to be done, say in your first sentence that you can’t do that. ';
+  }
+
   private passOn(worker: Worker, text: string): void {
     const message = this.store.post({ place: worker.id, author: 'main', text });
     this.announce({ type: 'message', message });
@@ -577,7 +593,7 @@ export class Chat {
         });
         if (typeof worker === 'string') return { content: worker, said: worker };
         return {
-          content: `Started. This is worker ${worker.number}, "${title}". ${goes?.task === this.onlyTheirWords(question) ? 'It was given only their own words, not what you know from other work, so don’t say that it has that. ' : ''}Now tell them in one or two sentences, and answer anything else in their message. Ask them nothing: it has started, and does without.`,
+          content: `Started. This is worker ${worker.number}, "${title}". ${goes?.task === this.onlyTheirWords(question) ? 'It was given only their own words, not what you know from other work, so don’t say that it has that. ' : ''}${this.whatItMayDo(can)}Now tell them in one or two sentences, and answer anything else in their message. Ask them nothing: it has started, and does without.`,
           said: `A worker has started on “${title}”.`,
           title,
         };

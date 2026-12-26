@@ -76,7 +76,7 @@ export interface Approval extends Pick<Ask, 'question' | 'mind' | 'yes' | 'no'> 
 }
 
 /** An approval with what it's for. The rest of it stays on the server. */
-interface Pending extends Approval, Pick<Ask, 'detail' | 'input'> {
+interface Pending extends Approval, Pick<Ask, 'detail' | 'input' | 'sensitive'> {
   capability: string;
   /** The call that waits for it, or null when it's about finished work. */
   tool: string | null;
@@ -110,6 +110,10 @@ const MOST_PARTS = 8;
 const TOOL_ROUNDS = 12;
 /** The hardest that still counts as looking something up. */
 const EASY = 2;
+/** The longest that still counts as one thing to do. What it is to say can be part of it. */
+const LONGEST_ORDER = 1_000;
+/** "What did I set for Friday?" only wants to know. "Can you turn it off?" wants it done. */
+const ASKS_ONLY = /^\W*(who|what|when|where|which|why|how|is|are|was|were|do|does|did|has|have)\b[^.!]*\?\W*$/i;
 /** Beyond this many characters, even one answer gets a short version. */
 const LONGEST_ANSWER = 1_200;
 const THEIR_WORDS = '\n\nTheir own words:\n';
@@ -130,7 +134,9 @@ const MOST_REPAIRS = 2;
 const READ_FIRST =
   'Read up on what the request below needs, for another worker who does it after you and can’t look there. Change nothing. Give every detail that work needs, and quote exact names, values and wording. Where something isn’t said or is left to the person, say so. The other worker has the project and its files, so don’t ask where they are or say that you can’t reach them.';
 /** Something to be done, and not only read or written about. */
-const ORDERS = /\b(add|assign|book|cancel|change|close|comment|create|delete|edit|invite|mark|move|pin|post|put|remove|rename|reopen|reply|schedule|send|set|update)\b/i;
+const ORDERS = /\b(add|assign|book|cancel|change|close|comment|create|delete|edit|invite|mark|move|pin|post|put|remove|rename|reopen|reply|save|schedule|send|set|switch|turn|update)\b/i;
+/** What switches something at home or in a page of theirs, on top of those. Only for work that has nothing else to do. */
+const ORDERS_TOO = /\b(brighten|close|dim|lock|lower|make|note|open|pause|play|raise|run|start|stop|unlock|warm|write)\b/i;
 const NOT_DONE_YET =
   '(Not from them: you haven’t changed anything in this part. If they asked for it, that is decided, so make the call now. Where it needs their yes, they are shown it first. If it is done already, or something is missing that only they can say, write that instead.)';
 export const readingFor = (title: string): string => `Read up: ${title}`.slice(0, 80);
@@ -231,6 +237,12 @@ const UNCHECKED = MOST_CHECKS + 1;
 const IN_LINE_MS = 2_000;
 const NOT_CHECKED = 'The model didn’t manage to check this piece.';
 const FINISH = `Then call check. In "problems", only what would mislead them, worst first. In "confirmed", the facts a page you opened bears out. Give the page's link as "source" for both. Leave style alone.`;
+
+/** One thing to be done, by something that asks before it acts. */
+const CARRY_IT_OUT = `Do this one thing now, with your tools. Look first only at what the call needs, such as the exact name of a thing. The person is shown exactly what would happen and says yes or no, so make the call as soon as you have what it takes, and don't ask them in words whether you may. If something is missing that only they can say, and a wrong guess would cost them, ask that one question.
+
+Then write one or two plain sentences to them: what came of it, as the tool told you, with its link if it gave one. If it wasn't done, begin with that and say why. Never write as if something happened that the tool didn't tell you happened, and don't offer more.`;
+const CANT_CONFIRM = 'Nothing was done. This has to be confirmed with a passkey, and this app has no way to ask for one. Say that it can’t be done from here.';
 
 const READ_UP = `Before anything is planned or written, find out what the work rests on. You may remember it wrongly, and everything after this is built on it.
 
@@ -567,7 +579,8 @@ export class Workers {
   }
 
   /** A change that goes into a project ends up in a folder on one of their computers. When it can't be told what it is, it counts as one. */
-  private needsOwner({ tool, capability }: Pending): boolean {
+  private needsOwner({ tool, capability, sensitive }: Pending): boolean {
+    if (sensitive) return true;
     if (!this.confirms || tool) return false;
     const known = this.capabilities.find(({ name }) => name === capability);
     return !known || known.project !== undefined;
@@ -842,8 +855,8 @@ export class Workers {
     return false;
   }
 
-  private askFor(worker: Worker, capability: Capability, tool: string | null, { question, detail, mind, yes, no, input }: Ask, unfinished = false): void {
-    const approval: Pending = { id: crypto.randomUUID(), capability: capability.name, tool, question, detail, mind, yes, no, input, ...(unfinished && { unfinished }) };
+  private askFor(worker: Worker, capability: Capability, tool: string | null, { question, detail, mind, yes, no, input, sensitive }: Ask, unfinished = false): void {
+    const approval: Pending = { id: crypto.randomUUID(), capability: capability.name, tool, question, detail, mind, yes, no, input, ...(sensitive && { sensitive }), ...(unfinished && { unfinished }) };
     this.set(worker.id, { state: 'needs_you', doing: 'Waiting for your yes', asks: question, replies: '[]', approval: JSON.stringify(approval) });
   }
 
@@ -884,6 +897,18 @@ export class Workers {
     return Boolean(question);
   }
 
+  /** One thing to be done with something of theirs. There is nothing to plan, and what came of it is all there is to say. */
+  isOrder({ can, words }: { can: string[]; words: string }): boolean {
+    const given = this.capabilities.filter(({ name }) => can.includes(name));
+    const acting = given.some(({ acts }) => acts?.length) && given.every(({ isPrivate, readsOutside, handsOn }) => isPrivate && !readsOutside && !handsOn);
+    return acting && words.trim().length <= LONGEST_ORDER && (ORDERS.test(words) || ORDERS_TOO.test(words)) && !ASKS_ONLY.test(words);
+  }
+
+  private isOneStep(worker: Worker): boolean {
+    const words = theirPart(worker.task);
+    return this.isOrder({ ...worker, words }) || this.isLookup({ ...worker, words });
+  }
+
   /** One easy question about something private of theirs. Looking once answers it, so planning it would only repeat the looking. */
   isLookup({ can, difficulty, words }: { can: string[]; difficulty: number; words: string }): boolean {
     const given = this.capabilities.filter(({ name }) => can.includes(name));
@@ -894,7 +919,7 @@ export class Workers {
   private async plan(worker: Worker, signal: AbortSignal): Promise<void> {
     const length = this.handsOn(worker) ? null : lengthAsked(theirPart(worker.task));
     const most = length ? Math.min(MOST_PARTS, Math.max(1, Math.round(length / 130))) : MOST_PARTS;
-    if (!this.pending(worker.id).length && this.isLookup({ ...worker, words: theirPart(worker.task) })) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]);
+    if (!this.pending(worker.id).length && this.isOneStep(worker)) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]);
     const seen = this.pending(worker.id);
     if (this.having(worker).some(({ makesPlugins }) => makesPlugins)) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]), this.applied(seen);
     this.set(worker.id, { state: 'working', doing: 'Planning the work' });
@@ -1591,7 +1616,7 @@ export class Workers {
     const acts = web.flatMap((each) => each.acts ?? []);
     const onlyReads = worker.task.startsWith(READ_FIRST);
     const length = handsOn ? null : lengthAsked(theirPart(worker.task));
-    const ordered = !handsOn && !onlyReads && acts.length > 0 && ORDERS.test(theirPart(worker.task)) && (worker.parts.length === 1 || ORDERS.test(part.title));
+    const ordered = !handsOn && !onlyReads && acts.length > 0 && ((worker.parts.length === 1 && this.isOrder({ ...worker, words: theirPart(worker.task) })) || (ORDERS.test(theirPart(worker.task)) && (worker.parts.length === 1 || ORDERS.test(part.title))));
     const outside = web.some(({ readsOutside }) => readsOutside);
     const tools = this.toolsOf(worker).filter(({ function: { name } }) => !onlyReads || !acts.includes(name));
     const shop = this.filesOf(worker);
@@ -1608,6 +1633,8 @@ export class Workers {
         ? `Do part ${position + 1} now, "${part.title}", with your tools. Then write in a sentence or two what you did and what came of it, without a title.`
       : worker.parts.length > 1
         ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. ${length ? `They want about ${length} words in all, so at most ${Math.round(length / worker.parts.length)} here, tables included.` : 'About 80 to 250 words, and shorter if that says it. A table or code can come on top.'}`
+        : ordered && this.isOrder({ ...worker, words: theirPart(worker.task) })
+          ? CARRY_IT_OUT
         : this.isLookup({ ...worker, words: theirPart(worker.task) })
           ? 'Look it up now, and stop looking as soon as you have it. If you find nothing, look once more across every kind of thing you can search, and leave out any dates you limited it to. Then write only the answer, to the person, as short as says it, with who it is from, when, and where you found it. If it isn’t there, name what you searched, and never say more is missing than that. If you can’t tell part of what they asked, such as what an unreadable message is about, say so.'
           : `Do the work now. Write only the finished piece.${length ? ` They want about ${length} words at most.` : ''}`;
@@ -1822,6 +1849,10 @@ export class Workers {
           results.push({ role: 'tool', tool_call_id: call.id, content: SAID_NO });
           continue;
         }
+        if (ask?.sensitive && !this.confirms) {
+          results.push({ role: 'tool', tool_call_id: call.id, content: CANT_CONFIRM });
+          continue;
+        }
         if (capability && ask) {
           signal.throwIfAborted();
           return { how: 'needs_yes', held: this.heldAt(position, turns, reply, raw, call.id, results, []), capability, tool: call.function.name, ask };
@@ -1919,7 +1950,7 @@ export class Workers {
   private isItsOwnSummary(worker: Worker): boolean {
     const [part, another] = worker.parts;
     if (!part || another || worker.summary || part.text.length > LONGEST_ANSWER || this.unmade(worker).length > 0 || this.isCall(worker, part.text)) return false;
-    return this.isLookup({ ...worker, words: theirPart(worker.task) });
+    return this.isOneStep(worker);
   }
 
   /** The steps that came to nothing, as this program saw it. */
