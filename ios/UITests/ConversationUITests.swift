@@ -45,6 +45,8 @@ final class ConversationUITests: XCTestCase {
     let box = app.webViews.textViews.firstMatch
     XCTAssertTrue(box.waitForExistence(timeout: patience))
     XCTAssertTrue(app.webViews.staticTexts["What’s on your mind?"].waitForExistence(timeout: patience))
+    // The page can be read before it's shown, and a tap on it is lost until then.
+    XCTAssertTrue(app.activityIndicators["Opening Paper Aero"].waitForNonExistence(timeout: patience))
     keep("3-conversation")
     box.tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: patience))
@@ -81,6 +83,7 @@ final class ConversationUITests: XCTestCase {
     app.launch()
     XCTAssertTrue(app.webViews.staticTexts["Hello from the phone"].waitForExistence(timeout: patience))
 
+    XCTAssertTrue(app.activityIndicators["Opening Paper Aero"].waitForNonExistence(timeout: patience))
     app.webViews.links["Switch"].tap()
     let isListed = app.staticTexts["Open now"].waitForExistence(timeout: patience)
     keep("6-homes")
