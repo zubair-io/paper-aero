@@ -498,7 +498,12 @@ impl<'a> Draw<'a> {
             .mt(px(8.0))
             .cursor_pointer()
             .text_size(px(13.0))
-            .text_color(gpui::transparent_black())
+            // Without a pointer nothing would ever bring it out.
+            .text_color(if cfg!(target_os = "ios") {
+                theme.ink_3
+            } else {
+                gpui::transparent_black()
+            })
             .group_hover(group, |copy| copy.text_color(theme.ink_3))
             .hover(|copy| copy.text_color(theme.ink))
             .child("Copy")

@@ -1,0 +1,35 @@
+# The GPUI app on iPhone, an experiment beside the real iPhone app in ios/.
+name: gpui-ios
+on:
+  push:
+    branches: [experiment/gpui-iphone]
+permissions:
+  contents: read
+concurrency:
+  group: gpui-ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: rustup toolchain install 1.100.1 --profile minimal --target aarch64-apple-ios-sim && rustup default 1.100.1
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            desktop/target/aarch64-apple-ios-sim
+            desktop/target/release
+          key: gpui-ios-${{ hashFiles('desktop/Cargo.lock') }}
+      - run: gem list -i xcodeproj || gem install xcodeproj --no-document
+      - run: for each in core standalone web; do (cd $each && bun install --frozen-lockfile); done && (cd web && bun run build)
+      - run: desktop/ios/check.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-ios-shots
+          path: shots/gpui-ios

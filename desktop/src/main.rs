@@ -61,6 +61,10 @@ fn main() {
         if let Err(error) = cx.text_system().add_fonts(fonts) {
             eprintln!("could not load Lato: {error}");
         }
+        #[cfg(target_os = "ios")]
+        gpui_platform_ios::ios::set_status_bar_style(
+            gpui_platform_ios::StatusBarContentStyle::Light,
+        );
         cx.on_action(|_: &Quit, cx| cx.quit());
         text_box::bind_keys(cx);
         composer::bind_keys(cx);

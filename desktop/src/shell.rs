@@ -311,10 +311,16 @@ fn lock(folder: &std::path::Path) -> Result<File, bool> {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &self.theme;
+        // What a phone's status bar, home indicator and keyboard cover.
+        let covered = window.insets().effective();
         div()
             .size_full()
+            .pt(covered.top)
+            .pr(covered.right)
+            .pb(covered.bottom)
+            .pl(covered.left)
             .flex()
             .flex_col()
             .bg(theme.base)

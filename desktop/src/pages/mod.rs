@@ -89,7 +89,7 @@ fn button(theme: &Theme, id: String, words: impl Into<SharedString>) -> Stateful
 }
 
 pub fn bind_keys(cx: &mut App) {
-    let find = if cfg!(target_os = "macos") {
+    let find = if cfg!(target_vendor = "apple") {
         "cmd-f"
     } else {
         "ctrl-f"

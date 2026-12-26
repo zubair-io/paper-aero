@@ -3,11 +3,11 @@
 use crate::editing::Editing;
 use crate::theme::Theme;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, KeyBinding,
-    LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Role, SharedString,
-    Style, TextAlign, TextRun, UTF16Selection, Window, WrappedLine, actions, div, fill, point,
-    prelude::*, px, relative, size,
+    App, Autocapitalize, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable,
+    GlobalElementId, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    Point, Role, SharedString, Style, TextAlign, TextInputConfiguration, TextRun, UTF16Selection,
+    Window, WrappedLine, actions, div, fill, point, prelude::*, px, relative, size,
 };
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -50,10 +50,12 @@ pub const SIZE: f32 = 17.0;
 pub const LINE: f32 = 26.0;
 /// What a hidden box shows for each character.
 const DOT: &str = "•";
+/// An iPhone draws its own caret and selection over the words, with handles.
+const SYSTEM_DRAWS_SELECTION: bool = cfg!(target_os = "ios");
 
 pub fn bind_keys(cx: &mut App) {
     let context = Some(CONTEXT);
-    let mac = cfg!(target_os = "macos");
+    let mac = cfg!(target_vendor = "apple");
     let word = |on_mac: &'static str, elsewhere: &'static str| if mac { on_mac } else { elsewhere };
     let mut keys = vec![
         KeyBinding::new("backspace", Backspace, context),
@@ -197,6 +199,31 @@ impl Layout {
         self.bounds.origin
     }
 
+    /// Where a range of the words lies, a rectangle for each line on screen.
+    fn rows(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+        let (start, end) = (self.position(range.start), self.position(range.end));
+        let mut rows = Vec::new();
+        let mut top = start.y;
+        while top <= end.y {
+            let left = if top == start.y {
+                start.x
+            } else {
+                self.bounds.left()
+            };
+            let right = if top == end.y {
+                end.x
+            } else {
+                self.bounds.right()
+            };
+            rows.push(Bounds::from_corners(
+                point(left, top),
+                point(right, top + self.line_height),
+            ));
+            top += self.line_height;
+        }
+        rows
+    }
+
     fn offset(&self, position: Point<Pixels>) -> usize {
         let on_screen = self.offset_on_screen(position);
         self.dots
@@ -308,6 +335,15 @@ impl TextBox {
             text.replace('\n', " ")
         };
         self.edit(cx, |editing| editing.replace_selected(&text));
+    }
+
+    fn take_paste(&mut self, item: ClipboardItem, cx: &mut Context<Self>) {
+        let Some(text) = item.text() else { return };
+        if self.holds_pastes {
+            cx.emit(TextBoxEvent::Pasted(text));
+        } else {
+            self.insert(&text, cx);
+        }
     }
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
@@ -457,12 +493,8 @@ impl Render for TextBox {
                 }
             }))
             .on_action(cx.listener(|c, _: &Paste, _, cx| {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    if c.holds_pastes {
-                        cx.emit(TextBoxEvent::Pasted(text));
-                    } else {
-                        c.insert(&text, cx);
-                    }
+                if let Some(item) = cx.read_from_clipboard() {
+                    c.take_paste(item, cx);
                 }
             }))
             .on_action(cx.listener(Self::submit))
@@ -542,6 +574,44 @@ impl EntityInputHandler for TextBox {
             .marked
             .as_ref()
             .map(|range| self.editing.range_to_utf16(range))
+    }
+
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        Some(self.editing.offset_to_utf16(self.editing.text.len()))
+    }
+
+    fn text_input_configuration(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> TextInputConfiguration {
+        if !self.many_lines {
+            return TextInputConfiguration::default();
+        }
+        TextInputConfiguration {
+            autocorrect: true,
+            autocapitalize: Autocapitalize::Sentences,
+            suggestions: true,
+            ..Default::default()
+        }
+    }
+
+    fn paste(&mut self, item: ClipboardItem, _: &mut Window, cx: &mut Context<Self>) {
+        self.take_paste(item, cx);
+    }
+
+    fn selection_bounds_for_range(
+        &mut self,
+        range: Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Vec<Bounds<Pixels>> {
+        let range = self.editing.range_from_utf16(&range);
+        self.layout
+            .as_ref()
+            .map(|layout| layout.rows(range))
+            .unwrap_or_default()
     }
 
     fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
@@ -769,23 +839,9 @@ impl Element for BoxText {
                 .hidden
                 .then(|| Dots::standing_for(&text_box.editing.text)),
         };
-        if !selected.is_empty() && !empty {
-            let start = layout.position(selected.start);
-            let end = layout.position(selected.end);
-            let row = line_height;
-            let mut top = start.y;
-            while top <= end.y {
-                let left = if top == start.y {
-                    start.x
-                } else {
-                    bounds.left()
-                };
-                let right = if top == end.y { end.x } else { bounds.right() };
-                window.paint_quad(fill(
-                    Bounds::from_corners(point(left, top), point(right, top + row)),
-                    self.selection,
-                ));
-                top += row;
+        if !SYSTEM_DRAWS_SELECTION && !selected.is_empty() && !empty {
+            for row in layout.rows(selected) {
+                window.paint_quad(fill(row, self.selection));
             }
         }
         let mut top = bounds.top();
@@ -800,7 +856,7 @@ impl Element for BoxText {
             );
             top += line.size(line_height).height;
         }
-        if focus.is_focused(window) {
+        if !SYSTEM_DRAWS_SELECTION && focus.is_focused(window) {
             let at = if empty {
                 bounds.origin
             } else {

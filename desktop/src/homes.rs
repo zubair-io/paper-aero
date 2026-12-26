@@ -163,7 +163,7 @@ pub fn folder() -> Option<PathBuf> {
         return Some(PathBuf::from(at("APPDATA")?).join("Paper Aero"));
     }
     let own = PathBuf::from(at("HOME")?);
-    if cfg!(target_os = "macos") {
+    if cfg!(target_vendor = "apple") {
         return Some(own.join("Library/Application Support/Paper Aero"));
     }
     let settings = at("XDG_CONFIG_HOME").map_or_else(|| own.join(".config"), PathBuf::from);
