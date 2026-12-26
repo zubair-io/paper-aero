@@ -110,6 +110,13 @@ h1 {
   font: var(--transit-callout-font);
 }
 
+.instead {
+  min-height: 44px;
+  color: var(--transit-ink-2);
+  font: var(--transit-callout-font);
+  text-decoration: underline;
+}
+
 .credit a {
   margin-inline-start: 0.4em;
   color: inherit;

@@ -11,7 +11,6 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  */
 export async function askPatiently<T>(
   ask: () => Promise<T>,
-  isWanted: () => boolean,
   wait: (ms: number) => Promise<void> = sleep,
   now: () => number = () => performance.now(),
 ): Promise<T> {
@@ -21,11 +20,10 @@ export async function askPatiently<T>(
       return await ask();
     } catch (error) {
       const { status } = error as { status?: number };
-      if (!STILL_ARRIVING.includes(status!) || !isWanted()) throw error;
+      if (!STILL_ARRIVING.includes(status!)) throw error;
       const pause = Math.min(1000 * 2 ** tries, MOST_WAIT_MS);
       if (now() + pause > until) throw error;
       await wait(pause);
-      if (!isWanted()) throw error;
     }
   }
 }

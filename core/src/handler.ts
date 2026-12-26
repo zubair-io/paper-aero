@@ -192,7 +192,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       if (file[1] === 'GET') return file[3] ? fileText(id) : photo(id);
     }
     const voiceFile = /^GET \/voice\/models\/(.+)$/.exec(key);
-    if (voiceFile) return speechModel(voiceFile[1]!);
+    if (voiceFile) return speechModel(voiceFile[1]!, request.headers.get('range'));
     if (/^\w+ \/notes/.test(key)) return aboutNotes(request, key);
     if (/^\w+ \/workers/.test(key)) return aboutWorkers(request, key, device);
     if (/^\w+ \/(models|connections|defaults)/.test(key)) return aboutModels(request, key, device);
@@ -345,9 +345,9 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
     return answer();
   }
 
-  async function speechModel(path: string): Promise<Response> {
+  async function speechModel(path: string, range: string | null): Promise<Response> {
     try {
-      const response = await voiceModels.file(path);
+      const response = await voiceModels.file(path, range);
       if (!response) throw new Bad('There is nothing here.', 404);
       return response;
     } catch (error) {

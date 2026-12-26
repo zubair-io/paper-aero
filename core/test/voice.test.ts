@@ -34,6 +34,22 @@ describe('speech models', () => {
     home.close();
   });
 
+  test('hands out a file in pieces, for a phone that goes on where it was cut off', async () => {
+    const { home } = withDownloads(() => new Response('0123456789'));
+    const path = '/voice/models/onnx-community/silero-vad/onnx/model.onnx';
+    const ask = (range: string) => home.handle(new Request(`http://home${path}`, { headers: { range } }), path, device);
+    const middle = await ask('bytes=4-6');
+    expect([middle.status, middle.headers.get('content-range'), await middle.text()]).toEqual([206, 'bytes 4-6/10', '456']);
+    expect(middle.headers.get('etag')).toBe('"e71cae966052b992a7eca6b17738916ce0eca4ec"');
+    const last = await ask('bytes=8-15');
+    expect([last.headers.get('content-range'), await last.text()]).toEqual(['bytes 8-9/10', '89']);
+    for (const unclear of ['bytes=20-30', 'bytes=-3', 'nonsense']) {
+      const whole = await ask(unclear);
+      expect([whole.status, await whole.text()]).toEqual([200, '0123456789']);
+    }
+    home.close();
+  });
+
   test('refuses anything off the list without asking Hugging Face', async () => {
     const { home, asked, get } = withDownloads(() => new Response('x'));
     for (const path of [

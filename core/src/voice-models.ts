@@ -60,7 +60,7 @@ export class VoiceModels {
   ) {}
 
   /** A file of an allowed model, by its path below `voice/models/`, or null for anything else. */
-  async file(path: string): Promise<Response | null> {
+  async file(path: string, range: string | null = null): Promise<Response | null> {
     const found = Object.entries(VOICE_MODELS).find(([repo]) => path.startsWith(`${repo}/`));
     if (!found) return null;
     const [repo, { revision, files }] = found;
@@ -69,11 +69,18 @@ export class VoiceModels {
     const kept = join(this.folder, 'voice-models', repo, revision, name);
     if (!(await Bun.file(kept).exists()))
       await this.fetchOnce(kept, `https://huggingface.co/${repo}/resolve/${revision}/${name}`);
-    return new Response(Bun.file(kept), {
-      headers: {
-        'content-type': TYPES[name.split('.').pop()!] ?? 'application/octet-stream',
-        'cache-control': 'private, max-age=31536000, immutable',
-      },
+    const headers = {
+      'content-type': TYPES[name.split('.').pop()!] ?? 'application/octet-stream',
+      'cache-control': 'private, max-age=31536000, immutable',
+      etag: `"${revision}"`,
+    };
+    const whole = Bun.file(kept);
+    const piece = pieceOf(range, whole.size);
+    if (!piece) return new Response(whole, { headers });
+    const { from, to } = piece;
+    return new Response(await whole.slice(from, to).arrayBuffer(), {
+      status: 206,
+      headers: { ...headers, 'content-range': `bytes ${from}-${to - 1}/${whole.size}` },
     });
   }
 
@@ -109,4 +116,12 @@ export class VoiceModels {
       await Bun.sleep(wait * 1000 * this.patience);
     }
   }
+}
+
+/** A phone asks for a big file in pieces, so it can go on where it was cut off. Anything unclear gets the whole file. */
+function pieceOf(range: string | null, size: number): { from: number; to: number } | null {
+  const asked = /^bytes=(\d+)-(\d+)$/.exec(range ?? '');
+  if (!asked) return null;
+  const [from, to] = [Number(asked[1]), Math.min(Number(asked[2]) + 1, size)];
+  return from < to ? { from, to } : null;
 }

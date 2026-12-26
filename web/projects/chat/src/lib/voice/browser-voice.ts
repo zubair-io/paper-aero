@@ -1,10 +1,11 @@
 import { HttpClient, HttpErrorResponse, HttpEventType } from '@angular/common/http';
 import { inject } from '@angular/core';
-import { filter, firstValueFrom, map, tap } from 'rxjs';
+import { firstValueFrom } from 'rxjs';
 import { DeviceSpeaker, voicesLoaded } from './device-speaker';
+import { EveFiles, type Piece } from './eve-files';
 import { EveSpeaker } from './eve-speaker';
-import { askPatiently } from './ask-patiently';
 import type { FromListener, ToListener } from './listener-messages';
+import { ScreenAwake } from './screen-awake';
 import type { Voice, VoiceEvents } from './voice';
 import { WhoseVoice } from './whose-voice';
 
@@ -12,8 +13,6 @@ const RATE = 16_000;
 const FRAME = 512;
 /** What all the speech models come to, about. They arrive in turns, so what has been asked for so far says too little. */
 const ALL_MODELS_BYTES = 74_500_000;
-/** Of Eve's files only the model is bigger, and worth showing how far it is. */
-const BIG_BYTES = 50_000_000;
 
 export interface BrowserVoiceFiles {
   /**
@@ -27,8 +26,8 @@ export interface BrowserVoiceFiles {
 
 /**
  * Speech that runs in the browser. It listens with Silero, a small model that hears when someone is
- * speaking, turns speech into words with Moonshine, and speaks as Eve, a Pocket TTS voice. Until Eve has
- * arrived, and where Eve can't run, it speaks with the browser's own voices. Nothing leaves the device
+ * speaking, turns speech into words with Moonshine, and speaks as Eve, a Pocket TTS voice. Where Eve
+ * can't run, and for someone who won't wait for her to arrive, it speaks with the browser's own voices. Nothing leaves the device
  * but the words. Call it where `inject` works, as when providing `PAPER_AERO`.
  */
 export function browserVoice(files: BrowserVoiceFiles): Voice {
@@ -54,6 +53,12 @@ class BrowserVoice implements Voice {
   private loudspeaker: AudioContext | null = null;
   private readonly device = new DeviceSpeaker((text) => this.events?.problem(text));
   private eve: EveSpeaker | null = null;
+  private readonly eveFiles: EveFiles;
+  /** Ends the wait for Eve, also when it's called before that wait began. */
+  beginWithout = () => {};
+  private readonly screen = new ScreenAwake();
+  /** Sound is thrown away until it's ready, so what's said while Eve arrives isn't sent to the chat. */
+  private isListening = false;
   private whose = new WhoseVoice(this.device, () => {});
   private events: VoiceEvents | null = null;
   private speaking = 0;
@@ -62,7 +67,9 @@ class BrowserVoice implements Voice {
   constructor(
     private readonly http: HttpClient,
     private readonly files: BrowserVoiceFiles,
-  ) {}
+  ) {
+    this.eveFiles = new EveFiles(files.models, (url, from, to) => this.askForPiece(url, from, to));
+  }
 
   async begin(events: VoiceEvents): Promise<void> {
     this.end();
@@ -74,6 +81,8 @@ class BrowserVoice implements Voice {
     DeviceSpeaker.wake();
     this.loudspeaker = new AudioContext();
     void this.loudspeaker.resume();
+    this.screen.start();
+    const without = new Promise<void>((resolve) => (this.beginWithout = resolve));
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
@@ -82,7 +91,7 @@ class BrowserVoice implements Voice {
     await voicesLoaded();
     const worker = new Worker(new URL('./listen.worker', import.meta.url), { type: 'module' });
     this.worker = worker;
-    worker.onmessage = ({ data }: MessageEvent<FromListener>) => this.fromListener(data);
+    worker.onmessage = ({ data }: MessageEvent<FromListener>) => this.fromListener(data, without);
     worker.onerror = (error) => events.problem(`Listening stopped: ${error.message}`);
     this.tell({ type: 'start', models: this.files.models, runtime: this.files.runtime });
     this.capture(this.audio, this.stream);
@@ -113,6 +122,8 @@ class BrowserVoice implements Voice {
 
   end(): void {
     this.hush();
+    this.screen.stop();
+    this.isListening = false;
     this.worker?.terminate();
     this.worker = null;
     this.stream?.getTracks().forEach((track) => track.stop());
@@ -135,13 +146,14 @@ class BrowserVoice implements Voice {
     const silent = audio.createGain();
     silent.gain.value = 0;
     processor.onaudioprocess = ({ inputBuffer }) => {
+      if (!this.isListening) return;
       const frame = inputBuffer.getChannelData(0).slice();
       this.tell({ type: 'audio', frame }, [frame.buffer]);
     };
     source.connect(processor).connect(silent).connect(audio.destination);
   }
 
-  private fromListener(message: FromListener): void {
+  private fromListener(message: FromListener, without: Promise<void>): void {
     const events = this.events;
     if (!events) return;
     switch (message.type) {
@@ -149,7 +161,7 @@ class BrowserVoice implements Voice {
         return this.fetchFor(message.id, message.url);
       case 'ready':
         this.arriving.clear();
-        return void this.startSpeaking(events);
+        return void this.startSpeaking(events, without);
       case 'started':
         return events.speechStarted();
       case 'held':
@@ -163,58 +175,59 @@ class BrowserVoice implements Voice {
     }
   }
 
-  /** Waits for Eve only when that takes seconds. The first time, Eve joins in once the files have arrived. */
-  private async startSpeaking(events: VoiceEvents): Promise<void> {
-    const loudspeaker = this.loudspeaker!;
+  /** The first time, this waits for Eve's files, or for `beginWithout`. She then joins in later. */
+  private async startSpeaking(events: VoiceEvents, without: Promise<void>): Promise<void> {
     const isCurrent = () => this.events === events;
-    const load = async () => {
-      const eve = await EveSpeaker.load(
-        loudspeaker,
-        {
-          ...this.files,
-          fetch: (url) =>
-            askPatiently(
-              () =>
-                this.download(url, (share) => {
-                  if (isCurrent()) this.whose.withoutEve(`Eve is on the way: ${Math.round(share * 100)}%.`);
-                }),
-              isCurrent,
-            ),
-        },
-        (unsaid) => {
-          if (!isCurrent()) return;
-          this.eve = null;
-          this.whose.withoutEve('Eve stopped working here.');
-          unsaid.forEach(({ text, finished }) => this.device.say(text, finished));
-        },
-      );
+    const isHere = await this.eveFiles.areHere();
+    if (!isCurrent()) return;
+    if (!isHere) this.eveIsArriving();
+    await Promise.race([this.startEve(this.loudspeaker!, isCurrent), without]);
+    if (!isCurrent()) return;
+    this.isListening = true;
+    events.ready();
+  }
+
+  private async startEve(loudspeaker: AudioContext, isCurrent: () => boolean): Promise<void> {
+    try {
+      const parts = await this.eveFiles.load();
+      if (!isCurrent()) return;
+      const eve = await EveSpeaker.load(loudspeaker, this.files.runtime, parts, (unsaid) => {
+        if (!isCurrent()) return;
+        this.eve = null;
+        this.whose.withoutEve('Eve stopped working here.');
+        unsaid.forEach(({ text, finished }) => this.device.say(text, finished));
+      });
       if (!isCurrent()) return eve.close();
       this.eve = eve;
       this.whose.eveIsHere(eve, this.speaking > 0);
-    };
-    const isHere = await EveSpeaker.isHere(this.files.models);
-    if (!isCurrent()) return;
-    this.whose.withoutEve('Eve is on the way.');
-    const arriving = load().catch((error: unknown) => {
+    } catch (error) {
       if (!isCurrent()) return;
       console.warn('Eve can’t speak here:', error);
       this.whose.withoutEve(`Eve couldn’t start here: ${messageOf(error)}`);
-    });
-    if (isHere) await arriving;
-    if (isCurrent()) events.ready();
+    }
   }
 
-  private download(url: string, arrived: (share: number) => void): Promise<ArrayBuffer> {
-    return firstValueFrom(
-      this.http.get(url, { responseType: 'arraybuffer', observe: 'events', reportProgress: true }).pipe(
-        tap((event) => {
-          if (event.type === HttpEventType.DownloadProgress && event.total && event.total > BIG_BYTES)
-            arrived(event.loaded / event.total);
-        }),
-        filter((event) => event.type === HttpEventType.Response),
-        map(({ body }) => body!),
-      ),
+  private eveIsArriving(): void {
+    const { share } = this.eveFiles;
+    this.events?.voiceArriving(share);
+    this.whose.withoutEve(`Eve is on the way: ${Math.round(share * 100)}%.`);
+  }
+
+  private async askForPiece(url: string, from: number, to: number): Promise<Piece> {
+    if (from > 0) this.eveIsArriving();
+    const { body, headers, status } = await firstValueFrom(
+      this.http.get(url, {
+        responseType: 'arraybuffer',
+        observe: 'response',
+        headers: { range: `bytes=${from}-${to - 1}` },
+      }),
     );
+    const version = headers.get('etag') ?? '';
+    if (status !== 206) return { bytes: body!, total: body!.byteLength, version };
+    const range = /^bytes (\d+)-\d+\/(\d+)$/.exec(headers.get('content-range') ?? '');
+    if (Number(range?.[1]) !== from)
+      throw new Error('The server didn’t say which part of the voice it sent.');
+    return { bytes: body!, total: Number(range![2]), version };
   }
 
   private fetchFor(id: number, url: string): void {
