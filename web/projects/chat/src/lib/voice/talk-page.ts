@@ -41,6 +41,7 @@ export class TalkPage implements OnDestroy {
     heard: '',
     saying: '',
     loading: null,
+    speaksAs: '',
     problem: null,
   });
   protected readonly title = computed(() => {

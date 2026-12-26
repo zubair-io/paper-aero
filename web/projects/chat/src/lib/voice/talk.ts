@@ -93,6 +93,8 @@ export interface TalkState {
   /** What is being spoken now. */
   saying: string;
   loading: number | null;
+  /** Whose voice speaks, in words to show. */
+  speaksAs: string;
   problem: string | null;
 }
 
@@ -102,7 +104,14 @@ export interface TalkState {
  * message, which the chat treats as a correction of the answer still being written.
  */
 export class Talk {
-  private state: TalkState = { mood: 'off', heard: '', saying: '', loading: null, problem: null };
+  private state: TalkState = {
+    mood: 'off',
+    heard: '',
+    saying: '',
+    loading: null,
+    speaksAs: '',
+    problem: null,
+  };
   private question: string | null = null;
   /** From the end of their words until the answer starts. */
   private awaiting = false;
@@ -140,10 +149,11 @@ export class Talk {
   }
 
   async begin(): Promise<void> {
-    this.set({ mood: 'waking', problem: null });
+    this.set({ mood: 'waking', speaksAs: '', problem: null });
     const events: VoiceEvents = {
       loading: (share) => this.set({ loading: share }),
       ready: () => this.set({ mood: 'listening', loading: null }),
+      speaksAs: (speaksAs) => this.set({ speaksAs }),
       speechStarted: () => this.speechStarted(),
       speechHeld: () => this.speechHeld(),
       speechPassed: () => this.resume(),

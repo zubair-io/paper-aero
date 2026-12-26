@@ -1,19 +1,25 @@
 @use '../pages/overlay';
 
+:host {
+  container-type: size;
+}
+
 .stage {
+  --mark: clamp(64px, 24cqh, 168px);
   min-height: 100%;
   display: grid;
   align-content: center;
   justify-items: center;
-  gap: 20px;
-  padding: calc(env(safe-area-inset-top) + 56px) var(--edge) calc(env(safe-area-inset-bottom) + 40px);
+  gap: clamp(8px, 2.8cqh, 20px);
+  padding: calc(env(safe-area-inset-top) + clamp(16px, 7cqh, 56px)) var(--edge)
+    calc(env(safe-area-inset-bottom) + clamp(16px, 5cqh, 40px));
   text-align: center;
 }
 
 .mark {
   position: relative;
-  width: 168px;
-  height: 168px;
+  width: var(--mark);
+  height: var(--mark);
   margin-bottom: 12px;
   border-radius: 50%;
   border: 1.5px solid color-mix(in srgb, var(--transit-ink) 22%, transparent);
@@ -21,7 +27,7 @@
 
   i {
     position: absolute;
-    inset: 28px;
+    inset: calc(var(--mark) / 6);
     border-radius: 50%;
     background: color-mix(in srgb, var(--transit-ink) 10%, transparent);
     transition:
@@ -35,7 +41,7 @@
   animation: breathe 3.2s ease-in-out infinite;
 }
 [data-mood='hearing'] .mark i {
-  inset: 14px;
+  inset: calc(var(--mark) / 12);
   background: var(--accent-fill);
 }
 [data-mood='thinking'] .mark {
@@ -46,7 +52,7 @@
 [data-mood='speaking'] .mark {
   border-color: var(--accent);
   i {
-    inset: 20px;
+    inset: calc(var(--mark) / 8);
     background: color-mix(in srgb, var(--accent-fill) 55%, transparent);
     animation: breathe 1.4s ease-in-out infinite;
   }
@@ -67,6 +73,11 @@ h1 {
   }
   .heard {
     color: var(--transit-ink-2);
+  }
+}
+@container (max-height: 640px) {
+  .words {
+    min-height: 2lh;
   }
 }
 

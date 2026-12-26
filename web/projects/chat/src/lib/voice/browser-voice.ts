@@ -1,6 +1,6 @@
 import { HttpClient, HttpErrorResponse, HttpEventType } from '@angular/common/http';
 import { inject } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { filter, firstValueFrom, map, tap } from 'rxjs';
 import { DeviceSpeaker, voicesLoaded } from './device-speaker';
 import { EveSpeaker } from './eve-speaker';
 import { askPatiently } from './ask-patiently';
@@ -12,6 +12,8 @@ const RATE = 16_000;
 const FRAME = 512;
 /** What all the speech models come to, about. They arrive in turns, so what has been asked for so far says too little. */
 const ALL_MODELS_BYTES = 74_500_000;
+/** Of Eve's files only the model is bigger, and worth showing how far it is. */
+const BIG_BYTES = 50_000_000;
 
 export interface BrowserVoiceFiles {
   /**
@@ -55,6 +57,8 @@ class BrowserVoice implements Voice {
   private speaker: Speaker = this.device;
   private events: VoiceEvents | null = null;
   private speaking = 0;
+  /** Why the device's own voice speaks, while it does. */
+  private withoutEve = '';
   private readonly arriving = new Map<string, { loaded: number; total: number }>();
 
   constructor(
@@ -65,6 +69,7 @@ class BrowserVoice implements Voice {
   async begin(events: VoiceEvents): Promise<void> {
     this.end();
     this.events = events;
+    this.withoutEve = '';
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('This browser has no microphone to offer.');
     if (!('speechSynthesis' in window)) throw new Error('This browser can’t speak.');
     // Both have to happen in the tap itself, before any wait.
@@ -88,6 +93,7 @@ class BrowserVoice implements Voice {
   say(sentence: string): void {
     // Only between two answers, so one never starts while the other still speaks.
     if (this.speaking === 0) this.speaker = this.eve && !this.eve.isTooSlow ? this.eve : this.device;
+    if (this.eve?.isTooSlow) this.without('Eve is too slow here.');
     this.speaking++;
     this.speaker.say(sentence, () => {
       this.speaking--;
@@ -172,7 +178,10 @@ class BrowserVoice implements Voice {
           ...this.files,
           fetch: (url) =>
             askPatiently(
-              () => firstValueFrom(this.http.get(url, { responseType: 'arraybuffer' })),
+              () =>
+                this.download(url, (share) => {
+                  if (isCurrent()) this.without(`Eve is on the way: ${Math.round(share * 100)}%.`);
+                }),
               isCurrent,
             ),
         },
@@ -180,19 +189,43 @@ class BrowserVoice implements Voice {
           if (!isCurrent()) return;
           this.eve = null;
           this.speaker = this.device;
+          this.without('Eve stopped working here.');
           unsaid.forEach(({ text, finished }) => this.device.say(text, finished));
         },
       );
-      if (isCurrent()) this.eve = eve;
-      else eve.close();
+      if (!isCurrent()) return eve.close();
+      this.eve = eve;
+      events.speaksAs('Speaking as Eve');
     };
     const isHere = await EveSpeaker.isHere(this.files.models);
     if (!isCurrent()) return;
+    this.without('Eve is on the way.');
     const arriving = load().catch((error: unknown) => {
-      if (isCurrent()) console.warn('Eve can’t speak here:', error);
+      if (!isCurrent()) return;
+      console.warn('Eve can’t speak here:', error);
+      this.without('Eve couldn’t start here.');
     });
     if (isHere) await arriving;
     if (isCurrent()) events.ready();
+  }
+
+  private without(why: string): void {
+    if (why === this.withoutEve) return;
+    this.withoutEve = why;
+    this.events?.speaksAs(`Speaking with this device’s own voice. ${why}`);
+  }
+
+  private download(url: string, arrived: (share: number) => void): Promise<ArrayBuffer> {
+    return firstValueFrom(
+      this.http.get(url, { responseType: 'arraybuffer', observe: 'events', reportProgress: true }).pipe(
+        tap((event) => {
+          if (event.type === HttpEventType.DownloadProgress && event.total && event.total > BIG_BYTES)
+            arrived(event.loaded / event.total);
+        }),
+        filter((event) => event.type === HttpEventType.Response),
+        map(({ body }) => body!),
+      ),
+    );
   }
 
   private fetchFor(id: number, url: string): void {
