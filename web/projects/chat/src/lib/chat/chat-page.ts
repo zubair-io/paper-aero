@@ -95,7 +95,7 @@ const PAGES: Readonly<Record<string, string>> = {
     class: 'paper-aero',
     '[class.beside]': 'beside()',
     '[class.along]': 'along()',
-    '[class.docked]': 'docked()',
+    '[class.talk]': "overlay() === 'talk'",
     '[class.carrying]': "talking() && overlay() !== 'talk'",
     '[class.minding]': "overlay() === 'mind' && !along()",
     '[attr.role]': "places.host.at === '/' ? 'main' : null",
@@ -169,19 +169,20 @@ export class PaperAero {
       (page === 'mind' && this.width() >= ROOM_FOR_TWO) || (page === 'talk' && this.width() >= ROOM_FOR_TALK)
     );
   });
-  /** Talking in a narrow window: below the conversation, in the place of the box. */
-  protected readonly docked = computed(() => this.overlay() === 'talk' && !this.along());
   /** A talk goes on under the pages you open from it. */
   protected readonly talking = signal(false);
   private before: string | null = null;
   protected readonly showsConversation = computed(
-    () => this.overlay() === null || this.beside() || this.along() || this.docked(),
+    () => this.overlay() === null || this.beside() || this.along(),
   );
   /** The conversations that can be read right now. */
   private readonly inView = computed(
     () => {
       const worker = this.overlay() === 'work' ? [this.places.here().id] : [];
-      return this.showsConversation() ? [MAIN, ...worker] : worker;
+      // What's answered during a talk is heard, also when it covers the conversation.
+      return this.showsConversation() || (this.overlay() === 'talk' && this.talking())
+        ? [MAIN, ...worker]
+        : worker;
     },
     { equal: (a, b) => a.join() === b.join() },
   );
@@ -226,7 +227,6 @@ export class PaperAero {
       this.lines();
       this.beside();
       this.along();
-      this.docked();
       if (untracked(this.atEnd)) this.toEnd();
     });
     afterRenderEffect((onCleanup) => {
@@ -299,10 +299,7 @@ export class PaperAero {
 
   protected async edit(id: string): Promise<void> {
     const entry = await this.conversation.takeBack(id);
-    if (!entry) return;
-    this.composer().putBack(entry.message.text, entry.files);
-    // The box is under the talk in a narrow window.
-    if (this.docked()) void this.router.navigate(this.places.to());
+    if (entry) this.composer().putBack(entry.message.text, entry.files);
   }
 
   /** Half a card changes nothing, or the list appearing could push a card out and bring itself back forever. */

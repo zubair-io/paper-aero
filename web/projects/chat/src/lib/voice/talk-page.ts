@@ -28,9 +28,6 @@ const MOODS: Readonly<Record<TalkState['mood'], string>> = {
   speaking: 'Speaking',
 };
 
-/** In characters: more than three lines on a phone. */
-const LONG = 75;
-
 /** What the panel says large while neither of you says anything. */
 const LEADS: Readonly<Record<TalkState['mood'], string>> = {
   off: 'Say it instead of typing it.',
@@ -75,7 +72,6 @@ export class TalkPage implements OnDestroy {
       ? `${MOODS.waking} ${Math.round(loading * 100)}%`
       : MOODS[mood];
   });
-  protected readonly LONG = LONG;
   /** The one thing to look at. */
   protected readonly lead = computed(() => {
     const { mood, heard, saying, voiceShare } = this.state();

@@ -2,7 +2,7 @@
   @if (beside()) {
     <h2>Chat</h2>
   }
-  <nav aria-label="Paper Aero" [inert]="overlay() !== null && !along() && !docked()">
+  <nav aria-label="Paper Aero" [inert]="overlay() !== null && !along()">
     <aero-model-picker />
     <i class="space"></i>
     <a [routerLink]="along() && overlay() === 'mind' ? places.to() : places.to('mind')">

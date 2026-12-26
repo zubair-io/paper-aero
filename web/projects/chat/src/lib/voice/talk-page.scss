@@ -8,7 +8,7 @@ section {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 0 var(--inset) calc(env(safe-area-inset-bottom) + 10px);
+  padding: env(safe-area-inset-top) var(--inset) calc(env(safe-area-inset-bottom) + 10px);
 }
 .words,
 .bar {
@@ -21,8 +21,8 @@ section {
   display: flex;
   overflow-y: auto;
   overscroll-behavior: contain;
-  /* The same height whatever is said, so the conversation above stays where it is. */
-  height: 148px;
+  flex: 1;
+  min-height: 0;
   overflow-wrap: anywhere;
 
   > div {
@@ -32,18 +32,18 @@ section {
   }
   p {
     max-width: 44ch;
-    margin: 8px 0 0;
+    margin: 16px 0 0;
     color: var(--transit-ink-2);
     font: var(--transit-body-font);
+  }
+  .asked {
+    margin: 0 0 16px;
   }
   .lead {
     max-width: none;
     margin: 0;
     color: var(--transit-ink-1);
-    font: 300 27px / 35px var(--transit-sans-family);
-  }
-  .long {
-    font: 300 22px / 29px var(--transit-sans-family);
+    font: 300 32px / 40px var(--transit-sans-family);
   }
   .yours {
     color: var(--transit-ink-2);
@@ -57,13 +57,6 @@ section {
       margin-inline-start: 0.4em;
       color: inherit;
     }
-  }
-}
-[data-mood='off'],
-[data-mood='waking'] {
-  .words {
-    height: auto;
-    min-height: 148px;
   }
 }
 /* As tall as the box for writing, and level with it when they stand side by side. */
@@ -165,22 +158,13 @@ i {
   }
 }
 
-/* Beside the conversation it has the whole height, and the words stand in the middle of it. */
+/* Beside the conversation, which shows what you said. */
 :host(.side) {
   section {
     --inset: clamp(24px, 8%, 36px);
-    padding-top: env(safe-area-inset-top);
   }
-  .words {
-    flex: 1;
-    height: auto;
-    min-height: 0;
-  }
-  .lead {
-    font: 300 32px / 40px var(--transit-sans-family);
-  }
-  .words p:not(.lead, .note) {
-    margin-top: 16px;
+  .asked {
+    display: none;
   }
 }
 /* Under another page it's one line, so you always see that it listens. */
@@ -193,13 +177,11 @@ i {
   }
 }
 @container aero (min-width: 900px) {
-  :host(.side) {
-    section {
-      padding-bottom: 24px;
-    }
-    .lead {
-      font: var(--transit-display-s-font);
-      letter-spacing: var(--transit-display-s-tracking);
-    }
+  section {
+    padding-bottom: 24px;
+  }
+  .words .lead {
+    font: var(--transit-display-s-font);
+    letter-spacing: var(--transit-display-s-tracking);
   }
 }

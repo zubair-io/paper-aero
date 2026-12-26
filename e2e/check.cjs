@@ -166,12 +166,17 @@ async function check(name, act) {
     assert.ok(width > 0);
   });
 
-  await check('an empty box offers talking, which opens below the conversation', async () => {
+  await check('an empty box offers talking, which fills a phone and stands beside the conversation where there is room', async () => {
     await phone.getByRole('link', { name: 'Talk' }).click();
     await phone.getByRole('button', { name: 'Start talking' }).waitFor();
-    const [talk, conversation] = await Promise.all(['aero-talk', '[aria-label="Conversation"]'].map((each) => phone.locator(each).boundingBox()));
-    assert.ok(conversation.height > talk.height && conversation.y + conversation.height <= talk.y + 1, 'the conversation stays in view');
+    const size = phone.viewportSize();
+    const talk = phone.locator('aero-talk');
+    assert.equal((await talk.boundingBox()).height, size.height);
+    await phone.setViewportSize({ width: 890, height: 626 });
+    await until('it makes room for the conversation', async () => (await talk.boundingBox()).width < 890 / 2);
     assert.ok(await phone.getByText('I’m here.').last().isVisible());
+    await phone.setViewportSize(size);
+    await until('it fills the phone again', async () => (await talk.boundingBox()).width === size.width);
     await phone.screenshot({ path: join(shots, 'phone-9-talk.png') });
     await phone.getByRole('button', { name: 'Close' }).click();
     await phone.getByRole('button', { name: 'Start talking' }).waitFor({ state: 'detached' });
@@ -181,6 +186,7 @@ async function check(name, act) {
   });
 
   await check('a talk goes on under a page opened from it', async () => {
+    const size = phone.viewportSize();
     await phone.evaluate(() => {
       window.Worker = class {
         postMessage({ type }) {
@@ -195,6 +201,7 @@ async function check(name, act) {
     await phone.getByRole('button', { name: 'Start talking' }).click();
     const talk = phone.locator('aero-talk');
     await talk.getByText('Listening', { exact: true }).waitFor();
+    await phone.setViewportSize({ width: 890, height: 626 });
     await phone.getByRole('link', { name: 'Notes' }).click();
     const notes = phone.locator('aero-notes');
     await notes.waitFor();
@@ -205,6 +212,7 @@ async function check(name, act) {
     await talk.getByText('Go ahead.').waitFor();
     await talk.getByRole('button', { name: 'End' }).click();
     await talk.waitFor({ state: 'detached' });
+    await phone.setViewportSize(size);
     await phone.unroute('**/voice/models/**');
   });
 
