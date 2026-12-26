@@ -1316,6 +1316,43 @@ describe('one easy question about something of theirs', () => {
     expect(worker.summary).toBe('Ann wrote at 14:02 that she is running late.');
   });
 
+  test('goes on with what a search turned up, instead of stopping at the first that has no answer', async () => {
+    const mails = [
+      { from: 'Mo Lind', text: 'River Otters: training is in Hall 4 this winter.' },
+      { from: 'Mo Lind', text: 'Who can bring Robyn and the others to swimming?' },
+    ];
+    const searched: string[] = [];
+    const mail = {
+      ...texts,
+      use: async (_: string, { words }: Record<string, unknown>) => {
+        searched.push(String(words));
+        return mails.filter((each) => JSON.stringify(each).toLowerCase().includes(String(words))).map(({ from, text }) => `${from}: ${text}`).join('\n') || 'Nothing found.';
+      },
+    };
+    let told = '';
+    const home = openWith(
+      everything(async (turns, write, _, tools) => {
+        if (['before_start', 'plan', 'check', 'keep_notes', 'follow_up'].some((name) => has(tools, name))) return;
+        const last = String(turns.at(-1)!.content);
+        if (has(tools, 'ask_person')) {
+          if (turns.at(-1)!.role !== 'tool') return (told = last), call('find_texts', { words: 'robin swimming' });
+          if (last.includes('Hall 4')) return write('Hall 4, says Mo Lind.');
+          return call('find_texts', { words: last.includes('Mo Lind') ? 'mo lind' : 'swimming' });
+        }
+        if (turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off') || JSON.stringify(turns).includes('The work is finished')) return write('Looking.');
+        return call('hand_off', { title: 'Swimming hall', task: 'Find where Robin swims', difficulty: 1, needs: ['texts'] });
+      }),
+      folder(),
+      { capabilities: [mail] },
+    );
+    home.say('Which hall is Robin’s swimming in?');
+    await home.idle();
+    expect(told).toContain('Search for a name you found there');
+    expect(told).toContain('another spelling');
+    expect(searched).toEqual(['robin swimming', 'swimming', 'mo lind']);
+    expect(home.workers.all()[0]!.summary).toBe('Hall 4, says Mo Lind.');
+  });
+
   test('a report that is only a call nobody made is replaced by the piece', async () => {
     for (const broken of ['<tool_call>find_texts</tool_call>', '{"query": "latest"}', 'find_texts({"query": "latest"})']) {
       const home = openWith(
