@@ -46,6 +46,8 @@ export class ConnectionsPage {
   protected readonly toAdd = signal<{ within: boolean; found: FoundProject[] } | null>(null);
   /** By project, as soon as it's known. */
   protected readonly checks = signal<Record<string, ProjectCheck>>({});
+  /** How often each was asked for, so an answer that comes late can't replace a newer one. */
+  private readonly checksAsked = new Map<string, number>();
   protected readonly needsSearch = computed(() => (this.toAdd()?.found.length ?? 0) > EASY_TO_READ);
   protected readonly home = computed(() => this.all()?.computers.find(({ isHome }) => isHome));
   protected readonly shown = computed(() => {
@@ -129,10 +131,13 @@ export class ConnectionsPage {
   }
 
   private async loadCheck(id: string): Promise<void> {
+    const asked = (this.checksAsked.get(id) ?? 0) + 1;
+    this.checksAsked.set(id, asked);
     const check = await firstValueFrom(
       this.http.get<ProjectCheck>(this.places.api(`/projects/${id}/check`)),
     ).catch(() => null);
-    if (check) this.checks.update((checks) => ({ ...checks, [id]: check }));
+    if (check && this.checksAsked.get(id) === asked)
+      this.checks.update((checks) => ({ ...checks, [id]: check }));
   }
 
   protected hold(project: KnownProject | null, role: string): void {
