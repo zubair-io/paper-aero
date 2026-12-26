@@ -1,0 +1,4 @@
+<p class="yours" [class.live]="isLive()">{{ words() }}</p>
+@if (answer(); as told) {
+  <p class="told">{{ told }}</p>
+}

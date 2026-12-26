@@ -17,10 +17,11 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { Conversation } from '../core/conversation';
 import { keep } from '../core/keep';
-import { RouterLink, RouterLinkActive } from '@angular/router';
 import { Places } from '../core/host';
 import { reason } from '../core/reason';
 import { MAIN, type FileInfo } from '../core/types';
+import { TalkLine } from '../voice/talk-line';
+import { Talking } from '../voice/talking';
 import { FileCard } from './file-card';
 import { isDocument, nameDocument, readPaste } from './paste';
 
@@ -29,7 +30,7 @@ const LOCAL = 'paper-aero.draft.';
 
 @Component({
   selector: 'aero-composer',
-  imports: [FileCard, RouterLink, RouterLinkActive],
+  imports: [FileCard, TalkLine],
   templateUrl: './composer.html',
   styleUrl: './composer.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -45,13 +46,15 @@ export class Composer {
   private readonly conversation = inject(Conversation);
   private readonly box = viewChild.required<ElementRef<HTMLTextAreaElement>>('box');
   private readonly places = inject(Places);
-  protected readonly talkTo = this.places.host.voice ? this.places.to('talk') : null;
+  protected readonly talking = inject(Talking);
   readonly place = input(MAIN);
   readonly placeholder = input('Say anything');
   readonly label = input('Message');
   readonly said = output<void>();
   readonly resized = output<void>();
 
+  /** A talk is with the conversation, so a worker's box has none. */
+  protected readonly mayTalk = computed(() => this.talking.voice !== undefined && this.place() === MAIN);
   protected readonly text = signal('');
   protected readonly files = signal<FileInfo[]>([]);
   protected readonly arriving = signal<ReadonlySet<string>>(new Set());
@@ -81,6 +84,7 @@ export class Composer {
     afterRenderEffect(() => {
       this.files();
       this.problem();
+      this.talking.problem();
       const { nativeElement: box } = this.box();
       if (box.value !== this.text()) box.value = this.text();
       box.style.height = 'auto';
@@ -99,6 +103,11 @@ export class Composer {
     this.files.update((now) => [...files, ...now]);
     this.changed();
     this.box().nativeElement.focus();
+  }
+
+  protected talk(): void {
+    this.talking.begin();
+    this.focus();
   }
 
   protected typed(): void {
@@ -174,7 +183,8 @@ export class Composer {
     this.problem.set(null);
     this.said.emit();
     try {
-      await this.conversation.say(text, files, this.place());
+      const id = await this.conversation.say(text, files, this.place());
+      if (this.mayTalk()) this.talking.follow(id);
       this.changed();
       this.saveNow();
     } catch {

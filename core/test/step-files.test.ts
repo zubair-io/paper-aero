@@ -37,6 +37,23 @@ describe('which files a step needs', () => {
     expect(found.some(({ path }) => /lock|bin/.test(path))).toBe(false);
   });
 
+  test('past changes with a title like the work point to files that its words don’t', async () => {
+    const files = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`src/${i}.ts`, i < 45 ? 'export const colour = 1;\n' : 'export const x = 1;\n']));
+    const at = filled(files);
+    const text = ['Make the colour of the sidebar darker'];
+    const past = [
+      { title: 'Put the sidebar on the left', paths: ['src/59.ts', 'gone.ts'] },
+      { title: 'Faster start', paths: ['src/58.ts'] },
+    ];
+    const names = async (...given: Parameters<typeof findFiles>) => (await findFiles(...given)).found.map(({ path }) => path);
+    expect(await names(at, Object.keys(files), text)).not.toContain('src/59.ts');
+    const found = await names(at, Object.keys(files), text, past);
+    expect(found.slice(0, 2)).toContain('src/59.ts');
+    expect(found).not.toContain('src/58.ts');
+    expect(found).not.toContain('gone.ts');
+    expect((await names(at, Object.keys(files), ['The sidebar in 3.ts'], past))[0]).toBe('src/3.ts');
+  });
+
   test('paths that lead out of the folder are none', () => {
     expect(['./src/a.ts', '`/src/a.ts`', '../b.ts', 'src/../../b', 'src/', ''].map(pathIn)).toEqual(['src/a.ts', 'src/a.ts', '', '', '', '']);
   });

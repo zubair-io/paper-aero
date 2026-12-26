@@ -259,6 +259,14 @@ export interface KnownProject {
   places: { computer: string; folder: string; works: boolean; why: string | null; fromSettings: boolean }[];
 }
 
+/** The command that a project is checked with after each step. */
+export interface ProjectCheck {
+  /** Null when nobody picked one. */
+  picked: string | null;
+  /** What its own files say, or empty. */
+  found: string;
+}
+
 export interface FoundProject {
   folder: string;
   name: string;

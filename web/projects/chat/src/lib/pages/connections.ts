@@ -8,7 +8,7 @@ import { Places } from '../core/host';
 import { ModelChoices } from '../core/models';
 import { reason } from '../core/reason';
 import { mayOf, ROLES } from '../core/roles';
-import type { Computer, Connected, FoundProject, KnownProject } from '../core/types';
+import type { Computer, Connected, FoundProject, KnownProject, ProjectCheck } from '../core/types';
 import { Close } from './close';
 
 const SYSTEMS: Record<Computer['system'], string> = {
@@ -44,6 +44,8 @@ export class ConnectionsPage {
   protected readonly search = signal('');
   /** Null until someone looks for projects to add. */
   protected readonly toAdd = signal<{ within: boolean; found: FoundProject[] } | null>(null);
+  /** By project, as soon as it's known. */
+  protected readonly checks = signal<Record<string, ProjectCheck>>({});
   protected readonly needsSearch = computed(() => (this.toAdd()?.found.length ?? 0) > EASY_TO_READ);
   protected readonly home = computed(() => this.all()?.computers.find(({ isHome }) => isHome));
   protected readonly shown = computed(() => {
@@ -60,6 +62,11 @@ export class ConnectionsPage {
     effect(() => {
       this.conversation.connectedChanged();
       void this.take(this.http.get<Connected>(this.places.api('/connected')));
+    });
+    effect(() => {
+      const all = this.all();
+      if (!all?.mayAdd) return;
+      all.projects.filter((project) => this.isHere(project)).forEach(({ id }) => void this.loadCheck(id));
     });
     void this.models.load().catch(() => undefined);
   }
@@ -113,6 +120,19 @@ export class ConnectionsPage {
         minutes: minutes === AS_EVERYWHERE ? null : Number(minutes),
       }),
     );
+  }
+
+  protected async checkWith({ id }: KnownProject, command: string): Promise<void> {
+    const line = command.trim();
+    const picked = line === this.checks()[id]?.found ? null : line || null;
+    await this.take(this.http.put<Connected>(this.places.api(`/projects/${id}/check`), { command: picked }));
+  }
+
+  private async loadCheck(id: string): Promise<void> {
+    const check = await firstValueFrom(
+      this.http.get<ProjectCheck>(this.places.api(`/projects/${id}/check`)),
+    ).catch(() => null);
+    if (check) this.checks.update((checks) => ({ ...checks, [id]: check }));
   }
 
   protected hold(project: KnownProject | null, role: string): void {

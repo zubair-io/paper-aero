@@ -36,8 +36,10 @@ import { PluginsPage } from '../pages/plugins';
 import { Search } from '../pages/search';
 import { Tasks } from '../pages/tasks';
 import { Work } from '../pages/work';
-import { TalkPage } from '../voice/talk-page';
+import { TalkLine } from '../voice/talk-line';
+import { Talking } from '../voice/talking';
 import { Said } from './said';
+import { Spoken } from './spoken';
 import { describeState } from './work-state';
 
 /** More than this above the box would push the conversation away. */
@@ -46,8 +48,8 @@ const NEAR_END = 120;
 const NEAR_START = 600;
 /** Wide enough for the conversation to stay next to a worker you opened. */
 const ROOM_FOR_TWO = 1100;
-/** Talking shows few words at a time, so it stands next to the conversation on a tablet or an open Duo too. */
-const ROOM_FOR_TALK = 720;
+/** What stays clear above the sentence being read out: the links along the top, and a little air. */
+const ABOVE_SENTENCE = 96;
 
 const PAGES: Readonly<Record<string, string>> = {
   work: 'Work',
@@ -62,7 +64,6 @@ const PAGES: Readonly<Record<string, string>> = {
   search: 'Search',
   document: 'Document',
   photo: 'Photo',
-  talk: 'Talk',
 };
 
 /** The whole of Paper Aero's screens. It shows whatever the address below `Host.at` says. */
@@ -84,20 +85,21 @@ const PAGES: Readonly<Record<string, string>> = {
     RouterLink,
     Said,
     Search,
-    TalkPage,
+    Spoken,
+    TalkLine,
     Tasks,
     Work,
   ],
   templateUrl: './chat-page.html',
   styleUrl: './chat-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  providers: [Talking],
   host: {
     class: 'paper-aero',
     '[class.beside]': 'hasRoomBeside()',
     '[class.along]': 'hasRoomAlong()',
     '[class.full]': 'full()',
-    '[class.talk]': "overlay() === 'talk'",
-    '[class.carrying]': "talking() && overlay() !== 'talk'",
+    '[class.carrying]': 'isCarrying()',
     '[class.minding]': 'minding()',
     '[attr.role]': "places.host.at === '/' ? 'main' : null",
   },
@@ -129,6 +131,9 @@ export class PaperAero {
       this.conversation.workers(),
       new Date(),
     ),
+  );
+  protected readonly isEmpty = computed(
+    () => this.conversation.opened() && !this.lines().length && !this.talking.state().yours,
   );
   protected readonly atEnd = signal(true);
   /** Work whose card you can see says how it's going itself. The rest is listed above the box. */
@@ -168,12 +173,7 @@ export class PaperAero {
   protected readonly hasRoomBeside = computed(
     () => this.overlay() === 'work' && this.width() >= ROOM_FOR_TWO,
   );
-  protected readonly hasRoomAlong = computed(() => {
-    const page = this.overlay();
-    return (
-      (page === 'mind' && this.width() >= ROOM_FOR_TWO) || (page === 'talk' && this.width() >= ROOM_FOR_TALK)
-    );
-  });
+  protected readonly hasRoomAlong = computed(() => this.overlay() === 'mind' && this.width() >= ROOM_FOR_TWO);
   protected readonly beside = computed(() => this.hasRoomBeside() && !this.full());
   /** The panel next to the conversation, which you can go on using. */
   protected readonly along = computed(() => this.hasRoomAlong() && !this.full());
@@ -181,9 +181,11 @@ export class PaperAero {
   protected readonly minding = computed(
     () => this.overlay() === 'mind' && !this.hasRoomAlong() && !this.full(),
   );
-  /** A talk goes on under the pages you open from it. */
-  protected readonly talking = signal(false);
-  private before: string | null = null;
+  protected readonly talking = inject(Talking);
+  /** A talk goes on under the pages that cover its box. */
+  protected readonly isCarrying = computed(
+    () => this.talking.isOn() && this.overlay() !== null && !this.minding() && !this.along(),
+  );
   protected readonly showsConversation = computed(
     () => this.overlay() === null || this.beside() || this.along(),
   );
@@ -224,18 +226,12 @@ export class PaperAero {
       destroyed.onDestroy(() => heights.disconnect());
     });
     effect(() => this.opened.emit(this.showing()));
-    effect(() => {
-      const page = this.overlay();
-      const { before } = this;
-      this.before = page;
-      if (page || !untracked(this.talking)) return;
-      if (before === 'talk') this.talking.set(false);
-      else void this.router.navigate(this.places.to('talk'), { replaceUrl: true });
-    });
     afterRenderEffect(() => {
       this.lines();
       this.beside();
       this.along();
+      this.talking.state().yours;
+      this.talking.sentence();
       if (untracked(this.atEnd)) this.toEnd();
     });
     afterRenderEffect((onCleanup) => {
@@ -255,7 +251,7 @@ export class PaperAero {
     });
     // The box is ready to type in the moment a page on top of it closes.
     afterRenderEffect(() => {
-      if (!this.overlay() && !untracked(this.talking)) this.composer().focus();
+      if (!this.overlay()) this.composer().focus();
     });
     // After the page is drawn, when the box has its draft back.
     afterRenderEffect(() => {
@@ -275,16 +271,27 @@ export class PaperAero {
   }
 
   protected toEnd(): void {
-    const { nativeElement: el } = this.scroller();
-    el.scrollTop = el.scrollHeight;
+    this.scroller().nativeElement.scrollTop = this.restingPlace();
     this.atEnd.set(true);
+  }
+
+  /** The end, or as near to it as keeps the sentence being read out in view while you say nothing. */
+  private restingPlace(): number {
+    const { nativeElement: el } = this.scroller();
+    const end = el.scrollHeight - el.clientHeight;
+    const sentence = untracked(this.talking.sentence)?.getBoundingClientRect();
+    if (!sentence || untracked(this.talking.state).yours) return end;
+    const { top, bottom } = el.getBoundingClientRect();
+    const furthest = Math.max(0, el.scrollTop + sentence.top - top - ABOVE_SENTENCE);
+    if (end <= furthest) return end;
+    return el.scrollTop <= furthest && sentence.bottom <= bottom ? el.scrollTop : furthest;
   }
 
   protected scrolled(): void {
     const { nativeElement: el } = this.scroller();
     // It moved because its room changed, and not because someone scrolled.
     if (el.clientHeight !== this.height) return;
-    this.atEnd.set(el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END);
+    this.atEnd.set(Math.abs(this.restingPlace() - el.scrollTop) < NEAR_END);
     if (el.scrollTop < NEAR_START && this.conversation.more()) void this.loadEarlier();
   }
 

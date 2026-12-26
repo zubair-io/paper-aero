@@ -92,6 +92,33 @@ describe('what is connected', () => {
     home.close();
   });
 
+  test('how a project is checked can be seen, and changed to a command of the person’s own', async () => {
+    const within = realpathSync(folder());
+    const { ask, all, home } = open({ within: [within] });
+    const at = repository(join(within, 'engine'));
+    mkdirSync(join(at, 'core'));
+    writeFileSync(join(at, 'core/Cargo.toml'), '');
+    Bun.spawnSync(['git', '-C', at, 'add', '-A']);
+    Bun.spawnSync(['git', '-C', at, '-c', 'user.name=Ada', '-c', 'user.email=ada@example.com', 'commit', '-qm', 'Core']);
+    await ask('POST', '/projects', { folder: at });
+    const { id } = (await all()).projects[0]!;
+    const check = async () => (await ask('GET', `/projects/${id}/check`)).json();
+    const found = '(cd core && cargo test --offline --quiet)';
+    expect(await check()).toEqual({ picked: null, found });
+    expect((await ask('PUT', `/projects/${id}/check`, { command: ' make all ' })).status).toBe(200);
+    expect(await check()).toEqual({ picked: 'make all', found });
+    for (const command of [undefined, 3, 'x'.repeat(2_001)]) expect((await ask('PUT', `/projects/${id}/check`, { command })).ok).toBe(false);
+    expect((await ask('PUT', `/projects/${id}/check`, { command: 'true' }, guest)).status).toBe(403);
+    expect((await ask('GET', `/projects/${id}/check`, undefined, guest)).status).toBe(403);
+    expect(await check()).toEqual({ picked: 'make all', found });
+    await ask('PUT', `/projects/${id}/check`, { command: null });
+    expect(await check()).toEqual({ picked: null, found });
+    await ask('PUT', `/projects/${id}/check`, { command: 'true' });
+    await ask('DELETE', `/projects/${id}/places/home`);
+    expect(home.store.db.query("SELECT count(*) AS n FROM settings WHERE name LIKE 'check %'").get()).toEqual({ n: 0 });
+    home.close();
+  });
+
   test('a project can be given more time for a command, and starts with two minutes', async () => {
     const within = realpathSync(folder());
     const { all, ask, home } = open({ within: [within] });

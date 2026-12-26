@@ -12,6 +12,14 @@
   background: var(--transit-base);
   color: var(--transit-ink-1);
   font: var(--transit-body-font);
+
+  /* What of an answer hasn't been read out yet. */
+  ::highlight(aero-unsaid) {
+    color: var(--transit-ink-3);
+  }
+  ::highlight(aero-unsaid-lead) {
+    color: color-mix(in srgb, var(--transit-ink) 50%, transparent);
+  }
 }
 
 :where(.paper-aero) {

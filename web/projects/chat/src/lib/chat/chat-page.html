@@ -52,9 +52,9 @@
     #scroller
     [inert]="!showsConversation()"
     (scroll)="scrolled()"
-    [class.empty]="conversation.opened() && !lines().length"
+    [class.empty]="isEmpty()"
   >
-    @if (conversation.opened() && !lines().length) {
+    @if (isEmpty()) {
       <h1>What’s on your mind?</h1>
     }
     <div class="column">
@@ -74,6 +74,11 @@
           } @else {
             <aero-answer [line]="line" (jump)="show($event)" />
           }
+        </article>
+      }
+      @if (talking.state().yours; as yours) {
+        <article>
+          <aero-spoken [words]="yours.text" [isLive]="!yours.isDone" [answer]="talking.state().told" />
         </article>
       }
     </div>
@@ -177,12 +182,6 @@
     }
   }
 }
-@if (overlay() === 'talk' || talking()) {
-  @defer (on immediate) {
-    <aero-talk
-      [class.side]="along() && overlay() === 'talk'"
-      [small]="overlay() !== 'talk'"
-      (going)="talking.set($event)"
-    />
-  }
+@if (isCarrying()) {
+  <aero-talk-line under />
 }
