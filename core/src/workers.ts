@@ -156,6 +156,7 @@ const SHORT = `Write what the person reads first, in under 100 words and with no
 2. A line starting "**Do first:**" with the one thing to do first.
 3. A line starting "**Not sure:**" with what the answer rests on that you guessed or couldn't check.
 Leave out a line that has nothing to say. They can open the full piece from here, so don't describe it.`;
+const SHORT_ASKED = `Write what the person reads first, in under 100 words and with no heading: the answer to what they asked, in plain words, with the file it’s in. Only the answer. Don’t advise anything or name a next step. If part of it couldn’t be told from the code, say so in one sentence.`;
 const SHORT_BUILT = `Write what the person reads first, in under 100 words and with no heading:
 1. A line starting "**Works:**" with what they can use now and how to run it. Only what was run and seen to work.
 2. A line starting "**Doesn’t yet:**" with each thing they asked for that isn't there, failed or was never tried.
@@ -1982,7 +1983,7 @@ export class Workers {
     const really = uses.length ? ` What was really used, from the record: ${uses.join(' and ')}. The record counts over anything else, so say the same. Your tools are put away now because only the short version is left, not because they were missing.` : '';
     const unfinished = this.unmade(worker).length ? ` ${NOT_ALL}` : '';
     const refused = this.refusals(worker.id).length ? ` ${TURNED_DOWN}` : '';
-    const form = worker.task.startsWith(READ_FIRST) ? SHORT_READ : this.changesProject(worker) ? SHORT_CHANGED : this.handsOn(worker) ? SHORT_BUILT : SHORT;
+    const form = worker.task.startsWith(READ_FIRST) ? SHORT_READ : this.onlyAsks(worker) ? SHORT_ASKED : this.changesProject(worker) ? SHORT_CHANGED : this.handsOn(worker) ? SHORT_BUILT : SHORT;
     const choice = this.choice(worker);
     const change = this.having(worker).some(({ whenDone, onlyLooks }) => whenDone && !onlyLooks) ? ` ${SHORT_CHANGE}` : '';
     const turns: Turn[] = [
@@ -2304,7 +2305,7 @@ export function asksAboutCode(text: string): boolean {
 }
 const MORE_THAN_ASKING = new RegExp(
   [
-    String.raw`\b(please|let['’]?s|should|shouldn['’]?t|possible|able|want|wants|need|needs|like to|instead|supposed|how about|what about|what if|way to)\b`,
+    String.raw`\b(please|let['’]?s|should|shouldn['’]?t|possible|able|want|wants|needed|like to|instead|supposed|how about|what about|what if|way to)\b`,
     String.raw`\b(can|could|will|would|do|did|have|are) you\b|\b(can|could|do|would) (we|i)\b|\bit take\b`,
     String.raw`\b(not|never|cannot|no longer|wrong|broken|breaks?|fail(s|ed|ing)?|crash\w*|errors?|bugs?|slow|stuck|missing|weird|still|twice)\b|n['’]t\b`,
     String.raw`\b(how (long|fast|quick\w*|slow)|compiles?|pass(es|ing)?)\b`,

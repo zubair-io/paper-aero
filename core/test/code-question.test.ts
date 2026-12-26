@@ -19,6 +19,7 @@ describe('a question about code', () => {
       'Does the boat use metres or feet?',
       'Is there a test for the tide table?',
       'Why does the hull have two lengths?',
+      'How does the boat decide which sails a trip needs?',
     ])
       expect([words, asksAboutCode(words)]).toEqual([words, true]);
   });
@@ -50,7 +51,7 @@ describe.skipIf(!canShut())('a question about a project', () => {
   type Works = (turns: Turn[], tools: Tool[], write: (text: string) => void) => ReturnType<typeof call> | void;
 
   /** A boat with a worker for it. `asked` is what each request to the model was for. */
-  const boat = (handOff: object, works: Works) => {
+  const boat = (handOff: object, works: Works, forms: string[] = []) => {
     const within = realpathSync(folder());
     const at = join(within, 'boat');
     const git = (...args: string[]) => Bun.spawnSync(['git', '-c', 'user.name=Ada', '-c', 'user.email=ada@example.com', '-C', at, ...args]);
@@ -68,6 +69,7 @@ describe.skipIf(!canShut())('a question about a project', () => {
         if (form) return asked.push(form), call(form, { parts: ['One', 'Two', 'Three', 'Four'], change: ['hull.ts'], make: [], read: [], rewrite: [], problems: [], confirmed: [], question: '' });
         const shorter = JSON.stringify(turns.at(-1)).includes('The work is finished');
         asked.push(shorter ? 'shorten' : has(tools, 'write_file') ? 'work' : 'look');
+        if (shorter) forms.push(String(turns.at(-1)!.content));
         return shorter ? write('The hull is 14 long now.') : works(turns, tools, write);
       }),
       data,
@@ -88,6 +90,16 @@ describe.skipIf(!canShut())('a question about a project', () => {
     expect(seen[0]).toContain('FILE: hull.ts\nexport const length = 12;');
     expect(home.workers.all()[0]).toMatchObject({ state: 'done', role: 'set', summary: answer, approval: null, basis: 'Answered from a copy of the project’s code. Nothing was run to test it.' });
     expect(home.workers.all()[0]!.parts).toHaveLength(1);
+  });
+
+  test('with a long answer gets a short one without advice', async () => {
+    const forms: string[] = [];
+    const { home, asked, add } = boat({ task: 'Find out where the length of the hull is set' }, (_, __, write) => write(`${answer} `.repeat(40)), forms);
+    await add();
+    home.say('Where is the length of the hull set in the boat?');
+    await home.idle();
+    expect(asked).toEqual(['look', 'shorten']);
+    expect(forms[0]).toContain('Don’t advise anything');
   });
 
   test('that turns into a change gets a step of its own, with everything a change has', async () => {
