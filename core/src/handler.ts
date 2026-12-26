@@ -42,6 +42,8 @@ export interface Device {
   lends?: 'asking' | 'in';
 }
 
+const mayPlugIn = (device: Device): boolean => device.mayPlugIn ?? device.mayConnect;
+
 /** Whether the owner just showed that they're there, for this very approval. `proof` is what the app around Paper Aero had its page send. */
 export type Confirm = (proof: unknown, approval: string) => Promise<boolean>;
 
@@ -158,7 +160,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
         spoken: body['spoken'] === true,
         ...(answers ? { answers } : {}),
         ...(body['heard'] === undefined ? {} : { heard: heardOf(body['heard']) }),
-      });
+      }, mayPlugIn(device));
       return Response.json(message, { status: 201 });
     }
     const action = /^POST \/messages\/([^/]+)\/(stop|again)$/.exec(key);
@@ -191,7 +193,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
     const voiceFile = /^GET \/voice\/models\/(.+)$/.exec(key);
     if (voiceFile) return speechModel(voiceFile[1]!);
     if (/^\w+ \/notes/.test(key)) return aboutNotes(request, key);
-    if (/^\w+ \/workers/.test(key)) return aboutWorkers(request, key);
+    if (/^\w+ \/workers/.test(key)) return aboutWorkers(request, key, device);
     if (/^\w+ \/(models|connections|defaults)/.test(key)) return aboutModels(request, key, device);
     if (/^\w+ \/plugins/.test(key)) return aboutPlugins(request, url, key, device);
     if (/^\w+ \/(notices|looking)$/.test(key)) return aboutNotices(request, key, device);
@@ -226,7 +228,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
   }
 
   async function aboutConnected(request: Request, key: string, device: Device): Promise<Response> {
-    const mayAdd = device.mayPlugIn ?? device.mayConnect;
+    const mayAdd = mayPlugIn(device);
     const mayLetIn = mayAdd && (device.mayLetIn ?? true);
     const answer = () => Response.json(connected.all(mayAdd, mayLetIn));
     if (key === 'GET /connected') return answer();
@@ -282,19 +284,19 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
   async function aboutPlugins(request: Request, url: URL, key: string, device: Device): Promise<Response> {
     const project = url.searchParams.has('project') ? identifier(url.searchParams.get('project')) : null;
     if (project && !projects.has(project)) throw new Bad('That project isn’t there any more.', 404);
-    const mayPlugIn = device.mayPlugIn ?? device.mayConnect;
+    const may = mayPlugIn(device);
     const answer = (signIn: string | null = null) =>
       Response.json({
         signIn,
         project,
         projects: projects.names(),
-        plugins: plugins.all(project).map((plugin) => ({ ...plugin, url: mayPlugIn ? plugin.url : '' })),
-        mayConnect: mayPlugIn,
+        plugins: plugins.all(project).map((plugin) => ({ ...plugin, url: may ? plugin.url : '' })),
+        mayConnect: may,
         makes: makesPlugins,
-        programs: mayPlugIn ? plugins.toConnect() : [],
+        programs: may ? plugins.toConnect() : [],
       });
     if (key === 'GET /plugins') return answer();
-    if (!mayPlugIn) throw new Bad('Plug-ins are looked after in the settings of the app around this one.', 403);
+    if (!may) throw new Bad('Plug-ins are looked after in the settings of the app around this one.', 403);
     if (key === 'POST /plugins') {
       const body = await json(request);
       if (body['program'] !== undefined) {
@@ -366,7 +368,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
     return Response.json({ notes: notes.current() });
   }
 
-  async function aboutWorkers(request: Request, key: string): Promise<Response> {
+  async function aboutWorkers(request: Request, key: string, device: Device): Promise<Response> {
     const asked = /^(GET|POST) \/workers\/([^/]+)\/approvals\/([^/]+)$/.exec(key);
     if (asked) {
       const [worker, approval] = [identifier(asked[2]), identifier(asked[3])];
@@ -378,6 +380,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       }
       const { yes, proof } = await json(request);
       if (typeof yes !== 'boolean') throw new Bad("That request didn't make sense.");
+      if (yes && !mayPlugIn(device) && workers.addsPlugin(worker, approval)) throw new Bad('This device may not add plug-ins. Say yes to it on another one.', 403);
       const asks = yes && workers.get(worker)?.approval;
       const confirmed = asks && asks.id === approval && asks.confirm && confirm ? proof !== undefined && (await confirm(proof, approval)) : false;
       if (asks && asks.id === approval && asks.confirm && !confirmed) throw new Bad('Confirm that it’s you to put this in.', 403);

@@ -535,6 +535,12 @@ export class Workers {
     return true;
   }
 
+  /** Whether a yes to it adds a plug-in that was made here. */
+  addsPlugin(id: string, approval: string): boolean {
+    const pending = this.approvalOf(id);
+    return pending?.id === approval && !pending.tool && /^(make-plugin$|change-plugin:)/.test(pending.capability);
+  }
+
   /** Exactly what would happen, to read before saying yes. */
   detailOf(id: string, approval: string): string | null {
     const pending = this.approvalOf(id);

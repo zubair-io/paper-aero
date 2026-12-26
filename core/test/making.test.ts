@@ -101,6 +101,22 @@ test('a change is shown line by line, and what is hidden in it shows', () => {
 });
 
 describe.skipIf(!canShut())('a plug-in a worker makes', () => {
+  test('isn’t added by a device that may not add plug-ins, with a press or with words', async () => {
+    const { home } = maker(writes(code()));
+    home.say('Make a plug-in for train times.');
+    const { id, approval } = await waits(home);
+    const send = (path: string, body: object, mayPlugIn: boolean) => home.handle(new Request('http://home/', { method: 'POST', body: JSON.stringify(body) }), path, { id: 'phone', mayConnect: true, mayPlugIn });
+    const press = (mayPlugIn: boolean, yes = true) => send(`/workers/${id}/approvals/${approval!.id}`, { yes }, mayPlugIn);
+    expect((await press(false)).status).toBe(403);
+    expect((await send('/messages', { id: crypto.randomUUID(), place: id, text: 'Yes', files: [], tz: 'UTC' }, false)).status).toBe(201);
+    await home.idle();
+    expect(home.workers.get(id)!.approval!.id).toBe(approval!.id);
+    expect(home.plugins.all()).toEqual([]);
+    expect((await press(true)).status).toBe(204);
+    await until('it is done', () => home.workers.get(id)!.state === 'done', 20_000);
+    expect(home.plugins.all()).toHaveLength(1);
+  });
+
   test('is tried, shown and only then there to be used', async () => {
     const { home, sent, heard } = maker([...writes(code()), call('test_plugin', { why: 'whether it works' })]);
     home.say('Make a plug-in for train times');
