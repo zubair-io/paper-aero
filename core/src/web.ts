@@ -7,7 +7,9 @@ import { asText } from './form.ts';
 import type { Tool } from './model.ts';
 
 export interface WebOptions {
-  /** A Brave Search key. Without one, searches go to Wikipedia, which needs none. */
+  /** The address of a SearXNG that you run. It searches the whole web and the news, and needs no key. */
+  searchServer?: string | undefined;
+  /** A Brave Search key, for when there is no server. With neither, searches go to Wikipedia, which needs none. */
   searchKey?: string | undefined;
   /** Counts a search against whatever the app around this one allows. False when there are none left. */
   maySearch?: () => Promise<boolean>;
@@ -40,9 +42,18 @@ const MOST_HOPS = 5;
 const MOST_BYTES = 2_000_000;
 const PAGE_CHARS = 14_000;
 const FIRST_CHARS = 9_000;
+/** For an answer in one go: a few pages, so one that is wrong, old or shut doesn't decide it. */
+const LIKELIEST = 3;
+const EACH_CHARS = 5_000;
+/** Less than this is a page that needs a browser, or one that asks who you are. */
+const LEAST_CHARS = 200;
+const MOST_RESULTS = 8;
 const TIMEOUT_MS = 12_000;
+const EACH_TIMEOUT_MS = 6_000;
 export const URLS = /https?:\/\/[^\s<>"'`)\]]+/g;
 const PERSONAL = /[\w.+-]+@[\w-]+\.\w{2,}|(?:\d[ -]?){12,}|\+\d[\d ()-]{8,}/;
+
+const INSTEAD = 'Searching the web gave nothing just now, so these are from Wikipedia. It can be behind on anything recent, so say that where it matters.';
 
 /** Links that lead to a site's own machinery. */
 const NOT_READING = /\/(Special|File|Help|Category|Talk|Template|Wikipedia|Portal):|\/Main_Page$/;
@@ -51,16 +62,24 @@ const NOT_READING = /\/(Special|File|Help|Category|Talk|Template|Wikipedia|Porta
 export class Refused extends Error {}
 
 /** Lets workers search the web and read pages. Pages are only ever read as text: nothing in them runs. */
-export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'https://api.search.brave.com/res/v1/web/search', wikipediaAt = 'https://en.wikipedia.org' }: WebOptions = {}): Capability {
+export function web({ searchServer, searchKey, maySearch, mayOpen = isPublic, searchAt = 'https://api.search.brave.com/res/v1/web/search', wikipediaAt = 'https://en.wikipedia.org' }: WebOptions = {}): Capability {
   const visits = new Map<string, Visit>();
+  const everywhere = Boolean(searchServer || searchKey);
   const search: Tool = {
     type: 'function',
     function: {
       name: 'web_search',
-      description: searchKey
+      description: everywhere
         ? 'Search the web. Use general words. Never put personal details in a search.'
         : 'Search Wikipedia. Use a few general words, like the title of an article. Never put personal details in a search.',
-      parameters: { type: 'object', properties: { words: { type: 'string' } }, required: ['words'] },
+      parameters: {
+        type: 'object',
+        properties: {
+          words: { type: 'string' },
+          ...(searchServer ? { news: { type: 'boolean', description: 'True for what happened in the last days or weeks. Leave it out for anything else, products and prices included' } } : {}),
+        },
+        required: ['words'],
+      },
     },
   };
   const open: Tool = {
@@ -78,25 +97,25 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
 
   return {
     name: 'web',
-    summary: searchKey ? 'search the web and read pages' : 'search Wikipedia, and read web pages from links',
-    about: `You can search ${searchKey ? 'the web' : 'Wikipedia'} and read pages. Do it whenever facts could have changed or you are not sure of them. Link each page once in a part, beside the most important thing you took from it.`,
+    summary: everywhere ? 'search the web and read pages' : 'search Wikipedia, and read web pages from links',
+    about: `You can search ${everywhere ? 'the web' : 'Wikipedia'} and read pages. Do it whenever facts could have changed or you are not sure of them. Link each page once in a part, beside the most important thing you took from it.`,
     tools: [search, open],
     readsOutside: true,
     spent: ({ id }) => ((visits.get(id)?.searches ?? 0) >= MOST_SEARCHES ? ['web_search'] : []),
     doing: (input) => {
       const link = asText(input['link']);
       const words = asText(input['words']).replace(/\s+/g, ' ').slice(0, 60);
-      return URL.canParse(link) ? `Reading ${new URL(link).hostname}` : `Searching ${searchKey ? 'the web' : 'Wikipedia'}${words && ` for “${words}”`}`;
+      return URL.canParse(link) ? `Reading ${new URL(link).hostname}` : `Searching ${everywhere ? 'the web' : 'Wikipedia'}${words && ` for “${words}”`}`;
     },
-    async use(tool, input, { worker, signal, opened }) {
+    async use(tool, input, { worker, signal, opened, atOnce }) {
       const visit = visits.get(worker.id) ?? { links: new Set(), found: new Map(), searches: 0, pages: 0 };
       visits.set(worker.id, visit);
       (worker.task.match(URLS) ?? []).forEach((link) => visit.links.add(tidy(link)));
       try {
         if (tool === 'web_search') {
           const words = asText(input['words']);
-          const { said, first } = await find(words, visit, signal);
-          return first ? `${said}\n\n${await readFirst(first, words, visit, signal, opened)}`.trim() : said;
+          const { said, likeliest } = await find(words, input['news'] === true, visit, signal);
+          return `${said}\n\n${await readLikeliest(likeliest, words, visit, signal, opened, atOnce)}`.trim();
         }
         const link = asText(input['link']);
         const page = await read(link, asText(input['look_for']), visit, signal);
@@ -108,49 +127,82 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
     },
   };
 
-  /** Smaller models take the two lines under a result for the page itself, so the first page comes with the results. */
-  async function readFirst(link: string, words: string, visit: Visit, signal: AbortSignal, opened: Use['opened']): Promise<string> {
-    try {
-      const page = await read(link, words, visit, signal, FIRST_CHARS);
-      const kept = await opened?.(link, page, (more) => read(link, more, visit, signal));
-      return `The likeliest of these, already opened for you. ${kept ?? page}`;
-    } catch (error) {
-      if (signal.aborted) throw error;
-      return '';
+  /** Smaller models take the two lines under a result for the page itself, so the first page that opens comes with the results. */
+  async function readLikeliest(links: string[], words: string, visit: Visit, signal: AbortSignal, opened: Use['opened'], atOnce = false): Promise<string> {
+    const open = async (link: string) => {
+      try {
+        const soon = atOnce ? AbortSignal.any([signal, AbortSignal.timeout(EACH_TIMEOUT_MS)]) : signal;
+        return [{ link, page: await read(link, words, visit, soon, atOnce ? EACH_CHARS : FIRST_CHARS, LEAST_CHARS) }];
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return [];
+      }
+    };
+    const pages = atOnce ? (await Promise.all(links.map(open))).flat() : [];
+    for (const link of atOnce ? [] : links) {
+      if (!pages.length) pages.push(...(await open(link)));
     }
+    const kept: string[] = [];
+    for (const { link, page } of pages) kept.push((await opened?.(link, page, (more) => read(link, more, visit, signal))) ?? page);
+    if (!kept.length) return '';
+    return `The likeliest of these, already opened for you. ${kept.join('\n\n')}`;
   }
 
-  async function find(words: string, visit: Visit, signal: AbortSignal): Promise<{ said: string; first?: string }> {
+  async function find(words: string, isNews: boolean, visit: Visit, signal: AbortSignal): Promise<{ said: string; likeliest: string[] }> {
     if (!words) throw new Refused('Say what to search for.');
     if (PERSONAL.test(words)) throw new Refused('That search has personal details in it. Leave them out.');
-    const same = [...new Set(words.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])].sort().join(' ');
+    const same = [...new Set(words.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])].sort().join(' ') + (isNews ? ' in the news' : '');
     const before = visit.found.get(same);
-    if (before) return { said: `You searched for that already, and this is all it gives. Work with it, or search for something else.\n\n${before}` };
+    if (before) return { said: `You searched for that already, and this is all it gives. Work with it, or search for something else.\n\n${before}`, likeliest: [] };
     if (++visit.searches > MOST_SEARCHES) throw new Refused('No searches left. Work with what you have.');
     if (maySearch && !(await maySearch())) {
       visit.searches = MOST_SEARCHES;
       throw new Refused('No searches left for today. Work with what you have.');
     }
-    const results = (searchKey ? await askBrave(words, searchKey, signal) : await askWikipedia(words, signal)).filter(({ url }) => url && URL.canParse(url));
+    const { found, instead } = await ask(words, isNews, signal);
+    const results = found.filter(({ url }) => url && URL.canParse(url) && /^https?:$/.test(new URL(url).protocol));
     if (!results.length) {
       visit.found.set(same, 'Nothing found.');
-      return { said: 'Nothing found.' };
+      return { said: 'Nothing found.', likeliest: [] };
     }
     results.forEach(({ url: link }) => visit.links.add(tidy(link!)));
     const lines = results.map(
       ({ title, url: link, description, page_age: age }) =>
         `${link}\n${plain(title ?? '')}${age ? ` (${age.slice(0, 10)})` : ''}\n${plain(description ?? '')}`,
     );
-    const best = results.find(({ title }) => words.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((word) => word.length > 2 && plain(title ?? '').toLowerCase().includes(word)));
-    const said = fenced(`Search results for ${JSON.stringify(words)}`, lines.join('\n\n'));
+    const wanted = words.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2);
+    const likely = results.filter(({ title }) => wanted.some((word) => plain(title ?? '').toLowerCase().includes(word)));
+    const said = `${instead ? `${INSTEAD}\n\n` : ''}${fenced(`Search results for ${JSON.stringify(words)}`, lines.join('\n\n'))}`;
     visit.found.set(same, said);
-    return { said, ...(best ? { first: best.url! } : {}) };
+    return { said, likeliest: likely.slice(0, LIKELIEST).map(({ url: link }) => link!) };
+  }
+
+  /** `instead` is set when the whole web couldn't be searched, so nobody takes an encyclopedia for the news. */
+  async function ask(words: string, isNews: boolean, signal: AbortSignal): Promise<{ found: Result[]; instead?: true }> {
+    if (!searchServer) return { found: searchKey ? await askBrave(words, searchKey, signal) : await askWikipedia(words, signal) };
+    try {
+      const news = isNews ? await askServer(searchServer, words, 'news', signal) : [];
+      const found = news.length ? news : await askServer(searchServer, words, 'general', signal);
+      if (found.length) return { found };
+    } catch (error) {
+      if (signal.aborted) throw error;
+    }
+    return { found: await askWikipedia(words, signal), instead: true };
+  }
+
+  async function askServer(server: string, words: string, category: 'news' | 'general', signal: AbortSignal): Promise<Result[]> {
+    const url = new URL('search', server.endsWith('/') ? server : `${server}/`);
+    // There, a word that starts with one of these picks another place to ask, or sends the reader away.
+    const plainWords = words.slice(0, 380).replace(/(^|\s)[!:?]+(?=\S)/g, '$1');
+    Object.entries({ q: plainWords, format: 'json', categories: category }).forEach(([name, value]) => url.searchParams.set(name, value));
+    const body = (await getJson(url, {}, signal)) as { results?: { title?: string; url?: string; content?: string; publishedDate?: string | null }[] };
+    return (body.results ?? []).slice(0, MOST_RESULTS).map(({ title, url, content, publishedDate }) => ({ title, url, description: content, page_age: publishedDate ?? undefined }));
   }
 
   async function askBrave(words: string, key: string, signal: AbortSignal): Promise<Result[]> {
     const url = new URL(searchAt);
     url.searchParams.set('q', words.slice(0, 380));
-    url.searchParams.set('count', '8');
+    url.searchParams.set('count', String(MOST_RESULTS));
     const body = (await getJson(url, { 'x-subscription-token': key }, signal)) as { web?: { results?: Result[] } };
     return body.web?.results ?? [];
   }
@@ -166,12 +218,13 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
     }));
   }
 
-  async function read(link: string, lookFor: string, visit: Visit, signal: AbortSignal, most = PAGE_CHARS): Promise<string> {
+  async function read(link: string, lookFor: string, visit: Visit, signal: AbortSignal, most = PAGE_CHARS, least = 0): Promise<string> {
     if (!visit.links.has(tidy(link))) {
       throw new Refused('You can only open a link you were shown, copied exactly. Search for it, or say it’s missing.');
     }
     if (++visit.pages > MOST_PAGES) throw new Refused('No pages left. Work with what you have.');
     const { page, at } = await fetchPage(link, mayOpen, AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]));
+    if (page.text.length < least) throw new Refused('There is hardly any text on that page.');
     page.links.forEach((each) => visit.links.add(tidy(each)));
     const shown = page.links.filter((each) => each.length < 120 && !NOT_READING.test(each)).slice(0, 15);
     const links = shown.length && most === PAGE_CHARS ? `\n\nLinks on this page:\n${shown.join('\n')}` : '';
@@ -181,10 +234,10 @@ export function web({ searchKey, maySearch, mayOpen = isPublic, searchAt = 'http
 }
 
 interface Result {
-  title?: string;
-  url?: string;
-  description?: string;
-  page_age?: string;
+  title?: string | undefined;
+  url?: string | undefined;
+  description?: string | undefined;
+  page_age?: string | undefined;
 }
 
 async function getJson(url: URL, headers: Record<string, string>, signal: AbortSignal, tries = 3): Promise<unknown> {

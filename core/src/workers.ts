@@ -1,4 +1,5 @@
 import type { Ask, Capability, Use } from './capability.ts';
+import { asksForWork } from './follow.ts';
 import { faultOf, isNamedIn, recordOf } from './check.ts';
 import { privateTools, useTool } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
@@ -110,6 +111,7 @@ const MOST_PARTS = 8;
 const TOOL_ROUNDS = 12;
 /** The hardest that still counts as looking something up. */
 const EASY = 2;
+const NORMAL = 3;
 /** Beyond this many characters, even one answer gets a short version. */
 const LONGEST_ANSWER = 1_200;
 const THEIR_WORDS = '\n\nTheir own words:\n';
@@ -237,6 +239,8 @@ const READ_UP = `Before anything is planned or written, find out what the work r
 Decide which facts about the world the answer would change with: which one, when, where, how long, how much, what works with what. Look those up, the one everything hangs on first. Search in general words, never with anything about the person or their project. When the results name a page about exactly that thing, open that page rather than a general one. What matters on each page you open is kept for you.
 
 When you have what the work rests on, or if it rests on nothing that can be looked up, call ready.`;
+const ANSWER_FROM_WEB = `If they gave a link, open it. Otherwise search now, in a few general words, and answer from the pages that come with the results. Search again or open another page only if those don't answer it. Then write only the answer, to the person, as short as says it: what they asked first, with the dates, names and prices that matter. Put the link beside what you took from a page, as ([name of the site](link)), and only for pages you had open. Go by the date of a page, not by what you remember: what is on a page is newer than you are. If pages disagree, or the newest is old for this question, say so in a sentence. If they don't answer it, say what you searched for and what is missing.`;
+const NOT_SEARCHED = 'You haven’t searched, so that is only what you remember, and it may be out of date. Search now, then answer from the pages.';
 const NOT_READ = `You haven't read a page. If anything in this work rests on a fact about the world, search for it now. If nothing does, call ready again.`;
 const STILL_MISSING = `Before you start: go through what the work will compare or recommend, each place, date, product or option, and each number it will have to give for one. Which of them aren't in the facts kept so far? Look those up now. Then call ready.`;
 const READY_IN_WORDS = `That wasn't a call of ready. Search for what is still missing, or write {"missing": ""} and nothing else.`;
@@ -746,7 +750,7 @@ export class Workers {
     if (held && worker.parts[held.position]) return this.writePart(worker, held.position, signal, held);
     const changes = this.pending(id);
     if (!worker.parts.length && !worker.facts && SAID_TO_ASK.test(worker.task) && !this.wasTold(id) && (await this.askFirst(worker, signal))) return true;
-    if (!worker.parts.length && !worker.facts && this.outside(worker).length && !this.handsOn(worker)) await this.readUp(worker, signal);
+    if (!worker.parts.length && !worker.facts && this.outside(worker).length && !this.handsOn(worker) && !this.isWebQuestion(worker)) await this.readUp(worker, signal);
     else if (!worker.parts.length) await this.plan(worker, signal);
     else if (changes.length) await this.reconsider(worker, changes, signal);
     else {
@@ -891,10 +895,25 @@ export class Workers {
     return kept && difficulty <= EASY && isOneQuestion(words);
   }
 
+  /**
+   * One question that a page or two on the web answers, such as what is new or what something costs. Reading up, planning
+   * and checking it as if it were a piece of research takes minutes, and the pages are in view while it's answered.
+   */
+  private isWebQuestion(worker: Pick<Worker, 'can' | 'difficulty' | 'task'>): boolean {
+    const given = this.having(worker);
+    const words = theirPart(worker.task);
+    return given.length > 0 && given.every(({ readsOutside, isPrivate, handsOn }) => readsOutside && !isPrivate && !handsOn) && worker.difficulty <= NORMAL && isOneQuestion(words) && !asksForWork(words);
+  }
+
+  /** One part, and what it writes is what they get to read. */
+  private isShortWork(worker: Worker): boolean {
+    return this.isLookup({ ...worker, words: theirPart(worker.task) }) || this.isWebQuestion(worker);
+  }
+
   private async plan(worker: Worker, signal: AbortSignal): Promise<void> {
     const length = this.handsOn(worker) ? null : lengthAsked(theirPart(worker.task));
     const most = length ? Math.min(MOST_PARTS, Math.max(1, Math.round(length / 130))) : MOST_PARTS;
-    if (!this.pending(worker.id).length && this.isLookup({ ...worker, words: theirPart(worker.task) })) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]);
+    if (!this.pending(worker.id).length && this.isShortWork(worker)) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]);
     const seen = this.pending(worker.id);
     if (this.having(worker).some(({ makesPlugins }) => makesPlugins)) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]), this.applied(seen);
     this.set(worker.id, { state: 'working', doing: 'Planning the work' });
@@ -1586,8 +1605,9 @@ export class Workers {
     const already = words.text;
     const carryingOn = already !== '';
 
-    // Whoever builds from a page needs all of it.
-    const opened: Use['opened'] = async (link, page, more) => (handsOn ? (this.opened(worker.id, link), page) : this.takeNotes(worker, link, page, more, signal));
+    // Whoever builds from a page needs all of it, and whoever answers one question has it in view until it's answered.
+    const atOnce = !handsOn && this.isWebQuestion(worker);
+    const opened: Use['opened'] = async (link, page, more) => (handsOn || atOnce ? (this.opened(worker.id, link), page) : this.takeNotes(worker, link, page, more, signal));
     const acts = web.flatMap((each) => each.acts ?? []);
     const onlyReads = worker.task.startsWith(READ_FIRST);
     const length = handsOn ? null : lengthAsked(theirPart(worker.task));
@@ -1608,6 +1628,8 @@ export class Workers {
         ? `Do part ${position + 1} now, "${part.title}", with your tools. Then write in a sentence or two what you did and what came of it, without a title.`
       : worker.parts.length > 1
         ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. ${length ? `They want about ${length} words in all, so at most ${Math.round(length / worker.parts.length)} here, tables included.` : 'About 80 to 250 words, and shorter if that says it. A table or code can come on top.'}`
+        : atOnce
+          ? ANSWER_FROM_WEB
         : this.isLookup({ ...worker, words: theirPart(worker.task) })
           ? 'Look it up now, and stop looking as soon as you have it. If you find nothing, look once more across every kind of thing you can search, and leave out any dates you limited it to. Then write only the answer, to the person, as short as says it, with who it is from, when, and where you found it. If it isn’t there, name what you searched, and never say more is missing than that. If you can’t tell part of what they asked, such as what an unreadable message is about, say so.'
           : `Do the work now. Write only the finished piece.${length ? ` They want about ${length} words at most.` : ''}`;
@@ -1808,7 +1830,14 @@ export class Workers {
         turns.push({ role: 'assistant', content: raw }, { role: 'user', content: NOT_DONE_YET });
         continue;
       }
+      if (!reply.toolCalls.length && atOnce && !acted && round < most) {
+        acted = true;
+        words.backTo(already);
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: NOT_SEARCHED });
+        continue;
+      }
       if (!reply.toolCalls.length) break;
+      acted ||= atOnce;
       made ||= reply.toolCalls.some(({ function: { name } }) => web.some(({ tools, looks }) => tools.some((tool) => tool.function.name === name) && !looks?.includes(name)));
       acted ||= reply.toolCalls.some((call) => acts.includes(call.function.name));
       if (!handsOn && raw.trim().length < ASIDE_CHARS) {
@@ -1829,7 +1858,7 @@ export class Workers {
         if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(readArguments(call))}` });
         if (!capability && !outside) this.store.saveSetting(READ_PRIVATE + worker.id, 'yes');
         const content = capability
-          ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened, linked: this.linking(worker.id) })
+          ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened, atOnce, linked: this.linking(worker.id) })
           : outside
             ? 'You can’t use that here.'
             : useTool(this.store, call, null);
@@ -1919,7 +1948,7 @@ export class Workers {
   private isItsOwnSummary(worker: Worker): boolean {
     const [part, another] = worker.parts;
     if (!part || another || worker.summary || part.text.length > LONGEST_ANSWER || this.unmade(worker).length > 0 || this.isCall(worker, part.text)) return false;
-    return this.isLookup({ ...worker, words: theirPart(worker.task) });
+    return this.isShortWork(worker);
   }
 
   /** The steps that came to nothing, as this program saw it. */

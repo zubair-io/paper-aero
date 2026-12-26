@@ -2,7 +2,7 @@ import type { Capability } from './capability.ts';
 import { buildTurns, sizeOf, toolsFor, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
-import { asksForMore, findFollowUp, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone } from './follow.ts';
+import { agreesTo, asksForMore, findFollowUp, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone } from './follow.ts';
 import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
@@ -475,7 +475,7 @@ export class Chat {
   private mayGoOut(question: Message, where: string): { title: string; task: string } | 'no' | null {
     const [last] = this.exchange(question);
     const [, shown, to] = (last && SENT_OUT.exec(last[1].text)) ?? [];
-    const answer = shown ? plainAnswer(question.text, { yes: 'Yes', no: 'No' }) : null;
+    const answer = shown ? (plainAnswer(question.text, { yes: 'Yes', no: 'No' }) ?? agreesTo(question.text, shown)) : null;
     if (answer === false) return 'no';
     if (shown && answer) return to === where ? { title: nameOf(shown), task: shown } : null;
     const asked = this.exchange(question).at(-1)?.[0] ?? question;
