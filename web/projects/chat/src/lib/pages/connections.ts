@@ -63,7 +63,7 @@ export class ConnectionsPage {
   constructor() {
     effect(() => {
       this.conversation.connectedChanged();
-      void this.take(this.http.get<Connected>(this.places.api('/connected')));
+      void this.refresh();
     });
     effect(() => {
       const all = this.all();
@@ -174,6 +174,16 @@ export class ConnectionsPage {
 
   protected takeOff({ id }: Computer): void {
     void this.take(this.http.delete<Connected>(this.places.api(`/computers/${id}`)));
+  }
+
+  /** Leaves everything usable, because someone may be typing when a change from elsewhere comes in. */
+  private async refresh(): Promise<void> {
+    try {
+      this.all.set(await firstValueFrom(this.http.get<Connected>(this.places.api('/connected'))));
+      this.problem.set(null);
+    } catch (error) {
+      this.problem.set(reason(error, 'That didn’t work. Try once more.'));
+    }
   }
 
   private async take(change: Observable<Connected>): Promise<boolean> {
