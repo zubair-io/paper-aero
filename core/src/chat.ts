@@ -49,6 +49,8 @@ const ASKED_ALREADY =
 const sendsOut = (task: string, where: string): string => `“${task}” may have something from your own things in it. May I send it to ${where}?`;
 const SENT_OUT = /^“([^”]*)” may have something from your own things in it\. May I send it to ([^]+)\?$/;
 const MOST_SENT = 600;
+/** Asks to have something looked up, and says only "that" for what. */
+const ONLY_POINTS = /^\W*((can|could|would|will) you |please )*(look|search|check|find|google)( (that|this|it|for|up|out|one|again|online|on|the|web|internet|please))+\W*$/i;
 const WHAT_TO_LOOK_UP = 'What would you like me to look up on the web? Only what you write next goes there, nothing from your own things.';
 const difficultyOf = (input: Record<string, unknown>): number => Math.min(5, Math.max(1, Math.round(Number(input['difficulty'])) || 3));
 /** It says it can't tell. What someone looked at for them may still hold it. */
@@ -301,7 +303,7 @@ export class Chat {
       settled = !failed && !asks && isOneAsk(question.text);
       turns.push({ role: 'assistant', content: raw, tool_calls: calls }, ...afterSaying(readHeader(raw, true)!.body, results));
       // It has said that it's being looked up, and another round only finds nothing to add while the work waits for the model.
-      if (acted && !failed && !asks && says() && calls.every((call) => call.function.name === 'hand_off' && this.workers.isWebQuestion(this.askedOf(call, words)))) break;
+      if (acted && !failed && !asks && says() && calls.every((call) => call.function.name === 'hand_off' && this.workers.isWebQuestion(this.askedOf(call, question, words)))) break;
     }
     if (!working.text.trim() && fallback) {
       const message = working.answer ?? this.store.beginAnswer(run, null, choice.model.name).id;
@@ -417,9 +419,11 @@ export class Chat {
     return typeof worker !== 'string';
   }
 
-  private askedOf(call: ToolCall, words: string) {
+  private askedOf(call: ToolCall, question: Message, words: string) {
     const input = readArguments(call);
-    return { can: this.known(asList(input['needs']).map(asText)), difficulty: difficultyOf(input), words };
+    const can = this.known(asList(input['needs']).map(asText));
+    const goes = this.workers.carriesOut(can) && this.mayGoOut(question, this.workers.goesTo(can));
+    return { can, difficulty: difficultyOf(input), words: goes && goes !== 'no' ? goes.task : words };
   }
 
   /** Asked as a separate small form, because a model that is busy handing work off doesn't stop to wonder. */
@@ -431,7 +435,7 @@ export class Chat {
     const input = readArguments(starting);
     // What their mail or messages name isn't something they make.
     if (this.capabilities.some(({ name, isPrivate }) => isPrivate && asList(input['needs']).includes(name))) return null;
-    const asked = this.askedOf(starting, words);
+    const asked = this.askedOf(starting, question, words);
     if (!asText(input['ask_first']) && (this.workers.isLookup(asked) || this.workers.isWebQuestion(asked))) return null;
     const title = asText(input['title']);
     const notes = this.notes.inMind(`${title} ${words}`).map((note) => describeNote(note));
@@ -499,16 +503,23 @@ export class Chat {
     return [...this.exchange(question).toReversed().map(([about]) => about.text), question.text].join('\n\n');
   }
 
+  private sentOut(question: Message): string[] {
+    const [last] = this.exchange(question);
+    return [...((last && SENT_OUT.exec(last[1].text)) ?? [])];
+  }
+
   /** What may go outside without the model's own words in it: theirs, or exactly what they were shown and said yes to. */
   private mayGoOut(question: Message, where: string): { title: string; task: string } | 'no' | null {
-    const [last] = this.exchange(question);
-    const [, shown, to] = (last && SENT_OUT.exec(last[1].text)) ?? [];
+    const [, shown, to] = this.sentOut(question);
     const answer = shown ? (plainAnswer(question.text, { yes: 'Yes', no: 'No' }) ?? agreesTo(question.text, shown)) : null;
     if (answer === false) return 'no';
     if (shown && answer) return to === where ? { title: nameOf(shown), task: shown } : null;
     const asked = this.exchange(question).at(-1)?.[0] ?? question;
     const clear = [asked, question].find(({ text }) => standsAlone(text));
-    return clear ? { title: nameOf(clear.text), task: this.onlyTheirWords(question) } : null;
+    if (!clear) return null;
+    // "Look that up", and then what: the first says nothing that the second doesn't.
+    const task = clear === question && ONLY_POINTS.test(asked.text) ? question.text : this.onlyTheirWords(question);
+    return { title: nameOf(clear.text), task };
   }
 
   /** A project they name for a change is needed for it, also when the model only saw what has to be read first. */
@@ -608,7 +619,7 @@ export class Chat {
         });
         if (typeof worker === 'string') return { content: worker, said: worker };
         return {
-          content: `Started. This is worker ${worker.number}, "${title}". ${goes?.task === this.onlyTheirWords(question) ? 'It was given only their own words, not what you know from other work, so don’t say that it has that. ' : ''}Now tell them in one or two sentences, and answer anything else in their message. Ask them nothing: it has started, and does without.`,
+          content: `Started. This is worker ${worker.number}, "${title}". ${goes && goes.task !== this.sentOut(question)[1] ? 'It was given only their own words, not what you know from other work, so don’t say that it has that. ' : ''}Now tell them in one or two sentences, and answer anything else in their message. Ask them nothing: it has started, and does without.`,
           said: `A worker has started on “${title}”.`,
           title,
         };

@@ -739,9 +739,11 @@ describe('a worker with one', () => {
 
     test('a web search is cut down to what they want to know, and nothing goes out when that isn’t clear', async () => {
       const seen: string[] = [];
+      const asked: string[][] = [];
       let found: Record<string, unknown> = { answer_is: 'public', question: 'What do new door locks cost?' };
       const home = openWith(
         scripted(async (turns, write, _, tools) => {
+          asked.push(tools.map((each) => each.function.name));
           if (has(tools, 'to_look_up')) return seen.push(String(turns.at(-1)!.content)), call('to_look_up', found);
           if (has(tools, 'plan')) return call('plan', { parts: ['All of it'] });
           if (has(tools, 'ask_person')) return write(`It says ${SECRET}.`);
@@ -764,6 +766,10 @@ describe('a worker with one', () => {
         expect(await say('Look that one up')).toStartWith('What would you like me to look up on the web?');
       }
       expect(home.workers.all()).toHaveLength(2);
+      await say('What do new door locks cost?');
+      expect(home.workers.all()[0]!.task).toBe('What do new door locks cost?');
+      expect(asked.flat()).not.toContain('plan');
+      expect(asked.flat()).not.toContain('before_start');
     });
 
     test('a yes that says what it is for counts, and one with a condition doesn’t', async () => {
