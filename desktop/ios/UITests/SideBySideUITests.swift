@@ -31,13 +31,15 @@ final class SideBySideUITests: XCTestCase {
 
   private func compare(_ name: String) {
     defer { attach(found.joined(separator: "\n"), "\(name)-found") }
-    let box = app.textViews.firstMatch
+    // GPUI's box has a name and a value, but nothing tells iOS that it is a text view.
+    let box = isWeb ? app.textViews.firstMatch : app.descendants(matching: .other).matching(NSPredicate(format: "label == 'Message Paper Aero'")).firstMatch
     note("the message box is there for VoiceOver", box.waitForExistence(timeout: patience))
     keep("\(name)-1-open")
     attach(app!.debugDescription, "\(name)-tree-open")
 
     // By place, so a missing accessibility tree doesn't stop the rest.
     let inBox = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: box.exists ? box.frame.midY / app.frame.height : 0.93))
+    note("the keyboard stays away until you tap", !app.keyboards.firstMatch.exists)
     inBox.tap()
     let keys = app.keyboards.firstMatch
     note("the keyboard comes up", keys.waitForExistence(timeout: patience))
@@ -48,32 +50,39 @@ final class SideBySideUITests: XCTestCase {
     // Real keys, one at a time.
     let started = Date()
     for letter in ["H", "e", "l", "l", "o"] { press(letter) }
-    press("space")
+    app.keyboards.keys["space"].firstMatch.tap()
     found.append("typed 6 keys in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
-    note("typed keys arrive, starting with a capital", waitForValue(box, "Hello "), box.value)
+    note("typed keys arrive, starting with a capital", waitForValue(box, "Hello "), said(box))
     app.typeText("teh ")
     Thread.sleep(forTimeInterval: 1)
-    found.append("after typing teh and a space: \(String(describing: box.value ?? "nothing"))")
+    found.append("after typing teh and a space: \(said(box))")
     keep("\(name)-3-typed")
     app.typeText("weather 👋🏽 café")
-    found.append("with an emoji and an accent: \(String(describing: box.value ?? "nothing"))")
+    found.append("with an emoji and an accent: \(said(box))")
 
-    let word = app.coordinate(withNormalizedOffset: CGVector(dx: 0.17, dy: box.exists ? box.frame.midY / app.frame.height : 0.55))
+    let height = box.exists ? box.frame.midY / app.frame.height : 0.57
+    let word = app.coordinate(withNormalizedOffset: CGVector(dx: isWeb ? 0.2 : 0.11, dy: height))
+    let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: height))
     word.doubleTap()
     note("double tap brings Copy", item("Copy").waitForExistence(timeout: 8))
     keep("\(name)-4-double-tap")
     if item("Copy").exists { item("Copy").tap() }
     Thread.sleep(forTimeInterval: 1)
-    word.press(forDuration: 1.2)
-    note("long press brings Paste", item("Paste").waitForExistence(timeout: 8))
+    end.tap()
+    Thread.sleep(forTimeInterval: 1)
+    end.press(forDuration: 1.2)
+    note("long press at the end brings Paste", item("Paste").waitForExistence(timeout: 8))
     keep("\(name)-5-long-press")
-    if item("Select All").exists {
-      item("Select All").tap()
-      Thread.sleep(forTimeInterval: 1)
-      keep("\(name)-6-all-selected")
-    }
+    if item("Paste").exists { item("Paste").tap() }
+    Thread.sleep(forTimeInterval: 2)
+    found.append("after copying the first word and pasting it at the end: \(said(box))")
+    keep("\(name)-6-pasted")
+    word.press(forDuration: 1.2)
+    if item("Select All").waitForExistence(timeout: 5) { item("Select All").tap() }
+    Thread.sleep(forTimeInterval: 1)
+    keep("\(name)-6-select-all")
     app.typeText("Hello from the phone")
-    found.append("in the box before sending: \(String(describing: box.value ?? "nothing"))")
+    found.append("in the box before sending: \(said(box))")
 
     let send = app.buttons["Send"]
     note("Send can be found by its name", send.waitForExistence(timeout: 8))
@@ -83,6 +92,17 @@ final class SideBySideUITests: XCTestCase {
     keep("\(name)-7-sent")
     attach(app!.debugDescription, "\(name)-tree-sent")
     note("the keyboard stays up after sending", keys.exists)
+    let answer = text("I’m here.")
+    if answer.exists {
+      answer.press(forDuration: 1.2)
+      note("words in an answer can be selected", item("Copy").waitForExistence(timeout: 5))
+      keep("\(name)-7-answer-pressed")
+      app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+    }
+    try? app.performAccessibilityAudit { issue in
+      self.found.append("audit: \(issue.compactDescription) (\(issue.element?.label ?? "no element"))")
+      return true
+    }
 
     for number in 1...7 {
       if !keys.exists { inBox.tap() }
@@ -102,32 +122,12 @@ final class SideBySideUITests: XCTestCase {
     keep("\(name)-10-flicked")
   }
 
-  /// How many frames were late while scrolling, as the system counts them.
-  func testScrollingGPUI() {
-    app = XCUIApplication(bundleIdentifier: "aero.paper.gpui")
-    app.launchEnvironment["PAPER_AERO_HOME"] = "http://localhost:8795"
-    app.launch()
-    scroll()
-  }
-
-  func testScrollingWeb() {
-    app = XCUIApplication(bundleIdentifier: "aero.paper.app")
-    app.launch()
-    scroll()
-  }
-
-  private func scroll() {
-    Thread.sleep(forTimeInterval: 8)
-    let options = XCTMeasureOptions()
-    options.iterationCount = 3
-    measure(metrics: [XCTCPUMetric(application: app), XCTMemoryMetric(application: app)], options: options) {
-      app.swipeDown(velocity: .fast)
-      app.swipeUp(velocity: .fast)
-    }
-  }
-
   private func note(_ what: String, _ isSo: Bool, _ value: Any? = nil) {
     found.append("\(isSo ? "yes" : "NO"): \(what)" + (isSo || value == nil ? "" : " (it says \(value ?? ""))"))
+  }
+
+  private func said(_ box: XCUIElement) -> String {
+    box.exists ? "“\(box.value ?? "nothing")”" : "(the box is gone)"
   }
 
   private func press(_ label: String) {

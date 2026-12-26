@@ -41,10 +41,9 @@ use objc2_ui_kit::{
 use objc2_ui_kit::{
     UICornerConfiguration, UICornerRadius, UIEvent, UIGestureRecognizer,
     UIGestureRecognizerDelegate, UIPanGestureRecognizer, UIRectCorner, UIRectEdge, UIScreen,
-    UIScreenEdgePanGestureRecognizer, UIScrollTypeMask, UITextInteraction,
-    UITextInteractionDelegate, UITextInteractionMode, UITouch, UITraitCollection,
-    UITraitEnvironment, UIUserInterfaceLayoutDirection, UIUserInterfaceStyle, UIView,
-    UIViewAutoresizing, UIViewController, UIWindow, UIWindowScene,
+    UIScreenEdgePanGestureRecognizer, UIScrollTypeMask, UITextInteraction, UITextInteractionMode,
+    UITouch, UITraitCollection, UITraitEnvironment, UIUserInterfaceLayoutDirection,
+    UIUserInterfaceStyle, UIView, UIViewAutoresizing, UIViewController, UIWindow, UIWindowScene,
 };
 use parking_lot::Mutex;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, UiKitDisplayHandle, UiKitWindowHandle};
@@ -146,16 +145,6 @@ define_class!(
     struct MetalView;
 
     unsafe impl NSObjectProtocol for MetalView {}
-
-    // Paper Aero: UIKit's own caret, selection handles, loupe and edit menu, over the focused text.
-    unsafe impl UITextInteractionDelegate for MetalView {
-        #[unsafe(method(interactionShouldBegin:atPoint:))]
-        fn interaction_should_begin(&self, _interaction: &UITextInteraction, point: CGPoint) -> bool {
-            self.ivars()
-                .with_window(|window| window.is_in_focused_text(point))
-                .unwrap_or(false)
-        }
-    }
 
     impl MetalView {
         #[unsafe(method(layerClass))]
@@ -424,16 +413,16 @@ impl IosWindow {
         // so iOS actually routes keyboard text to us.
         let text_input_frame = CGRect::new(CGPoint::ZERO, CGSize::new(1.0, 1.0));
         let text_input_view = TextInputView::new(text_input_frame, main_thread);
-        text_input_view.setAlpha(0.01);
+        // Paper Aero: it lies over the focused text (see `cover_focused_text`), because UIKit draws
+        // the caret and the selection in the view that has the interaction. It has nothing of its own to show.
         text_input_view.setUserInteractionEnabled(true);
         view.addSubview(&text_input_view);
 
         let interaction =
             UITextInteraction::textInteractionForMode(UITextInteractionMode::Editable, main_thread);
-        interaction.setDelegate(Some(ProtocolObject::from_ref(&*view)));
         // SAFETY: `TextInputView` implements UITextInput.
         unsafe { interaction.setTextInput(Some(&text_input_view)) };
-        view.addInteraction(ProtocolObject::from_ref(&*interaction));
+        text_input_view.addInteraction(ProtocolObject::from_ref(&*interaction));
 
         let state = IosWindowState {
             platform: Rc::downgrade(platform),
@@ -731,16 +720,6 @@ impl IosWindowState {
             self.keyboard_dismiss_touch.set(None);
         }
         self.notify_insets_changed();
-    }
-
-    fn is_in_focused_text(&self, point: CGPoint) -> bool {
-        self.text_input_view.isFirstResponder()
-            && self
-                .with_input_handler(|handler| handler.element_bounds())
-                .flatten()
-                .is_some_and(|bounds| {
-                    bounds.contains(&Point::new(px(point.x as f32), px(point.y as f32)))
-                })
     }
 
     pub fn show_keyboard(&self) {

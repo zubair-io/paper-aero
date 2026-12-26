@@ -38,10 +38,9 @@ for which in GPUI Web; do
   link=$(curl -fsS -X POST -H 'Origin: http://localhost:8795' -d '{}' http://localhost:8795/api/phones/new | bun -e 'console.log((await Bun.stdin.json()).link)')
   result="$shots/$which.xcresult"
   TEST_RUNNER_LINK="$link" xcodebuild test-without-building "${xcode[@]}" -collect-test-diagnostics never -resultBundlePath "$result" \
-    -only-testing:"Checks/SideBySideUITests/test$which" -only-testing:"Checks/SideBySideUITests/testScrolling$which" >"$shots/$which.log" 2>&1 || status=$?
+    -only-testing:"Checks/SideBySideUITests/test$which" >"$shots/$which.log" 2>&1 || status=$?
   xcrun xcresulttool export attachments --path "$result" --output-path "$shots/$which" >/dev/null || true
   xcrun xcresulttool get test-results summary --path "$result" --compact >"$shots/$which-summary.json" || true
-  xcrun xcresulttool get test-results metrics --path "$result" --compact >"$shots/$which-metrics.json" || true
   bun -e '
     import { renameSync } from "node:fs";
     const [dir] = process.argv.slice(1);

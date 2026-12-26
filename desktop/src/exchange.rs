@@ -8,7 +8,7 @@ use crate::prose;
 use crate::theme::{LIGHT, MONO, Theme};
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FontWeight, Role,
-    SharedString, Window, div, prelude::*, px,
+    SharedString, Window, div, prelude::*, px, text,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -310,7 +310,12 @@ impl<'a> Draw<'a> {
                     .child(SharedString::from(file.name.clone()))
             }))
             .when(!shown.is_empty(), |bubble| {
-                bubble.child(div().text_size(px(17.0)).line_height(px(26.0)).child(shown))
+                bubble.child(
+                    div()
+                        .text_size(px(17.0))
+                        .line_height(px(26.0))
+                        .child(text!(id = format!("{id}-words"), shown)),
+                )
             })
             .when(long, |bubble| {
                 bubble.child(

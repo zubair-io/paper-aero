@@ -200,6 +200,7 @@ define_class!(
         #[unsafe(method(reconcileTextInput))]
         fn reconcile_text_input(&self) {
             self.ivars().update_pending.set(false);
+            self.cover_focused_text();
             let eligible = self.ivars().keyboard_desired.get()
                 && self.with_handler(|handler| {
                     if !handler.query_accepts_focused_text_input() { return false; }
@@ -590,6 +591,25 @@ impl TextInputView {
             }
         });
         self.ivars().native_edit.set(previous);
+    }
+
+    /// Puts the text input view over the focused text, and out of the way without one.
+    fn cover_focused_text(&self) {
+        let bounds = self
+            .with_handler(|handler| handler.element_bounds())
+            .flatten();
+        let frame = bounds.map_or(
+            CGRect::new(CGPoint::ZERO, CGSize::new(1.0, 1.0)),
+            |bounds| {
+                CGRect::new(
+                    CGPoint::new(bounds.origin.x.into(), bounds.origin.y.into()),
+                    CGSize::new(bounds.size.width.into(), bounds.size.height.into()),
+                )
+            },
+        );
+        if self.frame() != frame {
+            self.setFrame(frame);
+        }
     }
 
     fn offers(&self, action: Sel) -> bool {

@@ -16,6 +16,7 @@ use gpui::{
     AnyElement, App, Bounds, BoxShadow, Context, Entity, EventEmitter, Focusable, FollowMode,
     FontWeight, IntoElement, KeyBinding, ListAlignment, ListState, ParentElement, Pixels, Render,
     Role, SharedString, Styled, Subscription, Window, actions, canvas, div, list, prelude::*, px,
+    text,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -116,8 +117,11 @@ impl Chat {
         let client = Client::new(access.clone());
         let exchange = cx.new(|_| Exchange::new(client.clone(), conversation.clone()));
         let composer = cx.new(|cx| Composer::new(&exchange, MAIN.into(), "Message Paper Aero", cx));
-        let focus = composer.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
+        // On a phone that would bring up the keyboard over the conversation.
+        if !cfg!(target_os = "ios") {
+            let focus = composer.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        }
         let picker = cx.new(|cx| ModelPicker::new(client.clone(), window, cx));
         let picking = cx.subscribe_in(&picker, window, |chat, _, go: &Go, window, cx| {
             chat.go(go.clone(), window, cx)
@@ -354,6 +358,7 @@ impl Chat {
     pub fn take_keyboard(&self, window: &mut Window, cx: &mut App) {
         let focus = match &self.page {
             Some(page) => page.focus.clone(),
+            None if cfg!(target_os = "ios") => return window.blur(cx),
             None => self.composer.read(cx).focus_handle(cx),
         };
         window.focus(&focus, cx);
@@ -657,7 +662,7 @@ impl Chat {
                     .text_size(px(40.0))
                     .line_height(px(44.0))
                     .text_color(self.theme.ink_2)
-                    .child("What are we making?"),
+                    .child(text!("What are we making?")),
             )
             .into_any_element()
     }
@@ -719,7 +724,12 @@ impl Chat {
                     .flex()
                     .items_baseline()
                     .gap(px(16.0))
-                    .child(title.aria_level(1).child("Paper Aero"))
+                    .child(
+                        title
+                            .aria_level(1)
+                            .aria_label("Paper Aero")
+                            .child("Paper Aero"),
+                    )
                     .when_some(self.status_words(), |bar, status| {
                         bar.child(
                             div()

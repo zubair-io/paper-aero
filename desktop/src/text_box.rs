@@ -437,6 +437,9 @@ impl Render for TextBox {
                 (false, false) => Role::TextInput,
             })
             .aria_label(self.name.clone().unwrap_or(self.placeholder.clone()))
+            .when(!self.hidden, |text_box| {
+                text_box.aria_value(self.editing.text.clone())
+            })
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)
