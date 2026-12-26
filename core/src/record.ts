@@ -1,4 +1,5 @@
 import { accessSync, chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync, type Stats } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { ask, AS_THEY_ARE, git, ignoredIn, keep, NOBODY, readEntry, treeOf, type Entry } from './git.ts';
 import type { Merged } from './project.ts';
@@ -146,7 +147,10 @@ export class FolderRecord {
         await this.layOut(commit, placed, stage);
         if (!this.write(gone, placed, stage)) return { went: 'moved' };
       } catch (error) {
-        if (error instanceof HalfDone) return { went: 'blocked', why: `something stopped it halfway, and these couldn’t be put back as they were: ${error.paths.join(', ')}. Look at them before you go on.${error.kept ? ` How they were is in ${error.kept}.` : ''}` };
+        if (error instanceof HalfDone) {
+          const kept = error.kept?.replace(homedir(), '~');
+          return { went: 'half', why: `These couldn’t be put back, so look at them before you go on: ${error.paths.join(', ')}.${kept ? ` How they were before is on the computer with that folder, in ${kept}.` : ''}` };
+        }
         const code = (error as NodeJS.ErrnoException).code;
         if (!code) throw error;
         return { went: 'blocked', why: code === 'EACCES' || code === 'EPERM' || code === 'EROFS' ? 'a file or folder there may not be changed.' : `the computer said ${code}.` };

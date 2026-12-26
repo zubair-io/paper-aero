@@ -37,7 +37,7 @@ export interface Pack {
   bundle: string;
 }
 
-export type Merged = { went: 'in'; commit: string } | { went: 'moved' } | { went: 'blocked'; why: string };
+export type Merged = { went: 'in'; commit: string } | { went: 'moved' } | { went: 'blocked' | 'half'; why: string };
 
 const MOST_FILE = 10_000_000;
 const MOST_PACKED = 10_000_000;

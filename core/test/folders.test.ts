@@ -246,9 +246,10 @@ describe.skipIf(!canShut())('working in a folder without git', () => {
     const { said, blocked } = await one.yes(ask!.input);
     sent.isReached = isReached;
     expect(blocked).toBe(true);
-    expect(said).toContain('Read me.md');
+    expect(said).toContain('look at them before you go on: Read me.md.');
+    expect(said).not.toContain('Nothing was changed');
     expect([readFileSync(join(at, 'Read me.md'), 'utf8'), readFileSync(join(at, 'b.md'), 'utf8')]).toEqual(['Mine.\n', 'Mine too.\n']);
-    const kept = /How they were is in (.+?)\.(\s|$)/.exec(said)![1]!;
+    const kept = /in ([^ ]+)\.$/.exec(said)![1]!.replace('~', homedir());
     expect(kept).toStartWith(realpathSync(copies));
     expect(readFileSync(join(kept, 'Read me.md'), 'utf8')).toStartWith('# Lab');
   });

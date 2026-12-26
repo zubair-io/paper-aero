@@ -405,7 +405,8 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
         const merged = await copy.merge({ commit, base, branch });
         if (merged.went === 'in') await clear(worker, copy, commit);
         if (merged.went === 'in') return { said: `It’s in ${project.name}${branch && `, on ${branch}`}${project.record ? '' : `, as ${commit.slice(0, 8)}`}.` };
-        if (merged.went === 'blocked') return { said: `Nothing was changed. Git wouldn’t put it in: ${merged.why}`, blocked: true };
+        if (merged.went === 'half') return { said: `Something stopped it halfway, and not all of it could be undone. ${merged.why}`, blocked: true };
+        if (merged.went === 'blocked') return { said: `Nothing was changed. ${project.record ? 'It couldn’t go in' : 'Git wouldn’t put it in'}: ${merged.why}`, blocked: true };
         const clashes = await copy.catchUp();
         return {
           said: `${project.name} changed since I asked, so nothing went in yet. I’m bringing my work up to date and will ask again.`,
