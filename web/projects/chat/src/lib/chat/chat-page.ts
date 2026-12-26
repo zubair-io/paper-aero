@@ -93,11 +93,12 @@ const PAGES: Readonly<Record<string, string>> = {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class: 'paper-aero',
-    '[class.beside]': 'beside()',
-    '[class.along]': 'along()',
+    '[class.beside]': 'hasRoomBeside()',
+    '[class.along]': 'hasRoomAlong()',
+    '[class.full]': 'full()',
     '[class.talk]': "overlay() === 'talk'",
     '[class.carrying]': "talking() && overlay() !== 'talk'",
-    '[class.minding]': "overlay() === 'mind' && !along()",
+    '[class.minding]': 'minding()',
     '[attr.role]': "places.host.at === '/' ? 'main' : null",
   },
 })
@@ -114,6 +115,8 @@ export class PaperAero {
   readonly opened = output<string | null>();
   /** Words typed elsewhere in the app, put in the box for the person to send. A draft that's there stays below them. */
   readonly words = input<string | null>(null);
+  /** The open page takes the whole width, also where it has room beside the conversation. */
+  readonly full = input(false);
   /** The words are in the box, so the app can let go of them. */
   readonly tookWords = output<void>();
 
@@ -161,14 +164,23 @@ export class PaperAero {
     return Object.hasOwn(PAGES, page) ? page : null;
   });
   private readonly width = signal(0);
-  protected readonly beside = computed(() => this.overlay() === 'work' && this.width() >= ROOM_FOR_TWO);
-  /** The panel next to the conversation, which you can go on using. */
-  protected readonly along = computed(() => {
+  /** These two set how wide the conversation is, so a page that covers it for a while doesn't move it. */
+  protected readonly hasRoomBeside = computed(
+    () => this.overlay() === 'work' && this.width() >= ROOM_FOR_TWO,
+  );
+  protected readonly hasRoomAlong = computed(() => {
     const page = this.overlay();
     return (
       (page === 'mind' && this.width() >= ROOM_FOR_TWO) || (page === 'talk' && this.width() >= ROOM_FOR_TALK)
     );
   });
+  protected readonly beside = computed(() => this.hasRoomBeside() && !this.full());
+  /** The panel next to the conversation, which you can go on using. */
+  protected readonly along = computed(() => this.hasRoomAlong() && !this.full());
+  /** In mind as a sheet, with the box in view below it. */
+  protected readonly minding = computed(
+    () => this.overlay() === 'mind' && !this.hasRoomAlong() && !this.full(),
+  );
   /** A talk goes on under the pages you open from it. */
   protected readonly talking = signal(false);
   private before: string | null = null;

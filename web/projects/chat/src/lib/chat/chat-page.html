@@ -1,5 +1,5 @@
 <div class="chat">
-  @if (beside()) {
+  @if (hasRoomBeside()) {
     <h2>Chat</h2>
   }
   <nav aria-label="Paper Aero" [inert]="overlay() !== null && !along()">
@@ -78,7 +78,7 @@
       }
     </div>
   </section>
-  <footer [inert]="overlay() !== null && overlay() !== 'mind' && !along()">
+  <footer [inert]="overlay() !== null && !minding() && !along()">
     @if (!atEnd()) {
       <button type="button" class="latest" (click)="toEnd()">Latest</button>
     }
@@ -128,7 +128,7 @@
   }
   @case ('mind') {
     @defer (on immediate) {
-      <aero-mind-panel />
+      <aero-mind-panel [class.full]="full()" />
     }
   }
   @case ('notes') {

@@ -212,7 +212,7 @@ aero-talk {
   .chat {
     width: calc(100% - var(--side));
   }
-  aero-mind-panel {
+  aero-mind-panel:not(.full) {
     left: auto;
     width: var(--side);
   }
@@ -229,9 +229,6 @@ aero-talk {
     width: var(--side);
     border-right: 1px solid var(--transit-line);
   }
-  aero-work {
-    left: var(--side);
-  }
   nav,
   footer {
     display: none;
@@ -244,6 +241,9 @@ aero-talk {
   section {
     padding-top: 0;
   }
+}
+:host(.beside:not(.full)) aero-work {
+  left: var(--side);
 }
 @container aero (min-width: 900px) {
   .chat,

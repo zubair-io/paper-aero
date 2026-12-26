@@ -97,7 +97,7 @@ li a {
   font: 700 16px / 44px var(--transit-sans-family);
   text-decoration: none;
 }
-@container aero (min-width: 1100px) {
+@mixin whole {
   .scrim {
     display: none;
   }
@@ -113,6 +113,19 @@ li a {
     margin-right: 0;
   }
   .sheet {
-    padding: calc(env(safe-area-inset-top) + 56px) 44px 48px;
+    max-width: var(--column);
+    margin: 0 auto;
+    padding-top: calc(env(safe-area-inset-top) + 56px);
+    padding-bottom: 48px;
+  }
+}
+:host(.full) {
+  @include whole;
+}
+@container aero (min-width: 1100px) {
+  @include whole;
+
+  .sheet {
+    padding-inline: 44px;
   }
 }
