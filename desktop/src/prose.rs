@@ -2,7 +2,7 @@
 use crate::markdown::{Block, Mark, Text, parse};
 use crate::theme::{MONO, Theme};
 use gpui::{
-    AnyElement, App, FontStyle, FontWeight, HighlightStyle, InteractiveText, SharedString,
+    AnyElement, App, FontStyle, FontWeight, HighlightStyle, InteractiveText, Role, SharedString,
     StrikethroughStyle, StyledText, UnderlineStyle, div, prelude::*, px,
 };
 
@@ -118,18 +118,25 @@ pub fn rich(theme: &Theme, key: String, text: Text) -> AnyElement {
             _ => None,
         })
         .collect();
+    // Styled text says nothing to VoiceOver and the like by itself.
+    let words = div()
+        .id(SharedString::from(format!("{key}-words")))
+        .role(Role::Label)
+        .aria_label(text.text.clone());
     let styled = StyledText::new(text.text).with_highlights(highlights);
     if links.is_empty() {
-        return styled.into_any_element();
+        return words.child(styled).into_any_element();
     }
     let ranges = links.iter().map(|(range, _)| range.clone()).collect();
-    InteractiveText::new(SharedString::from(key), styled)
-        .on_click(ranges, move |index, _, cx: &mut App| {
+    let linked = InteractiveText::new(SharedString::from(key), styled).on_click(
+        ranges,
+        move |index, _, cx: &mut App| {
             if let Some((_, url)) = links.get(index)
                 && (url.starts_with("https://") || url.starts_with("http://"))
             {
                 cx.open_url(url);
             }
-        })
-        .into_any_element()
+        },
+    );
+    words.child(linked).into_any_element()
 }

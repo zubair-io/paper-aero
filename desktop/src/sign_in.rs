@@ -5,7 +5,7 @@
 //! whole of it.
 use crate::access::{self, Given, Key, Trouble, Wait, ask, read};
 use crate::home::encoded;
-use crate::homes::{Home, Paths, is_here};
+use crate::homes::{DEVICE, Home, Paths, is_here};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde::Deserialize;
@@ -15,7 +15,8 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 use ureq::http::{Request, Uri};
 
-const LINK: &str = "paperaero://pair?";
+/// How a link that lets something in begins, and a home's answer to an app that the system opens by its links.
+pub const LINK: &str = "paperaero://pair?";
 
 /// What someone typed or pasted to say where their Paper Aero is.
 #[derive(Debug, PartialEq)]
@@ -243,8 +244,34 @@ pub struct Approval<T> {
     pub page: String,
     state: String,
     proof: String,
-    listener: TcpListener,
+    back: Back,
     until: Instant,
+}
+
+/// How the browser gets back here.
+enum Back {
+    /// It visits this computer, where the app listens.
+    Visit(TcpListener),
+    /// It opens a link. iOS stops an app that is out of sight, so nothing would be listening.
+    Link,
+}
+
+impl Back {
+    fn new() -> io::Result<Self> {
+        if cfg!(target_os = "ios") {
+            return Ok(Self::Link);
+        }
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        listener.set_nonblocking(true)?;
+        Ok(Self::Visit(listener))
+    }
+
+    fn address(&self) -> io::Result<String> {
+        match self {
+            Self::Visit(listener) => Ok(format!("http://{}/pair", listener.local_addr()?)),
+            Self::Link => Ok(LINK.trim_end_matches('?').into()),
+        }
+    }
 }
 
 type Then<T> = Box<dyn Fn(&Home, &str, &str) -> Result<T, String> + Send + Sync>;
@@ -262,9 +289,13 @@ const LONGEST: Duration = Duration::from_secs(15 * 60);
 impl Approval<Key> {
     /// Lets this app in.
     pub fn start(home: &Home) -> io::Result<Self> {
-        Self::start_for(home, &this_device(), "", |home, code, proof| {
-            trade(&access::agent(None), home, code, Some(proof))
-        })
+        Self::start_for(
+            home,
+            &this_device(),
+            "",
+            Back::new()?,
+            |home, code, proof| trade(&access::agent(None), home, code, Some(proof)),
+        )
     }
 }
 
@@ -275,13 +306,14 @@ impl<T> Approval<T> {
         name: &str,
         then: impl Fn(&Home, &str, &str) -> Result<T, String> + Send + Sync + 'static,
     ) -> io::Result<Self> {
-        Self::start_for(home, name, "&for=projects", then)
+        Self::start_for(home, name, "&for=projects", Back::new()?, then)
     }
 
     fn start_for(
         home: &Home,
         name: &str,
         purpose: &str,
+        back: Back,
         then: impl Fn(&Home, &str, &str) -> Result<T, String> + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let connect = home
@@ -289,9 +321,6 @@ impl<T> Approval<T> {
             .connect
             .as_deref()
             .ok_or(io::ErrorKind::NotFound)?;
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        listener.set_nonblocking(true)?;
-        let back = format!("http://{}/pair", listener.local_addr()?);
         let secret = || {
             format!(
                 "{}{}",
@@ -305,7 +334,7 @@ impl<T> Approval<T> {
             "{}?name={}&state={state}&challenge={challenge}&back={}{purpose}",
             home.url(connect),
             encoded(name),
-            encoded(&back)
+            encoded(&back.address()?)
         );
         Ok(Self {
             home: home.clone(),
@@ -313,7 +342,7 @@ impl<T> Approval<T> {
             page,
             state,
             proof,
-            listener,
+            back,
             until: Instant::now() + LONGEST,
         })
     }
@@ -322,12 +351,39 @@ impl<T> Approval<T> {
         self.home.host()
     }
 
+    pub fn home(&self) -> &Home {
+        &self.home
+    }
+
+    /// Whether a link is the answer to this one.
+    pub fn expects(&self, link: &str) -> bool {
+        (link.strip_prefix(LINK)).is_some_and(|query| self.is_mine(query))
+    }
+
+    /// What the answer in a link comes to.
+    pub fn read(&self, link: &str) -> Result<T, String> {
+        self.trade(link.strip_prefix(LINK).unwrap_or_default())
+    }
+
+    fn is_mine(&self, query: &str) -> bool {
+        part_of(query, "state").as_ref() == Some(&self.state)
+    }
+
+    fn trade(&self, query: &str) -> Result<T, String> {
+        match part_of(query, "code") {
+            Some(code) => (self.then)(&self.home, &code, &self.proof),
+            None => Err(format!("This {DEVICE} wasn’t let in.")),
+        }
+    }
+
     /// Hears whether the browser came back. It may open connections it then says nothing on.
     pub fn check(&self) -> Standing<T> {
-        while let Ok((stream, _)) = self.listener.accept() {
-            match self.hear(stream) {
-                Ok(Standing::Waiting) | Err(_) => {}
-                Ok(over) => return over,
+        if let Back::Visit(listener) = &self.back {
+            while let Ok((stream, _)) = listener.accept() {
+                match self.hear(stream) {
+                    Ok(Standing::Waiting) | Err(_) => {}
+                    Ok(over) => return over,
+                }
             }
         }
         match Instant::now() < self.until {
@@ -351,15 +407,12 @@ impl<T> Approval<T> {
         let query = first
             .strip_prefix("GET /pair?")
             .and_then(|rest| rest.split(' ').next())
-            .filter(|query| part_of(query, "state").as_ref() == Some(&self.state));
+            .filter(|query| self.is_mine(query));
         let Some(query) = query else {
             say(&mut stream, "404 Not Found", "There’s nothing here.")?;
             return Ok(Standing::Waiting);
         };
-        let got = match part_of(query, "code") {
-            Some(code) => (self.then)(&self.home, &code, &self.proof),
-            None => Err("This computer wasn’t let in.".into()),
-        };
+        let got = self.trade(query);
         // The sign-in stands even if the browser has gone.
         let _ = match &got {
             Ok(_) => say(&mut stream, "200 OK", "That worked. Go back to Paper Aero."),
@@ -511,6 +564,35 @@ mod tests {
         assert_eq!(
             standing,
             Standing::Over("This computer wasn’t let in.".into())
+        );
+    }
+
+    #[test]
+    fn a_link_brings_the_answer_where_nothing_can_listen() {
+        let mut home = Home::at("https://home.example");
+        home.paths.connect = Some("/let-in".into());
+        let approval = Approval::start_for(&home, "iPhone", "", Back::Link, |home, code, proof| {
+            Ok((home.clone(), code.to_string(), proof.to_string()))
+        })
+        .unwrap();
+        let query = approval.page.split_once('?').unwrap().1;
+        assert_eq!(part_of(query, "back").as_deref(), Some("paperaero://pair"));
+        assert_eq!(approval.check(), Standing::Waiting);
+        let state = part_of(query, "state").unwrap();
+        // Whatever address the link names, the code only goes to the home that was asked.
+        let link = format!("{LINK}home=https://other.example&code=a%20b&state={state}");
+        assert!(approval.expects(&link));
+        assert!(!approval.expects(&format!(
+            "{LINK}home=https://home.example&code=a&state=other"
+        )));
+        let (at, code, proof) = approval.read(&link).unwrap();
+        assert_eq!((at, code), (home, "a b".into()));
+        let challenge = BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(proof));
+        assert_eq!(part_of(query, "challenge"), Some(challenge));
+        assert!(
+            approval
+                .read(&format!("{LINK}error=denied&state={state}"))
+                .is_err()
         );
     }
 

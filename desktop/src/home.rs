@@ -1,6 +1,6 @@
 //! The home Paper Aero talks to: the core's HTTP API, the same one the web app uses.
 use crate::access::{self, Access, Trouble, Wait};
-use crate::homes::Home;
+use crate::homes::{DEVICE, Home};
 use crate::sign_in;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -345,7 +345,11 @@ impl Client {
 
 type Answer = ureq::http::Response<ureq::Body>;
 
-const SIGNED_OUT: &str = "This computer is signed out.";
+const SIGNED_OUT: &str = if cfg!(target_os = "ios") {
+    "This device is signed out."
+} else {
+    "This computer is signed out."
+};
 
 /// Messages from before the ones this app has.
 #[derive(Debug, Deserialize)]
@@ -409,7 +413,7 @@ pub fn time_zone() -> String {
 
 fn refusal(trouble: Trouble, what: &str) -> String {
     match trouble {
-        Trouble::SignedOut => format!("{what}: this computer is signed out."),
+        Trouble::SignedOut => format!("{what}: this {DEVICE} is signed out."),
         Trouble::Refused(409, _) => {
             "That question has changed or was answered already.".to_string()
         }

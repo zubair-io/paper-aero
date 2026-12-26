@@ -28,3 +28,14 @@ You need Xcode 26 or later. Put your team in `Signing.local.xcconfig` (see [Sign
 ```bash
 (cd ../web && bun install && bun run build) && ./check.sh   # unit tests, and a conversation in the simulator with a real home
 ```
+
+## The GPUI Chat
+
+An experiment, off unless you ask for it: Chat drawn by the [desktop app](../desktop) instead of the web page. There are two steps, so a normal build needs no Rust and stays the size it was.
+
+1. Put `GPUI_CHAT = YES` in `Signing.local.xcconfig` and build. This needs [rustup](https://rustup.rs), and the first build takes several minutes.
+2. On the phone, turn on **Settings › Apps › Paper Aero › GPUI Chat**. Close Paper Aero and open it again. Turning it off brings the web screens back, with the sign-in they had.
+
+It signs in by itself, as a device of its own, because some homes change a device's key each time it is used. It can't pick files, select part of an answer or talk yet, and VoiceOver doesn't say that its box takes text. GPUI's own iPhone support has no text selection or accessibility, so [a changed copy](../desktop/third_party/gpui_platform_ios/CHANGES.md) adds them.
+
+`GPUI_CHAT=YES ./check.sh` turns the switch on and off in the simulator and has a conversation in between.
