@@ -171,7 +171,8 @@ async function page(folder: string, path: string, known: string | null): Promise
   const hashed = isAsset && /-[A-Z0-9]{8}\.\w+$/.test(wanted);
   const etag = `"${file.size.toString(36)}-${file.lastModified.toString(36)}"`;
   const headers = { ...SAFETY_HEADERS, etag, 'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache' };
-  return known === etag ? new Response(null, { status: 304, headers }) : new Response(file, { headers });
+  // A proxy that compresses the file marks its version as weak.
+  return known?.replace(/^W\//, '') === etag ? new Response(null, { status: 304, headers }) : new Response(file, { headers });
 }
 
 function refusal(error: string, status: number): Response {

@@ -136,6 +136,7 @@ async function check(name, act) {
     const etag = (await phoneContext.request.get(url)).headers()['etag'];
     const again = (known) => phoneContext.request.get(url, { headers: { 'if-none-match': known } });
     assert.equal((await again(etag)).status(), 304);
+    assert.equal((await again(`W/${etag}`)).status(), 304, 'also after a proxy compressed it');
     assert.equal((await again('"older"')).status(), 200);
   });
 

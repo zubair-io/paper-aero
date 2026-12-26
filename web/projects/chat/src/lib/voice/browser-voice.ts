@@ -18,7 +18,8 @@ export interface BrowserVoiceFiles {
   /**
    * Where the app serves the speech runtimes: `/voice/`. It copies them there from `onnxruntime-web/dist`
    * and `phonon-tts/wasm`, as in the standalone app's `angular.json`.
-   * Send them with an `ETag` and answer `If-None-Match`, or every talk downloads 32 MB again.
+   * Send them with an `ETag` and answer `If-None-Match`, also with the `W/` that a compressing
+   * proxy puts before it, or every talk downloads 32 MB again.
    */
   runtime: string;
   /** Where the server hands out the speech models: `/api/voice/models/` */
