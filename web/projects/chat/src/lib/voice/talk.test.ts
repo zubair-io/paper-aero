@@ -404,7 +404,7 @@ describe('Paused', () => {
     });
     answer('q1', 'The 9:10 goes direct. The 9:40 changes at York. Both are on time.', true);
     expect(voice.queue).toEqual([]);
-    expect(talk.now).toMatchObject({ saying: 'The 9:40 changes at York.', after: 'Both are on time.' });
+    expect(talk.now).toMatchObject({ saying: 'The 9:40 changes at York.' });
     talk.goOn();
     expect(voice.queue).toEqual(['The 9:40 changes at York.', 'Both are on time.']);
     expect(talk.now).toMatchObject({ mood: 'speaking', isPaused: false });
@@ -503,4 +503,83 @@ test('muting reaches the microphone, leaves the voice alone, and is over with th
   expect(talk.now).toMatchObject({ mood: 'speaking', isMuted: true });
   talk.end();
   expect(talk.now.isMuted).toBe(false);
+});
+
+describe('what the chat shows of a talk', () => {
+  test('shows your words while you say them, until the chat has them', async () => {
+    const { voice, talk } = setUp();
+    await talk.begin();
+    voice.events.speechStarted();
+    voice.events.speechHeld();
+    voice.events.hearing('Where should the');
+    expect(talk.now.yours).toEqual({ text: 'Where should the', isDone: false });
+    voice.events.heard('Where should the lemon tree stand?');
+    expect(talk.now.yours).toEqual({ text: 'Where should the lemon tree stand?', isDone: true });
+    await Bun.sleep(0);
+    expect(talk.now.yours).toBeNull();
+  });
+
+  test('never shows its own voice, an "mm" or noise as your words', async () => {
+    const { voice, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('What trains go to Leeds?');
+    answer('q1', 'The 9:10 goes direct. ');
+    voice.events.speechStarted();
+    voice.events.speechHeld();
+    voice.events.hearing('the 9:10 goes');
+    expect(talk.now.yours).toBeNull();
+    voice.events.hearing('Mm-hmm');
+    expect(talk.now.yours).toBeNull();
+    voice.events.hearing('Wait, what');
+    expect(talk.now.yours).not.toBeNull();
+    voice.events.heard('');
+    expect(talk.now.yours).toBeNull();
+  });
+
+  test('knows which sentences it has started on, and keeps that when it is cut off', async () => {
+    const { voice, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('What trains go to Leeds?');
+    answer('q1', 'The 9:10 goes direct. The 9:40 changes at York.', true);
+    expect(talk.now.read['a-q1']).toEqual({ begun: ['The 9:10 goes direct.'], state: 'reading' });
+    talk.pause();
+    talk.goOn();
+    expect(talk.now.read['a-q1']!.begun).toEqual(['The 9:10 goes direct.']);
+    voice.events.speechHeld();
+    voice.events.heard('And back?');
+    await Bun.sleep(0);
+    expect(talk.now.read['a-q1']).toEqual({ begun: ['The 9:10 goes direct.'], state: 'cut' });
+    answer('q2', 'At six. Or at eight.', true);
+    voice.finishOne();
+    expect(talk.now.read['a-q2']).toEqual({ begun: ['At six.', 'Or at eight.'], state: 'reading' });
+    voice.finishOne();
+    expect(talk.now.read['a-q2']!.state).toBe('done');
+    talk.end();
+    expect(talk.now.read).toEqual({});
+  });
+
+  test('stops for something typed, and reads out the answer to that', async () => {
+    const { voice, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('What trains go to Leeds?');
+    answer('q1', 'The 9:10 goes direct. ');
+    talk.follow('typed');
+    expect(voice.queue).toEqual([]);
+    expect(talk.now.mood).toBe('thinking');
+    answer('q1', 'The 9:10 goes direct. The 9:40 changes at York.', true);
+    expect(voice.queue).toEqual([]);
+    answer('typed', 'Six pounds.', true);
+    expect(voice.queue).toEqual(['Six pounds.']);
+  });
+
+  test('shows a question about work and its answer, which the chat never gets', async () => {
+    const { sent, talk, say } = setUp({}, () => 'The report is half done.');
+    await talk.begin();
+    await say('How is it going?');
+    expect(sent).toEqual([]);
+    expect(talk.now).toMatchObject({
+      yours: { text: 'How is it going?', isDone: true },
+      told: 'The report is half done.',
+    });
+  });
 });

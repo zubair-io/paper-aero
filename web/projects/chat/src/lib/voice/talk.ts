@@ -40,6 +40,16 @@ interface Line {
   /** Where in the answer it ends, for the last sentence of each piece. Null for the others. */
   end: number | null;
   kind: 'answer' | 'aside' | 'news';
+  /** The answer it's from, when it can be read there too. */
+  message?: string;
+}
+
+/** How far the reading of an answer has come. */
+export interface Reading {
+  /** The sentences she has started on, in order. */
+  begun: readonly string[];
+  /** Cut off, the rest stays unheard. */
+  state: 'reading' | 'cut' | 'done';
 }
 
 /** How far into an answer, in characters of its text, the person had heard when they spoke over it. */
@@ -88,12 +98,14 @@ const FAILED = "That didn't work. The chat says why.";
 
 export interface TalkState {
   mood: Mood;
-  /** The last thing the person said. */
-  heard: string;
+  /** The person's words that aren't in the chat: being said, on their way there, or answered without it. */
+  yours: { text: string; isDone: boolean } | null;
+  /** The spoken answer to those last ones. */
+  told: string;
   /** What is being spoken now, or where it goes on when paused. */
   saying: string;
-  /** While paused, what comes after that, to read instead. */
-  after: string;
+  /** The answers read out in this talk, by message. */
+  read: Readonly<Record<string, Reading>>;
   loading: number | null;
   /** How much of the voice has arrived, while that is all it waits for. */
   voiceShare: number | null;
@@ -105,24 +117,27 @@ export interface TalkState {
   problem: string | null;
 }
 
+export const SILENT: TalkState = {
+  mood: 'off',
+  yours: null,
+  told: '',
+  saying: '',
+  read: {},
+  loading: null,
+  voiceShare: null,
+  speaksAs: '',
+  isMuted: false,
+  isPaused: false,
+  problem: null,
+};
+
 /**
  * One spoken conversation. It sends what it hears to the chat, speaks the answer a sentence at a time
  * as it's written, and stops when the person talks over it. What it heard then goes in as the next
  * message, which the chat treats as a correction of the answer still being written.
  */
 export class Talk {
-  private state: TalkState = {
-    mood: 'off',
-    heard: '',
-    saying: '',
-    after: '',
-    loading: null,
-    voiceShare: null,
-    speaksAs: '',
-    isMuted: false,
-    isPaused: false,
-    problem: null,
-  };
+  private state = SILENT;
   private question: string | null = null;
   /** From the end of their words until the answer starts. */
   private awaiting = false;
@@ -136,6 +151,7 @@ export class Talk {
   /** How much of the answer has been read out in full. */
   private heardUpTo = 0;
   private recent: string[] = [];
+  private started = new WeakSet<Line>();
   private lastSaid: Line | null = null;
   private interrupted = false;
   /** Between the start of a turn and its words. */
@@ -162,15 +178,7 @@ export class Talk {
   }
 
   async begin(): Promise<void> {
-    this.set({
-      mood: 'waking',
-      loading: null,
-      voiceShare: null,
-      speaksAs: '',
-      isMuted: false,
-      isPaused: false,
-      problem: null,
-    });
+    this.set({ ...SILENT, mood: 'waking' });
     const events: VoiceEvents = {
       loading: (share) => this.set({ loading: share }),
       voiceArriving: (voiceShare) => {
@@ -181,6 +189,7 @@ export class Talk {
       speechStarted: () => this.speechStarted(),
       speechHeld: () => this.speechHeld(),
       speechPassed: () => this.resume(),
+      hearing: (text) => this.hearing(text),
       heard: (text) => void this.heard(text),
       said: (sentence) => this.said(sentence),
       quiet: () => this.quiet(),
@@ -221,7 +230,7 @@ export class Talk {
   goOn(): void {
     if (!this.state.isPaused) return;
     this.held = this.held.filter(({ kind }) => kind !== 'aside');
-    this.set({ isPaused: false, after: '' });
+    this.set({ isPaused: false });
     if (this.state.mood !== 'hearing') this.carryOn();
   }
 
@@ -233,15 +242,17 @@ export class Talk {
     this.falseStarts = 0;
     this.interrupted = false;
     this.isHearing = false;
-    this.set({
-      mood: 'off',
-      heard: '',
-      saying: '',
-      after: '',
-      isMuted: false,
-      isPaused: false,
-      problem: null,
-    });
+    this.set(SILENT);
+  }
+
+  /** Something was typed instead. That comes first now, and its answer is read out too. */
+  follow(question: string): void {
+    if (this.state.mood === 'off' || this.isWaking) return;
+    this.makeWay();
+    this.set({ mood: this.state.mood === 'hearing' ? 'hearing' : 'thinking', saying: '' });
+    this.startWaiting();
+    this.expect(question);
+    this.keepCompany();
   }
 
   /** Call whenever the conversation changes, so new words of the answer get spoken. */
@@ -252,13 +263,20 @@ export class Talk {
     const { said, upTo } = reply.failed
       ? { said: [FAILED], upTo: reply.text.length }
       : readyToSpeak(reply.text, this.spokenUpTo, reply.done);
+    if (this.answer !== reply.id) this.setReading(reply.id, { begun: [], state: 'reading' });
     this.answer = reply.id;
     this.spokenUpTo = upTo;
     this.finished = reply.done || reply.failed;
     if (said.length || this.finished) this.stopWaiting();
     this.speak(
-      said.map((text, i) => ({ text, end: i === said.length - 1 ? upTo : null, kind: 'answer' as const })),
+      said.map((text, i) => ({
+        text,
+        end: i === said.length - 1 ? upTo : null,
+        kind: 'answer' as const,
+        ...(reply.failed ? {} : { message: reply.id }),
+      })),
     );
+    this.noticeEnd();
     if (this.finished && !this.pending.length && this.state.mood === 'thinking')
       this.set({ mood: 'listening' });
   }
@@ -303,16 +321,33 @@ export class Talk {
     }
     this.pending = [...this.pending, ...lines];
     lines.forEach(({ text }) => this.voice.say(text));
+    this.startOn(this.pending[0]);
     if (this.state.mood !== 'hearing') this.set({ mood: 'speaking', saying: this.pending[0]!.text });
+  }
+
+  private startOn(line: Line | undefined): void {
+    if (!line?.message || this.started.has(line)) return;
+    this.started.add(line);
+    const { begun } = this.state.read[line.message]!;
+    this.setReading(line.message, { begun: [...begun, line.text], state: 'reading' });
+  }
+
+  private noticeEnd(): void {
+    const id = this.answer;
+    if (!id || !this.finished || this.state.read[id]?.state !== 'reading') return;
+    if ([...this.held, ...this.pending].some(({ message }) => message === id)) return;
+    this.setReading(id, { ...this.state.read[id]!, state: 'done' });
+  }
+
+  private setReading(id: string, reading: Reading): void {
+    this.set({ read: { ...this.state.read, [id]: reading } });
   }
 
   /** What it does while paused, and nobody speaks. */
   private rest(): void {
-    const [next = '', ...after] = this.held.map(({ text }) => text);
     this.set({
       mood: !this.held.length && this.waiting() ? 'thinking' : 'listening',
-      saying: next,
-      after: after.join(' '),
+      saying: this.held[0]?.text ?? '',
     });
   }
 
@@ -341,6 +376,14 @@ export class Talk {
     this.set({ mood: 'hearing', saying: '' });
   }
 
+  /** The turn so far. What may be its own voice, or only an "mm", isn't shown as theirs. */
+  private hearing(text: string): void {
+    const words = normalise(text);
+    if (this.isWaking || !words || this.isEcho(words, this.interrupted)) return;
+    if (BACKCHANNEL.has(words) && !(ANSWERS.has(words) && this.justAsked(words))) return;
+    this.set({ yours: { text, isDone: false }, told: '' });
+  }
+
   private async heard(raw: string): Promise<void> {
     if (this.isWaking) return;
     const text = raw.trim();
@@ -348,6 +391,7 @@ export class Talk {
     const wasInterrupted = this.interrupted;
     this.interrupted = false;
     this.isHearing = false;
+    if (this.state.yours && !this.state.yours.isDone) this.set({ yours: null });
     const isAnswer = ANSWERS.has(words) && this.justAsked(words);
     if (!words || (!isAnswer && this.isEcho(words, wasInterrupted))) {
       if (this.paused || wasInterrupted) this.falseStarts++;
@@ -356,10 +400,8 @@ export class Talk {
     this.falseStarts = 0;
     if (BACKCHANNEL.has(words) && !isAnswer) return this.carryOn();
     if (HUSH.has(words)) {
-      this.hush();
-      this.clear();
-      this.question = null;
-      return this.set({ mood: 'listening', heard: text, saying: '', after: '' });
+      this.stop();
+      return this.set({ mood: 'listening', yours: null, told: '', saying: '' });
     }
     const status =
       this.talker.status?.(text) ?? (this.awaiting && asksHowItGoes(text) ? STILL_THINKING : null);
@@ -369,28 +411,52 @@ export class Talk {
     const cutShort =
       !this.state.isPaused && this.answer !== null && unheard.some(({ kind }) => kind === 'answer');
     const heard = cutShort ? { message: this.answer!, upTo: this.heardUpTo } : undefined;
-    // The one being said was heard to start. The rest hasn't been told yet.
-    const untold = unheard.slice(1).filter(({ kind }) => kind === 'news');
-    this.news = [...untold.map((line) => () => line.text), ...this.news];
-    this.hush();
-    this.clear();
-    this.question = null;
-    this.answer = null;
-    this.set({ mood: 'thinking', heard: text, saying: '', after: '', problem: null });
-    this.awaiting = true;
-    this.saidStill = false;
+    this.makeWay();
+    const yours = { text, isDone: true };
+    this.set({ mood: 'thinking', yours, told: '', saying: '', problem: null });
+    this.startWaiting();
     this.waitFor(this.pace.acknowledge, () => this.acknowledge(text));
     try {
       const id = await this.talker.send(text, heard);
-      this.question = id;
-      this.heardUpTo = 0;
-      this.spokenUpTo = 0;
-      this.finished = false;
-      this.refresh();
+      // The chat shows them now.
+      if (this.state.yours === yours) this.set({ yours: null });
+      if (this.state.mood === 'off') return;
+      this.expect(id);
     } catch (error) {
       this.stopWaiting();
       this.set({ mood: 'listening', problem: error instanceof Error ? error.message : String(error) });
     }
+  }
+
+  /** Leaves the answer it was in, which can be read on in the chat. */
+  private stop(): void {
+    const reading = this.answer === null ? undefined : this.state.read[this.answer];
+    if (reading?.state === 'reading') this.setReading(this.answer!, { ...reading, state: 'cut' });
+    this.hush();
+    this.clear();
+    this.question = null;
+    this.answer = null;
+  }
+
+  /** Drops what it was saying for something new, except news nobody has heard yet. */
+  private makeWay(): void {
+    // The one being said was heard to start. The rest hasn't been told yet.
+    const untold = [...this.held, ...this.pending].slice(1).filter(({ kind }) => kind === 'news');
+    this.news = [...untold.map((line) => () => line.text), ...this.news];
+    this.stop();
+  }
+
+  private expect(question: string): void {
+    this.question = question;
+    this.heardUpTo = 0;
+    this.spokenUpTo = 0;
+    this.finished = false;
+    this.refresh();
+  }
+
+  private startWaiting(): void {
+    this.awaiting = true;
+    this.saidStill = false;
   }
 
   private acknowledge(text: string): void {
@@ -422,7 +488,7 @@ export class Talk {
 
   /** Answers at once, and leaves the chat's own answer as it was: still coming, or carried on with after. */
   private answerBetween(text: string, status: string): void {
-    this.set({ heard: text });
+    this.set({ yours: { text, isDone: true }, told: status });
     const rest = [...this.held, ...this.pending];
     this.hush();
     this.held = [{ text: status, end: null, kind: 'aside' }, ...rest];
@@ -466,6 +532,8 @@ export class Talk {
     if (line?.end != null) this.heardUpTo = line.end;
     this.lastSaid = line ?? null;
     this.pending = rest;
+    this.startOn(rest[0]);
+    this.noticeEnd();
     if (this.state.mood === 'speaking') this.set({ saying: rest[0]?.text ?? '' });
   }
 

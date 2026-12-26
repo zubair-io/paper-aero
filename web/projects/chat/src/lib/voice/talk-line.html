@@ -1,0 +1,55 @@
+@let now = talking.state();
+<div class="bar">
+  @if (under()) {
+    <a [routerLink]="places.to()">
+      <ng-container [ngTemplateOutlet]="doing" />
+    </a>
+  } @else {
+    <ng-container [ngTemplateOutlet]="doing" />
+  }
+  @if (now.mood !== 'waking') {
+    <button
+      type="button"
+      [class.on]="now.isMuted"
+      [attr.aria-label]="now.isMuted ? 'Unmute the microphone' : 'Mute the microphone'"
+      (click)="talking.mute()"
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="9" y="3" width="6" height="11" rx="3" />
+        <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+        @if (now.isMuted) {
+          <path d="M4 4l16 16" />
+        }
+      </svg>
+      <span>{{ now.isMuted ? 'Unmute' : 'Mute' }}</span>
+    </button>
+    <button
+      type="button"
+      [class.on]="now.isPaused"
+      [attr.aria-label]="now.isPaused ? 'Resume speaking' : 'Pause speaking'"
+      (click)="talking.pause()"
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path [attr.d]="now.isPaused ? 'M8 5.5v13l10.5-6.5z' : 'M8.5 5.5v13M15.5 5.5v13'" />
+      </svg>
+      <span>{{ now.isPaused ? 'Resume' : 'Pause' }}</span>
+    </button>
+  }
+  <button type="button" class="end" (click)="end()">End</button>
+</div>
+@if (now.voiceShare !== null && !under()) {
+  <div class="first">
+    <p>This happens once on each device, and picks up where it was if you leave.</p>
+    <button type="button" (click)="talking.beginWithout()">Start with this device’s voice</button>
+  </div>
+}
+
+<ng-template #doing>
+  <i aria-hidden="true" [style.--arrived]="arrived()"></i>
+  <div class="doing">
+    <b aria-live="polite">{{ title() }}</b>
+    @if (caption(); as line) {
+      <span>{{ line }}</span>
+    }
+  </div>
+</ng-template>

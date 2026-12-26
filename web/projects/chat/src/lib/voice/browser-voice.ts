@@ -173,6 +173,8 @@ class BrowserVoice implements Voice {
         return events.speechHeld();
       case 'passed':
         return events.speechPassed();
+      case 'hearing':
+        return events.hearing(message.text);
       case 'heard':
         return events.heard(message.text);
       case 'problem':

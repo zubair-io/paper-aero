@@ -212,4 +212,21 @@
       </p>
     }
   }
+  @if (places.host.voice; as voice) {
+    <section>
+      <h2>Talking</h2>
+      <p class="quiet explain">
+        Press the microphone in the chat, and cut in whenever you like. Listening happens on this device, and
+        only your words go into the chat.
+      </p>
+      @if (voice.credit; as credit) {
+        <p class="quiet explain">
+          {{ credit.text }}
+          @for (link of credit.links; track link.url) {
+            <a [href]="link.url" target="_blank" rel="noopener">{{ link.name }}</a>&ngsp;
+          }
+        </p>
+      }
+    </section>
+  }
 </section>

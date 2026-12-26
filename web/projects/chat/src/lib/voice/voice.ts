@@ -3,7 +3,7 @@
  * browser (`browserVoice`); an app can pass its own, for example one that uses the device's speech.
  */
 export interface Voice {
-  /** Who made the voice, shown where someone starts to talk. Many licences ask for it. */
+  /** Who made the voice, shown with the models. Many licences ask for it. */
   readonly credit?: { text: string; links: { name: string; url: string }[] };
   /** Opens the microphone and starts listening. Events arrive until `end`. */
   begin(events: VoiceEvents): Promise<void>;
@@ -41,6 +41,8 @@ export interface VoiceEvents {
   speechHeld(): void;
   /** It was too short to mean it, and they've gone quiet, but may not be done. */
   speechPassed(): void;
+  /** The words so far, while they're still speaking. A voice that only knows them at the end leaves this out. */
+  hearing(text: string): void;
   /** They stopped, and this is what they said. Empty when it wasn't words. */
   heard(text: string): void;
   /** A sentence has been spoken in full. */
