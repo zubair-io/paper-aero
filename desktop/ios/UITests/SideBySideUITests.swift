@@ -69,18 +69,23 @@ final class SideBySideUITests: XCTestCase {
     end.tap()
     Thread.sleep(forTimeInterval: 1)
     end.press(forDuration: 1.2)
-    note("long press at the end brings Paste", item("Paste").waitForExistence(timeout: 8))
+    note("long press at the end brings Paste", item("Paste").waitForExistence(timeout: 5))
+    if !item("Paste").exists {
+      end.tap()
+      note("a tap on the caret brings Paste", item("Paste").waitForExistence(timeout: 5))
+    }
     keep("\(name)-5-long-press")
     if item("Paste").exists { item("Paste").tap() }
     Thread.sleep(forTimeInterval: 2)
     write("after copying the first word and pasting it at the end: \(said(box))")
     keep("\(name)-6-pasted")
     UIPasteboard.general.string = " weather 👋🏽 café"
-    end.press(forDuration: 1.2)
+    end.tap()
+    if !item("Paste").waitForExistence(timeout: 3) { end.tap() }
     if item("Paste").waitForExistence(timeout: 5) { item("Paste").tap() }
     Thread.sleep(forTimeInterval: 2)
     write("after pasting an emoji and an accent: \(said(box))")
-    word.press(forDuration: 1.2)
+    word.doubleTap()
     if item("Select All").waitForExistence(timeout: 5) { item("Select All").tap() }
     Thread.sleep(forTimeInterval: 1)
     keep("\(name)-6-select-all")
@@ -112,15 +117,29 @@ final class SideBySideUITests: XCTestCase {
     if !keys.exists { inBox.tap() }
     Thread.sleep(forTimeInterval: 2)
     keep("\(name)-8-many")
-    let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
-    let above = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
-    middle.press(forDuration: 0.05, thenDragTo: above, withVelocity: .default, thenHoldForDuration: 0.2)
+    let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+    let half = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
+    top.press(forDuration: 0.05, thenDragTo: half, withVelocity: .slow, thenHoldForDuration: 0.3)
     Thread.sleep(forTimeInterval: 1)
-    note("dragging down puts the keyboard away", !keys.exists)
-    keep("\(name)-9-scrolled")
+    note("the keyboard stays while you scroll over it", keys.exists)
+    keep("\(name)-9-dragged")
+    half.press(forDuration: 0.05, thenDragTo: bottom, withVelocity: .default, thenHoldForDuration: 0)
+    Thread.sleep(forTimeInterval: 2)
+    note("dragging down into the keyboard puts it away", !keys.exists)
+    keep("\(name)-10-keyboard-away")
+    for _ in 0..<2 { app.swipeUp(velocity: .fast) }
+    Thread.sleep(forTimeInterval: 2)
+    keep("\(name)-11-end")
+    app.swipeDown(velocity: .default)
+    Thread.sleep(forTimeInterval: 3)
+    keep("\(name)-12-flicked")
     app.swipeDown(velocity: .fast)
-    Thread.sleep(forTimeInterval: 1.5)
-    keep("\(name)-10-flicked")
+    Thread.sleep(forTimeInterval: 3)
+    keep("\(name)-13-top")
+    for _ in 0..<3 { app.swipeUp(velocity: .fast) }
+    Thread.sleep(forTimeInterval: 2)
+    keep("\(name)-14-end-again")
   }
 
   /// Straight to a file on the Mac, so the notes are there even when a step stops the test.

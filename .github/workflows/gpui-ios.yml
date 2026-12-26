@@ -38,8 +38,6 @@ jobs:
             desktop/target/release
           key: gpui-ios-${{ hashFiles('desktop/Cargo.lock') }}
       - run: desktop/ios/check.sh
-        env:
-          APPS: GPUI
       - uses: actions/upload-artifact@v4
         if: always()
         with:

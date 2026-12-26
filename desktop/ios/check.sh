@@ -41,6 +41,7 @@ for which in ${APPS:-GPUI Web}; do
   for _ in $(seq 50); do curl -fs http://localhost:8795/api/me >/dev/null && break; sleep 0.2; done
   link=$(curl -fsS -X POST -H 'Origin: http://localhost:8795' -d '{}' http://localhost:8795/api/phones/new | bun -e 'console.log((await Bun.stdin.json()).link)')
   result="$shots/$which.xcresult"
+  xcrun simctl io "$device" recordVideo --codec h264 --force "$shots/$which.mp4" >/dev/null 2>&1 & film=$!; pids+=("$film")
   # A busy simulator sometimes doesn't open an app at all. Then nothing was noted, and it gets one more try.
   for _ in 1 2; do
     rm -rf "$result"
@@ -49,6 +50,7 @@ for which in ${APPS:-GPUI Web}; do
       -only-testing:"Checks/SideBySideUITests/test$which" >"$shots/$which.log" 2>&1 || ran=$?
     [ ! -s "$shots/$which-found.txt" ] || break
   done
+  kill -INT "$film"; wait "$film" 2>/dev/null || true
   [ "$ran" = 0 ] || status=$ran
   xcrun xcresulttool export attachments --path "$result" --output-path "$shots/$which" >/dev/null || true
   xcrun xcresulttool get test-results summary --path "$result" --compact >"$shots/$which-summary.json" || true
