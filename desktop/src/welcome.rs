@@ -266,8 +266,10 @@ impl Welcome {
     /// Words to press, lined up with the page around them.
     fn button(&self, id: impl Into<SharedString>, words: impl Into<SharedString>) -> Stateful<Div> {
         let ink = self.theme.ink;
+        let words = words.into();
         ring(div().id(id.into()), &self.theme)
             .role(Role::Button)
+            .aria_label(words.clone())
             .tab_index(0)
             .min_h(px(44.0))
             .mx(px(-8.0))
@@ -281,7 +283,7 @@ impl Welcome {
             .font_weight(FontWeight::BOLD)
             .text_color(self.theme.ink_2)
             .hover(|button| button.text_color(ink))
-            .child(words.into())
+            .child(words)
     }
 
     fn render_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -318,6 +320,7 @@ impl Welcome {
             div()
                 .id("problem")
                 .role(Role::Alert)
+                .aria_label(problem.clone())
                 .mt(px(12.0))
                 .max_w(px(560.0))
                 .text_size(px(15.0))

@@ -33,14 +33,3 @@ jobs:
         with:
           name: gpui-ios-shots
           path: shots/ios
-
-  phone:
-    runs-on: macos-26
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - run: cd desktop && rustup toolchain install
-      - run: |
-          xcodebuild build -project ios/PaperAero.xcodeproj -scheme "Paper Aero" -configuration Release \
-            -destination generic/platform=iOS -derivedDataPath "$RUNNER_TEMP/built" CODE_SIGNING_ALLOWED=NO GPUI_CHAT=YES -quiet
-          du -sh "$RUNNER_TEMP/built/Build/Products/Release-iphoneos/Paper Aero.app"

@@ -322,6 +322,9 @@ impl IosWindow {
             (window, bounds, screen.scale())
         };
 
+        // Paper Aero: it only has dark colours, so the keyboard and menus go with them.
+        window.setOverrideUserInterfaceStyle(UIUserInterfaceStyle::Dark);
+
         let metal_frame = CGRect::new(CGPoint::ZERO, screen_bounds_cg.size);
         let view = MetalView::new(metal_frame, main_thread);
 
