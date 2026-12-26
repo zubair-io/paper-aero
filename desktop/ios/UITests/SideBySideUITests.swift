@@ -5,7 +5,6 @@ import XCTest
 @MainActor
 final class SideBySideUITests: XCTestCase {
   private let patience: TimeInterval = 60
-  private var found: [String] = []
 
   private var isWeb = false
   private var app: XCUIApplication!
@@ -30,7 +29,6 @@ final class SideBySideUITests: XCTestCase {
   }
 
   private func compare(_ name: String) {
-    defer { attach(found.joined(separator: "\n"), "\(name)-found") }
     // GPUI's box has a name and a value, but nothing tells iOS that it is a text view.
     let box = isWeb ? app.textViews.firstMatch : app.descendants(matching: .other).matching(NSPredicate(format: "label == 'Message Paper Aero'")).firstMatch
     note("the message box is there for VoiceOver", box.waitForExistence(timeout: patience))
@@ -45,20 +43,20 @@ final class SideBySideUITests: XCTestCase {
     note("the keyboard comes up", keys.waitForExistence(timeout: patience))
     settle(keys)
     keep("\(name)-2-keyboard")
-    if box.exists { found.append("gap between box and keyboard: \(Int(keys.frame.minY - box.frame.maxY)) pt") }
+    if box.exists { write("gap between box and keyboard: \(Int(keys.frame.minY - box.frame.maxY)) pt") }
 
     // Real keys, one at a time.
     let started = Date()
     for letter in ["H", "e", "l", "l", "o"] { press(letter) }
     app.keyboards.keys["space"].firstMatch.tap()
-    found.append("typed 6 keys in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+    write("typed 6 keys in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
     note("typed keys arrive, starting with a capital", waitForValue(box, "Hello "), said(box))
     app.typeText("teh ")
     Thread.sleep(forTimeInterval: 1)
-    found.append("after typing teh and a space: \(said(box))")
+    write("after typing teh and a space: \(said(box))")
     keep("\(name)-3-typed")
     app.typeText("weather 👋🏽 café")
-    found.append("with an emoji and an accent: \(said(box))")
+    write("with an emoji and an accent: \(said(box))")
 
     let height = box.exists ? box.frame.midY / app.frame.height : 0.57
     let word = app.coordinate(withNormalizedOffset: CGVector(dx: isWeb ? 0.2 : 0.11, dy: height))
@@ -75,14 +73,14 @@ final class SideBySideUITests: XCTestCase {
     keep("\(name)-5-long-press")
     if item("Paste").exists { item("Paste").tap() }
     Thread.sleep(forTimeInterval: 2)
-    found.append("after copying the first word and pasting it at the end: \(said(box))")
+    write("after copying the first word and pasting it at the end: \(said(box))")
     keep("\(name)-6-pasted")
     word.press(forDuration: 1.2)
     if item("Select All").waitForExistence(timeout: 5) { item("Select All").tap() }
     Thread.sleep(forTimeInterval: 1)
     keep("\(name)-6-select-all")
     app.typeText("Hello from the phone")
-    found.append("in the box before sending: \(said(box))")
+    write("in the box before sending: \(said(box))")
 
     let send = app.buttons["Send"]
     note("Send can be found by its name", send.waitForExistence(timeout: 8))
@@ -100,7 +98,7 @@ final class SideBySideUITests: XCTestCase {
       app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
     }
     try? app.performAccessibilityAudit { issue in
-      self.found.append("audit: \(issue.compactDescription) (\(issue.element?.label ?? "no element"))")
+      self.write("audit: \(issue.compactDescription) (\(issue.element?.label ?? "no element"))")
       return true
     }
 
@@ -122,8 +120,17 @@ final class SideBySideUITests: XCTestCase {
     keep("\(name)-10-flicked")
   }
 
+  /// Straight to a file on the Mac, so the notes are there even when a step stops the test.
+  private func write(_ line: String) {
+    guard let path = ProcessInfo.processInfo.environment["NOTES"] else { return print(line) }
+    let file = FileHandle(forWritingAtPath: path)
+    _ = try? file?.seekToEnd()
+    try? file?.write(contentsOf: Data((line + "\n").utf8))
+    try? file?.close()
+  }
+
   private func note(_ what: String, _ isSo: Bool, _ value: Any? = nil) {
-    found.append("\(isSo ? "yes" : "NO"): \(what)" + (isSo || value == nil ? "" : " (it says \(value ?? ""))"))
+    write("\(isSo ? "yes" : "NO"): \(what)" + (isSo || value == nil ? "" : " (it says \(value ?? ""))"))
   }
 
   private func said(_ box: XCUIElement) -> String {
@@ -132,7 +139,7 @@ final class SideBySideUITests: XCTestCase {
 
   private func press(_ label: String) {
     let key = app.keyboards.keys.matching(NSPredicate(format: "label ==[c] %@", label)).firstMatch
-    if key.waitForExistence(timeout: 10) { key.tap() } else { found.append("NO: a key \(label)") }
+    if key.waitForExistence(timeout: 10) { key.tap() } else { write("NO: a key \(label)") }
   }
 
   private func item(_ label: String) -> XCUIElement {
