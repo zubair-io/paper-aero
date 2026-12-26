@@ -265,7 +265,8 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
     try {
       const base = await copy.base();
       const mirror = mirrorFor(worker);
-      const pack = await copy.pack(await mirror.known());
+      // It stays on this computer, so it may be of any size.
+      const pack = await copy.pack(await mirror.known(), Infinity);
       if (!pack) return { how: 'unable', command, said: 'The project’s history was changed meanwhile.' };
       const parts = partsFor(all, await copy.changedIn(pack.commit));
       command = commandOf(parts);
@@ -531,7 +532,7 @@ function asking(project: Project, { commit, base, branch, files, diff, runs, lef
     detail: diff,
     mind: [
       ...(runs.length ? [`These can run commands by themselves on this computer once they’re in: ${runs.slice(0, 8).join(', ')}${runs.length > 8 ? ` and ${runs.length - 8} more` : ''}`] : []),
-      ...(notText.length ? [`It changes or takes away files that aren’t text, and what is in them now isn’t shown here: ${notText.slice(0, 8).join(', ')}${notText.length > 8 ? ` and ${notText.length - 8} more` : ''}`] : []),
+      ...(notText.length ? [`It changes or takes away files that aren’t text or are over 10 MB, and what is in them now isn’t shown here: ${notText.slice(0, 8).join(', ')}${notText.length > 8 ? ` and ${notText.length - 8} more` : ''}`] : []),
       ...(tests.length ? [`It changes tests that were there: ${tests.slice(0, 8).join(', ')}${tests.length > 8 ? ` and ${tests.length - 8} more` : ''}`] : []),
       ...(left.length ? [`Left out. ${left.slice(0, 8).join('; ')}`] : []),
     ],
