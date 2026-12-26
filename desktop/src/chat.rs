@@ -413,6 +413,7 @@ impl Chat {
                 div()
                     .id(*name)
                     .role(Role::Link)
+                    .aria_label(*name)
                     .cursor_pointer()
                     .text_size(px(15.0))
                     .text_color(theme.ink_2)

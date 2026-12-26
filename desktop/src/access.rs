@@ -295,6 +295,7 @@ pub fn computer() -> &'static str {
     match std::env::consts::OS {
         "macos" => "Mac",
         "windows" => "Windows",
+        "ios" => "iPhone",
         _ => "Linux",
     }
 }

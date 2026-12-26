@@ -154,6 +154,13 @@ impl Homes {
     }
 }
 
+/// What to call what this app runs on.
+pub const DEVICE: &str = if cfg!(target_os = "ios") {
+    "device"
+} else {
+    "computer"
+};
+
 const FILE: &str = "homes.json";
 
 /// Where this app keeps its settings, by each system's custom.

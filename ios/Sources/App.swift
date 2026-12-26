@@ -1,6 +1,5 @@
 import SwiftUI
 
-@main
 struct PaperAeroApp: App {
   @State private var homes = Homes()
 

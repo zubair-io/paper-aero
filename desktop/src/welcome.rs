@@ -1,7 +1,7 @@
 //! Where is your Paper Aero? Finds a home, signs this computer in to it, and switches between the
 //! ones it knows.
 use crate::access::Key;
-use crate::homes::Home;
+use crate::homes::{DEVICE, Home};
 use crate::pages::{Go, column, sheet, step};
 use crate::select::ring;
 use crate::sign_in::{self, Approval, Found, Place, Standing};
@@ -149,7 +149,7 @@ impl Welcome {
                 self.wait(home, approval, cx);
             }
             Err(error) => {
-                let problem = format!("This computer couldn’t wait for your browser. ({error})");
+                let problem = format!("This {DEVICE} couldn’t wait for your browser. ({error})");
                 self.back(Some(problem), cx);
             }
         }
@@ -174,6 +174,29 @@ impl Welcome {
             });
         }));
         cx.notify();
+    }
+
+    /// A link the system opened. The answer to a sign-in that is waiting carries on by itself. Any page can open
+    /// one that leads to another home, so that only fills the box, and the person presses Continue.
+    pub fn read_link(&mut self, link: String, cx: &mut Context<Self>) {
+        let Doing::Approving(approval) = &self.doing else {
+            self.back(None, cx);
+            self.address
+                .update(cx, |address, cx| address.set_text(&link, cx));
+            return;
+        };
+        if !approval.expects(&link) {
+            return;
+        }
+        let (home, approval) = (approval.home().clone(), approval.clone());
+        self.ask(
+            cx,
+            move || approval.read(&link),
+            |welcome, answer, cx| match answer {
+                Ok(key) => cx.emit(Chosen(home, Some(key))),
+                Err(why) => welcome.back(Some(why), cx),
+            },
+        );
     }
 
     /// Asks a home something off the window's thread. Asking something else forgets this.
@@ -310,7 +333,7 @@ impl Welcome {
             .child(self.words("Type its address, or paste the link it gives you."))
             .child(self.render_box(cx))
             .children(self.render_problem())
-            .when(!knows_here, |page| {
+            .when(!knows_here && !cfg!(target_os = "ios"), |page| {
                 page.child(
                     div().mt(px(8.0)).flex().child(
                         self.button("here", "Use the one on this computer")
@@ -381,7 +404,7 @@ impl Welcome {
     fn render_locked(&self, home: &Home, cx: &mut Context<Self>) -> Div {
         div()
             .child(self.words(format!(
-                "{} lets this computer in with a link. Open Paper Aero there or on another device \
+                "{} lets this {DEVICE} in with a link. Open Paper Aero there or on another device \
                  that’s signed in, go to Devices, choose Connect a device, and paste the link here.",
                 home.name()
             )))
@@ -394,8 +417,8 @@ impl Welcome {
         let (again, copied) = (approval.page.clone(), approval.page.clone());
         div()
             .child(self.words(format!(
-                "Your browser has opened a page at {}. Sign in there and let this computer in. \
-                 This window carries on by itself.",
+                "Your browser has opened a page at {}. Sign in there and let this {DEVICE} in. \
+                 Paper Aero carries on by itself.",
                 approval.place()
             )))
             .child(

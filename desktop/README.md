@@ -1,6 +1,6 @@
 # Paper Aero for the desktop
 
-The one conversation as a desktop app for Mac, Windows and Linux, drawn with [GPUI](https://gpui.rs). iPhone and iPad get a Swift app around the web screens instead.
+The one conversation as a desktop app for Mac, Windows and Linux, drawn with [GPUI](https://gpui.rs). iPhone and iPad get a Swift app around the web screens instead, which can also be built with this one behind a switch ([ios/README.md](../ios/README.md#the-gpui-chat)).
 
 It is a client of a home, the same `core/` API the web app talks to. Nothing of the conversation lives in the app. A home is a Paper Aero of its own, on this computer or another one, or one inside another app that hosts it. The desktop app doesn't know which: it gets an address, and the home says the rest ([CONNECTING.md](../CONNECTING.md)).
 

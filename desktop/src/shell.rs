@@ -5,10 +5,11 @@ use crate::homes::{self, Home, Homes};
 use crate::lending::Program;
 use crate::pages::{self, Go};
 use crate::select::ring;
+use crate::sign_in;
 use crate::theme::{SANS, Theme};
 use crate::welcome::{Chosen, Forgotten, Welcome};
 use futures::StreamExt;
-use futures::channel::mpsc::{UnboundedSender, unbounded};
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{
     AnyElement, App, Context, Entity, FontWeight, Render, Role, Subscription, Window, div,
     prelude::*, px,
@@ -18,7 +19,7 @@ use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-const NO_KEYCHAIN: &str = "This computer has nowhere safe to keep your sign-in, so you’ll sign in \
+const NO_KEYCHAIN: &str = "There is nowhere safe to keep your sign-in, so you’ll sign in \
                            again the next time you open Paper Aero.";
 const NOT_KEPT: &str = "Paper Aero couldn’t save which home to open next time.";
 
@@ -43,7 +44,23 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(address: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `opened` has the links the system hands to this app.
+    pub fn new(
+        address: Option<String>,
+        mut opened: UnboundedReceiver<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.spawn_in(window, async move |shell, cx| {
+            while let Some(link) = opened.next().await {
+                let read =
+                    shell.update_in(cx, |shell, window, cx| shell.read_link(link, window, cx));
+                if read.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
         let folder = homes::folder().filter(|_| address.is_none());
         let (lock, already_open) = match &folder {
             Some(folder) => match lock(folder) {
@@ -187,6 +204,19 @@ impl Shell {
         }
         self.welcome = Some((welcome, listening));
         cx.notify();
+    }
+
+    /// A link the system opened: a home's answer, or the way in to one.
+    fn read_link(&mut self, link: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !link.starts_with(sign_in::LINK) || self.already_open {
+            return;
+        }
+        if self.welcome.is_none() {
+            self.welcome(None, window, cx);
+        }
+        if let Some((welcome, _)) = &self.welcome {
+            welcome.update(cx, |welcome, cx| welcome.read_link(link, cx));
+        }
     }
 
     /// Where the conversation that is open is.
