@@ -326,7 +326,7 @@ const RULES = `You are a worker. You were handed one piece of work by an assista
 
 /** Worth finding out whether they want to be asked before the work starts. */
 /** Words that ask how it goes and nothing else, so no model has to find out what they change. */
-const HOW_IT_GOES = /^\W*(?:(?:hey|hi|so|and|ok|okay)\W+)?(?:(?:what(?:[’']?s| is) (?:the |your )?)?(?:current )?(?:status|progress)(?: update)?|(?:any )?(?:updates?|news|progress)|how(?:[’']?s| is) (?:it|this|that) (?:going|coming along)|(?:is (?:it|this|that) |are you )?(?:done|finished|ready)(?: yet)?|where are (?:we|you)(?: (?:at|with (?:this|it)))?)\W*$/i;
+const HOW_IT_GOES = /^\W*(?:(?:hey|hi|so|and|ok|okay)\W+)?(?:(?:what(?:[’']?s| is) (?:the |your )?)?(?:current )?(?:status|progress)(?: update)?|(?:any )?(?:updates?|news|progress)|how(?:[’']?s| is) (?:it|this|that) (?:going|coming along)|(?:is (?:it|this|that) |are you )?(?:done|finished|ready)(?: yet)?|what(?:[’']?s| is) (?:blocking|holding up) (?:it|this|that|you)|where are (?:we|you)(?: (?:at|with (?:this|it)))?)\W*$/i;
 const SAID_TO_ASK = /\bask(s|ing)? (me|them|the (person|user|owner)|(for|about) (my|their))\b/i;
 
 const ASK_PERSON: Tool = {

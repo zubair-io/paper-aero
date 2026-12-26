@@ -10,9 +10,9 @@ import { asText } from './form.ts';
 import { systemHere } from './here.ts';
 import type { Tool } from './model.ts';
 import { bringPackages, compilersAtHome, hasPackages, takePackages, toolSettings, toolsPaths, whyNotCopied } from './packages.ts';
-import { Copy, Mirror, type Offer, type Pack, type Project } from './project.ts';
+import { Copy, Mirror, remoteOf, type Offer, type Pack, type Project } from './project.ts';
 import { keyIn, type LeftOut } from './record.ts';
-import { ReviewProblem, type Hub, type Review } from './review.ts';
+import { hostOf, ReviewProblem, type Hub, type Review } from './review.ts';
 import type { Worker } from './workers.ts';
 
 export interface WorkshopOptions {
@@ -120,13 +120,14 @@ function compared(before: Stopped | null, now: Stopped): Pick<Checked, 'how' | '
 export const canShut = (): boolean => findShut() !== null;
 
 /** What a worker is told of a folder to work in. It's the same for one on another computer, with the tools that are there. */
-export function describeShop(project: string | undefined, tools: string[], system: System, longestMs = TIMEOUT_MS, withPackages = false): Omit<Capability, 'use'> {
+export function describeShop(project: string | undefined, tools: string[], system: System, longestMs = TIMEOUT_MS, withPackages = false, remote: string | null = null): Omit<Capability, 'use'> {
+  const place = hostOf(remote);
   return {
     name: project ? `project:${project}` : 'build',
     summary: project
-      ? `change the code of ${project}. Hand over the change just as they asked for it. When it’s done, Paper Aero itself opens a pull request with it and gives them the link, or asks them first where it can’t. No worker can open one, so never say that one is doing it, and never give a link you didn’t get`
+      ? `change the code of ${project}. Hand over the change just as they asked for it. ${place ? `When it’s done, Paper Aero itself opens a ${wordFor(place)} with it and gives them the link, or asks them first where it can’t. No worker can open one, so never say that one is doing it, and never give a link you didn’t get` : 'When it’s done, Paper Aero asks them whether to save it in their folder. This project isn’t on GitHub or GitLab, so there can’t be a pull request for it: say so if they want one, and never promise one'}`
       : 'write and run code in a folder of its own, to build and test an app, a tool or a script',
-    about: `${project ? `You work on ${project}. Your folder holds a copy of it, made from its newest version. When your work is done, Paper Aero opens a pull request with every change you made to it, or asks the person whether to save them in their folder. You can’t do either, so don’t say that you did or will. Change its files where they are, never in a second copy beside them. Leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${tools.join(', ') || 'a plain shell'}).${withPackages ? ' The packages the project has installed are in your folder too: node_modules, and the crates its Cargo.lock names. If the work needs one that isn’t there, don’t work around it: say in your record which one, so that the person can install it.' : ''}
+    about: `${project ? `You work on ${project}. Your folder holds a copy of it, made from its newest version. When your work is done, Paper Aero ${place ? `opens a ${wordFor(place)} with every change you made to it, or asks the person whether to save them in their folder. You can’t do either` : 'asks the person whether to save every change you made to it in their folder. You can’t do that, and there can’t be a pull request for this project'}, so don’t say that you did or will. Change its files where they are, never in a second copy beside them. Leave nothing in there that doesn't belong. Look at how it's laid out and written, and follow that. Git isn't there, and you don't need it.` : 'You have a folder of your own that stays between parts.'} You can write and run code with your tools. Commands run in it, without a network, so nothing can be downloaded or installed: use only what is on this computer (${tools.join(', ') || 'a plain shell'}).${withPackages ? ' The packages the project has installed are in your folder too: node_modules, and the crates its Cargo.lock names. If the work needs one that isn’t there, don’t work around it: say in your record which one, so that the person can install it.' : ''}
 Build small, then run it, then build on it. Look at what a command printed before you decide it worked. Measure when a number is asked for.
 A test you made with the same numbers and beliefs as the code proves nothing, because both can be wrong together. For anything that follows a published format, protocol or formula, look its constants up first if you can. Then test against something you didn't make: a file already on this computer, a file made by another program here, or another program that reads the same thing. If there is nothing like that, say in your record that it was only tested against files of your own making.${system === 'mac' ? `\n${NO_PORTS}` : ''}${system === 'mac' && tools.includes('swiftc') ? `\n${SWIFT_SHUT_IN}` : ''}`,
     ...(project && { aboutLooking: `You can read the code of ${project}: your folder holds a copy of it, made from its last commit, or from the files as they were when it isn’t in git. You can’t change it or run anything, so say what you found and where, with the file and line.` }),
@@ -370,7 +371,7 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
   };
 
   return {
-    ...describeShop(project?.name, toolsHere(withPackages()), systemHere(), longestMs(), withPackages()),
+    ...describeShop(project?.name, toolsHere(withPackages()), systemHere(), longestMs(), withPackages(), project && !project.record ? remoteOf(project.path) : null),
     async use(name, input, { worker, signal }) {
       try {
         return await act(name, input, worker, signal);

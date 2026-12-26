@@ -7,7 +7,7 @@ import type { Reply, Turn } from '../src/model.ts';
 import { projectAt } from '../src/project.ts';
 import { hostOf, type Hub } from '../src/review.ts';
 import type { Worker } from '../src/workers.ts';
-import { workshop, type WorkshopOptions } from '../src/workshop.ts';
+import { describeShop, workshop, type WorkshopOptions } from '../src/workshop.ts';
 import { call, cleanUp, folder, has, openWith, scripted, until } from './help.ts';
 
 const git = (at: string, ...args: string[]) => {
@@ -84,6 +84,12 @@ function project(address = 'https://github.com/ada/calculator.git', files: Recor
   const sent = () => git(bare, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/paper-aero').split('\n').filter(Boolean);
   return { at, bare, elsewhere, sent, on: (branch: string, path: string) => git(bare, 'show', `${branch}:${path}`) };
 }
+
+test('a pull request is only promised where there can be one', () => {
+  for (const [remote, says] of [['github.com/ada/calculator', 'opens a pull request with it'], ['gitlab.example.com/ada/calculator', 'opens a merge request with it'], ['code.example/ada/calculator', 'there can’t be a pull request'], [null, 'there can’t be a pull request']] as const) {
+    expect(describeShop('calculator', [], 'linux', undefined, false, remote).summary).toContain(says);
+  }
+});
 
 test('it knows a place for pull requests by its address, and only where it can open one', () => {
   expect(hostOf('github.com/ada/calculator')).toEqual({ kind: 'github', host: 'github.com', path: 'ada/calculator' });
@@ -319,6 +325,8 @@ describe.skipIf(!probe)('work that ends in a pull request', () => {
     await home.idle();
     expect(worker()).toMatchObject({ state: 'needs_you', approval: { question } });
     home.chat.say({ id: crypto.randomUUID(), place: worker().id, text: 'status?', files: [], tz: 'UTC' });
+    await home.idle();
+    home.chat.say({ id: crypto.randomUUID(), place: worker().id, text: 'whats blocking it', files: [], tz: 'UTC' });
     await home.idle();
     expect(worker()).toMatchObject({ state: 'needs_you', approval: { question } });
     expect(revised).toBe(0);
