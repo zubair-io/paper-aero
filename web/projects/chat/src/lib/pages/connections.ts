@@ -46,8 +46,8 @@ export class ConnectionsPage {
   protected readonly toAdd = signal<{ within: boolean; found: FoundProject[] } | null>(null);
   /** By project, as soon as it's known. */
   protected readonly checks = signal<Record<string, ProjectCheck>>({});
-  /** How often each was asked for, so an answer that comes late can't replace a newer one. */
-  private readonly checksAsked = new Map<string, number>();
+  /** The projects whose check is on its way, and whether something changed since it was asked for. */
+  private readonly checking = new Map<string, boolean>();
   protected readonly needsSearch = computed(() => (this.toAdd()?.found.length ?? 0) > EASY_TO_READ);
   protected readonly home = computed(() => this.all()?.computers.find(({ isHome }) => isHome));
   protected readonly shown = computed(() => {
@@ -130,14 +130,18 @@ export class ConnectionsPage {
     await this.take(this.http.put<Connected>(this.places.api(`/projects/${id}/check`), { command: picked }));
   }
 
+  /** One at a time, since each takes a while. An answer from before a change isn't shown over what is there. */
   private async loadCheck(id: string): Promise<void> {
-    const asked = (this.checksAsked.get(id) ?? 0) + 1;
-    this.checksAsked.set(id, asked);
+    const isOnItsWay = this.checking.has(id);
+    this.checking.set(id, isOnItsWay);
+    if (isOnItsWay) return;
     const check = await firstValueFrom(
       this.http.get<ProjectCheck>(this.places.api(`/projects/${id}/check`)),
     ).catch(() => null);
-    if (check && this.checksAsked.get(id) === asked)
-      this.checks.update((checks) => ({ ...checks, [id]: check }));
+    const isOld = this.checking.get(id);
+    this.checking.delete(id);
+    if (check && !(isOld && this.checks()[id])) this.checks.update((checks) => ({ ...checks, [id]: check }));
+    if (isOld) await this.loadCheck(id);
   }
 
   protected hold(project: KnownProject | null, role: string): void {
