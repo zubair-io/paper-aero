@@ -18,6 +18,7 @@ import { describeTime, toLines } from '../chat/lines';
 import { Markdown } from '../chat/markdown';
 import { Replies } from '../chat/replies';
 import { Said } from '../chat/said';
+import { Shown } from '../chat/shown';
 import { describeState } from '../chat/work-state';
 import { Conversation } from '../core/conversation';
 import { mayOf, upTo } from '../core/roles';
@@ -29,7 +30,7 @@ const NEAR_END = 120;
 /** One worker: what it was asked, what it has written, and a conversation about it. */
 @Component({
   selector: 'aero-work',
-  imports: [Answer, ApprovalCard, Close, Composer, Markdown, Replies, Said],
+  imports: [Answer, ApprovalCard, Close, Composer, Markdown, Replies, Said, Shown],
   templateUrl: './work.html',
   styleUrl: './work.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -45,6 +46,14 @@ export class Work {
   protected readonly state = computed(() => {
     const worker = this.worker();
     return worker ? describeState(worker) : '';
+  });
+  /** Its result in the main conversation, when that has photos under it. */
+  protected readonly answer = computed(() => {
+    const said = this.conversation
+      .messages()
+      .filter(({ worker }) => worker === this.id())
+      .at(-1);
+    return said?.pictures?.length ? said : null;
   });
   protected readonly busy = computed(() =>
     ['queued', 'working', 'needs_you'].includes(this.worker()?.state ?? ''),

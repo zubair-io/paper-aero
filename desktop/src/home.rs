@@ -14,6 +14,9 @@ use ureq::http::Request;
 /// The main conversation. Any other place is a worker's id.
 pub const MAIN: &str = "main";
 
+/// A photo larger than this isn't shown.
+const MOST_PICTURE: u64 = 60 * 1024 * 1024;
+
 const RETRY: [Duration; 5] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
@@ -39,6 +42,36 @@ pub struct Message {
     pub worker: Option<String>,
     #[serde(default)]
     pub files: Vec<FileInfo>,
+    /// Photos under an answer.
+    #[serde(default)]
+    pub pictures: Vec<Picture>,
+}
+
+/// A photo that Chat shows. The home gets it from whoever has it, by its `id`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Picture {
+    pub id: String,
+    /// By the clock there: 2026-10-08T15:02, or 2026-10-08 when only the day is known.
+    pub taken: Option<String>,
+    pub place: Option<String>,
+    /// What's in it, for someone who can't see it.
+    pub about: Option<String>,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub opens: Option<Opens>,
+}
+
+/// Where the app around Paper Aero shows a photo: a path at the home's address, and its name.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Opens {
+    pub to: String,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PictureSize {
+    Small,
+    Large,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -315,6 +348,35 @@ impl Client {
             .send(request, &path, bytes, Wait::AMinute)
             .and_then(|mut answer| access::read(&mut answer))
             .map_err(|trouble| refusal(trouble, &format!("{name} wasn't added")))
+    }
+
+    /// A photo that Chat shows, and what kind of file it is.
+    pub fn picture(&self, id: &str, size: PictureSize) -> Result<(String, Vec<u8>), String> {
+        let size = match size {
+            PictureSize::Small => "small",
+            PictureSize::Large => "large",
+        };
+        let path = format!("/pictures/{id}?size={size}");
+        self.access
+            .send(Request::builder(), &path, (), Wait::AMinute)
+            .and_then(|mut answer| {
+                let kind = answer.headers().get("content-type");
+                let kind = kind.and_then(|kind| kind.to_str().ok()).unwrap_or_default();
+                let kind = kind.to_string();
+                let bytes = answer
+                    .body_mut()
+                    .with_config()
+                    .limit(MOST_PICTURE)
+                    .read_to_vec();
+                Ok((
+                    kind,
+                    bytes.map_err(|error| Trouble::Unreachable(error.to_string()))?,
+                ))
+            })
+            .map_err(|trouble| match trouble {
+                Trouble::Refused(404, _) => "That photo is gone.".into(),
+                _ => "That photo didn’t load.".into(),
+            })
     }
 
     /// Exactly what would happen on a yes: a git diff, or plain words.

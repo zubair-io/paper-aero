@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import { picturesUnder, type Picture } from './pictures.ts';
 
 /** The main conversation. Any other place is a worker's id. */
 export const MAIN = 'main';
@@ -38,6 +39,8 @@ export interface Message {
   /** The worker whose result or question this is. */
   worker: string | null;
   files: FileInfo[];
+  /** Photos shown under an answer. */
+  pictures: Picture[];
   /** What was kept from this message. */
   noted: string[];
   /** Said out loud and written down by speech recognition, so a word may be misheard. */
@@ -72,7 +75,7 @@ export interface Hit {
   snippet: string;
 }
 
-type MessageRow = Omit<Message, 'replyTo' | 'files' | 'noted' | 'spoken'> & { reply_to: string | null; notes_read: number; spoken: number };
+type MessageRow = Omit<Message, 'replyTo' | 'files' | 'pictures' | 'noted' | 'spoken'> & { reply_to: string | null; notes_read: number; spoken: number };
 
 const COMMON = new Set(
   `about after again all also and any are back because been before being but can could did does doing done for from get
@@ -160,6 +163,7 @@ export class Store {
       spoken: spoken === 1,
       replyTo: reply_to,
       files: row.author === 'me' ? (files.all(row.id) as FileInfo[]) : [],
+      pictures: row.author === 'chat' && row.worker ? picturesUnder(this.db, row.id) : [],
       noted: row.author === 'me' ? (notes.all(row.id) as { text: string }[]).map(({ text }) => text) : [],
     }));
   }
@@ -206,7 +210,7 @@ export class Store {
   }
 
   /** Adds a finished message that isn't an answer: a task or change for a worker, or a worker's news for the main conversation. */
-  post(input: { place: string; author: 'chat' | 'main'; text: string; subject?: string; worker?: string; model?: string }): Message {
+  post(input: { place: string; author: 'chat' | 'main'; text: string; subject?: string; worker?: string; model?: string; pictures?: string[] }): Message {
     return this.db.transaction(() => {
       const id = crypto.randomUUID();
       this.db
@@ -226,6 +230,7 @@ export class Store {
           input.worker ?? null,
           input.model ?? null,
         );
+      input.pictures?.forEach((picture, position) => this.db.query('INSERT INTO message_pictures VALUES (?, ?, ?)').run(id, position, picture));
       this.index('message', id, input.text);
       return this.message(id)!;
     })();

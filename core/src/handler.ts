@@ -16,11 +16,14 @@ import { FolderProblem } from './folders.ts';
 import { ProjectProblem, type Projects } from './projects.ts';
 import { isRole, type Role } from './roles.ts';
 import { MAIN, MissingFile, type Store } from './store.ts';
+import type { Capability } from './capability.ts';
+import { picturesUnder, type Pictures } from './pictures.ts';
 import type { VoiceModels } from './voice-models.ts';
 import type { Workers } from './workers.ts';
 
 const PAGE = 100;
 const MAX_TEXT = 200_000;
+const PICTURES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 /** A change to a project is shown in full. */
 const MOST_ANSWER = 20_000_000;
 const WRITING_MS = 60_000;
@@ -67,6 +70,8 @@ export interface Parts {
   confirm?: Confirm | undefined;
   notices: Notices;
   news: News;
+  pictures: Pictures;
+  able: () => Capability[];
   announce: (update: Update) => void;
   listen: (listener: (update: Update) => void) => () => void;
 }
@@ -87,7 +92,7 @@ export interface Handler {
   disconnect(device: string): void;
 }
 
-export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins, voiceModels, confirm, notices, news, announce, listen }: Parts): Handler {
+export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins, voiceModels, confirm, notices, news, pictures, able, announce, listen }: Parts): Handler {
   const streams = new Map<string, Set<() => void>>();
   return {
     disconnect(device) {
@@ -191,6 +196,10 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       if (file[1] === 'PUT' && !file[3]) return addFile(request, url, id);
       if (file[1] === 'GET') return file[3] ? fileText(id) : photo(id);
     }
+    const picture = /^GET \/pictures\/([^/]+)$/.exec(key);
+    if (picture) return theirPicture(request, url, identifier(picture[1]));
+    const under = /^GET \/messages\/([^/]+)\/pictures$/.exec(key);
+    if (under) return Response.json({ pictures: picturesUnder(store.db, identifier(under[1])) });
     const voiceFile = /^GET \/voice\/models\/(.+)$/.exec(key);
     if (voiceFile) return speechModel(voiceFile[1]!, request.headers.get('range'));
     if (/^\w+ \/notes/.test(key)) return aboutNotes(request, key);
@@ -540,6 +549,20 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
         'cache-control': 'private, max-age=31536000, immutable',
         'content-security-policy': "default-src 'none'; sandbox",
       },
+    });
+  }
+
+  /** Asked of whoever has the photo each time, so one that was deleted or taken back is gone here too. */
+  async function theirPicture(request: Request, url: URL, id: string): Promise<Response> {
+    const gone = new Bad('That photo is gone.', 404);
+    const source = pictures.source(id);
+    const owner = source && able().find(({ name }) => name === source.capability);
+    if (!owner?.picture) throw gone;
+    const photo = await owner.picture(source!.ref, url.searchParams.get('size') === 'large' ? 'large' : 'small', request.signal);
+    if (!photo) throw gone;
+    if (!PICTURES.has(photo.mime)) throw new Bad("That photo can't be shown here.", 415);
+    return new Response(photo.body, {
+      headers: { 'content-type': photo.mime, 'cache-control': 'private, max-age=3600', 'content-security-policy': "default-src 'none'; sandbox" },
     });
   }
 

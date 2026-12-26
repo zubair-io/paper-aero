@@ -15,10 +15,11 @@ import { Fork } from './fork';
 import { splitLead, type Line } from './lines';
 import { Markdown } from './markdown';
 import { Replies } from './replies';
+import { Shown } from './shown';
 
 @Component({
   selector: 'aero-answer',
-  imports: [ApprovalCard, Fork, Markdown, Replies],
+  imports: [ApprovalCard, Fork, Markdown, Replies, Shown],
   templateUrl: './answer.html',
   styleUrl: './answer.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

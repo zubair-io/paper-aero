@@ -321,6 +321,31 @@ const MIGRATIONS = [
   );
   ALTER TABLE plugins ADD COLUMN version INTEGER;
   `,
+  // Photos that came up in a piece of work, and which are shown under which message. Only where they are, never the photos.
+  `
+  CREATE TABLE pictures (
+    id TEXT PRIMARY KEY,
+    worker TEXT NOT NULL REFERENCES workers(id),
+    capability TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    taken TEXT,
+    place TEXT,
+    about TEXT,
+    width INTEGER,
+    height INTEGER,
+    opens TEXT,
+    part INTEGER,
+    position INTEGER,
+    UNIQUE (worker, capability, ref)
+  );
+  CREATE TABLE message_pictures (
+    message TEXT NOT NULL REFERENCES messages(id),
+    position INTEGER NOT NULL,
+    picture TEXT NOT NULL REFERENCES pictures(id),
+    PRIMARY KEY (message, position)
+  );
+  CREATE INDEX message_pictures_by_picture ON message_pictures (picture);
+  `,
 ];
 
 export function openDatabase(path: string): Database {

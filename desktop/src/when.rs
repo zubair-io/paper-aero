@@ -1,5 +1,5 @@
 //! When something was said, in words.
-use jiff::{Timestamp, Zoned, tz::TimeZone};
+use jiff::{Timestamp, Zoned, civil, tz::TimeZone};
 
 /// A moment on the home, in milliseconds, as it reads here and now. Same wording as the web app's
 /// `describeTime` in American English.
@@ -24,9 +24,41 @@ fn describe(at: &Zoned, now: &Zoned) -> String {
     }
 }
 
+/// The day a photo was taken: "Thursday, October 8", with the year when it isn't this one.
+pub fn day_taken(taken: &str) -> Option<String> {
+    day_in(taken, Zoned::now().year())
+}
+
+fn day_in(taken: &str, this_year: i16) -> Option<String> {
+    let day: civil::Date = taken.get(..10)?.parse().ok()?;
+    let words = day.strftime("%A, %B %-d").to_string();
+    Some(match day.year() == this_year {
+        true => words,
+        false => format!("{words}, {}", day.year()),
+    })
+}
+
+pub fn time_taken(taken: &str) -> Option<String> {
+    let time: civil::Time = taken.get(11..)?.parse().ok()?;
+    Some(time.strftime("%-I:%M %p").to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_photo_says_its_own_day_and_time() {
+        let taken = "2025-10-08T15:02";
+        assert_eq!(day_in(taken, 2025).as_deref(), Some("Wednesday, October 8"));
+        assert_eq!(
+            day_in(taken, 2026).as_deref(),
+            Some("Wednesday, October 8, 2025")
+        );
+        assert_eq!(time_taken(taken).as_deref(), Some("3:02 PM"));
+        assert_eq!(time_taken("2025-10-08"), None);
+        assert_eq!(day_in("soon", 2026), None);
+    }
 
     fn read(at: &str, now: &str) -> String {
         let zoned = |words: &str| words.parse::<Zoned>().unwrap();

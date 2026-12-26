@@ -1,14 +1,17 @@
 //! What the conversation and a worker's page share: how a line of talk is drawn, and what you can
 //! press in one.
 use crate::conversation::{Conversation, DetailKind, Line, describe, detail_lines, split_lead};
-use crate::home::{Act, Approval, Client, MessageState, Said, Worker, WorkerState, time_zone};
+use crate::home::{
+    Act, Approval, Client, MessageState, Picture, Said, Worker, WorkerState, time_zone,
+};
 use crate::markdown::{self, Block};
 use crate::pages::{Go, Page};
+use crate::photos::{Album, Shown};
 use crate::prose;
 use crate::theme::{LIGHT, MONO, Theme};
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FontWeight, Role,
-    SharedString, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FontWeight, Pixels,
+    Role, SharedString, Window, div, prelude::*, px,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -31,6 +34,7 @@ pub struct Exchange {
     details: HashMap<String, Vec<(DetailKind, String)>>,
     /// What went wrong, by the id of the message, worker or approval.
     problems: HashMap<String, String>,
+    pub album: Entity<Album>,
 }
 
 /// What was answered here, which goes away before the home says so.
@@ -74,8 +78,9 @@ pub fn is_about(line: &Line, id: &str) -> bool {
 }
 
 impl Exchange {
-    pub fn new(client: Client, conversation: Entity<Conversation>) -> Self {
+    pub fn new(client: Client, conversation: Entity<Conversation>, cx: &mut Context<Self>) -> Self {
         Self {
+            album: cx.new(|_| Album::new(client.clone())),
             client,
             conversation,
             window_id: uuid::Uuid::new_v4().to_string(),
@@ -246,16 +251,21 @@ pub struct Draw<'a> {
     theme: &'a Theme,
     /// The newest answer's first sentence is set large, where there's room for it.
     large: bool,
+    /// How wide a line is.
+    width: f32,
+    cx: &'a App,
 }
 
 impl<'a> Draw<'a> {
-    pub fn new(entity: &Entity<Exchange>, large: bool, cx: &'a App) -> Self {
+    pub fn new(entity: &Entity<Exchange>, large: bool, width: f32, cx: &'a App) -> Self {
         let exchange = entity.read(cx);
         Self {
             entity: entity.clone(),
             exchange,
             theme: &exchange.theme,
             large,
+            width,
+            cx,
         }
     }
 
@@ -394,6 +404,7 @@ impl<'a> Draw<'a> {
                 column.child(self.lead(id, lead, !rest.is_empty()))
             })
             .child(prose::markdown(theme, id, rest))
+            .children(self.shown(id, &message.pictures))
             .when(message.state == MessageState::Failed, |column| {
                 column.child(
                     div()
@@ -418,6 +429,18 @@ impl<'a> Draw<'a> {
                 column.child(self.copy(id, &message.text, group))
             })
             .into_any_element()
+    }
+
+    /// The photos under an answer.
+    pub fn shown(&self, message: &str, pictures: &[Picture]) -> Option<AnyElement> {
+        let shown = Shown {
+            exchange: &self.entity,
+            theme: self.theme,
+            of: message,
+            pictures,
+            cx: self.cx,
+        };
+        (!pictures.is_empty()).then(|| shown.in_answer(self.width))
     }
 
     /// The worker that is talking, or what its words are about once it said more further down.
@@ -811,6 +834,11 @@ pub fn small_button(theme: &Theme, id: String, words: &'static str) -> gpui::Sta
         .text_color(theme.ink)
         .hover(move |button| button.text_color(ink_2))
         .child(words)
+}
+
+/// How wide the column is in something this wide.
+pub fn column_in(width: Pixels) -> f32 {
+    (f32::from(width) - 48.0).min(COLUMN)
 }
 
 /// A line's place in the list: one column in the middle, tinted for a moment when you were taken

@@ -13,6 +13,7 @@ mod markdown;
 mod model_picker;
 mod models;
 mod pages;
+mod photos;
 mod prose;
 mod rows;
 mod select;

@@ -1,0 +1,51 @@
+<header>
+  <p>
+    <b>{{ when() }}</b>
+    <span>{{ where() }}</span>
+  </p>
+  @if (opens(); as there) {
+    <a class="open" [routerLink]="there.to">Open in {{ there.name }}</a>
+  }
+  <aero-close [to]="back()" />
+</header>
+<div class="photo">
+  @if (photo(); as shown) {
+    <aero-picture class="fit" [id]="shown.id" size="small" />
+    <aero-picture #large class="fit" [id]="shown.id" size="large" [alt]="describe(shown)" />
+    @if (large.problem(); as problem) {
+      <p role="alert">{{ problem }}</p>
+    }
+    @if (at() > 0) {
+      <button type="button" class="previous" aria-label="Previous photo" (click)="step(-1)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+      </button>
+    }
+    @if (at() < photos()!.length - 1) {
+      <button type="button" class="next" aria-label="Next photo" (click)="step(1)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+      </button>
+    }
+  } @else if (photos()) {
+    <p role="alert">That photo is gone.</p>
+  }
+</div>
+@if (photo() && photos()!.length > 1) {
+  <nav class="strip" aria-label="Photos in this answer">
+    @for (each of photos(); track each.id) {
+      <a
+        [routerLink]="places.to('picture', each.id)"
+        [queryParams]="query()"
+        replaceUrl
+        [class.on]="each.id === id()"
+        [attr.aria-current]="each.id === id() ? 'true' : null"
+        [attr.aria-label]="describe(each)"
+      >
+        @defer (on viewport) {
+          <aero-picture class="fill" [id]="each.id" size="small" />
+        } @placeholder {
+          <i></i>
+        }
+      </a>
+    }
+  </nav>
+}

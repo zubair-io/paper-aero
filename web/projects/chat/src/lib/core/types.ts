@@ -10,6 +10,20 @@ export interface FileInfo {
   pages: number | null;
 }
 
+/** A photo under an answer. Its address is made from its `id`, never from anything a model wrote. */
+export interface Picture {
+  id: string;
+  /** By the clock there: 2026-10-08T15:02, or 2026-10-08 when only the day is known. */
+  taken: string | null;
+  place: string | null;
+  /** What's in it, for someone who can't see it. */
+  about: string | null;
+  width: number | null;
+  height: number | null;
+  /** Where the app around the conversation shows it. */
+  opens: { to: string; name: string } | null;
+}
+
 export interface Message {
   id: string;
   ord: number;
@@ -29,6 +43,8 @@ export interface Message {
   /** The question from Chat that this answers. */
   answers: string | null;
   files: FileInfo[];
+  /** Not on a message that this device kept from before there were any. */
+  pictures?: Picture[];
   noted: string[];
 }
 

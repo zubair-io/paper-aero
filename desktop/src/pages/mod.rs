@@ -3,6 +3,8 @@ mod add_folder;
 mod connections;
 mod models;
 mod notes;
+mod photo;
+mod photos;
 mod search;
 mod work;
 
@@ -31,6 +33,13 @@ pub enum Page {
     Connections,
     Models,
     Search,
+    /// All the photos under an answer, by its id.
+    Photos(String),
+    /// One of them, over whatever is open.
+    Photo {
+        of: String,
+        id: String,
+    },
 }
 
 pub const NAV: [(&str, Page); 4] = [
@@ -96,6 +105,8 @@ pub fn bind_keys(cx: &mut App) {
     };
     cx.bind_keys([
         KeyBinding::new("escape", Close, Some("Chat")),
+        KeyBinding::new("left", photo::Previous, Some("Photo")),
+        KeyBinding::new("right", photo::Next, Some("Photo")),
         KeyBinding::new(find, OpenSearch, Some("Chat")),
         KeyBinding::new("tab", NextStop, Some("Chat")),
         KeyBinding::new("shift-tab", PreviousStop, Some("Chat")),
@@ -154,6 +165,14 @@ pub fn open(
         }
         Page::Search => {
             let view = cx.new(|cx| search::SearchPage::new(client, window, cx));
+            opened(page, view, window, cx)
+        }
+        Page::Photos(of) => {
+            let view = cx.new(|cx| photos::PhotosPage::new(of, exchange, window, cx));
+            opened(page, view, window, cx)
+        }
+        Page::Photo { of, id } => {
+            let view = cx.new(|cx| photo::PhotoPage::new(&of, &id, exchange, window, cx));
             opened(page, view, window, cx)
         }
     }
