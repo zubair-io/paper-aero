@@ -6,6 +6,7 @@ import {
   type AutomaticSpeechRecognitionPipeline,
 } from '@huggingface/transformers';
 import { env as ort, InferenceSession, Tensor } from 'onnxruntime-web/webgpu';
+import { keptModel, keptProgram } from './kept-files';
 import type { FromListener, ToListener } from './listener-messages';
 
 const RATE = 16_000;
@@ -36,6 +37,8 @@ const LONGEST_TO_SHOW_MS = 700;
 const LEAST_S = 2;
 const SPEECH_MODEL = 'onnx-community/moonshine-base-ONNX';
 const VAD_FILE = 'onnx-community/silero-vad/onnx/model.onnx';
+/** The one that `onnxruntime-web/webgpu` runs. */
+const RUNTIME_FILE = 'ort-wasm-simd-threaded.asyncify.wasm';
 const TURN_FILE = 'pipecat-ai/smart-turn-v3/smart-turn-v3.2-cpu.onnx';
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -90,18 +93,21 @@ async function load(models: string, runtime: string): Promise<void> {
   env.allowLocalModels = false;
   env.fetch = (input: string | URL) => fetchThroughPage(String(input));
   ort.wasm.wasmPaths = runtime;
+  // Left to itself, the runtime fetches this anew for every talk.
+  ort.wasm.wasmBinary = await keptProgram(`${runtime}${RUNTIME_FILE}`);
   [vad, turnModel] = await Promise.all([session(models, VAD_FILE), session(models, TURN_FILE)]);
   transcribe = await pipeline('automatic-speech-recognition', SPEECH_MODEL, {
     device: 'wasm',
     dtype: { encoder_model: 'q8', decoder_model_merged: 'q8' },
   });
   await transcribe(new Float32Array(RATE / 2));
+  // It runs by now, and a phone has better uses for the 27 MB.
+  ort.wasm.wasmBinary = undefined;
 }
 
 async function session(models: string, file: string): Promise<InferenceSession> {
-  const response = await fetchThroughPage(`${models}${file}`);
-  if (!response.ok) throw new Error(`the server answered ${response.status} for ${file}`);
-  return InferenceSession.create(new Uint8Array(await response.arrayBuffer()), {
+  const model = await keptModel(`${models}${file}`, fetchThroughPage);
+  return InferenceSession.create(new Uint8Array(model), {
     executionProviders: ['wasm'],
   });
 }
