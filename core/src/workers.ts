@@ -114,6 +114,7 @@ const EASY = 2;
 const NORMAL = 3;
 /** Beyond this many characters, even one answer gets a short version. */
 const LONGEST_ANSWER = 1_200;
+const LONGEST_FROM_WEB = 2_000;
 const THEIR_WORDS = '\n\nTheir own words:\n';
 /** Work that starts by itself once the worker with this id is done. */
 const THEN = 'then ';
@@ -239,7 +240,7 @@ const READ_UP = `Before anything is planned or written, find out what the work r
 Decide which facts about the world the answer would change with: which one, when, where, how long, how much, what works with what. Look those up, the one everything hangs on first. Search in general words, never with anything about the person or their project. When the results name a page about exactly that thing, open that page rather than a general one. What matters on each page you open is kept for you.
 
 When you have what the work rests on, or if it rests on nothing that can be looked up, call ready.`;
-const ANSWER_FROM_WEB = `If they gave a link, open it. Otherwise search now, in a few general words, and answer from the pages that come with the results. Search again or open another page only if those don't answer it. Then write only the answer, to the person, as short as says it: what they asked first, with the dates, names and prices that matter. Put the link beside what you took from a page, as ([name of the site](link)), and only for pages you had open. Go by the date of a page, not by what you remember: what is on a page is newer than you are. If pages disagree, or the newest is old for this question, say so in a sentence. If they don't answer it, say what you searched for and what is missing.`;
+const ANSWER_FROM_WEB = `If they gave a link, open it. Otherwise search now, in a few general words, and answer from the pages that come with the results. Search again or open another page only if those don't answer it. Then write only the answer, to the person, in at most about 150 words: what they asked first, with the dates, names and prices that matter. Don't write about the searching. Put the link beside what you took from a page, as ([name of the site](link)), and only for pages you had open. Go by the date of a page, not by what you remember: what is on a page is newer than you are. Hold every date against today's, and put what has happened since in the past. If pages disagree, or the newest is old for this question, say so in a sentence. If they don't answer it, say what you searched for and what is missing.`;
 const NOT_SEARCHED = 'You haven’t searched, so that is only what you remember, and it may be out of date. Search now, then answer from the pages.';
 const NOT_READ = `You haven't read a page. If anything in this work rests on a fact about the world, search for it now. If nothing does, call ready again.`;
 const STILL_MISSING = `Before you start: go through what the work will compare or recommend, each place, date, product or option, and each number it will have to give for one. Which of them aren't in the facts kept so far? Look those up now. Then call ready.`;
@@ -750,7 +751,7 @@ export class Workers {
     if (held && worker.parts[held.position]) return this.writePart(worker, held.position, signal, held);
     const changes = this.pending(id);
     if (!worker.parts.length && !worker.facts && SAID_TO_ASK.test(worker.task) && !this.wasTold(id) && (await this.askFirst(worker, signal))) return true;
-    if (!worker.parts.length && !worker.facts && this.outside(worker).length && !this.handsOn(worker) && !this.isWebQuestion(worker)) await this.readUp(worker, signal);
+    if (!worker.parts.length && !worker.facts && this.outside(worker).length && !this.handsOn(worker) && !this.asksWeb(worker)) await this.readUp(worker, signal);
     else if (!worker.parts.length) await this.plan(worker, signal);
     else if (changes.length) await this.reconsider(worker, changes, signal);
     else {
@@ -899,15 +900,18 @@ export class Workers {
    * One question that a page or two on the web answers, such as what is new or what something costs. Reading up, planning
    * and checking it as if it were a piece of research takes minutes, and the pages are in view while it's answered.
    */
-  private isWebQuestion(worker: Pick<Worker, 'can' | 'difficulty' | 'task'>): boolean {
+  isWebQuestion({ words, ...worker }: Given & { difficulty: number; words: string }): boolean {
     const given = this.having(worker);
-    const words = theirPart(worker.task);
     return given.length > 0 && given.every(({ readsOutside, isPrivate, handsOn }) => readsOutside && !isPrivate && !handsOn) && worker.difficulty <= NORMAL && isOneQuestion(words) && !asksForWork(words);
+  }
+
+  private asksWeb(worker: Worker): boolean {
+    return this.isWebQuestion({ ...worker, words: theirPart(worker.task) });
   }
 
   /** One part, and what it writes is what they get to read. */
   private isShortWork(worker: Worker): boolean {
-    return this.isLookup({ ...worker, words: theirPart(worker.task) }) || this.isWebQuestion(worker);
+    return this.isLookup({ ...worker, words: theirPart(worker.task) }) || this.asksWeb(worker);
   }
 
   private async plan(worker: Worker, signal: AbortSignal): Promise<void> {
@@ -1606,7 +1610,7 @@ export class Workers {
     const carryingOn = already !== '';
 
     // Whoever builds from a page needs all of it, and whoever answers one question has it in view until it's answered.
-    const atOnce = !handsOn && this.isWebQuestion(worker);
+    const atOnce = !handsOn && this.asksWeb(worker);
     const opened: Use['opened'] = async (link, page, more) => (handsOn || atOnce ? (this.opened(worker.id, link), page) : this.takeNotes(worker, link, page, more, signal));
     const acts = web.flatMap((each) => each.acts ?? []);
     const onlyReads = worker.task.startsWith(READ_FIRST);
@@ -1947,7 +1951,7 @@ export class Workers {
   /** What answers one easy question is short and written for them, so a shorter version of it only adds a chance to go wrong. */
   private isItsOwnSummary(worker: Worker): boolean {
     const [part, another] = worker.parts;
-    if (!part || another || worker.summary || part.text.length > LONGEST_ANSWER || this.unmade(worker).length > 0 || this.isCall(worker, part.text)) return false;
+    if (!part || another || worker.summary || lengthRead(part.text) > (this.asksWeb(worker) ? LONGEST_FROM_WEB : LONGEST_ANSWER) || this.unmade(worker).length > 0 || this.isCall(worker, part.text)) return false;
     return this.isShortWork(worker);
   }
 
@@ -2278,6 +2282,9 @@ function listed(files: Sized[], room: number): string {
   let left = room;
   return lines.filter((line) => (left -= line.length + 1) >= 0).join('\n');
 }
+
+/** Without the addresses of links, which nobody reads. */
+const lengthRead = (text: string): number => text.replace(/\]\(https?:[^\s)]*\)/g, ']').length;
 
 /** Some of the piece itself, for when there is no short version of it. */
 function inShort({ parts }: Worker): string {

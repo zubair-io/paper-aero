@@ -15,6 +15,8 @@ export interface WebOptions {
   maySearch?: () => Promise<boolean>;
   /** For tests: which addresses may be opened. */
   mayOpen?: (address: string) => boolean;
+  /** Feeds of the main stories, for when somebody asks for the news and names no subject. */
+  headlinesAt?: string[];
   searchAt?: string;
   wikipediaAt?: string;
 }
@@ -53,6 +55,14 @@ const EACH_TIMEOUT_MS = 6_000;
 export const URLS = /https?:\/\/[^\s<>"'`)\]]+/g;
 const PERSONAL = /[\w.+-]+@[\w-]+\.\w{2,}|(?:\d[ -]?){12,}|\+\d[\d ()-]{8,}/;
 
+/** A search for "the news today" finds pages with those words on them, such as puzzles and local stations, and not the news. */
+const HEADLINES = ['https://feeds.bbci.co.uk/news/world/rss.xml', 'https://feeds.npr.org/1001/rss.xml', 'https://www.theguardian.com/world/rss'];
+const MOST_FROM_EACH = 6;
+const NO_SUBJECT = /\b(news|headlines?|stor(y|ies)|breaking|top|main|major|biggest|important|latest|current|recent|today'?s?|tonight|now|this|week|morning|day|world|international|global|general|national|us|usa|bbc|ap|npr|reuters|guardian|associated|press|the|in|of|on|for|from|and|what|is|are|happening|january|february|march|april|may|june|july|august|september|october|november|december|(mon|tues|wednes|thurs|fri|satur|sun)day|\d{1,4}(st|nd|rd|th)?)\b/g;
+const namesNoSubject = (words: string): boolean => !/[\p{L}\p{N}]/u.test(words.toLowerCase().replaceAll('’', "'").replace(NO_SUBJECT, ''));
+/** News about a product is mostly rumours about the next one. */
+const TO_BUY = /\b(prices?|costs?|buy|best|reviews?|models?)\b/i;
+
 const INSTEAD = 'Searching the web gave nothing just now, so these are from Wikipedia. It can be behind on anything recent, so say that where it matters.';
 
 /** Links that lead to a site's own machinery. */
@@ -62,7 +72,7 @@ const NOT_READING = /\/(Special|File|Help|Category|Talk|Template|Wikipedia|Porta
 export class Refused extends Error {}
 
 /** Lets workers search the web and read pages. Pages are only ever read as text: nothing in them runs. */
-export function web({ searchServer, searchKey, maySearch, mayOpen = isPublic, searchAt = 'https://api.search.brave.com/res/v1/web/search', wikipediaAt = 'https://en.wikipedia.org' }: WebOptions = {}): Capability {
+export function web({ searchServer, searchKey, maySearch, mayOpen = isPublic, headlinesAt = HEADLINES, searchAt = 'https://api.search.brave.com/res/v1/web/search', wikipediaAt = 'https://en.wikipedia.org' }: WebOptions = {}): Capability {
   const visits = new Map<string, Visit>();
   const everywhere = Boolean(searchServer || searchKey);
   const search: Tool = {
@@ -76,7 +86,7 @@ export function web({ searchServer, searchKey, maySearch, mayOpen = isPublic, se
         type: 'object',
         properties: {
           words: { type: 'string' },
-          ...(searchServer ? { news: { type: 'boolean', description: 'True for what happened in the last days or weeks. Leave it out for anything else, products and prices included' } } : {}),
+          ...(searchServer ? { news: { type: 'boolean', description: 'True for what happened in the last days or weeks. Leave it out for anything else, products and prices included. For the main news of the day, search once for "news today"' } } : {}),
         },
         required: ['words'],
       },
@@ -107,18 +117,22 @@ export function web({ searchServer, searchKey, maySearch, mayOpen = isPublic, se
       const words = asText(input['words']).replace(/\s+/g, ' ').slice(0, 60);
       return URL.canParse(link) ? `Reading ${new URL(link).hostname}` : `Searching ${everywhere ? 'the web' : 'Wikipedia'}${words && ` for “${words}”`}`;
     },
-    async use(tool, input, { worker, signal, opened, atOnce }) {
+    async use(tool, input, { worker, signal, opened, atOnce, linked }) {
       const visit = visits.get(worker.id) ?? { links: new Set(), found: new Map(), searches: 0, pages: 0 };
       visits.set(worker.id, visit);
       (worker.task.match(URLS) ?? []).forEach((link) => visit.links.add(tidy(link)));
       try {
         if (tool === 'web_search') {
           const words = asText(input['words']);
+          if (searchServer && input['news'] === true && namesNoSubject(words)) {
+            const { said, links } = await headlines(visit, signal);
+            if (links.length) return linked?.(links), said;
+          }
           const { said, likeliest } = await find(words, input['news'] === true, visit, signal);
           return `${said}\n\n${await readLikeliest(likeliest, words, visit, signal, opened, atOnce)}`.trim();
         }
         const link = asText(input['link']);
-        const page = await read(link, asText(input['look_for']), visit, signal);
+        const page = await read(link, asText(input['look_for']), visit, signal, atOnce ? FIRST_CHARS : PAGE_CHARS);
         return (await opened?.(link, page, (words) => read(link, words, visit, signal))) ?? page;
       } catch (error) {
         if (signal.aborted) throw error;
@@ -126,6 +140,26 @@ export function web({ searchServer, searchKey, maySearch, mayOpen = isPublic, se
       }
     },
   };
+
+  /** The main stories of a few papers. A headline and the line under it are the source, so their links count as read. */
+  async function headlines(visit: Visit, signal: AbortSignal): Promise<{ said: string; links: string[] }> {
+    const feeds = await Promise.all(
+      headlinesAt.map(async (at) => {
+        try {
+          const { page } = await fetchPage(at, mayOpen, AbortSignal.any([signal, AbortSignal.timeout(EACH_TIMEOUT_MS)]));
+          return storiesIn(page.text).slice(0, MOST_FROM_EACH);
+        } catch (error) {
+          if (signal.aborted) throw error;
+          return [];
+        }
+      }),
+    );
+    const all = feeds.flat();
+    const stories = all.filter(({ url }, i) => all.findIndex((other) => other.url === url) === i);
+    stories.forEach(({ url }) => visit.links.add(tidy(url!)));
+    const lines = stories.map(({ url, title, description, page_age }) => `${url}\n${title}${page_age ? ` (${page_age})` : ''}\n${description}`);
+    return { said: `The main stories now, from ${feeds.filter(({ length }) => length).length} feeds of news sites. This is what there is, so answer from it, with the most important first and the link beside each.\n\n${fenced('Main stories', lines.join('\n\n'))}`, links: stories.map(({ url }) => url!) };
+  }
 
   /** Smaller models take the two lines under a result for the page itself, so the first page that opens comes with the results. */
   async function readLikeliest(links: string[], words: string, visit: Visit, signal: AbortSignal, opened: Use['opened'], atOnce = false): Promise<string> {
@@ -181,7 +215,7 @@ export function web({ searchServer, searchKey, maySearch, mayOpen = isPublic, se
   async function ask(words: string, isNews: boolean, signal: AbortSignal): Promise<{ found: Result[]; instead?: true }> {
     if (!searchServer) return { found: searchKey ? await askBrave(words, searchKey, signal) : await askWikipedia(words, signal) };
     try {
-      const news = isNews ? await askServer(searchServer, words, 'news', signal) : [];
+      const news = isNews && (!TO_BUY.test(words) || /\bnews\b/i.test(words)) ? await askServer(searchServer, words, 'news', signal) : [];
       const found = news.length ? news : await askServer(searchServer, words, 'general', signal);
       if (found.length) return { found };
     } catch (error) {
@@ -238,6 +272,21 @@ interface Result {
   url?: string | undefined;
   description?: string | undefined;
   page_age?: string | undefined;
+}
+
+function storiesIn(feed: string): Result[] {
+  const inside = (item: string, name: string) => {
+    const text = new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`).exec(item)?.[1] ?? '';
+    return plain(decode(text.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')));
+  };
+  return (feed.match(/<item[ >][\s\S]*?<\/item>/g) ?? []).flatMap((item) => {
+    const url = inside(item, 'link');
+    const at = new Date(inside(item, 'pubDate'));
+    if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) return [];
+    const link = new URL(url);
+    [...link.searchParams.keys()].filter((name) => /^(utm|at)_/.test(name)).forEach((name) => link.searchParams.delete(name));
+    return [{ url: tidy(link.href), title: inside(item, 'title'), description: inside(item, 'description').slice(0, 300), page_age: Number.isNaN(at.getTime()) ? undefined : at.toISOString().slice(0, 10) }];
+  });
 }
 
 async function getJson(url: URL, headers: Record<string, string>, signal: AbortSignal, tries = 3): Promise<unknown> {

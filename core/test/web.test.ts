@@ -23,6 +23,10 @@ const server: Bun.Server<undefined> = Bun.serve({
       const pages = ['shut', 'long/1', 'empty', 'long/2'].map((path) => ({ title: 'Strike', url: `${server.url}${path}`, content: 'It ends.', publishedDate: '2030-01-02T10:00:00' }));
       return Response.json({ results: [{ title: 'Strike', url: 'javascript:alert(1)' }, ...pages] });
     }
+    if (pathname === '/feed') {
+      const item = (n: number, link: string) => `<item><title><![CDATA[Story ${n} &amp; more]]></title><link>${link}</link><description>&lt;p&gt;What happened.&lt;/p&gt;</description><pubDate>Wed, 02 Jan 2030 10:00:00 GMT</pubDate></item>`;
+      return new Response(`<rss><channel>${item(1, `${server.url}long/1`)}${item(1, `${server.url}long/1`)}${item(2, 'javascript:alert(1)')}</channel></rss>`, { headers: { 'content-type': 'application/rss+xml' } });
+    }
     if (pathname === '/shut') return new Response('no', { status: 403 });
     if (pathname === '/empty') return new Response('<p>Turn on JavaScript.</p>', { headers: { 'content-type': 'text/html' } });
     if (pathname.startsWith('/long/')) return new Response(`<title>Paper ${pathname.at(-1)}</title>${'<p>The strike ends on Friday.</p>'.repeat(20)}`, { headers: { 'content-type': 'text/html' } });
@@ -135,6 +139,24 @@ describe('the web', () => {
     await reader.use('web_search', { words: 'strike' }, { worker: worker('Is the strike over?'), signal, atOnce: true, opened: async (link, page) => (opened.push(link), page) });
     expect(asked.slice(-3).toSorted()).toEqual(['/empty', '/long/1', '/shut']);
     expect(opened).toEqual([`${server.url}long/1`]);
+  });
+
+  test('the news without a subject is the main stories, and what somebody wants to buy isn’t news', async () => {
+    const reader = web({ searchServer: `${server.url}mine`, mayOpen: here, headlinesAt: [`${server.url}feed`, `${server.url}shut`] });
+    const links: string[] = [];
+    const context = { worker: worker('What’s in the news today?'), signal, linked: (more: string[]) => void links.push(...more) };
+    const before = queries.length;
+    for (const words of ['top news today December 26 2026', 'headlines today', 'BBC News US world']) {
+      const said = await reader.use('web_search', { words, news: true }, context);
+      expect(said).toContain(`${server.url}long/1\nStory 1 & more (2030-01-02)\nWhat happened.`);
+      expect(said).not.toContain('javascript');
+    }
+    expect(links[0]).toBe(`${server.url}long/1`);
+    expect(queries).toHaveLength(before);
+    await reader.use('web_search', { words: 'latest phone models', news: true }, context);
+    expect(queries.at(-1)).toBe('general: latest phone models');
+    await reader.use('web_search', { words: 'port strike news today', news: true }, context);
+    expect(queries.at(-1)).toBe('news: port strike news today');
   });
 
   test('when that server is away it says that it asked Wikipedia instead', async () => {
