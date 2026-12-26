@@ -222,6 +222,17 @@ const IN_LINE_MS = 2_000;
 const NOT_CHECKED = 'The model didn’t manage to check this piece.';
 const FINISH = `Then call check. In "problems", only what would mislead them, worst first. In "confirmed", the facts a page you opened bears out. Give the page's link as "source" for both. Leave style alone.`;
 
+/** One easy question about something of theirs. What answers it often uses other words than the question does. */
+const LOOK_THEM_UP = `Look it up now, and stop looking as soon as you have what was asked.
+
+If the first search doesn't have it, that is no answer yet. What they want may be written in other words, or with a name spelled another way. Try, one at a time:
+- Open what comes closest and read it whole. A search may show only the start of it.
+- Search for a name you found there: who wrote or arranged it, the group, the place.
+- Search for one word less, a related word, or another spelling, across every kind of thing you can search, and leave out any dates you limited it to.
+Stop after about six searches, or when nothing you found leads further.
+
+Then write only the answer, to the person, as short as says it, with who it is from, when, and where you found it. If it doesn't say for certain what they asked, give the closest you found and say what isn't certain. Only when nothing comes close, say it isn't there, name what you searched, and never say more is missing than that. If you can’t tell part of what they asked, such as what an unreadable message is about, say so.`;
+
 const READ_UP = `Before anything is planned or written, find out what the work rests on. You may remember it wrongly, and everything after this is built on it.
 
 Decide which facts about the world the answer would change with: which one, when, where, how long, how much, what works with what. Look those up, the one everything hangs on first. Search in general words, never with anything about the person or their project. When the results name a page about exactly that thing, open that page rather than a general one. What matters on each page you open is kept for you.
@@ -1569,7 +1580,7 @@ export class Workers {
       : worker.parts.length > 1
         ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. ${length ? `They want about ${length} words in all, so at most ${Math.round(length / worker.parts.length)} here, tables included.` : 'About 80 to 250 words, and shorter if that says it. A table or code can come on top.'}`
         : this.isLookup({ ...worker, words: theirPart(worker.task) })
-          ? 'Look it up now, and stop looking as soon as you have it. If you find nothing, look once more across every kind of thing you can search, and leave out any dates you limited it to. Then write only the answer, to the person, as short as says it, with who it is from, when, and where you found it. If it isn’t there, name what you searched, and never say more is missing than that. If you can’t tell part of what they asked, such as what an unreadable message is about, say so.'
+          ? LOOK_THEM_UP
           : `Do the work now. Write only the finished piece.${length ? ` They want about ${length} words at most.` : ''}`;
     const opening = (room: number): Turn => ({ role: 'user', content: [this.written(worker, position), taskWith(room)].filter(Boolean).join('\n\n') });
     const turns: Turn[] = held
