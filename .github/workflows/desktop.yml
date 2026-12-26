@@ -97,9 +97,21 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
       - run: cargo test --locked
-      - run: cargo build --locked
+      - run: cargo build --locked --release
+      - name: Make the app, and only without a certificate when asked
+        run: |
+          if packaging/macos/package.sh "$RUNNER_TEMP/packages"; then
+            echo "::error::An app was made without a certificate"; exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/packages"
+          packaging/macos/package.sh --unsigned "$RUNNER_TEMP/packages"
+          DATA="$RUNNER_TEMP/lent" "$RUNNER_TEMP/packages/Paper Aero Desktop.app/Contents/MacOS/paper-aero-computer" list --json |
+            grep -F '{"home":null,"folders":[]}'
