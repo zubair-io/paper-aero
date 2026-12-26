@@ -27,6 +27,8 @@ export interface VoiceEvents {
   loading(share: number): void;
   /** Listening for real. */
   ready(): void;
+  /** Whose voice speaks from here on, in words to show, and why if it isn't the one it should be. */
+  speaksAs(text: string): void;
   /** Someone started to speak. */
   speechStarted(): void;
   /** They've kept speaking long enough to mean it, not a cough or an "mm". */
