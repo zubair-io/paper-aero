@@ -179,6 +179,13 @@ export function noteOf(checked: Checked): string {
   return recordOf(checked);
 }
 
+/** The same in a few words, for the conversation. The command and what it printed are beside the change. */
+export function plainly(checked: Checked): string {
+  if (checked.how === 'before') return 'The project’s own tests couldn’t confirm it, because they fail on this computer without the change too.';
+  if (checked.how === 'unable') return 'The project’s own tests couldn’t confirm it, because they couldn’t be run to their end.';
+  return noteOf(checked);
+}
+
 /** For the person, when the work changes what every later piece of work is judged by. */
 export function changeOf(before: string, after: string): string {
   if (before === after) return '';
