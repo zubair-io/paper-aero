@@ -2,13 +2,14 @@ import type { Database } from 'bun:sqlite';
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, join, sep } from 'node:path';
 import type { Capability } from './capability.ts';
+import { commandOf } from './check.ts';
 import type { Answers, Computers, LentProject, OtherComputer, Task } from './computers.ts';
 import { Folders, remoteFor, repositoriesIn, RECORDS, type Look } from './folders.ts';
 import { asText } from './form.ts';
 import type { Levels } from './levels.ts';
 import { systemHere } from './here.ts';
 import { ModelError, type Tool } from './model.ts';
-import type { Project } from './project.ts';
+import { partsNow, type Project } from './project.ts';
 import { hasOwnRole, pickRole, roleIn, type Role } from './roles.ts';
 import type { Worker } from './workers.ts';
 import { asRun, canShut, carryOut, describeShop, isSeveral, SWIFT_SHUT_IN, toolsHere, TOO_OLD, workshop, type Shop } from './workshop.ts';
@@ -72,6 +73,9 @@ export const NO_WALLS = 'Commands can’t be shut in on this computer, so worker
 const HARNESS = 'harness';
 const MINUTES = 'minutes';
 const PACKAGES = 'packages ';
+const CHECK = 'check ';
+/** As much as a command for a check may be. */
+const MOST_CHECK = 2_000;
 /** How long a command of a worker may run. The first is for a project where nothing was picked. */
 export const MAY_RUN = [2, 10, 30, 60];
 const MINUTE_MS = 60_000;
@@ -188,6 +192,27 @@ export class Projects {
     this.db.query('DELETE FROM settings WHERE name = ?').run(PACKAGES + id);
     if (packages) this.db.query("INSERT INTO settings VALUES (?, 'yes')").run(PACKAGES + id);
     this.refresh();
+  }
+
+  /** How a project on this computer is checked: the command someone picked, and what its own files say. */
+  async check(id: string): Promise<{ picked: string | null; found: string }> {
+    this.checkIsHere(id, true);
+    const { folder } = this.places(HOME).find(({ project }) => project === id)!;
+    const here = this.folders?.at(folder);
+    return { picked: this.pickedCheck(id), found: here ? await partsNow(here, systemHere()).then(commandOf, () => '') : '' };
+  }
+
+  /** Picks the command a project is checked with. Null goes back to what its own files say. */
+  checkWith(id: string, command: string | null): void {
+    this.checkIsHere(id, true);
+    const line = command?.trim() ?? '';
+    if (line.length > MOST_CHECK) throw new ProjectProblem('That command is too long. Put it in a script in the project, and give the command that runs it.');
+    this.db.query('DELETE FROM settings WHERE name = ?').run(CHECK + id);
+    if (line) this.db.query('INSERT INTO settings VALUES (?, ?)').run(CHECK + id, line);
+  }
+
+  private pickedCheck(id: string): string | null {
+    return (this.db.query('SELECT value FROM settings WHERE name = ?').get(CHECK + id) as { value: string } | null)?.value ?? null;
   }
 
   private pick(id: string | null, what: string, value: string | null): void {
@@ -403,6 +428,7 @@ export class Projects {
     this.db.query('DELETE FROM projects WHERE id NOT IN (SELECT project FROM project_places)').run();
     const unused = this.db.query('DELETE FROM settings WHERE substr(name, 1, length(?1)) = ?1 AND substr(name, length(?1) + 1) NOT IN (SELECT id FROM projects)');
     unused.run(PACKAGES);
+    unused.run(CHECK);
     this.levels.tidy();
   }
 
@@ -424,7 +450,7 @@ export class Projects {
     const before = this.shops.get(folder);
     if (typeof before === 'object') return before;
     const { name } = this.rows().find(({ id }) => id === project)!;
-    return workshop({ folder: join(this.options.copies, project), project: { ...here, name }, longestMs: () => this.minutesOf(project) * MINUTE_MS, withPackages: () => this.mayUsePackages(project) })!;
+    return workshop({ folder: join(this.options.copies, project), project: { ...here, name }, longestMs: () => this.minutesOf(project) * MINUTE_MS, withPackages: () => this.mayUsePackages(project), checkWith: () => this.pickedCheck(project) ?? '' })!;
   }
 
   private isAllowed(path: string): boolean {

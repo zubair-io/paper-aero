@@ -236,9 +236,11 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
     if (!mayAdd) throw new Bad('Connections are looked after in the settings of the app around this one.', 403);
     if (key === 'GET /projects/found') return Response.json({ within: projects.mayLook, found: projects.found() });
     const removal = /^DELETE \/projects\/([^/]+)\/places\/([^/]+)$/.exec(key);
-    const picked = /^PUT \/projects\/([^/]+)\/(harness|minutes|packages|role)$/.exec(key);
+    const picked = /^PUT \/projects\/([^/]+)\/(harness|minutes|packages|role|check)$/.exec(key);
     const general = /^PUT \/everywhere\/(harness|minutes|role)$/.exec(key);
     const computer = /^(POST|DELETE) \/computers\/([^/]+)(\/let-in)?$/.exec(key);
+    const checked = /^GET \/projects\/([^/]+)\/check$/.exec(key);
+    if (checked) return Response.json(await projects.check(identifier(checked[1])));
     if (key === 'POST /projects/look') {
       const { folder, bring } = await json(request);
       return Response.json(await projects.look(words(folder), asPaths(bring)));
@@ -248,7 +250,10 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       await projects.add(words(folder), asPaths(bring));
     }
     else if (picked?.[2] === 'packages') projects.share(identifier(picked[1]), (await json(request))['packages'] === true);
-    else if ((picked?.[2] ?? general?.[1]) === 'role') {
+    else if (picked?.[2] === 'check') {
+      const { command } = await json(request);
+      projects.checkWith(identifier(picked[1]), command === null ? null : words(command));
+    } else if ((picked?.[2] ?? general?.[1]) === 'role') {
       const role = asPickedRole(await json(request));
       workers.changeRoles(() => projects.hold(picked ? identifier(picked[1]) : null, role));
     } else if (picked || general) {

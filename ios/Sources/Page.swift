@@ -66,6 +66,9 @@ final class Page: NSObject {
     let isOurs = error.domain == "WebKitErrorDomain" && error.code == 102
     if isOurs || state == .notTheSame { return }
     if error.domain == NSURLErrorDomain, error.code == NSURLErrorCancelled { return }
+    #if DEBUG
+      print("The page didn't load: \(error.domain) \(error.code)")
+    #endif
     state = .unreachable
   }
 

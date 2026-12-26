@@ -74,6 +74,12 @@ bun -e '
   for (const { attachments } of await Bun.file(`${dir}/manifest.json`).json())
     for (const { exportedFileName: file, suggestedHumanReadableName: name } of attachments)
       if (file.endsWith(".png")) renameSync(`${dir}/${file}`, `${dir}/${name.split("_")[0]}.png`)' "$shots" || true
+if [ -e "$shots/tried-again.png" ]; then
+  echo "::warning title=iPhone check::The app gave up on loading its page, and Try again was pressed. What it wrote is in the log."
+  what_the_app_wrote
+  # What it wrote is long, and only its end is shown.
+  grep -rah "The page didn't load" "$data/diagnostics" || true
+fi
 if [ "$status" != 0 ]; then
   cat "$data"/*.log
   summary || true

@@ -175,6 +175,35 @@
                     }
                   </select>
                 </label>
+                @if (checks()[project.id]; as check) {
+                  <label class="harness">
+                    After each step, check it with
+                    <input
+                      #command
+                      type="text"
+                      autocomplete="off"
+                      autocapitalize="off"
+                      spellcheck="false"
+                      placeholder="Nothing yet"
+                      [value]="check.picked ?? check.found"
+                      [disabled]="busy()"
+                      (change)="checkWith(project, command.value)"
+                    />
+                  </label>
+                  @if (check.picked) {
+                    <span>You picked this. Empty it to go by the project’s own files again.</span>
+                  } @else if (check.found) {
+                    <span
+                      >Found in its files. Where folders have a check of their own, only those that the work
+                      changed are checked. Change it if something else fits better.</span
+                    >
+                  } @else {
+                    <span
+                      >Its files don’t say how it’s checked. Type a command, such as npm test, and Paper Aero
+                      runs it on a worker’s copy after each step.</span
+                    >
+                  }
+                }
                 <label class="harness">
                   Installed packages
                   <select #packages [disabled]="busy()" (change)="share(project, packages.value === 'yes')">

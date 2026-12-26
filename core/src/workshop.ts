@@ -2,10 +2,10 @@ import { dlopen } from 'bun:ffi';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { changeOf, commandOf, firstError, noteOf, type Checked } from './check.ts';
+import { addedError, changeOf, commandOf, firstError, lineOf, noteOf, partsFor, partsOf, type Checked, type Part } from './check.ts';
 import type { After, Ask, Capability, Guest, House, Use } from './capability.ts';
 import type { System, Task } from './computers.ts';
-import { findFiles, sentSize, type FileNow } from './step-files.ts';
+import { findFiles, sentSize, type FileNow, type PastChange } from './step-files.ts';
 import { asText } from './form.ts';
 import { systemHere } from './here.ts';
 import type { Tool } from './model.ts';
@@ -21,6 +21,8 @@ export interface WorkshopOptions {
   longestMs?: () => number;
   /** Whether the project's installed packages and the compilers in the person's home may be used, asked for again each time. */
   withPackages?: () => boolean;
+  /** The command the person picked to check the project with, or empty to go by the project's own files. Asked for again each time. */
+  checkWith?: () => string;
   /** The least time a project's own check gets. For tests. */
   checkMs?: number;
   /** Work on this project, in a copy of its own, instead of starting from nothing. */
@@ -46,6 +48,8 @@ const TIMEOUT_MS = 120_000;
 export const inMinutes = (ms: number): string => `${Math.round(ms / 60_000)} minutes`;
 const CHECK_TIMEOUT_MS = 600_000;
 const MOST_OUTPUT = 5_000;
+/** Enough of what a check prints to tell which errors are new. */
+const MOST_COMPARED = 1_000_000;
 const MOST_READ = 9_000;
 const MOST_FILE = 200_000;
 const MOST_LISTED = 3_000;
@@ -93,6 +97,22 @@ export const SWIFT_SHUT_IN = 'Swift on a Mac: use `swiftc -disable-sandbox` and 
 /** On Linux a worker has a network of its own with nothing else on it. On a Mac there's only the one everything shares. */
 const NO_PORTS = 'On this Mac no program of yours can open a port, not even for itself. A test that starts a server fails here with "Operation not permitted", and that says nothing about the code: don’t change the test for it, and say in your record that it couldn’t run here.';
 
+/** The part of a check that didn't work, and what it printed. */
+interface Stopped {
+  at: number;
+  output: string;
+  late: boolean;
+}
+
+/** What a check that fails says about the work, next to how it was without it. */
+function compared(before: Stopped | null, now: Stopped): Pick<Checked, 'how' | 'said' | 'isAdded'> {
+  if (!before) return { how: 'failed', said: firstError(now.output) };
+  // It got further than before, so what it met there may have been wrong all along.
+  if (now.at > before.at) return { how: 'before', said: firstError(now.output) };
+  const added = now.at < before.at ? firstError(now.output) : addedError(before.output, now.output);
+  return added === null ? { how: 'before', said: firstError(now.output) } : { how: 'failed', said: added, isAdded: true };
+}
+
 /** Whether this computer has a way to shut commands in. */
 export const canShut = (): boolean => findShut() !== null;
 
@@ -129,7 +149,7 @@ A test you made with the same numbers and beliefs as the code proves nothing, be
  */
 export function workshop(options: WorkshopOptions & { project: Project }): Shop | null;
 export function workshop(options: WorkshopOptions): Capability | null;
-export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK_TIMEOUT_MS, withPackages = () => false, project }: WorkshopOptions): Capability | null {
+export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK_TIMEOUT_MS, withPackages = () => false, checkWith = () => '', project }: WorkshopOptions): Capability | null {
   const shut = findShut();
   if (!shut) return null;
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -202,57 +222,87 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
     return new Mirror(project!, join(at, 'history'), place);
   };
 
-  const runIn = async (place: string, command: string, signal: AbortSignal, most = longestMs()) => {
+  const runIn = async (place: string, command: string, signal: AbortSignal, most = longestMs(), printed = MOST_OUTPUT) => {
     if (!command) throw new Refused('There was no command.');
     const reads = withPackages() ? compilersAtHome(ON_PATH).reads : [];
-    const { code, output, late } = await run(shut(place, command, pathInside(place, withPackages()), reads), place, most, signal, withPackages());
+    const { code, output, late } = await run(shut(place, command, pathInside(place, withPackages()), reads), place, most, signal, withPackages(), undefined, printed);
     const how = late ? 'was stopped because it took too long' : code === 0 ? 'worked' : `failed with ${code}`;
     return { how, output, late, said: `It ${how}.\n${output || '(It printed nothing.)'}` };
   };
 
-  /** What came of each check, by the commit it was run on. */
+  /** What came of each check, by the commit and the command it was run with. */
   const checks = new Map<string, Checked>();
-  /** Whether a check fails on the project as it was, by the commit it was made from. */
-  const failedBefore = new Map<string, boolean>();
+  /** Where a check stops on the project as it was, by the commit it was made from and the command. Null when it passes. */
+  const failedBefore = new Map<string, Stopped | null>();
+
+  /** How the project is checked, going by the files as they were before the work, or as they are in `at`. */
+  const checkFor = async (copy: Copy, at?: string): Promise<Part[]> => {
+    const picked = checkWith();
+    return picked ? [{ folder: '', line: picked }] : partsOf((path) => copy.fileIn(path, at), await copy.paths(at), systemHere());
+  };
+
+  /** Runs one after the other, up to the first that doesn't work. Null when all of them do. */
+  const runParts = async (place: string, parts: Part[], signal: AbortSignal, most: number): Promise<Stopped | null> => {
+    const end = Date.now() + most;
+    for (const [at, part] of parts.entries()) {
+      const { how, output, late } = await runIn(place, lineOf(part), signal, Math.max(1, end - Date.now()), MOST_COMPARED);
+      if (how !== 'worked') return { at, output, late };
+    }
+    return null;
+  };
 
   /**
    * Runs the project's own check on exactly what would go in, in a folder the worker can't reach. The command is the one
-   * from before the work. When it fails, it's run without the work as well, because only then does it say something.
+   * from before the work. When it fails, it's run without the work as well, because only then does it say something, and
+   * when that fails too, only what the work added counts.
    */
   const checkOf = async (worker: Worker, signal: AbortSignal): Promise<Checked | null> => {
     const copy = await copyFor(worker);
-    const command = (await commandOf((path) => copy.fileIn(path), systemHere())) ?? '';
-    if (!command) return { how: 'none', command, said: '' };
     const most = Math.max(checkMs, longestMs());
+    const all = await checkFor(copy);
+    let command = commandOf(all);
+    if (!command) return { how: 'none', command, said: '' };
     try {
       const base = await copy.base();
       const mirror = mirrorFor(worker);
       const pack = await copy.pack(await mirror.known());
       if (!pack) return { how: 'unable', command, said: 'The project’s history was changed meanwhile.' };
-      const known = checks.get(`${worker.id} ${pack.commit}`);
+      const parts = partsFor(all, await copy.changedIn(pack.commit));
+      command = commandOf(parts);
+      if (!parts.length) return { how: 'none', command, said: `Only some folders of this project say how they’re checked, and this changes nothing in them: ${[...new Set(all.map(({ folder }) => folder))].join(', ')}.` };
+      const key = `${worker.id} ${pack.commit} ${command}`;
+      const known = checks.get(key);
       if (known) return known;
       await mirror.become(pack);
       const lacks = await fit(mirror);
-      const { how, output, late } = await runIn(mirror.place, command, signal, most);
-      if (lacks && how !== 'worked') return { how: 'unable', command, said: lacks };
+      const stopped = await runParts(mirror.place, parts, signal, most);
+      if (lacks && stopped) return { how: 'unable', command, said: lacks };
       // One that only took too long isn't kept, because the person may give it more time.
-      if (late) return { how: 'unable', command, said: `It took more than ${inMinutes(most)}.` };
-      const key = `${worker.id} ${base}`;
-      if (how !== 'worked' && !failedBefore.has(key)) {
+      if (stopped?.late) return { how: 'unable', command, said: `It took more than ${inMinutes(most)}.` };
+      const keyBefore = `${worker.id} ${base} ${command}`;
+      if (stopped && !failedBefore.has(keyBefore)) {
         await mirror.show(base);
-        const without = await runIn(mirror.place, command, signal, most);
-        if (without.late) return { how: 'unable', command, said: `It fails, but without this work it took more than ${inMinutes(most)}, so it can’t be told whether this work broke it.` };
-        failedBefore.set(key, without.how !== 'worked');
+        const without = await runParts(mirror.place, parts, signal, most);
+        if (without?.late) return { how: 'unable', command, said: `It fails, but without this work it took more than ${inMinutes(most)}, so it can’t be told whether this work broke it.` };
+        failedBefore.set(keyBefore, without);
       }
-      const checked: Checked = how === 'worked'
-        ? { how: 'passed', command, said: '' }
-        : { how: failedBefore.get(key) ? 'before' : 'failed', command, said: firstError(output) };
-      checks.set(`${worker.id} ${pack.commit}`, checked);
+      const checked = stopped ? { command, ...compared(failedBefore.get(keyBefore) ?? null, stopped) } : { how: 'passed' as const, command, said: '' };
+      checks.set(key, checked);
       return checked;
     } catch (error) {
       if (signal.aborted) throw error;
       return { how: 'unable', command, said: error instanceof Error ? error.message.replaceAll(root, '') : 'unknown reason' };
     }
+  };
+
+  /** The project's past changes, by the commit a copy was made from. It's only a help in finding files, so without it the work goes on. */
+  const pasts = new Map<string, Promise<PastChange[]>>();
+  const pastOf = async (copy: Copy): Promise<PastChange[]> => {
+    const base = await copy.base();
+    const past = pasts.get(base) ?? copy.past().catch(() => []);
+    pasts.clear();
+    pasts.set(base, past);
+    return past;
   };
 
   /** Tidying up is never a reason for the work to fail. */
@@ -339,7 +389,7 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
     async filesFor(worker, texts) {
       if (project) await copyFor(worker);
       const place = placeOf(worker);
-      return findFiles(place, seen(place), texts);
+      return findFiles(place, seen(place), texts, project ? await pastOf(await copyFor(worker)) : []);
     },
     async filesNow(worker, paths, room) {
       if (project) await copyFor(worker);
@@ -395,9 +445,9 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
         if (!offer) return null;
         const wrong = failed.get(worker.id);
         const checked = await checkOf(worker, signal);
-        const next = await commandOf((path) => copy.fileIn(path, offer.commit), systemHere());
+        const next = partsFor(await checkFor(copy, offer.commit), await copy.changedIn(offer.commit));
         const ask = asking(project, offer);
-        return { ...ask, mind: [...ask.mind, ...(checked ? [noteOf(checked), changeOf(checked.command, next ?? '')] : []).filter(Boolean), ...(wrong ? [wrong] : [])] };
+        return { ...ask, mind: [...ask.mind, ...(checked ? [noteOf(checked), changeOf(checked.command, commandOf(next))] : []).filter(Boolean), ...(wrong ? [wrong] : [])] };
       },
       async afterYes(input: Record<string, unknown>, { worker }: Use): Promise<After> {
         const copy = await copyFor(worker);
@@ -642,7 +692,7 @@ function seen(place: string, under = ''): string[] {
   return found;
 }
 
-async function run(line: string[], place: string, timeoutMs: number, signal: AbortSignal, withPackages = false, env = surroundings(place, withPackages)) {
+async function run(line: string[], place: string, timeoutMs: number, signal: AbortSignal, withPackages = false, env = surroundings(place, withPackages), most = MOST_OUTPUT) {
   signal.throwIfAborted();
   const child = Bun.spawn(line, { cwd: place, env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', detached: true });
   let late = false;
@@ -651,7 +701,7 @@ async function run(line: string[], place: string, timeoutMs: number, signal: Abo
   const timer = setTimeout(() => ((late = true), end()), timeoutMs);
   signal.addEventListener('abort', end, { once: true });
   try {
-    const printed = Promise.all([tail(child.stdout), tail(child.stderr)]);
+    const printed = Promise.all([tail(child.stdout, most), tail(child.stderr, most)]);
     const code = await child.exited;
     end();
     signal.throwIfAborted();
@@ -732,9 +782,9 @@ function host(shut: Shut, place: string, guest: Guest, withPackages: boolean): R
 }
 
 /** Keeps the start and the end of what was printed. Errors are usually at one of them. */
-async function tail(stream: ReadableStream<Uint8Array>): Promise<string> {
+async function tail(stream: ReadableStream<Uint8Array>, most = MOST_OUTPUT): Promise<string> {
   const decoder = new TextDecoder();
-  const half = MOST_OUTPUT / 2;
+  const half = most / 2;
   let start = '';
   let rest = '';
   let dropped = 0;

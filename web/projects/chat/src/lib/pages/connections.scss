@@ -113,4 +113,8 @@ input {
 }
 .harness {
   @include overlay.pick;
+
+  input {
+    margin: 0;
+  }
 }
