@@ -292,7 +292,7 @@ export class Chat {
       settled = !failed && !asks && isOneAsk(question.text);
       turns.push({ role: 'assistant', content: raw, tool_calls: calls }, ...afterSaying(readHeader(raw, true)!.body, results));
       // It has said that it's being looked up, and another round only finds nothing to add while the work waits for the model.
-      if (acted && !failed && !asks && says() && calls.every((call) => call.function.name === 'hand_off' && this.workers.isWebQuestion(this.askedOf(call, words)))) break;
+      if (acted && !failed && !asks && readHeader(raw, true)?.body.trim() && calls.every((call) => call.function.name === 'hand_off' && this.workers.isWebQuestion(this.askedOf(call, words)))) break;
     }
     if (!working.text.trim() && fallback) {
       const message = working.answer ?? this.store.beginAnswer(run, null, choice.model.name).id;
