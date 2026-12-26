@@ -1207,7 +1207,7 @@ export class Workers {
     // What came in and was brought up is somebody's private words too.
     if (this.store.setting(HAS_TOLD) !== null) return true;
     const seen = this.db.query("SELECT DISTINCT can FROM workers").all() as { can: string }[];
-    return seen.some((row) => (JSON.parse(row.can) as string[]).some((name) => this.isPrivate(name) && !can.includes(name)));
+    return seen.some((row) => (JSON.parse(row.can) as string[]).some((name) => this.isPrivate(name) && !this.isPublic(name) && !can.includes(name)));
   }
 
   /** Where work that was given these can send words, for a person to read. Empty when it was given nothing that reaches outside. */
@@ -1223,6 +1223,10 @@ export class Workers {
   /** What isn't here any more counts as private, since nobody can tell. */
   private isPrivate(name: string): boolean {
     return this.capabilities.every((each) => each.name !== name || each.isPrivate);
+  }
+
+  private isPublic(name: string): boolean {
+    return this.capabilities.some((each) => each.name === name && each.onlyPublic);
   }
 
   /** It would find the web where others do. It sees something private, so for this work the web is shut. */
