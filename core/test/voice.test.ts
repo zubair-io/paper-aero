@@ -40,6 +40,7 @@ describe('speech models', () => {
     const ask = (range: string) => home.handle(new Request(`http://home${path}`, { headers: { range } }), path, device);
     const middle = await ask('bytes=4-6');
     expect([middle.status, middle.headers.get('content-range'), await middle.text()]).toEqual([206, 'bytes 4-6/10', '456']);
+    expect(middle.headers.get('etag')).toBe('"e71cae966052b992a7eca6b17738916ce0eca4ec"');
     const last = await ask('bytes=8-15');
     expect([last.headers.get('content-range'), await last.text()]).toEqual(['bytes 8-9/10', '89']);
     for (const unclear of ['bytes=20-30', 'bytes=-3', 'nonsense']) {

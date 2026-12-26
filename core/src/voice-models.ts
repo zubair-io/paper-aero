@@ -72,6 +72,7 @@ export class VoiceModels {
     const headers = {
       'content-type': TYPES[name.split('.').pop()!] ?? 'application/octet-stream',
       'cache-control': 'private, max-age=31536000, immutable',
+      etag: `"${revision}"`,
     };
     const whole = Bun.file(kept);
     const piece = pieceOf(range, whole.size);

@@ -9,18 +9,29 @@ function setUp({ inPieces = true } = {}) {
   const store = new Map<string, Response>();
   const cache = {
     match: async (key: string) => store.get(key)?.clone(),
+    delete: async (key: string) => store.delete(key),
     put: async (key: string, response: Response) => void store.set(key, response),
   } as unknown as Cache;
   const asked: string[] = [];
   let breaksAt = -1;
+  let version = 'a';
+  let cutShort = false;
   const ask: AskForPiece = async (url, from, to) => {
     const file = url.endsWith('model.gguf') ? MODEL : SMALL;
     if (file === MODEL) asked.push(`${from}`);
     if (from === breaksAt) throw Object.assign(new Error('gone'), { status: 404 });
-    return { bytes: (inPieces ? file.slice(from, to) : file.slice()).buffer, total: file.length };
+    const bytes = inPieces ? file.slice(from, cutShort ? to - 1 : to) : file.slice();
+    return { bytes: bytes.buffer, total: file.length, version };
   };
   const open = () => new EveFiles('/models/', ask, async () => cache);
-  return { asked, open, breakAt: (from: number) => (breaksAt = from) };
+  return {
+    asked,
+    open,
+    breakAt: (from: number) => (breaksAt = from),
+    change: () => (version = 'b'),
+    noMorePieces: () => (inPieces = false),
+    cut: (isCut: boolean) => (cutShort = isCut),
+  };
 }
 
 test('a download that was cut off goes on where it was', async () => {
@@ -60,4 +71,37 @@ test('takes the whole file from a server that doesn’t hand out pieces', async 
   expect(model.byteLength).toBe(MODEL.length);
   expect(asked).toEqual(['0']);
   expect(await open().areHere()).toBe(true);
+});
+
+test('takes the whole file when a server stops handing out pieces halfway', async () => {
+  const { asked, open, breakAt, noMorePieces } = setUp();
+  breakAt(PIECE);
+  await expect(open().load()).rejects.toThrow('gone');
+  breakAt(-1);
+  noMorePieces();
+  const { model } = await open().load();
+  expect(Buffer.from(model).equals(Buffer.from(MODEL))).toBe(true);
+  await open().load();
+  expect(asked).toEqual(['0', `${PIECE}`, `${PIECE}`]);
+});
+
+test('starts over rather than mix two versions of her', async () => {
+  const { asked, open, breakAt, change } = setUp();
+  breakAt(PIECE);
+  await expect(open().load()).rejects.toThrow('gone');
+  breakAt(-1);
+  change();
+  await open().load();
+  expect(asked.slice(2)).toEqual([`${PIECE}`, '0', `${PIECE}`, `${2 * PIECE}`]);
+  await open().load();
+  expect(asked).toHaveLength(6);
+});
+
+test('keeps nothing of an answer that is too short', async () => {
+  const { open, cut } = setUp();
+  cut(true);
+  await expect(open().load()).rejects.toThrow('wrong part');
+  cut(false);
+  expect(await open().areHere()).toBe(false);
+  expect((await open().load()).model.byteLength).toBe(MODEL.length);
 });

@@ -218,6 +218,11 @@ export class Talk {
     this.tellNews();
   }
 
+  /** Nothing said before it's ready is meant for the chat. */
+  private get isWaking(): boolean {
+    return this.state.mood === 'waking';
+  }
+
   private tellNews(): void {
     clearTimeout(this.newsTimer);
     if (!this.news.length || this.state.mood !== 'listening') return;
@@ -243,6 +248,7 @@ export class Talk {
   }
 
   private speechStarted(): void {
+    if (this.isWaking) return;
     if (this.state.mood === 'listening' || this.state.mood === 'thinking') this.set({ mood: 'hearing' });
     if (!this.pending.length || !this.voice.pause || this.falseStarts >= MOST_FALSE_STARTS) return;
     this.paused = true;
@@ -256,6 +262,7 @@ export class Talk {
   }
 
   private speechHeld(): void {
+    if (this.isWaking) return;
     if (!this.pending.length) return this.set({ mood: 'hearing' });
     this.held = this.pending;
     this.pending = [];
@@ -265,6 +272,7 @@ export class Talk {
   }
 
   private async heard(raw: string): Promise<void> {
+    if (this.isWaking) return;
     const text = raw.trim();
     const words = normalise(text);
     const wasInterrupted = this.interrupted;

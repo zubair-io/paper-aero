@@ -5,6 +5,7 @@ const KEPT_IN = 'paper-aero-eve';
 /** Small enough that a phone that locks its screen loses little of what had arrived. */
 const PIECE = 4 * 1024 * 1024;
 const TOTAL = 'x-total';
+const VERSION = 'x-version';
 
 export interface EveParts {
   model: ArrayBuffer;
@@ -12,13 +13,16 @@ export interface EveParts {
   voice: ArrayBuffer;
 }
 
-/** Bytes of a file, from the place asked for, and how long the whole file is. */
+/** Bytes of a file, from the place asked for. */
 export interface Piece {
   bytes: ArrayBuffer;
+  /** How long the whole file is. */
   total: number;
+  /** Differs when the file does. */
+  version: string;
 }
 
-/** Asks for the bytes `from` up to, and without, `to`. The whole file is a fine answer to the first piece. */
+/** Asks for the bytes `from` up to, and without, `to`. The whole file is a fine answer too. */
 export type AskForPiece = (url: string, from: number, to: number) => Promise<Piece>;
 
 /** Eve's files on this device. They arrive once, in pieces, so a download that was cut off goes on where it was. */
@@ -69,6 +73,7 @@ export class EveFiles {
   private async fetchOnce(
     url: string,
     arrived: (share: number) => void = () => undefined,
+    mayStartOver = true,
   ): Promise<ArrayBuffer> {
     const kept = await this.cache();
     const whole = await kept?.match(url);
@@ -78,8 +83,13 @@ export class EveFiles {
     file.set(new Uint8Array(first.bytes));
     for (let from = first.bytes.byteLength; from < first.total;) {
       arrived(from / first.total);
-      const { bytes } = await this.piece(kept, url, from);
-      if (!bytes.byteLength) throw new Error('Part of the voice is missing on the server.');
+      const { bytes, total, version } = await this.piece(kept, url, from);
+      if (bytes.byteLength === total) return bytes;
+      if (total !== first.total || version !== first.version) {
+        if (!mayStartOver) throw new Error('The voice changed while it arrived.');
+        await this.forget(kept, url, Math.max(total, first.total));
+        return this.fetchOnce(url, arrived, false);
+      }
       file.set(new Uint8Array(bytes), from);
       from += bytes.byteLength;
     }
@@ -89,17 +99,28 @@ export class EveFiles {
 
   private async piece(kept: Cache | null, url: string, from: number): Promise<Piece> {
     const here = await kept?.match(pieceOf(url, from));
-    if (here) return { bytes: await here.arrayBuffer(), total: totalOf(here) };
+    if (here)
+      return {
+        bytes: await here.arrayBuffer(),
+        total: totalOf(here),
+        version: here.headers.get(VERSION) ?? '',
+      };
     const piece = await askPatiently(() => this.ask(url, from, from + PIECE));
     const isWhole = piece.bytes.byteLength === piece.total;
+    if (!isWhole && piece.bytes.byteLength !== Math.min(PIECE, piece.total - from))
+      throw new Error('The server sent the wrong part of the voice.');
     // Without room for it, it's fetched again next time.
     await kept
       ?.put(
         isWhole ? url : pieceOf(url, from),
-        new Response(piece.bytes, { headers: { [TOTAL]: String(piece.total) } }),
+        new Response(piece.bytes, { headers: { [TOTAL]: String(piece.total), [VERSION]: piece.version } }),
       )
       .catch(() => undefined);
     return piece;
+  }
+
+  private async forget(kept: Cache | null, url: string, total: number): Promise<void> {
+    for (let from = 0; from < total; from += PIECE) await kept?.delete(pieceOf(url, from));
   }
 
   private url(file: string): string {

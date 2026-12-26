@@ -364,3 +364,22 @@ test('shows how far the voice is only while it waits for it', async () => {
   voice.events.voiceArriving(0.5);
   expect(talk.now).toMatchObject({ mood: 'listening', voiceShare: null });
 });
+
+test('sends nothing that was said before it was ready', async () => {
+  const voice = new FakeVoice();
+  voice.begin = async (events) => void (voice.events = events);
+  const sent: string[] = [];
+  const send = async (text: string) => (sent.push(text), 'q');
+  const talk = new Talk(voice, { send, reply: () => null }, () => undefined);
+  await talk.begin();
+  voice.events.voiceArriving(0.25);
+  voice.events.speechStarted();
+  voice.events.speechHeld();
+  voice.events.heard('Pass me the salt.');
+  expect(talk.now).toMatchObject({ mood: 'waking', voiceShare: 0.25 });
+  expect(sent).toEqual([]);
+  voice.events.ready();
+  voice.events.heard('What is on today?');
+  expect(sent).toEqual(['What is on today?']);
+  talk.end();
+});
