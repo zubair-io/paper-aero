@@ -5,7 +5,9 @@ import { eveModel } from './eve-model.ts';
 /**
  * The speech models the browser runs, at revisions that were checked. Each file is fetched from Hugging
  * Face the first time a browser asks for it and kept in the home's folder, so the app only ever loads them
- * from its own address and a changed upload can't reach anyone.
+ * from its own address and a changed upload can't reach anyone. Browsers keep them by an address without the
+ * revision: when one changes here, change the names of the stores in `kept-files.ts` and `eve-files.ts` too,
+ * and `env.cacheKey` in `listen.worker.ts`.
  */
 export const VOICE_MODELS: Readonly<Record<string, { revision: string; files: readonly string[] }>> = {
   'onnx-community/moonshine-base-ONNX': {
