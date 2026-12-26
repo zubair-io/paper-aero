@@ -2219,6 +2219,8 @@ export function shortReplies(given: unknown, question: string): string[] {
 }
 
 /** The true state of a worker, in words a model can repeat. */
+const CONFIRMED = 'A yes they write doesn’t count here either: they press it and confirm with their passkey.';
+
 export function describeWorker(worker: Worker, now = Date.now()): string {
   const { number, title, state, doing, parts, asks, summary, error, at, ended, approval, can, basis } = worker;
   const minutes = Math.max(1, Math.round((now - at) / 60_000));
@@ -2233,7 +2235,7 @@ export function describeWorker(worker: Worker, now = Date.now()): string {
   if (state === 'failed') return `${name}: failed ${ago}. ${error}`;
   if (state === 'stopped') return `${name}: stopped by them ${ago}.`;
   if (state === 'needs_you' && approval) {
-    return `${name}: waiting for them to press "${approval.yes}" or "${approval.no}" for ${JSON.stringify(approval.question)}. Nothing has happened yet, and nobody can press it for them.${summary ? ` Its short version: ${JSON.stringify(summary)}` : ''}`;
+    return `${name}: waiting for them to press "${approval.yes}" or "${approval.no}" for ${JSON.stringify(approval.question)}. Nothing has happened yet, and nobody can press it for them.${approval.confirm ? ` ${CONFIRMED}` : ''}${summary ? ` Its short version: ${JSON.stringify(summary)}` : ''}`;
   }
   if (state === 'needs_you') return `${name}: waiting for their answer to ${JSON.stringify(asks)}`;
   return [

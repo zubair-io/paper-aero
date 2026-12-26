@@ -59,7 +59,7 @@ export class Session {
     if (inPhoneApp) {
       // A passkey doesn't work inside an app, so this opens in Safari.
       window.open(`/work/${worker}`, '_blank');
-      return null;
+      throw new Problem('Say yes to it in your browser. If that didn’t open, update this app.');
     }
     try {
       return await this.confirm(approval);

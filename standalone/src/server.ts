@@ -14,6 +14,8 @@ const PLACES = { version: 1, page: '/', api: '/api', pair: '/api/pair', leave: '
 const CHALLENGE = /^[\w-]{43}$/;
 /** What an app says it's for when it only lends a computer. */
 const PROJECTS = 'projects';
+/** The id of one approval. */
+const APPROVAL = /^[0-9a-f-]{36}$/;
 
 export interface Parts {
   home: Home;
@@ -138,7 +140,10 @@ async function passkeys(auth: Auth, request: Request, key: string): Promise<Resp
       case 'POST /passkey/save':
         return signedInAs(await auth.register(body['response'] as never, code, deviceName));
       case 'POST /passkey/ask':
-        return Response.json(await auth.askFor(typeof body['for'] === 'string' ? body['for'] : undefined));
+        // Anyone can ask, and what it's for is remembered, so only what there can be is taken.
+        const to = body['for'];
+        if (to !== undefined && to !== PROJECTS && !(typeof to === 'string' && APPROVAL.test(to))) return refusal('A passkey isn’t asked for that.', 400);
+        return Response.json(await auth.askFor(to));
       case 'POST /passkey/check': {
         const response = body['response'];
         if (!response || typeof response !== 'object' || !('id' in response)) return refusal('No passkey was sent.', 400);

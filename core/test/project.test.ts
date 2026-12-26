@@ -255,6 +255,7 @@ describe.skipIf(!probe)('saying yes', () => {
     const waiting = () => home.workers.all()[0]!;
     const { id, approval } = waiting();
     expect(approval!.confirm).toBe(true);
+    expect(describeWorker(waiting())).toContain('A yes they write doesn’t count');
     const answer = (body: object) => home.handle(new Request('http://home/', { method: 'POST', body: JSON.stringify(body) }), `/workers/${id}/approvals/${approval!.id}`, { id: 'phone', mayConnect: true });
     expect((await answer({ yes: true })).status).toBe(403);
     expect((await answer({ yes: true, proof: 'someone' })).status).toBe(403);

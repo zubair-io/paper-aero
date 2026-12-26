@@ -219,6 +219,13 @@ describe('a key that only lends a computer', () => {
       for (const path of ['/passkey/new', '/passkey/save']) expect((await ask(path, { ...who, body: { code: 'CODE', response: { id: 'made up' } } })).status).toBe(403);
   });
 
+  test('a passkey is only asked for what there can be', async () => {
+    const { ask, setUp } = site();
+    setUp();
+    for (const to of [undefined, 'projects', crypto.randomUUID()]) expect((await ask('/passkey/ask', { cookie: 'x=y', body: { for: to } })).status).toBe(200);
+    for (const to of ['', 'sign in', 7, 'x'.repeat(1_000_000), `${crypto.randomUUID()}\n`]) expect((await ask('/passkey/ask', { cookie: 'x=y', body: { for: to } })).status).toBe(400);
+  });
+
   test('isn’t given to someone who is only signed in', async () => {
     const { auth, ask } = site();
     // What a browser gets after a passkey, without going through one here.
