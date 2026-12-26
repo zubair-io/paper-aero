@@ -102,6 +102,31 @@ describe.skipIf(!canShut())('a question about a project', () => {
     expect(forms[0]).toContain('Don’t advise anything');
   });
 
+  test('that takes long is answered from what was found, and a call written as words is never the answer', async () => {
+    const [last, given]: [string[], number[]] = [[], []];
+    const { home, asked, add } = boat({ task: 'Find out where the length of the hull is set' }, (turns, tools, write) => {
+      given.push(tools.length);
+      if (tools.length) return call('search_files', { words: `length ${given.length}` });
+      last.push(String(turns.at(-1)!.content));
+      return write(last.length === 1 ? '<tool_call>{"name": "read_file", "arguments": {"path": "hull.ts"}}</tool_call>' : answer);
+    });
+    await add();
+    home.say('Where is the length of the hull set in the boat?');
+    await home.idle();
+    expect(last).toHaveLength(2);
+    expect(last[0]).toContain('your tools are put away');
+    expect(asked.filter((what) => what !== 'look')).toEqual([]);
+    expect(home.workers.all()[0]).toMatchObject({ state: 'done', summary: answer });
+  });
+
+  test('that never gets an answer says so', async () => {
+    const { home, add } = boat({ task: 'Find out where the length of the hull is set' }, (_, __, write) => write('{"name": "read_file", "arguments": {"path": "hull.ts"}}'));
+    await add();
+    home.say('Where is the length of the hull set in the boat?');
+    await home.idle();
+    expect(home.workers.all()[0]!.summary).toStartWith('I read through the code for this and didn’t get to a clear answer.');
+  });
+
   test('that turns into a change gets a step of its own, with everything a change has', async () => {
     const { home, asked, add } = boat({ task: 'Find out where the length of the hull is set' }, (turns, tools, write) => {
       const done = turns.some(({ role }) => role === 'tool');

@@ -192,7 +192,7 @@ const inFull = ({ path, text }: FileNow): string => `FILE: ${path}\n${text}${tex
 export function showFiles(files: FileNow[], room: number): string {
   let left = room;
   const whole = files.filter(({ size, text }) => text !== null && size !== null && size <= left && (left -= size) >= 0);
-  return whole.length ? `The files that most likely answer it, so don’t read them again:\n\n${whole.map(inFull).join('\n\n')}` : '';
+  return whole.length ? `The files that most likely have to do with it, as they are now, so don’t read these again:\n\n${whole.map(inFull).join('\n\n')}` : '';
 }
 
 const inList = (paths: string[]): string => paths.map((path) => `\`${path}\``).join(', ');

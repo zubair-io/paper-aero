@@ -197,6 +197,12 @@ const MOST_OFFERED = 2_500;
 /** Freed on top of what is needed when files have to make way, so that isn't needed again at the next step. */
 const SPARE = 0.125;
 const OTHER_FILES = 'That choice can be wrong. If you need another file, find it with search_files and read it.';
+/** A big project takes some looking before a question about it is answered. */
+const ASKED_ROUNDS = 20;
+/** Of a project that doesn't fit whole, only this many of the likeliest files are shown at once. */
+const MOST_SHOWN = 4;
+const NO_MORE_LOOKING = '(Not from them: you have looked long enough, and your tools are put away. A call does nothing now. Write the answer from what you found, and say what you couldn’t settle.)';
+const NO_ANSWER = 'I read through the code for this and didn’t get to a clear answer. Ask about a smaller part of it, or name the file you mean.';
 /** Building something takes many small steps. */
 const HANDS_ON_ROUNDS = 40;
 const CHECK_ROUNDS = 30;
@@ -968,9 +974,14 @@ export class Workers {
   /** What a question about the code is most likely about, so that most need no more looking. */
   private async likelyFiles(worker: Worker, given: Capability[], room: number): Promise<string> {
     const shop = given.find(({ onlyLooks, filesFor, filesNow }) => onlyLooks && filesFor && filesNow);
-    const files = await shop?.filesFor!(worker, [theirPart(worker.task), worker.title, worker.task]);
-    if (!shop || !files?.found.length) return '';
-    const now = await shop.filesNow!(worker, files.found.slice(0, MOST_CHOSEN).map(({ path }) => path), room);
+    if (!shop) return '';
+    // Its own name is all over a project, and says nothing about where to look.
+    const own = new Set(shop.name.replace(/^project:/, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((word) => word.toLowerCase()));
+    const texts = [theirPart(worker.task), worker.title, worker.task].map((text) => text.replace(/[\p{L}\p{N}]+/gu, (word) => (own.has(word.toLowerCase()) ? '' : word)));
+    const files = await shop.filesFor!(worker, texts);
+    if (!files?.found.length) return '';
+    const isWhole = files.found.length === files.count && files.found.reduce((sum, { size }) => sum + size, 0) <= room;
+    const now = await shop.filesNow!(worker, files.found.slice(0, isWhole ? files.count : MOST_SHOWN).map(({ path }) => path), room);
     return showFiles(now, room);
   }
 
@@ -1711,7 +1722,7 @@ export class Workers {
       filesNow = next;
       return other.length ? `\n\nThat changed ${other.join(', ')}. Read ${other.length > 1 ? 'them' : 'it'} again before you change ${other.length > 1 ? 'them' : 'it'}.` : '';
     };
-    const most = handsOn ? HANDS_ON_ROUNDS : TOOL_ROUNDS;
+    const most = handsOn ? HANDS_ON_ROUNDS : asks ? ASKED_ROUNDS : TOOL_ROUNDS;
     /** How often in a row nothing usable came. */
     let unread = 0;
     /** For one answer its tools are put away, because its calls keep coming out broken. Without tools none can. */
@@ -1736,6 +1747,7 @@ export class Workers {
       let begun = false;
       const before = words.text;
       const offered = round < most && !recording && !withoutTools ? this.leftOf(tools, web, worker) : [];
+      if (!handsOn && round === most && turns.at(-1)!.role === 'tool') turns.push({ role: 'user', content: NO_MORE_LOOKING });
       const fit = await fitting(room - sizeOf(offered));
       const asking = this.desk.ask(this.choice(worker), {
         purpose: 'worker',
@@ -1851,6 +1863,18 @@ export class Workers {
         words.backTo(already);
         turns.push({ role: 'assistant', content: raw }, { role: 'user', content: NOT_DONE_YET });
         continue;
+      }
+      if (!reply.toolCalls.length && !handsOn && this.isCall(worker, raw)) {
+        if (reminded < MOST_REMINDED) {
+          reminded++;
+          words.backTo(before);
+          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: round < most ? UNREAD : NO_MORE_LOOKING });
+          continue;
+        }
+        if (asks) {
+          words.backTo('');
+          words.add(NO_ANSWER);
+        }
       }
       if (!reply.toolCalls.length) break;
       made ||= reply.toolCalls.some(({ function: { name } }) => web.some(({ tools, looks }) => tools.some((tool) => tool.function.name === name) && !looks?.includes(name)));
