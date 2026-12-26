@@ -180,6 +180,34 @@ async function check(name, act) {
     await box(phone).fill('');
   });
 
+  await check('a talk goes on under a page opened from it', async () => {
+    await phone.evaluate(() => {
+      window.Worker = class {
+        postMessage({ type }) {
+          if (type === 'start' || type === 'load') setTimeout(() => this.onmessage({ data: { type: 'ready' } }));
+        }
+        terminate() {}
+      };
+      navigator.mediaDevices.getUserMedia = async () => new AudioContext().createMediaStreamDestination().stream;
+    });
+    await phone.route('**/voice/models/**', (route) => route.fulfill({ body: 'x' }));
+    await phone.getByRole('link', { name: 'Talk' }).click();
+    await phone.getByRole('button', { name: 'Start talking' }).click();
+    const talk = phone.locator('aero-talk');
+    await talk.getByText('Listening', { exact: true }).waitFor();
+    await phone.getByRole('link', { name: 'Notes' }).click();
+    const notes = phone.locator('aero-notes');
+    await notes.waitFor();
+    assert.ok(await talk.getByText('Listening', { exact: true }).isVisible());
+    const [line, page] = await Promise.all([talk.boundingBox(), notes.boundingBox()]);
+    assert.ok(line.height < 80 && page.y + page.height <= line.y + 1, 'it is one line below the page');
+    await notes.getByRole('link', { name: 'Close' }).click();
+    await talk.getByText('Go ahead.').waitFor();
+    await talk.getByRole('button', { name: 'End' }).click();
+    await talk.waitFor({ state: 'detached' });
+    await phone.unroute('**/voice/models/**');
+  });
+
   let mac;
   await check('a second device signs in with the same passkey and sees the same conversation', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2, colorScheme: 'dark' });

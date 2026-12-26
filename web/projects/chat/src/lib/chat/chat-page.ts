@@ -246,7 +246,7 @@ export class PaperAero {
     });
     // The box is ready to type in the moment a page on top of it closes.
     afterRenderEffect(() => {
-      if (!this.overlay()) this.composer().focus();
+      if (!this.overlay() && !untracked(this.talking)) this.composer().focus();
     });
     // After the page is drawn, when the box has its draft back.
     afterRenderEffect(() => {
