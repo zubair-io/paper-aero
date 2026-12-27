@@ -161,7 +161,7 @@ export class Notes {
     if (!worthReading) return this.store.markReadByNotes(id);
     const answer = this.store
       .before(message.ord, 12, message.place)
-      .findLast(({ author, state }) => author === 'chat' && state !== 'replaced');
+      .findLast(({ author, state, told }) => author === 'chat' && state !== 'replaced' && !told);
     for (let tries = 1; ; tries++) {
       try {
         const kept = await this.ask(message, answer ?? null);

@@ -580,7 +580,7 @@ export class Chat {
       const input = readArguments(call);
       const { now } = this.workers.inTurns(this.known(asList(input['needs']).map(asText)));
       if (!this.workers.onlyLooksUp(now) || !this.workers.carriesOut(now) || this.mayGoOut(question, this.workers.goesTo(now))) continue;
-      const said = this.store.before(question.ord, 6, question.place).map(({ author, text }) => `${author === 'me' ? 'Person' : 'Assistant'}: ${text.slice(0, 600)}`);
+      const said = this.store.before(question.ord, 6, question.place).filter(({ told }) => !told).map(({ author, text }) => `${author === 'me' ? 'Person' : 'Assistant'}: ${text.slice(0, 600)}`);
       const one = await findQuestion(this.desk, { task: asText(input['task']), words, said }, signal).catch((error: unknown) => {
         if (signal.aborted) throw error;
         return null;
@@ -593,7 +593,7 @@ export class Chat {
   /** A question asked twice reads as not listening. What they said in between was an answer, or about something else. */
   private wasAsked(question: Message, ask: string): boolean {
     if (!ask) return false;
-    const asked = this.store.before(question.ord, 80, question.place).filter(({ author }) => author === 'chat');
+    const asked = this.store.before(question.ord, 80, question.place).filter(({ author, told }) => author === 'chat' && !told);
     return asked.some(({ text }) => text.toLowerCase().includes(ask.toLowerCase()) || sameWords(lastQuestion(text), ask));
   }
 
