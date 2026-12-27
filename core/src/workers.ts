@@ -2075,7 +2075,7 @@ export class Workers {
     const summary = this.isItsOwnSummary(worker) ? worker.parts[0]!.text : await this.shorten(worker, signal);
     if (this.pending(worker.id).length) return false;
     const text = this.onlyOpened(worker, summary.trim()) || inShort(worker);
-    if (!this.handsOn(worker)) this.set(worker.id, { basis: [this.onlyAsks(worker) ? FROM_CODE : describeBasis(this.get(worker.id)!, this.usesOf(worker)), this.timesChecked(worker) === UNCHECKED && NOT_CHECKED].filter(Boolean).join(' ') });
+    if (!this.handsOn(worker)) this.set(worker.id, { basis: [this.basisOf(this.get(worker.id)!), this.timesChecked(worker) === UNCHECKED && NOT_CHECKED].filter(Boolean).join(' ') });
     const finished = { ...this.get(worker.id)!, summary: text };
     for (const capability of this.having(worker)) {
       const ask = await capability.whenDone?.(finished, signal);
@@ -2170,6 +2170,13 @@ export class Workers {
   }
 
   /** "Calendar (list_events; add_event, with your yes)", for everything of theirs it really used. */
+  /** What it rests on. A project it only read counts as looked up, also when it took more than one look. */
+  private basisOf(worker: Worker): string {
+    const uses = this.usesOf(worker);
+    const fromCode = this.onlyAsks(worker) || (!uses.length && !worker.pages.length && this.having(worker).some(({ project }) => project));
+    return fromCode ? FROM_CODE : describeBasis(worker, uses);
+  }
+
   private usesOf(worker: Worker): string[] {
     return this.having(worker).flatMap((each) => {
       const uses = each.used?.(worker);
@@ -2445,10 +2452,15 @@ const AND_ANOTHER = /;|\b(and|then|also|plus)\b[\s,]+(also |then |please )?(how|
  * wish or a fault, or can only be told by running something, is work like any other, because an answer alone could miss it.
  */
 export function asksAboutCode(text: string): boolean {
-  const words = text.trim().replace(/^(?:(?:hey|hi|so|and|ok|okay|also)\b[\s,]*)+/i, '');
+  const words = text.trim().replace(GREETING, '').replace(WHERE_TO_LOOK, '').replace(ONE_NOT_THE_OTHER, '$1');
   const asks = /^(how|what|where|which|when|who|why)\b.*\?$/is.test(words) || /^((how|where|when|why|what|who)(\s+(else|exactly|\w+ly))?\s+)?(is|are|was|were|does|do|did|has)\s/i.test(words);
   return asks && isOneQuestion(words) && !MORE_THAN_ASKING.test(words);
 }
+const GREETING = /^(?:(?:hey|hi|so|and|ok|okay|also)\b[\s,]*)+/i;
+/** "In my boat project, how does…": says where to look before asking. With a verb in it, it says how things are, which may be a fault. */
+const WHERE_TO_LOOK = /^(?:in|inside|within|for|about|on)\s+(?:(?!(?:it|is|are|was|were|has|have|does|do)\b)[\w.\/’'-]+\s+){0,4}(?!(?:it|is|are|was|were|has|have|does|do)\b)[\w.\/’'-]*[\w’'](?:\s*[,:]\s*(?=(?:how|what|where|which|when|who|why|is|are|was|were|does|do|did|has)\b)|\s+(?=(?:how|what|where|which|when|who|why)\b))/i;
+/** "Where is it checked that a yes was typed and not spoken?": tells two things apart, and nothing is wrong. "Why is it red and not blue?" may be a fault. */
+const ONE_NOT_THE_OTHER = /^((?:where|which|what)\b.*\w)(?:,| and|, and) not (?:an? |the )?[\w-]+(?=\?$)/i;
 const MORE_THAN_ASKING = new RegExp(
   [
     String.raw`\b(please|let['’]?s|should|shouldn['’]?t|possible|able|want|wants|needed|like to|instead|supposed|how about|what about|what if|way to)\b`,
