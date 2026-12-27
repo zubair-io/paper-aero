@@ -58,8 +58,15 @@ export class TooLong extends ModelError {
 
 /** The model tried to use a tool, but not in a way its provider or we could read. Asking again usually works. */
 export class Unreadable extends ModelError {
+  constructor(message = 'The model sent a step I couldn’t read.') {
+    super(message, true);
+  }
+}
+
+/** The model went on and on. What it said is worth little, and everything else that needs the model waited for it. */
+export class Endless extends Unreadable {
   constructor() {
-    super('The model sent a step I couldn’t read.', true);
+    super('The model didn’t come to an end, so I stopped it.');
   }
 }
 
@@ -98,10 +105,41 @@ export function withoutCalls(tools: string[], onText: (text: string) => void) {
   };
 }
 
+/** Some 25,000 tokens, or nine minutes on a good Mac. Nothing Paper Aero asks for in one go is that long. */
+const MOST_CHARS = 100_000;
+/** This much of the same thing over and over is no answer any more. */
+const LOOP_CHARS = 6_000;
+const LONGEST_LAP = 1_000;
+const LOOK_EVERY = 1_000;
+
+/** Listens to all a model puts out, thinking included, and throws when there will be no end to it. */
+export function untilEndless(): (text: string) => void {
+  let total = 0;
+  let looked = 0;
+  let latest = '';
+  return (text) => {
+    total += text.length;
+    latest = (latest + text).slice(-LOOP_CHARS);
+    if (total > MOST_CHARS) throw new Endless();
+    if (total - looked < LOOK_EVERY || latest.length < LOOP_CHARS) return;
+    looked = total;
+    if (goesRound(latest)) throw new Endless();
+  };
+}
+
+function goesRound(text: string): boolean {
+  const end = text.slice(-100);
+  const lap = text.length - end.length - text.lastIndexOf(end, text.length - end.length - 1);
+  return lap <= LONGEST_LAP && text.slice(lap) === text.slice(0, -lap);
+}
+
 interface Chunk {
   choices?: {
     delta?: {
       content?: string | null;
+      /** What it thinks before it speaks, by the two names providers have for it. */
+      reasoning?: string | null;
+      reasoning_content?: string | null;
       tool_calls?: { index: number; id?: string; function?: { name?: string; arguments?: string } }[];
     };
     finish_reason?: string | null;
@@ -187,6 +225,7 @@ export class CompatibleModel implements Model {
     let usage = { tokensIn: 0, tokensOut: 0 };
     let finished = false;
     let cut = false;
+    const listen = untilEndless();
     for await (const data of serverEvents(body)) {
       heard();
       if (data === '[DONE]') {
@@ -207,12 +246,15 @@ export class CompatibleModel implements Model {
       const choice = chunk.choices?.[0];
       if (choice?.finish_reason) finished = true;
       cut ||= choice?.finish_reason === 'length';
+      listen(choice?.delta?.reasoning ?? choice?.delta?.reasoning_content ?? '');
+      listen(choice?.delta?.content ?? '');
       if (choice?.delta?.content) words.write(choice.delta.content);
       for (const part of choice?.delta?.tool_calls ?? []) {
         const call = (calls[part.index] ??= { id: '', type: 'function', function: { name: '', arguments: '' } });
         call.id ||= part.id ?? '';
         call.function.name += part.function?.name ?? '';
         call.function.arguments += part.function?.arguments ?? '';
+        listen(part.function?.arguments ?? '');
       }
     }
     if (!finished) throw new ModelError('The answer was cut off.', true);

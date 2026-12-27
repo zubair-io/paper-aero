@@ -10,7 +10,7 @@ import { LATER, SteppedAside } from './lane.ts';
 import type { LaterClock } from './later.ts';
 import { HAS_TOLD } from './news.ts';
 import { Levels } from './levels.ts';
-import { ModelError, TooLong, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
+import { Endless, ModelError, TooLong, Unreadable, type Reply, type Tool, type Turn } from './model.ts';
 import { describeNote, type Note, type Notes } from './notes.ts';
 import { ABOUT_ROLE, heldTo, pickRole, roleIn, roleOf, type Role } from './roles.ts';
 import { MAIN, type Message, type Store } from './store.ts';
@@ -150,6 +150,7 @@ const DONE_BEFORE = 'You did this step before, and this is your record. If somet
 const faultIn = (part: Part): string =>
   `You did this step already.${part.text ? ` Your record of it:\n"""\n${part.text}\n"""` : ''}\n\n${part.fault}\n\nFind the cause in the files, put it right and run it again. The check is there to find mistakes, so don't change it or take a test away to make it pass, unless they asked for what it tests to be different. Then write the record of this step again.`;
 const UNREAD = 'Your last tool call could not be read, so nothing happened. Make that one call again. If you have nothing left to do, write your answer without a tool.';
+const WENT_ON = 'You went on without coming to an end, so I stopped you, and nothing of that happened. Do it again in few words and small steps. If you have nothing left to do, say so in one sentence.';
 const RAN_OUT = 'You ran out of room before that was finished, so nothing of it happened. Do it in smaller pieces: one short tool call at a time. For a long file, write a first part of it that is complete, and add to it with change_file.';
 const GO_ON = 'You ran out of room there. Go on from exactly where you stopped, without repeating anything or saying that you go on.';
 const CUT_SHORT = '(It ends here because the model ran out of room.)';
@@ -1515,7 +1516,7 @@ export class Workers {
         if (error instanceof TooLong && ++squeezed <= MOST_SQUEEZES) return null;
         if (!(error instanceof Unreadable) || ++unread > MOST_UNREAD) throw error;
         inPlainWords = unread > 1;
-        turns.push({ role: 'user', content: inPlainWords ? inWords : UNREAD });
+        turns.push({ role: 'user', content: inPlainWords ? inWords : error instanceof Endless ? WENT_ON : UNREAD });
         return null;
       });
       inPlainWords &&= !reply;
@@ -1821,7 +1822,7 @@ export class Workers {
         const wasCrowded = handsOn && sizeOfAll(fit) + sizeOf(offered) > roomy;
         // Asked again with as much in front of it, it would break off in the same place.
         if (wasCrowded) room = Math.min(room, roomy);
-        turns.push({ role: 'user', content: wasCrowded && !withoutTools ? RAN_OUT : withoutTools ? `${PUT_AWAY}\n\n${howInWords}` : [UNREAD, ...(howInWords ? [`If the call was for a long file: ${howInWords}`] : [])].join('\n\n') });
+        turns.push({ role: 'user', content: wasCrowded && !withoutTools ? RAN_OUT : withoutTools ? `${PUT_AWAY}\n\n${howInWords}` : [error instanceof Endless ? WENT_ON : UNREAD, ...(howInWords ? [`If the call was for a long file: ${howInWords}`] : [])].join('\n\n') });
         return null;
       });
       if (!reply) {
