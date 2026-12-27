@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { CompatibleModel, TooLong, Unreadable, withoutCalls, type Tool } from '../src/model.ts';
+import { CompatibleModel, Endless, TooLong, Unreadable, untilEndless, withoutCalls, type Tool } from '../src/model.ts';
 import { wholePiece } from '../src/workers.ts';
 import { call, cleanUp, has, openWith, scripted } from './help.ts';
 
@@ -121,5 +121,82 @@ describe('an answer that ran out of room', () => {
     const { id } = home.say('Tell me a story.');
     await home.idle();
     expect(home.store.answerTo(id)!.text).toContain('Once upon a…\n\n(The model ran out of room');
+  });
+});
+
+describe('an answer without an end', () => {
+  const stopsAt = (next: (at: number) => string, most = 200_000): number | null => {
+    const listen = untilEndless();
+    for (let at = 0; at < most; ) {
+      const text = next(at);
+      at += text.length;
+      try {
+        listen(text);
+      } catch (error) {
+        expect(error).toBeInstanceOf(Endless);
+        return at;
+      }
+    }
+    return null;
+  };
+
+  test('is stopped soon when it says the same over and over', () => {
+    const lap = 'Wait, let me think about the budget once more. The train is 80 and the hotel is 210, so ';
+    let at = 0;
+    expect(stopsAt(() => lap[at++ % lap.length]!)).toBeLessThan(8_000);
+  });
+
+  test('is stopped at some length even when it never repeats itself', () => {
+    expect(stopsAt((at) => `${at} is a number. `)).toBeGreaterThan(90_000);
+  });
+
+  test('is not what a long file with much the same lines is', () => {
+    expect(stopsAt((at) => `  { id: ${at}, name: 'Lens', price: 0 },\n`, 60_000)).toBeNull();
+    expect(stopsAt(() => '-', 5_000)).toBeNull();
+  });
+
+  test('ends the request, also while the model only thinks', async () => {
+    let gone = false;
+    const thought = `data: ${JSON.stringify({ choices: [{ delta: { reasoning: 'Hmm, once more. '.repeat(20) } }] })}\n\n`;
+    const server = Bun.serve({
+      port: 0,
+      fetch: () =>
+        new Response(
+          new ReadableStream({
+            async pull(stream) {
+              await Bun.sleep(1);
+              stream.enqueue(thought);
+            },
+            cancel: () => void (gone = true),
+          }),
+        ),
+    });
+    const model = new CompatibleModel(`http://localhost:${server.port}/v1`, undefined, 'test');
+    expect(await model.reply([], [RUN], new AbortController().signal, () => {}).catch((error: unknown) => error)).toBeInstanceOf(Endless);
+    await Bun.sleep(50);
+    expect(gone).toBe(true);
+    await server.stop(true);
+  });
+
+  test('is asked for again in a worker’s part, and leaves nothing of itself', async () => {
+    let asks = 0;
+    let heard = '';
+    const home = openWith(
+      scripted(async (turns, write, _, tools) => {
+        if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? write('On it.') : call('hand_off', { title: 'Lenses', task: 'Compare lenses', difficulty: 2 });
+        if (has(tools, 'plan')) return call('plan', { parts: ['Lenses'] });
+        if (has(tools, 'ask_person') && ++asks === 1) {
+          write('Sharp, sharp, sharp');
+          throw new Endless();
+        }
+        if (asks === 2 && !heard) heard = String(turns.at(-1)!.content);
+        return write('Take the 35.');
+      }),
+    );
+    home.say('Compare my lenses.');
+    await home.idle();
+    expect(wholePiece(home.workers.all()[0]!)).toContain('Take the 35.');
+    expect(wholePiece(home.workers.all()[0]!)).not.toContain('Sharp, sharp');
+    expect(heard).toContain('without coming to an end');
   });
 });

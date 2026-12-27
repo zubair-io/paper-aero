@@ -16,3 +16,8 @@ None of these files are in this repository. A home fetches them from Hugging Fac
 - [Moonshine](https://huggingface.co/onnx-community/moonshine-base-ONNX) by Useful Sensors turns speech into words. MIT.
 - [Smart Turn](https://huggingface.co/pipecat-ai/smart-turn-v3) by Pipecat hears whether someone is done. BSD 2-Clause.
 - [Silero VAD](https://huggingface.co/onnx-community/silero-vad) by Silero hears whether someone speaks. MIT.
+
+## The engine and the model in the Mac app
+
+- [Ollama](https://github.com/ollama/ollama) runs the model. MIT. The app holds their own build, as they signed it, with the licences of what is in it.
+- [Muse Glimmer 1.5](https://ollama.com/library/muse-glimmer-1.5) is offered on the first start. Apache 2.0, with a policy on how it may be used. It isn't in the app: it's downloaded from Ollama when you pick it.

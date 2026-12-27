@@ -1,4 +1,12 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import {
+  afterRenderEffect,
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  type ElementRef,
+  input,
+  viewChild,
+} from '@angular/core';
 import { Marked } from 'marked';
 
 const marked = new Marked({
@@ -23,13 +31,21 @@ function escape(text: string): string {
 
 @Component({
   selector: 'aero-markdown',
-  template: `<div class="markdown" [innerHTML]="html()" (click)="open($event)"></div>`,
+  template: `<div #place class="markdown" [innerHTML]="html()" (click)="open($event)"></div>`,
   styleUrl: './markdown.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class Markdown {
   readonly text = input.required<string>();
   protected readonly html = computed(() => marked.parse(this.text(), { async: false }));
+  private readonly place = viewChild.required<ElementRef<HTMLElement>>('place');
+
+  constructor() {
+    afterRenderEffect(() => {
+      this.html();
+      this.place().nativeElement.querySelectorAll('blockquote').forEach(addCopy);
+    });
+  }
 
   protected open(event: Event): void {
     const link = (event.target as Element).closest('a');
@@ -37,4 +53,22 @@ export class Markdown {
     event.preventDefault();
     if (/^(https?|mailto):$/.test(link.protocol)) window.open(link.href, '_blank', 'noopener,noreferrer');
   }
+}
+
+/** A quote is often words to send to somebody. What is written into the page as text can't bring a button of its own. */
+function addCopy(quote: HTMLElement): void {
+  if (quote.parentElement!.closest('blockquote') || quote.nextElementSibling?.matches('button.copy')) return;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'copy';
+  button.textContent = 'Copy';
+  button.addEventListener('click', async () => {
+    const copied = await navigator.clipboard.writeText(quote.innerText.trim()).then(
+      () => true,
+      () => false,
+    );
+    button.textContent = copied ? 'Copied' : 'Select the words to copy them';
+    setTimeout(() => (button.textContent = 'Copy'), 2_000);
+  });
+  quote.after(button);
 }

@@ -14,6 +14,14 @@ const ASKS_FOR_WORK =
   /\b(investigate|research|look into|find out|compare|review|analy[sz]e|evaluate|assess|plan|propose|design|draft|write|summari[sz]e|report|build|code|program|implement)\b/i;
 /** Something new to do, so not an answer to what was asked last. */
 export const asksForMore = (text: string): boolean => ASKS_FOR_WORK.test(text) || /^\W*(and|also|please|have|get|put|add|in my)\b|\bworkers?\b/i.test(text);
+const WANTS_REPLY =
+  /\b(draft|write|compose|suggest|word)\b[^.?!\n]{0,40}\b(reply|response)\b[^.?!\n]*\bto\b|\b(draft|suggest) an answer to\b|\b(what|how) (should|could|can|do|would) I (reply|respond|say back|answer)\b[^.?!\n]*\bto\b|\bhelp me (reply|respond) to\b/i;
+/** The message is right here, or was pointed at. */
+const HAS_THE_MESSAGE =
+  /\bto (this|that|it|these|the following)( (text|message|e-?mail|note|one))?\s*([:.,!?]|$|saying\b|and\b)|(?<!\b(say|says|saying|that)[\s:,]*)["“][^"”]{20,}["”]|:\s*\n\s*\S/i;
+/** Wants words to send back to somebody, whose message has to be read first. */
+export const wantsReply = (text: string): boolean => WANTS_REPLY.test(text) && !HAS_THE_MESSAGE.test(text.trim());
+
 /** A piece of work, however short it's put: "research the best e-bikes". */
 export const asksForWork = (text: string): boolean => ASKS_FOR_WORK.test(text);
 /** Says by itself what is wanted, so a worker needs no more than these words. */

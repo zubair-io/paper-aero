@@ -129,6 +129,11 @@ export interface Ask {
   input: Record<string, unknown>;
   /** It only proposes, and the person decides where it's proposed. So nobody has to be asked, unless they want to be each time. */
   proposes?: boolean;
+  /**
+   * A mistake in it could let someone in, or can't be taken back. A yes only counts once the person has shown that
+   * they're there, and where the app has no way to ask for that, it isn't done.
+   */
+  sensitive?: boolean;
 }
 
 export interface After {

@@ -2,7 +2,10 @@
 # Makes the signed Mac app from a release build. Needs Bun, Xcode's command line tools and a
 # Developer ID Application certificate in the keychain.
 #
-#   cargo build --release && packaging/macos/package.sh [--unsigned] [output folder]
+#   cargo build --release && packaging/macos/package.sh [--unsigned | --notarize] [output folder]
+#
+# --notarize has Apple check it, so it opens on a Mac that got it from the internet, and makes a .zip of it. It needs a
+# sign-in kept with `xcrun notarytool store-credentials`, named in NOTARY_PROFILE.
 #
 # The keychain remembers "Always Allow" by an app's signature. Without a certificate every build is
 # a new app to it, which asks again, so this stops when it finds none. SIGN_WITH names the
@@ -10,10 +13,11 @@
 set -euo pipefail
 
 unsigned=
-if [ "${1:-}" = --unsigned ]; then
-  unsigned=yes
-  shift
-fi
+notarize=
+case ${1:-} in
+  --unsigned) unsigned=yes; shift ;;
+  --notarize) notarize=yes; : "${NOTARY_PROFILE:?names the sign-in for notarizing}"; shift ;;
+esac
 here=$(cd "$(dirname "$0")" && pwd)
 desktop=$(cd "$here/../.." && pwd)
 name=paper-aero-desktop
@@ -51,6 +55,7 @@ contents=$app/Contents
 mkdir -p "$contents/MacOS" "$contents/Resources"
 install -m755 "$binary" "$contents/MacOS/$name"
 "$here/../computer.sh" "$contents/MacOS/paper-aero-computer"
+"$here/../server.sh" "$contents/MacOS" "$contents/Resources"
 cp "$desktop"/assets/fonts/*-OFL.txt "$contents/Resources/"
 
 iconset=$work/icon.iconset
@@ -74,19 +79,35 @@ cat >"$contents/Info.plist" <<END
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
 END
 plutil -lint -s "$contents/Info.plist"
 
-# The program inside goes first: the app's signature covers it.
-codesign --force --timestamp=none --identifier "$id.computer" --sign "$identity" "$contents/MacOS/paper-aero-computer"
-codesign --force --timestamp=none --sign "$identity" "$app"
+# The programs inside go first: the app's signature covers them. The engine keeps the signature of its makers.
+sign=(codesign --force --sign "$identity")
+if [ -n "$notarize" ]; then sign+=(--timestamp); else sign+=(--timestamp=none); fi
+# Without a certificate, this would keep the app from loading anything.
+[ -n "$unsigned" ] || sign+=(--options runtime)
+for program in computer server; do
+  "${sign[@]}" --entitlements "$here/bun.entitlements" --identifier "$id.$program" "$contents/MacOS/paper-aero-$program"
+done
+"${sign[@]}" "$app"
 codesign --verify --deep --strict "$app"
 if [ -z "$unsigned" ] && ! codesign --display --requirements - "$app" 2>&1 | grep -F "identifier \"$id\"" | grep -qF 'certificate leaf'; then
   echo "The signature isn't tied to the certificate, so the keychain would ask again after each build." >&2
   exit 1
+fi
+
+if [ -n "$notarize" ]; then
+  ditto -c -k --keepParent "$app" "$work/app.zip"
+  # It succeeds for an app that Apple turned down too. Only an accepted one can be stapled.
+  xcrun notarytool submit "$work/app.zip" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$app"
+  spctl --assess --type execute --verbose "$app"
+  ditto -c -k --keepParent "$app" "$output/Paper-Aero-$version-mac.zip"
 fi
 
 rm -rf "$output/Paper Aero Desktop.app"
