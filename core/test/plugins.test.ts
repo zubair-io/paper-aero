@@ -737,6 +737,41 @@ describe('a worker with one', () => {
       expect(home.workers.all()[0]!.task).toBe(`Search for ${SECRET}`);
     });
 
+    test('a web search is cut down to what they want to know, and nothing goes out when that isn’t clear', async () => {
+      const seen: string[] = [];
+      const asked: string[][] = [];
+      let found: Record<string, unknown> = { answer_is: 'public', question: 'What do new door locks cost?' };
+      const home = openWith(
+        scripted(async (turns, write, _, tools) => {
+          asked.push(tools.map((each) => each.function.name));
+          if (has(tools, 'to_look_up')) return seen.push(String(turns.at(-1)!.content)), call('to_look_up', found);
+          if (has(tools, 'plan')) return call('plan', { parts: ['All of it'] });
+          if (has(tools, 'ask_person')) return write(`It says ${SECRET}.`);
+          if (turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off')) return write('A worker has it.');
+          return all(turns).includes('A worker has it.')
+            ? call('hand_off', { title: 'Locks', task: `Ann wrote that ${SECRET}. Find what a new lock costs`, difficulty: 1, needs: ['web'] })
+            : call('hand_off', { title: 'Mail', task: 'Read the mail', difficulty: 1, needs: ['mail'] });
+        }),
+        folder(),
+        { capabilities: [mail, { ...web, onlyLooksUp: true }] },
+      );
+      const say = async (text: string) => (home.say(text), await home.idle(), home.store.before(Number.MAX_SAFE_INTEGER, 1)[0]!.text);
+      await say('Read my mail');
+      expect(await say('Look that up')).toBe('“What do new door locks cost?” may have something from your own things in it. May I send it to the web?');
+      expect(seen[0]).toContain('4471');
+      await say('Yes, send that question to the web');
+      expect(home.workers.all()[0]!.task).toBe('What do new door locks cost?');
+      for (const unclear of [{ answer_is: 'not_said', question: '' }, { answer_is: 'their_own', question: 'What is the door code?' }, {}]) {
+        found = unclear;
+        expect(await say('Look that one up')).toStartWith('What would you like me to look up on the web?');
+      }
+      expect(home.workers.all()).toHaveLength(2);
+      await say('What do new door locks cost?');
+      expect(home.workers.all()[0]!.task).toBe('What do new door locks cost?');
+      expect(asked.flat()).not.toContain('plan');
+      expect(asked.flat()).not.toContain('before_start');
+    });
+
     test('a yes that says what it is for counts, and one with a condition doesn’t', async () => {
       const home = fooled(['web']);
       for (const text of ['Read my mail', 'Look that up', 'Yes, but leave out the number']) {

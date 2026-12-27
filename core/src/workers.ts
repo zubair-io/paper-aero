@@ -1391,6 +1391,12 @@ export class Workers {
     return reach.map(({ name, label }) => label ?? `the ${name}`).join(' and ');
   }
 
+  /** Whether all that can go outside with these is a question to look up, so one question is all it takes. */
+  onlyLooksUp(can: string[]): boolean {
+    const reach = this.having({ can }).filter(({ readsOutside }) => readsOutside);
+    return reach.length > 0 && reach.every(({ onlyLooksUp }) => onlyLooksUp === true);
+  }
+
   private usesPrivate(worker: Pick<Worker, 'can'>): boolean {
     return worker.can.some((name) => name !== SHUT_IN && this.isPrivate(name));
   }
