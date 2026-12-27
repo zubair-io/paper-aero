@@ -2,7 +2,7 @@ import type { Ask, Capability, Use } from './capability.ts';
 import { asksForWork, wantsReply } from './follow.ts';
 import { faultOf, isNamedIn, recordOf } from './check.ts';
 import { privateTools, useTool } from './context.ts';
-import { asksToSee, Pictures, SHOW_PHOTOS, showPhotos } from './pictures.ts';
+import { asksToSee, idsIn, NONE_SHOWN, Pictures, SHOW_PHOTOS, showPhotos } from './pictures.ts';
 import type { Choice, Desk } from './desk.ts';
 import { describeFiles, namesOf, pathIn, pathsIn, showFiles, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
 import { asList, asQuestion, asText, fillIn, findObject, fingerprint, readArguments, type Fields } from './form.ts';
@@ -147,9 +147,6 @@ const ORDERS = /\b(add|assign|book|cancel|change|close|comment|create|delete|edi
 const ORDERS_TOO = /\b(brighten|close|dim|lock|lower|make|note|open|pause|play|raise|run|start|stop|unlock|warm|write)\b/i;
 const NOT_DONE_YET =
   '(Not from them: you haven’t changed anything in this part. If they asked for it, that is decided, so make the call now. Where it needs their yes, they are shown it first. If it is done already, or something is missing that only they can say, write that instead.)';
-const NONE_SHOWN =
-  '(Not from them: they asked to see photos, and none is shown yet. Call show_photos now with the ids of the photos that fit, then write your answer again. If none of them fits, only write your answer again.)';
-const idsIn = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).flatMap((id) => (typeof id === 'string' || typeof id === 'number' ? String(id).split(/[\s,]+/) : []));
 export const readingFor = (title: string): string => `Read up: ${title}`.slice(0, 80);
 const KEPT_IN =
   'You see something private, so you can’t use the web in this work. That is on purpose, and nothing is broken. If the task has something to look up on the web, do the rest, and say in one sentence that the web part is separate and waits for their OK. Never say that the web is missing or not available.';

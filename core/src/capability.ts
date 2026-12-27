@@ -95,7 +95,8 @@ export interface Capability {
 /** Looking that takes no longer than a moment and changes nothing, so it needs no worker. */
 export interface Quick {
   tools: Tool[];
-  use(tool: string, input: Record<string, unknown>, signal: AbortSignal): Promise<string>;
+  /** `pictured` is told about photos that came up, as with a worker. Only there when the capability has `picture`. */
+  use(tool: string, input: Record<string, unknown>, signal: AbortSignal, pictured?: (photos: Found[]) => void): Promise<string>;
   /**
    * The answer to these words without any model, such as which lights are on. Null unless they ask that and nothing
    * else: a model can still answer what this passes over, and nothing puts right what it gets wrong.

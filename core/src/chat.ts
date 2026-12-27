@@ -10,6 +10,7 @@ import { describeLater, ringing, type Later, type Laters } from './later.ts';
 import { saveMind } from './mind.ts';
 import { ModelError, type Reply, Unreadable, type ToolCall, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
+import { asksToSee, idsIn, NONE_SHOWN, SHOW_PHOTOS, type Pictures } from './pictures.ts';
 import type { Role } from './roles.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
 import { describeTime } from './time.ts';
@@ -110,6 +111,7 @@ export class Chat {
     private readonly notes: Notes,
     private readonly workers: Workers,
     private readonly laters: Laters,
+    private readonly pictures: Pictures,
     private readonly able: () => Capability[],
     private readonly announce: (update: Update) => void,
     private readonly retryAfter: number[] = RETRY_AFTER_MS,
@@ -254,6 +256,7 @@ export class Chat {
     let preparing = false;
     let drafting = false;
     let looks = 0;
+    this.pictures.clear(question.id, 0);
 
     for (let round = 0; ; round++) {
       let raw = '';
@@ -311,10 +314,11 @@ export class Chat {
         const unset = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !ASKS_WHAT_IS_SET.test(question.text) && SAYS_IT_IS_SET.test(working.text);
         const undone = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && WANTS_DONE.test(question.text) && !/\bdraft\b/i.test(question.text) && SAYS_IT_DID.test(working.text.replace(/^>.*$/gm, ''));
         const unread = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && !question.files.length && wantsReply(question.text);
-        if (!again && !unseen && !unset && !undone && !unread) break;
+        const seesNone = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && asksToSee(question.text) && this.showsNone(question, working.text);
+        if (!again && !unseen && !unset && !undone && !unread && !seesNone) break;
         repeated = true;
         lookingUp = working.text;
-        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `(Not from them: ${unread ? notRead(places) : unseen ? lookAgain(places) : unset ? NOT_SET : undone ? NOT_DONE : ASKED_ALREADY})` });
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: seesNone ? NONE_SHOWN : `(Not from them: ${unread ? notRead(places) : unseen ? lookAgain(places) : unset ? NOT_SET : undone ? NOT_DONE : ASKED_ALREADY})` });
         continue;
       }
       const calls = this.withProject(reply.toolCalls, question);
@@ -325,6 +329,10 @@ export class Chat {
       if (!this.working.has(run.id)) return;
       const found = new Map<ToolCall, string>();
       for (const call of calls) {
+        if (call.function.name === SHOW_PHOTOS && !worker) {
+          found.set(call, this.pictures.pick(question.id, 0, idsIn(readArguments(call)['ids'])));
+          continue;
+        }
         const looking = this.lookUp(situation, call, looks, abort.signal);
         if (!looking) continue;
         looks++;
@@ -355,6 +363,8 @@ export class Chat {
         }
         return { role: 'tool', tool_call_id: call.id, content };
       });
+      // What it says is there and so are the photos, so another round only says it again.
+      if (!asks && says() && calls.every((call) => call.function.name === SHOW_PHOTOS) && this.pictures.isShown(question.id, 0)) break;
       if ((failed && !acted) || asks) lookingUp = working.text;
       settled = !failed && !asks && isOneAsk(question.text);
       turns.push({ role: 'assistant', content: raw, tool_calls: calls }, ...afterSaying(readHeader(raw, true)!.body, results));
@@ -390,6 +400,10 @@ export class Chat {
     // Whatever it wrote by itself, it wrote without having read the message.
     if (drafting) working.text = [isOneQuestion(question.text) ? '' : withoutClaims(working.text.replace(/^>.*$/gm, '')), FINDING_IT].filter(Boolean).join('\n\n');
     if (about && working.answer) this.store.nameAnswer(working.answer, about);
+    if (working.answer && !worker && !asks) {
+      this.pictures.pickNamed(question.id, 0, working.text);
+      this.store.showPictures(working.answer, this.pictures.shown(question.id));
+    }
     const follow = !acted && !worker && mayNeedMore(words, working.text, this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
     if (!worker) this.settle(question);
@@ -419,8 +433,15 @@ export class Chat {
     return null;
   }
 
+  /** Photos came up and none is shown, also not after looking for the ones it only wrote down. */
+  private showsNone(question: Message, text: string): boolean {
+    if (!this.pictures.hasAny(question.id)) return false;
+    this.pictures.pickNamed(question.id, 0, text);
+    return !this.pictures.isShown(question.id, 0);
+  }
+
   /** Looks something up in the conversation itself. Null when this call isn't one for that. */
-  private lookUp({ capabilities }: Situation, call: ToolCall, looks: number, signal: AbortSignal): Promise<string> | null {
+  private lookUp({ capabilities, question }: Situation, call: ToolCall, looks: number, signal: AbortSignal): Promise<string> | null {
     const { name } = call.function;
     const source = quickOf(capabilities).find(({ quick }) => quick.tools.some((tool) => tool.function.name === name));
     if (!source) return null;
@@ -428,7 +449,7 @@ export class Chat {
     // Before it's asked, so that nothing can come back without that being known.
     this.workers.lookedAt(source.name);
     const inTime = AbortSignal.any([signal, AbortSignal.timeout(LOOK_MS)]);
-    return unlessLate(inTime, () => source.quick.use(name, readArguments(call), inTime)).then(
+    return unlessLate(inTime, () => source.quick.use(name, readArguments(call), inTime, source.picture && ((photos) => this.pictures.found(question.id, source.name, photos)))).then(
       (text) => fenced(`What ${name} found`, text.length > LOOK_CHARS ? `${text.slice(0, LOOK_CHARS)}… [There is more. Look for something narrower, or hand it off.]` : text || 'Nothing.'),
       (error: unknown) => {
         if (!signal.aborted) console.error(`${name} failed:`, error);

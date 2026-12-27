@@ -346,6 +346,38 @@ const MIGRATIONS = [
   );
   CREATE INDEX message_pictures_by_picture ON message_pictures (picture);
   `,
+  // Photos also come up while Chat answers by itself, so `work` is a worker or the question that was answered.
+  `
+  CREATE TABLE found_pictures (
+    id TEXT PRIMARY KEY,
+    work TEXT NOT NULL,
+    capability TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    taken TEXT,
+    place TEXT,
+    about TEXT,
+    width INTEGER,
+    height INTEGER,
+    opens TEXT,
+    part INTEGER,
+    position INTEGER,
+    UNIQUE (work, capability, ref)
+  );
+  INSERT INTO found_pictures (id, work, capability, ref, taken, place, about, width, height, opens, part, position)
+    SELECT id, worker, capability, ref, taken, place, about, width, height, opens, part, position FROM pictures ORDER BY rowid;
+  CREATE TABLE shown_pictures (
+    message TEXT NOT NULL REFERENCES messages(id),
+    position INTEGER NOT NULL,
+    picture TEXT NOT NULL REFERENCES found_pictures(id),
+    PRIMARY KEY (message, position)
+  );
+  INSERT INTO shown_pictures (message, position, picture) SELECT message, position, picture FROM message_pictures;
+  DROP TABLE message_pictures;
+  DROP TABLE pictures;
+  ALTER TABLE found_pictures RENAME TO pictures;
+  ALTER TABLE shown_pictures RENAME TO message_pictures;
+  CREATE INDEX message_pictures_by_picture ON message_pictures (picture);
+  `,
 ];
 
 export function openDatabase(path: string): Database {

@@ -49,35 +49,40 @@ export const showPhotos: Tool = {
 
 const ASKS_TO_SEE = /\b(show|see|look at|pull up|bring up|display)\b[^.?!\n]*\b(photo(graph)?s?|pictures?|pics?|images?|snapshots?)\b/i;
 
+export const NONE_SHOWN =
+  '(Not from them: they asked to see photos, and none is shown yet. Call show_photos now with the ids of the photos that fit, then write your answer again. If none of them fits, only write your answer again.)';
+
+export const idsIn = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).flatMap((id) => (typeof id === 'string' || typeof id === 'number' ? String(id).split(/[\s,]+/) : []));
+
 export const asksToSee = (text: string): boolean => ASKS_TO_SEE.test(text);
 
 interface Row extends Omit<Picture, 'opens'> {
-  worker: string;
+  work: string;
   capability: string;
   ref: string;
   opens: string | null;
 }
 
-/** Which photos came up in each piece of work, and which of them are shown. The photos themselves stay where they are. */
+/** Which photos came up in each piece of work, or while Chat answered a question itself, and which of them are shown. The photos themselves stay where they are. */
 export class Pictures {
   constructor(private readonly db: Database) {}
 
-  found(worker: string, capability: string, photos: Found[]): void {
+  found(work: string, capability: string, photos: Found[]): void {
     const keep = this.db.query(
-      `INSERT INTO pictures (id, worker, capability, ref, taken, place, about, width, height, opens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (worker, capability, ref) DO UPDATE SET taken = excluded.taken, place = excluded.place, about = excluded.about,
+      `INSERT INTO pictures (id, work, capability, ref, taken, place, about, width, height, opens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (work, capability, ref) DO UPDATE SET taken = excluded.taken, place = excluded.place, about = excluded.about,
          width = excluded.width, height = excluded.height, opens = excluded.opens`,
     );
     this.db.transaction(() =>
       photos.forEach(({ id, taken, place, about, width, height, opens }) =>
-        keep.run(crypto.randomUUID(), worker, capability, id, taken && TAKEN.test(taken) ? taken.slice(0, 16) : null, place ?? null, about ?? null, width ?? null, height ?? null, opens && isPath(opens.to) ? JSON.stringify(opens) : null),
+        keep.run(crypto.randomUUID(), work, capability, id, taken && TAKEN.test(taken) ? taken.slice(0, 16) : null, place ?? null, about ?? null, width ?? null, height ?? null, opens && isPath(opens.to) ? JSON.stringify(opens) : null),
       ),
     )();
   }
 
   /** Shows the ones it names, in that order, and says what came of it. Only what really came up in this work can be shown. */
-  pick(worker: string, part: number, ids: string[]): string {
-    const all = this.of(worker);
+  pick(work: string, part: number, ids: string[]): string {
+    const all = this.of(work);
     if (!all.length) return 'No photos have come up in this work yet, so none can be shown. Search for them first.';
     const wanted = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
     const known = [...new Set(wanted.flatMap((id) => all.find(({ ref }) => sameRef(ref, id)) ?? []))];
@@ -85,38 +90,38 @@ export class Pictures {
     const missed = strange.length ? ` These aren’t ids of photos that came up: ${strange.slice(0, 5).map((id) => JSON.stringify(id.slice(0, 80))).join(', ')}.` : '';
     if (!known.length) return `Nothing is shown.${missed} Copy the ids exactly as your search gave them.`;
     const shown = known.slice(0, MOST_SHOWN);
-    this.set(part, worker, shown);
+    this.set(part, work, shown);
     const left = known.length - shown.length;
     return `The person will see ${shown.length === 1 ? 'this photo' : `these ${shown.length} photos`} under your answer.${left ? ` ${left} more didn’t fit, so say that there are more.` : ''}${missed} Don’t list them or link to them: say in a sentence or two what they are, and when they were taken if that isn’t what was asked for.`;
   }
 
   /** Those whose id or address is in the text, for a model that wrote them down instead of showing them. */
-  pickNamed(worker: string, part: number, text: string): void {
-    if (this.isShown(worker, part)) return;
-    const named = this.of(worker).filter(({ ref, opens }) => isIn(ref, text) || (opens !== null && isIn((JSON.parse(opens) as { to: string }).to, text)));
-    if (named.length) this.set(part, worker, named.slice(0, MOST_SHOWN));
+  pickNamed(work: string, part: number, text: string): void {
+    if (this.isShown(work, part)) return;
+    const named = this.of(work).filter(({ ref, opens }) => isIn(ref, text) || (opens !== null && isIn((JSON.parse(opens) as { to: string }).to, text)));
+    if (named.length) this.set(part, work, named.slice(0, MOST_SHOWN));
   }
 
   /** A part that is written again starts without any. */
-  clear(worker: string, part: number): void {
-    this.db.query('UPDATE pictures SET part = NULL, position = NULL WHERE worker = ? AND part = ?').run(worker, part);
+  clear(work: string, part: number): void {
+    this.db.query('UPDATE pictures SET part = NULL, position = NULL WHERE work = ? AND part = ?').run(work, part);
   }
 
   /** The parts from this one on are no longer in the plan. */
-  clearFrom(worker: string, part: number): void {
-    this.db.query('UPDATE pictures SET part = NULL, position = NULL WHERE worker = ? AND part >= ?').run(worker, part);
+  clearFrom(work: string, part: number): void {
+    this.db.query('UPDATE pictures SET part = NULL, position = NULL WHERE work = ? AND part >= ?').run(work, part);
   }
 
-  hasAny(worker: string): boolean {
-    return this.db.query('SELECT 1 FROM pictures WHERE worker = ? LIMIT 1').get(worker) !== null;
+  hasAny(work: string): boolean {
+    return this.db.query('SELECT 1 FROM pictures WHERE work = ? LIMIT 1').get(work) !== null;
   }
 
-  isShown(worker: string, part: number): boolean {
-    return this.db.query('SELECT 1 FROM pictures WHERE worker = ? AND part = ? LIMIT 1').get(worker, part) !== null;
+  isShown(work: string, part: number): boolean {
+    return this.db.query('SELECT 1 FROM pictures WHERE work = ? AND part = ? LIMIT 1').get(work, part) !== null;
   }
 
-  shown(worker: string): string[] {
-    const rows = this.db.query('SELECT id FROM pictures WHERE worker = ? AND part IS NOT NULL ORDER BY part, position').all(worker);
+  shown(work: string): string[] {
+    const rows = this.db.query('SELECT id FROM pictures WHERE work = ? AND part IS NOT NULL ORDER BY part, position').all(work);
     return (rows as { id: string }[]).map(({ id }) => id);
   }
 
@@ -125,13 +130,13 @@ export class Pictures {
     return this.db.query('SELECT capability, ref FROM pictures WHERE id = ? AND EXISTS (SELECT 1 FROM message_pictures WHERE picture = pictures.id)').get(id) as { capability: string; ref: string } | null;
   }
 
-  private of(worker: string): Row[] {
-    return this.db.query('SELECT * FROM pictures WHERE worker = ? ORDER BY rowid').all(worker) as Row[];
+  private of(work: string): Row[] {
+    return this.db.query('SELECT * FROM pictures WHERE work = ? ORDER BY rowid').all(work) as Row[];
   }
 
-  private set(part: number, worker: string, rows: Row[]): void {
+  private set(part: number, work: string, rows: Row[]): void {
     this.db.transaction(() => {
-      this.clear(worker, part);
+      this.clear(work, part);
       rows.forEach(({ id }, position) => this.db.query('UPDATE pictures SET part = ?, position = ? WHERE id = ?').run(part, position, id));
     })();
   }
@@ -144,7 +149,7 @@ export function picturesUnder(db: Database, message: string): Picture[] {
       `SELECT p.id, p.taken, p.place, p.about, p.width, p.height, p.opens FROM message_pictures m JOIN pictures p ON p.id = m.picture
        WHERE m.message = ? ORDER BY m.position`,
     )
-    .all(message) as Omit<Row, 'worker' | 'capability' | 'ref'>[];
+    .all(message) as Omit<Row, 'work' | 'capability' | 'ref'>[];
   return rows.map(({ opens, ...row }) => ({ ...row, opens: opens ? (JSON.parse(opens) as Picture['opens']) : null }));
 }
 
