@@ -78,6 +78,7 @@ describe('one thing to be done', () => {
     const isOrder = (words: string, can = ['home']) => workers.isOrder({ can, words });
     expect(isOrder('Turn on the kitchen light')).toBe(true);
     expect(isOrder('Could you dim the lamp to 20%?')).toBe(true);
+    expect(isOrder('Draft a reply to Ann saying I turned off the light')).toBe(false);
     expect(isOrder('Which lights did I turn on?')).toBe(false);
     expect(isOrder('Is the door locked?')).toBe(false);
     expect(isOrder('Turn on the kitchen light', [])).toBe(false);
@@ -141,7 +142,7 @@ describe('what the main conversation says of it', () => {
       scripted(async (turns, say, signal, tools) => {
         if (!has(tools, 'hand_off')) return handsOver(turns, say, signal, tools);
         if (turns.at(-1)!.role !== 'tool') say('Subject: Lights\n\nTurning on the kitchen light — handing that to a worker.');
-        return turns.at(-1)!.role === 'tool' ? say('Subject: Lights\n\nSeven times eight is 56.') : handsOver(turns, () => {}, signal, tools);
+        return turns.at(-1)!.role === 'tool' ? say('Subject: Lights\n\nTwo answers:\n\n- 7 times 8 is 56.\n- 8 times 7 is too.\n\nYou’ll see exactly what would be switched, and nothing happens before you say yes.') : handsOver(turns, () => {}, signal, tools);
       }),
       undefined,
       { capabilities: [lights] },
@@ -152,7 +153,7 @@ describe('what the main conversation says of it', () => {
       return home.store.answerTo(id)!.text;
     };
     expect(await answerTo('Turn on the kitchen light')).toMatch(/^I’m getting that ready\./);
-    expect(await answerTo('Turn on the kitchen light. What is 7 times 8?')).toMatch(/^Seven times eight is 56\.\n\nI’m getting that ready\./);
+    expect(await answerTo('Turn on the kitchen light. What is 7 times 8?')).toMatch(/^Two answers:\n\n- 7 times 8 is 56\.\n- 8 times 7 is too\.\n\nI’m getting that ready\.[^\n]*$/);
   });
 
   test('a request to save a note isn’t waved off', async () => {

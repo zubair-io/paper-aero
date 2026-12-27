@@ -64,6 +64,8 @@ const WANTS_DONE = /\b(add|book|cancel|close|create|delete|dim|lock|move|open|pa
 const SAYS_IT_DID =
   /^\W*(done|all set)\b|^\W*(got it|noted|will do|ok(ay)?|sure)\b[^?.!]{0,20}\W*$|\b(I['’]?ve|I have|I['’]?m|I am|I['’]?ll|I will|just|now) (now |just |going to |already )?(add|book|cancel|clos|creat|delet|dimm?|lock|mov|open|paus|play|post|put|remov|renam|repl|sav|schedul|send|sent|switch|turn|unlock)\w*|(^|[.!?\n]\s*)(adding|booking|cancell?ing|closing|creating|deleting|dimming|locking|moving|opening|posting|putting|removing|renaming|saving|scheduling|sending|switching|turning|unlocking)\b/i;
 const GETTING_READY = 'I’m getting that ready. You’ll see exactly what would happen, and nothing happens before you say yes.';
+/** The same in the model's words. */
+const SAYS_IT_WAITS = /\bnothing (happens|will happen|has happened|changes|is changed)\b|\b(see|show you) exactly what\b|\b(before|until|once|when) you (say yes|confirm|approve)\b/i;
 const DOING_IT = 'Doing that now.';
 const LEAVING_IT = 'All right, I’m leaving that.';
 const isOneSentence = (text: string) => text.trim().split(/[.!?]\s+|\n+/).length === 1;
@@ -284,7 +286,7 @@ export class Chat {
         const unseen = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && CANT_SAY.test(working.text);
         const again = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !question.text.includes('?') && this.wasAsked(question, lastQuestion(working.text));
         const unset = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !ASKS_WHAT_IS_SET.test(question.text) && SAYS_IT_IS_SET.test(working.text);
-        const undone = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && WANTS_DONE.test(question.text) && SAYS_IT_DID.test(working.text);
+        const undone = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && WANTS_DONE.test(question.text) && !/\bdraft\b/i.test(question.text) && SAYS_IT_DID.test(working.text.replace(/^>.*$/gm, ''));
         if (!again && !unseen && !unset && !undone) break;
         repeated = true;
         lookingUp = working.text;
@@ -753,9 +755,9 @@ function withoutPromise(said: string): string {
 /** What it says is happening, or that somebody has it. The rest of the answer is about something else they asked. */
 function withoutClaims(said: string): string {
   return said
-    .split(/(?<=[.!?…:])\s+|\n+/)
-    .filter((sentence) => !SAYS_IT_DID.test(sentence) && !/\bworkers?\b|\bhand(ed|ing)?\b[^.?!]*\b(off|over)\b|\bgetting (that|this|it)\b|^\W*(unlock|turn|dimm?|add|sav)\w*\b[^?]*$/i.test(sentence))
-    .join(' ')
+    .split(/(?<=[.!?…:]\s+|\n+)/)
+    .filter((sentence) => !SAYS_IT_WAITS.test(sentence) && !SAYS_IT_DID.test(sentence) && !/\bworkers?\b|\bhand(ed|ing)?\b[^.?!]*\b(off|over)\b|\bgetting (that|this|it)\b|^\W*(unlock|turn|dimm?|add|sav)\w*\b[^?]*$/i.test(sentence))
+    .join('')
     .trim();
 }
 
