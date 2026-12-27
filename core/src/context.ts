@@ -7,7 +7,7 @@ import type { Item, Mind } from './mind.ts';
 import type { Part, Tool, ToolCall, Turn } from './model.ts';
 import { describeNote, type Note } from './notes.ts';
 import { unescaped } from './plain.ts';
-import { type FileInfo, type Hit, type Message, type Store } from './store.ts';
+import { MAIN, type FileInfo, type Hit, type Message, type Store } from './store.ts';
 import { describeTime } from './time.ts';
 import type { Unanswered } from './unanswered.ts';
 import { describeWorker, describeWorkers, wholePiece, type Worker } from './workers.ts';
@@ -266,21 +266,22 @@ export interface Situation {
   context: number | null;
 }
 
-export function toolsFor({ worker, workers, capabilities }: Situation): Tool[] {
+export function toolsFor({ worker, workers, capabilities }: Pick<Situation, 'worker' | 'workers' | 'capabilities'>): Tool[] {
   return worker ? [CHANGE_WORK, ...privateTools] : mainTools(capabilities, workers);
 }
 
 /** How many characters a model can take in. */
 export const charsIn = (context: number | null): number => Math.min(context ?? CONTEXT_TOKENS, 200_000) * CHARS_PER_TOKEN;
 
-/** What the model gets to see, and the list of what that is. */
-export function buildTurns(situation: Situation): { turns: Turn[]; mind: Mind } {
-  const { store, files, question, tz, now, notes, workers, unanswered, worker, laters, capabilities } = situation;
-  const items: Item[] = [];
-  const room = charsIn(situation.context) - JSON.stringify(toolsFor(situation)).length;
+/** What it takes to know how the next message's turns begin, before there is one. */
+type Beginning = Pick<Situation, 'store' | 'worker' | 'workers' | 'capabilities' | 'context'> & { question: Pick<Message, 'ord' | 'place'> };
+
+/** The part that stays the same from one message to the next. */
+function steadyPart(beginning: Beginning): { room: number; earlier: Message[]; shown: Message[]; turns: Turn[] } {
+  const { store, question, worker, capabilities, context } = beginning;
+  const room = charsIn(context) - JSON.stringify(toolsFor(beginning)).length;
   const earlier = store.saidBefore(question.ord, RECENT_MESSAGES, question.place);
-  const open = earlier.filter(({ state }) => state === 'answering');
-  const subjects = [...new Set(earlier.toReversed().flatMap(({ subject, told }) => (subject && !told ? [subject] : [])))];
+  const shown = recent(store, earlier, Math.min(RECENT_CHARS, room * 0.4));
   const quick = quickOf(capabilities).flatMap(({ quick }) => quick.tools.map(({ function: { name } }) => name));
   const showing = quickOf(capabilities).some(({ picture }) => picture) ? ` When they want to see photos, find them yourself and call ${SHOW_PHOTOS} with the ones that fit.` : '';
   const atHand = quick.length
@@ -289,6 +290,26 @@ export function buildTurns(situation: Situation): { turns: Turn[]; mind: Mind } 
   const can = capabilities.length
     ? `Workers can also: ${capabilities.map(({ summary }) => summary).join('; ')}. You can't do that yourself, so hand it off.${capabilities.some(({ picture }) => picture) ? ' A worker can also show photos of theirs under its answer, so never say that you can’t show any.' : ''}${capabilities.some(({ isPrivate, readsOutside }) => isPrivate && readsOutside) ? " A worker with a plug-in can't search the web as well: for both, use two workers. If the work builds on what another plug-in gave, put that plug-in in needs too, or the worker won’t know what was found." : ''}${atHand}`
     : "Neither you nor the workers can open links, search the web, or change anything on a computer yet. If that's needed, say so.";
+  const turns: Turn[] = [
+    { role: 'system', content: worker ? `${WORKER_RULES}\n\nThe task:\n${worker.task}\n\nWhat you've written:\n"""\n${clip(wholePiece(worker), room * 0.4)}\n"""` : `${MAIN_RULES}\n\n${can}` },
+    ...shown.map((message) => pastTurn(store, message)),
+  ];
+  return { room, earlier, shown, turns };
+}
+
+/** How the turns for the next message in the main conversation will begin. A model that has read this has only the end left to read. */
+export function turnsAhead(ahead: Omit<Beginning, 'question' | 'worker'>): { turns: Turn[]; tools: Tool[] } {
+  const beginning = { ...ahead, worker: null, question: { ord: Number.MAX_SAFE_INTEGER, place: MAIN } };
+  return { turns: [...steadyPart(beginning).turns, { role: 'user', content: AS_IT_STANDS }], tools: toolsFor(beginning) };
+}
+
+/** What the model gets to see, and the list of what that is. */
+export function buildTurns(situation: Situation): { turns: Turn[]; mind: Mind } {
+  const { store, files, question, tz, now, notes, workers, unanswered, worker, laters } = situation;
+  const items: Item[] = [];
+  const { room, earlier, shown, turns: steady } = steadyPart(situation);
+  const open = earlier.filter(({ state }) => state === 'answering');
+  const subjects = [...new Set(earlier.toReversed().flatMap(({ subject, told }) => (subject && !told ? [subject] : [])))];
 
   const told = notes.map((note) => `- ${describeNote(note)}`);
   const noteRoom = room * 0.2;
@@ -317,15 +338,13 @@ export function buildTurns(situation: Situation): { turns: Turn[]; mind: Mind } 
       : '',
   ].filter(Boolean);
 
-  const shown = recent(store, earlier, Math.min(RECENT_CHARS, room * 0.4));
   shown.forEach(({ id }) => items.push({ kind: 'message', id }));
   const older = findOlder(store, question, shown[0]?.ord ?? question.ord);
   question.files.forEach(({ id }) => items.push({ kind: 'file', id }));
 
   // A provider reads again from the first thing that differs from last time. So what stays the same goes first, and what is only true now goes last.
   const turns: Turn[] = [
-    { role: 'system', content: worker ? `${WORKER_RULES}\n\nThe task:\n${worker.task}\n\nWhat you've written:\n"""\n${clip(wholePiece(worker), room * 0.4)}\n"""` : `${MAIN_RULES}\n\n${can}` },
-    ...shown.map((message) => pastTurn(store, message)),
+    ...steady,
     { role: 'user', content: [AS_IT_STANDS, ...facts, ...older, ENDS_HERE].join('\n\n') },
     { role: 'user', content: questionContent(store, files, question, Math.min(DOCUMENT_CHARS, room * 0.5)) },
   ];

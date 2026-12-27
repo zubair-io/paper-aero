@@ -56,6 +56,8 @@ export interface Request {
   priority: Priority;
   signal: AbortSignal;
   effort?: Effort;
+  /** The most tokens it may write. */
+  most?: number;
   onText?: (text: string) => void;
 }
 
@@ -207,8 +209,13 @@ export class Desk {
     return found ? { ...found, why: '' } : null;
   }
 
+  /** Whether the app around it wants this model kept ready, so that what it has read is worth keeping too. */
+  staysReady({ connection }: Choice): boolean {
+    return this.keptLoaded.has(connection.id);
+  }
+
   async ask({ model, connection }: Choice, request: Request): Promise<Reply> {
-    const { turns, tools = [], purpose, priority, signal, effort, onText = () => {} } = request;
+    const { turns, tools = [], purpose, priority, signal, effort, most, onText = () => {} } = request;
     await this.check(connection);
     const isOllama = await this.isOllama(connection);
     const lane = this.lane(connection);
@@ -231,6 +238,7 @@ export class Desk {
             onText(text);
           },
           effort,
+          most,
         );
         save(reply.tokensIn, reply.tokensOut);
         if (isOllama && this.now() - (this.learned.get(model.id) ?? -Infinity) > LEARNED_FOR_MS) void this.learnContext(connection, model);

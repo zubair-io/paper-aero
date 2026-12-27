@@ -1,11 +1,11 @@
 import type { Capability } from './capability.ts';
-import { buildTurns, quickOf, sizeOf, toolsFor, useTool, type Situation } from './context.ts';
+import { buildTurns, quickOf, sizeOf, toolsFor, turnsAhead, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
 import { agreesTo, asksForMore, findFollowUp, findQuestion, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone, wantsReply } from './follow.ts';
 import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
-import { NOW } from './lane.ts';
+import { LATER, NOW, SteppedAside } from './lane.ts';
 import { describeLater, ringing, type Later, type Laters } from './later.ts';
 import { saveMind } from './mind.ts';
 import { ModelError, type Reply, Unreadable, type ToolCall, type Turn } from './model.ts';
@@ -102,6 +102,8 @@ const TO_FOLLOW = 'to follow ';
 export class Chat {
   private readonly working = new Map<string, Working>();
   private readonly following = new Set<AbortController>();
+  private ahead = new AbortController();
+  private closed = false;
   readonly unanswered: UnansweredQuestions;
 
   constructor(
@@ -182,10 +184,12 @@ export class Chat {
 
   /** Lets go of everything without marking it, so the next start picks it up. */
   close(): void {
+    this.closed = true;
     const working = [...this.working.values()];
     this.working.clear();
     working.forEach(({ abort }) => abort.abort());
     this.following.forEach((abort) => abort.abort());
+    this.ahead.abort();
   }
 
   /** What a yes or no comes to is already settled, and a model that puts it in its own words only comes after the result. */
@@ -195,7 +199,42 @@ export class Chat {
     this.store.endRun(run, { state: 'done', text }).forEach((changed) => this.announce({ type: 'message', message: changed }));
   }
 
+  /**
+   * Has a model that is kept ready read the conversation again while nobody waits for it. The end of what it was sent
+   * last changes with every message, and some models then start over, which takes longer than the answer itself.
+   */
+  private async readAhead(): Promise<void> {
+    this.ahead.abort();
+    if (this.closed) return;
+    const { signal } = (this.ahead = new AbortController());
+    try {
+      await this.notes.idle();
+      if (signal.aborted || this.busy) return;
+      const choice = this.desk.forChat();
+      if (!this.desk.staysReady(choice)) return;
+      const read = (): Promise<unknown> =>
+        this.desk
+          .ask(choice, {
+            purpose: 'reading ahead',
+            priority: LATER,
+            signal,
+            effort: 'low',
+            most: 1,
+            ...turnsAhead({ store: this.store, workers: this.workers.lately(), capabilities: this.workers.onOffer(), context: choice.model.context }),
+          })
+          .catch((error: unknown) => {
+            if (error instanceof SteppedAside && !signal.aborted) return read();
+            throw error;
+          });
+      await read();
+    } catch (error) {
+      // The next answer takes longer, and nothing else is lost.
+      if (!signal.aborted && !(error instanceof ModelError)) console.error('Reading ahead failed:', error);
+    }
+  }
+
   private start(run: Run): Promise<void> {
+    this.ahead.abort();
     const working: Working = { run, abort: new AbortController(), answer: run.answer, text: '', saved: 0 };
     this.working.set(run.id, working);
     if (run.answer) this.announce({ type: 'message', message: this.store.message(run.answer)! });
@@ -205,7 +244,7 @@ export class Chat {
       this.end(run, 'failed', {
         error: error instanceof ModelError ? error.message : 'Something went wrong on the server.',
       });
-    });
+    }).finally(() => void this.readAhead());
   }
 
   private async answer(working: Working): Promise<void> {
@@ -517,6 +556,7 @@ export class Chat {
       if (!abort.signal.aborted) console.error('Follow-up failed:', error instanceof ModelError ? error.message : error);
     } finally {
       this.following.delete(abort);
+      if (!abort.signal.aborted) void this.readAhead();
       if (!abort.signal.aborted) this.store.saveSetting(TO_FOLLOW + question.id, null);
     }
   }

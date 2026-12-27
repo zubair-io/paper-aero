@@ -7,6 +7,21 @@ afterEach(cleanUp);
 
 const RUN: Tool = { type: 'function', function: { name: 'run', description: '', parameters: {} } };
 
+test('writes no more than it was asked to, and only then is a limit sent', async () => {
+  const limits: unknown[] = [];
+  const server = Bun.serve({
+    port: 0,
+    fetch: async (request) => {
+      limits.push(((await request.json()) as { max_tokens?: number }).max_tokens);
+      return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: 'I' }, finish_reason: 'length' }] })}\n\ndata: [DONE]\n\n`);
+    },
+  });
+  const model = new CompatibleModel(`http://localhost:${server.port}/v1`, undefined, 'test');
+  for (const most of [1, undefined]) expect((await model.reply([], [RUN], new AbortController().signal, () => {}, 'low', most)).cut).toBe(true);
+  expect(limits).toEqual([1, undefined]);
+  await server.stop(true);
+});
+
 describe('a tool call the model wrote wrongly', () => {
   test('is kept out of the words, however they arrive', () => {
     for (const size of [1, 2, 3, 7, 200]) {
