@@ -282,7 +282,7 @@ describe.skipIf(!probe)('work that ends in a pull request', () => {
       if (has(tools, 'plan')) return call('plan', { parts: ['Fix it'] });
       if (has(tools, 'revise')) return more.revises ? more.revises() : call('revise', { rewrite: [] });
       if (String(last.content).startsWith('Now write the record')) return write('Fixed.');
-      if (!has(tools, 'run')) return write('Adding took away. Now it adds.');
+      if (!has(tools, 'run')) return write('Adding took away. Now it adds.\n**How:** `add` in add.ts used a minus.\nRan it to see.\n**Not done:** Subtracting.');
       if (last.role !== 'tool') return more.looksUp ? call('search_conversation', { words: 'adding' }) : call('change_file', { path: 'add.ts', old: 'a - b', new: 'a + b' });
       return more.looksUp && !JSON.stringify(turns).includes('"name":"change_file"') ? call('change_file', { path: 'add.ts', old: 'a - b', new: 'a + b' }) : write('Done.');
     });
@@ -299,8 +299,9 @@ describe.skipIf(!probe)('work that ends in a pull request', () => {
   test('the person is asked nothing, and gets what changed and the link in one message', async () => {
     const { worker, said, sent } = await start();
     expect(worker()).toMatchObject({ state: 'done', approval: null });
-    expect(said().filter((text) => text.includes('/pull/1'))).toEqual([expect.stringMatching(/^Adding took away\. Now it adds\.\n\nReady for you to review: \[Pull request 1 in calculator\]\(https:\/\/github\.com\/ada\/calculator\/pull\/1\)/)]);
+    expect(said().filter((text) => text.includes('/pull/1'))).toEqual([expect.stringMatching(/^Adding took away\. Now it adds\.\n\*\*Not done:\*\* Subtracting\.\n\nReady for you to review: \[Pull request 1 in calculator\]\(https:\/\/github\.com\/ada\/calculator\/pull\/1\)/)]);
     expect(said().filter((text) => text.includes('Adding took away'))).toHaveLength(1);
+    expect(github.pulls[0]!.body).toContain('Now it adds.\n**How:** `add` in add.ts used a minus.\nRan it to see.\n**Not done:** Subtracting.');
     expect(sent()).toHaveLength(1);
   });
 

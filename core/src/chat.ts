@@ -2,7 +2,7 @@ import type { Capability } from './capability.ts';
 import { buildTurns, sizeOf, toolsFor, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
-import { asksForMore, findFollowUp, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone } from './follow.ts';
+import { agreesTo, asksForMore, findFollowUp, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone } from './follow.ts';
 import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
@@ -62,7 +62,11 @@ const NOT_SET = 'You called neither set_later nor cancel_later, so nothing was s
 const WANTS_DONE = /\b(add|book|cancel|close|create|delete|dim|lock|move|open|pause|play|post|put|remove|rename|reply|save|schedule|send|switch|turn|unlock|write (it|this|that) (down|up|to|in))\b/i;
 /** "Turning on the kitchen light", "I've added it", "Done". What it wrote in its answer it can say it wrote. */
 const SAYS_IT_DID =
-  /^\W*(done|all set)\b|\b(I['’]?ve|I have|I['’]?m|I am|I['’]?ll|I will|just|now) (now |just |going to |already )?(add|book|cancel|clos|creat|delet|dimm?|lock|mov|open|paus|play|post|put|remov|renam|repl|sav|schedul|send|sent|switch|turn|unlock)\w*|(^|[.!?\n]\s*)(adding|booking|cancell?ing|closing|creating|deleting|dimming|locking|moving|opening|posting|putting|removing|renaming|saving|scheduling|sending|switching|turning|unlocking)\b/i;
+  /^\W*(done|all set)\b|^\W*(got it|noted|will do|ok(ay)?|sure)\b[^?.!]{0,20}\W*$|\b(I['’]?ve|I have|I['’]?m|I am|I['’]?ll|I will|just|now) (now |just |going to |already )?(add|book|cancel|clos|creat|delet|dimm?|lock|mov|open|paus|play|post|put|remov|renam|repl|sav|schedul|send|sent|switch|turn|unlock)\w*|(^|[.!?\n]\s*)(adding|booking|cancell?ing|closing|creating|deleting|dimming|locking|moving|opening|posting|putting|removing|renaming|saving|scheduling|sending|switching|turning|unlocking)\b/i;
+const GETTING_READY = 'I’m getting that ready. You’ll see exactly what would happen, and nothing happens before you say yes.';
+const DOING_IT = 'Doing that now.';
+const LEAVING_IT = 'All right, I’m leaving that.';
+const isOneSentence = (text: string) => text.trim().split(/[.!?]\s+|\n+/).length === 1;
 const NOT_DONE =
   'You called no tool, so nothing outside this conversation was done, and nothing is being done. If they want that and a worker can do it, call hand_off now. If no worker can do that very thing, answer again and say so in the first sentence. If you only meant what you wrote here, answer again and make that clear.';
 const RETRY_AFTER_MS = [1_000, 4_000];
@@ -124,8 +128,9 @@ export class Chat {
       if (message.place === MAIN) this.notes.mentioned(message.text);
       this.announce({ type: 'message', message });
       // A word can be misheard, so a yes that was spoken doesn't allow anything.
-      if (!input.spoken) this.answersApproval(message, mayPlugIn);
-      this.start(run);
+      const yes = input.spoken ? null : this.answersApproval(message, mayPlugIn);
+      if (yes === null) this.start(run);
+      else this.saysPlainly(run, yes ? DOING_IT : LEAVING_IT);
       this.notes.read(message.id);
     }
     return message;
@@ -165,6 +170,13 @@ export class Chat {
     this.working.clear();
     working.forEach(({ abort }) => abort.abort());
     this.following.forEach((abort) => abort.abort());
+  }
+
+  /** What a yes or no comes to is already settled, and a model that puts it in its own words only comes after the result. */
+  private saysPlainly(run: Run, text: string): void {
+    const message = this.store.beginAnswer(run, null, null);
+    this.announce({ type: 'message', message });
+    this.store.endRun(run, { state: 'done', text }).forEach((changed) => this.announce({ type: 'message', message: changed }));
   }
 
   private start(run: Run): void {
@@ -216,6 +228,7 @@ export class Chat {
     let repeated = false;
     const words = this.theirWords(question);
     const told = new Set<string>();
+    let preparing = false;
 
     for (let round = 0; ; round++) {
       let raw = '';
@@ -304,6 +317,10 @@ export class Chat {
       if ((failed && !acted) || asks) lookingUp = working.text;
       settled = !failed && !asks && isOneAsk(question.text);
       turns.push({ role: 'assistant', content: raw, tool_calls: calls }, ...afterSaying(readHeader(raw, true)!.body, results));
+      // It has said that it's being looked up, and another round only finds nothing to add while the work waits for the model.
+      if (acted && !failed && !asks && says() && calls.every((call) => call.function.name === 'hand_off' && this.workers.isWebQuestion(this.askedOf(call, words)))) break;
+      preparing ||= !asks && this.workers.all().some((each) => each.question === question.id && this.workers.isOrder({ can: each.can, words }));
+      if (preparing && !failed && calls.every((call) => call.function.name === 'hand_off') && isOneSentence(question.text)) break;
     }
     if (!working.text.trim() && fallback) {
       const message = working.answer ?? this.store.beginAnswer(run, null, choice.model.name).id;
@@ -319,6 +336,8 @@ export class Chat {
       const put = lastQuestion(working.text);
       working.text = put && !SENT_OUT.test(asks) && !this.wasAsked(question, put) ? put : asks;
     }
+    // A model says "Unlocking the door" while nobody has said yes, or knows whether there is a door.
+    if (preparing) working.text = [withoutClaims(working.text), GETTING_READY].filter(Boolean).join('\n\n');
     if (about && working.answer) this.store.nameAnswer(working.answer, about);
     const follow = !acted && !worker && mayNeedMore(words, working.text, this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
@@ -343,19 +362,19 @@ export class Chat {
   }
 
   /** Their own plain yes counts as a press, where it can only mean one thing. No model takes part in this. */
-  private answersApproval(question: Message, mayPlugIn: boolean): void {
+  private answersApproval(question: Message, mayPlugIn: boolean): boolean | null {
     // It says itself what it answers, and that's something else.
-    if (question.answers) return;
+    if (question.answers) return null;
     const worker = question.place === MAIN ? null : this.workers.get(question.place);
     const waiting = worker ? [worker] : this.workers.all().filter(({ approval }) => approval);
     const [one] = waiting;
-    if (waiting.length !== 1 || !one?.approval) return;
+    if (waiting.length !== 1 || !one?.approval) return null;
     const before = this.store.before(question.ord, 1, question.place)[0];
-    if (!worker && before?.worker !== one.id) return;
+    if (!worker && before?.worker !== one.id) return null;
     const yes = answerTo(question.text, one.approval);
-    if (yes && !mayPlugIn && this.workers.addsPlugin(one.id, one.approval.id)) return;
+    if (yes && !mayPlugIn && this.workers.addsPlugin(one.id, one.approval.id)) return null;
     // One that has to be confirmed stays open: words can't do that.
-    if (yes !== null) this.workers.decide(one.id, one.approval.id, yes);
+    return yes !== null && this.workers.decide(one.id, one.approval.id, yes) ? yes : null;
   }
 
   /** Makes true what the answer said would happen, when the model talked about it instead of doing it. */
@@ -419,6 +438,11 @@ export class Chat {
     return typeof worker !== 'string';
   }
 
+  private askedOf(call: ToolCall, words: string) {
+    const input = readArguments(call);
+    return { can: this.known(asList(input['needs']).map(asText)), difficulty: difficultyOf(input), words };
+  }
+
   /** Asked as a separate small form, because a model that is busy handing work off doesn't stop to wonder. */
   private async unsaid(calls: ToolCall[], question: Message, words: string, signal: AbortSignal): Promise<string | null> {
     const starting = calls.find((call) => call.function.name === 'hand_off' && !this.wasAsked(question, asText(readArguments(call)['ask_first'])));
@@ -428,7 +452,8 @@ export class Chat {
     const input = readArguments(starting);
     // What their mail or messages name isn't something they make.
     if (this.capabilities.some(({ name, isPrivate }) => isPrivate && asList(input['needs']).includes(name))) return null;
-    if (!asText(input['ask_first']) && this.workers.isLookup({ can: this.known(asList(input['needs']).map(asText)), difficulty: difficultyOf(input), words })) return null;
+    const asked = this.askedOf(starting, words);
+    if (!asText(input['ask_first']) && (this.workers.isLookup(asked) || this.workers.isWebQuestion(asked))) return null;
     const title = asText(input['title']);
     const notes = this.notes.inMind(`${title} ${words}`).map((note) => describeNote(note));
     const before = this.store.before(question.ord, 80, question.place);
@@ -482,7 +507,7 @@ export class Chat {
   private mayGoOut(question: Message, where: string): { title: string; task: string } | 'no' | null {
     const [last] = this.exchange(question);
     const [, shown, to] = (last && SENT_OUT.exec(last[1].text)) ?? [];
-    const answer = shown ? plainAnswer(question.text, { yes: 'Yes', no: 'No' }) : null;
+    const answer = shown ? (plainAnswer(question.text, { yes: 'Yes', no: 'No' }) ?? agreesTo(question.text, shown)) : null;
     if (answer === false) return 'no';
     if (shown && answer) return to === where ? { title: nameOf(shown), task: shown } : null;
     const asked = this.exchange(question).at(-1)?.[0] ?? question;
@@ -722,6 +747,15 @@ function withoutPromise(said: string): string {
   return sentences
     .filter((sentence) => !/\b(let me|i['’]ll|i will|one moment|hold on|give me a)\b|^\s*(checking|looking|searching|going (back|through)|digging)\b/i.test(sentence))
     .join('')
+    .trim();
+}
+
+/** What it says is happening, or that somebody has it. The rest of the answer is about something else they asked. */
+function withoutClaims(said: string): string {
+  return said
+    .split(/(?<=[.!?…:])\s+|\n+/)
+    .filter((sentence) => !SAYS_IT_DID.test(sentence) && !/\bworkers?\b|\bhand(ed|ing)?\b[^.?!]*\b(off|over)\b|\bgetting (that|this|it)\b|^\W*(unlock|turn|dimm?|add|sav)\w*\b[^?]*$/i.test(sentence))
+    .join(' ')
     .trim();
 }
 

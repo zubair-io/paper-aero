@@ -56,6 +56,22 @@ describe('one thing to be done', () => {
     expect(asked.flat()).not.toContain('check');
   });
 
+  test('is asked with the button, also when the task says to ask them', async () => {
+    const { lights } = house();
+    const home = openWith(
+      scripted(async (turns, say, signal, tools) => {
+        if (has(tools, 'hand_off') && turns.at(-1)!.role !== 'tool') return call('hand_off', { ask_first: '', title: 'Kitchen light', task: 'Turn on the kitchen light. Ask the user to confirm.', difficulty: 3, needs: ['home'] });
+        if (has(tools, 'ask_first')) return call('ask_first', { question: 'Confirm: turn on the kitchen light?' });
+        return handsOver(turns, say, signal, tools);
+      }),
+      undefined,
+      { capabilities: [lights] },
+    );
+    home.say('Turn on the kitchen light');
+    await until('it asks', () => home.workers.all()[0]?.state === 'needs_you');
+    expect(home.workers.all()[0]!.approval?.question).toBe('Turn on the kitchen light?');
+  });
+
   test('is only a look-up when they only ask about it', () => {
     const { lights } = house();
     const { workers } = openWith(null, undefined, { capabilities: [lights] });
@@ -119,6 +135,55 @@ describe('what the main conversation says of it', () => {
     expect(home.store.answerTo(id)!.text).toBe('I can’t send orders from here.');
   });
 
+  test('nobody reads that it is being done while it waits for a yes', async () => {
+    const { lights } = house();
+    const home = openWith(
+      scripted(async (turns, say, signal, tools) => {
+        if (!has(tools, 'hand_off')) return handsOver(turns, say, signal, tools);
+        if (turns.at(-1)!.role !== 'tool') say('Subject: Lights\n\nTurning on the kitchen light — handing that to a worker.');
+        return turns.at(-1)!.role === 'tool' ? say('Subject: Lights\n\nSeven times eight is 56.') : handsOver(turns, () => {}, signal, tools);
+      }),
+      undefined,
+      { capabilities: [lights] },
+    );
+    const answerTo = async (text: string) => {
+      const { id } = home.say(text);
+      await home.chat.idle();
+      return home.store.answerTo(id)!.text;
+    };
+    expect(await answerTo('Turn on the kitchen light')).toMatch(/^I’m getting that ready\./);
+    expect(await answerTo('Turn on the kitchen light. What is 7 times 8?')).toMatch(/^Seven times eight is 56\.\n\nI’m getting that ready\./);
+  });
+
+  test('a request to save a note isn’t waved off', async () => {
+    const { lights } = house();
+    let corrected = false;
+    const home = openWith(
+      scripted(async (turns, say, _signal, tools) => {
+        if (!has(tools, 'hand_off')) return;
+        corrected ||= String(turns.at(-1)!.content).startsWith('(Not from them');
+        return say(`Subject: Roofer\n\n${corrected ? 'Which notebook should it go in?' : 'Got it.'}`);
+      }),
+      undefined,
+      { capabilities: [lights] },
+    );
+    const { id } = home.say('Save as a note: call the roofer in March');
+    await home.chat.idle();
+    expect(home.store.answerTo(id)!.text).toBe('Which notebook should it go in?');
+  });
+
+  test('a written yes is answered at once, and before what came of it', async () => {
+    const { lights, done } = house();
+    const home = openWith(scripted(handsOver), undefined, { capabilities: [lights] });
+    home.say('Turn on the kitchen light');
+    await until('it asks', () => home.workers.all()[0]?.approval);
+    await home.chat.idle();
+    const { id } = home.say('yes');
+    expect(home.store.answerTo(id)!.text).toBe('Doing that now.');
+    await until('it is done', () => home.workers.all()[0]!.state === 'done');
+    expect(done).toHaveLength(1);
+  });
+
   test('it hears whether the worker can change anything', async () => {
     const { lights } = house();
     const { acts: _, ...looks } = lights;
@@ -132,7 +197,7 @@ describe('what the main conversation says of it', () => {
         undefined,
         { capabilities: [capability] },
       );
-      home.say('Turn on the kitchen light');
+      home.say('Turn on the kitchen light. What is 7 times 8?');
       await until('it started', () => result);
       return result;
     };
