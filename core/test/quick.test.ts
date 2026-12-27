@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { Capability, Quick } from '../src/capability.ts';
-import type { Tool, Turn } from '../src/model.ts';
-import { call, cleanUp, folder, given, has, openWith, scripted, until, type Script } from './help.ts';
+import { ModelError, type Tool, type Turn } from '../src/model.ts';
+import { call, cleanUp, everything, folder, given, has, openWith, scripted, until, type Script } from './help.ts';
 
 afterEach(cleanUp);
 
@@ -203,4 +203,24 @@ describe('a model that is kept loaded', () => {
   test('only when the app around it wants that', async () => {
     expect((await askedBy(false)).bodies).toEqual([]);
   });
+});
+
+test('notes are taken once the answer is there, also when that fails', async () => {
+  for (const fails of [false, true]) {
+    const steps: string[] = [];
+    const home = openWith(
+      everything(async (_, say, __, tools) => {
+        if (has(tools, 'keep_notes')) return steps.push('notes'), {};
+        steps.push('answer');
+        await Bun.sleep(20);
+        if (fails) throw new ModelError('No.', false);
+        say('Noted.');
+        steps.push('answered');
+      }),
+      folder(),
+    );
+    home.say('My sister’s birthday is on May 4.');
+    await home.idle();
+    expect(steps).toEqual(fails ? ['answer', 'notes'] : ['answer', 'answered', 'notes']);
+  }
 });
