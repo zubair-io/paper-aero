@@ -30,6 +30,7 @@ export async function keptModel(
  */
 export async function keptProgram(
   url: string,
+  arrived: (bytes: number) => void = () => undefined,
   ask: (url: string, init: RequestInit) => Promise<Response> = (at, init) => fetch(at, init),
   open: OpenCache = keptIn,
 ): Promise<ArrayBuffer> {
@@ -39,10 +40,22 @@ export async function keptProgram(
   const response = await ask(url, etag ? { headers: { 'if-none-match': etag } } : {});
   if (kept && response.status === 304) return kept.arrayBuffer();
   if (!response.ok) throw new Error(`the server answered ${response.status} for ${url.split('/').pop()}`);
-  const bytes = await response.arrayBuffer();
+  const bytes = await counted(response, arrived).arrayBuffer();
   const newer = response.headers.get('etag');
   if (newer) await keep(cache, url, new Response(bytes, { headers: { etag: newer } }));
   return bytes;
+}
+
+/** The same answer, which tells how many bytes have arrived while it's read. */
+function counted(response: Response, arrived: (bytes: number) => void): Response {
+  let bytes = 0;
+  const counter = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+    transform(part, out) {
+      arrived((bytes += part.byteLength));
+      out.enqueue(part);
+    },
+  });
+  return new Response(response.body?.pipeThrough(counter));
 }
 
 /** Without room for it, it's fetched again next time. */

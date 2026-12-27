@@ -7,6 +7,7 @@ export type ToListener =
 /** What the listening worker tells the page. */
 export type FromListener =
   | { type: 'fetch'; id: number; url: string }
+  | { type: 'arriving'; url: string; loaded: number }
   | { type: 'ready' }
   | { type: 'started' }
   | { type: 'held' }
