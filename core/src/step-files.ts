@@ -186,6 +186,15 @@ export function namesOf(title: string, steps: StepFiles[]): string[] {
   });
 }
 
+const inFull = ({ path, text }: FileNow): string => `FILE: ${path}\n${text}${text!.endsWith('\n') ? '' : '\n'}END FILE`;
+
+/** The files that most likely answer a question about them: as many as fit in `room` in full, the likeliest first. */
+export function showFiles(files: FileNow[], room: number): string {
+  let left = room;
+  const whole = files.filter(({ size, text }) => text !== null && size !== null && size <= left && (left -= size) >= 0);
+  return whole.length ? `The files that most likely have to do with it, as they are now, so don’t read these again:\n\n${whole.map(inFull).join('\n\n')}` : '';
+}
+
 const inList = (paths: string[]): string => paths.map((path) => `\`${path}\``).join(', ');
 
 /** What a step is told of its files. Those that fit in `room` are there in full, the ones it changes first. */
@@ -200,7 +209,7 @@ export function describeFiles({ change, make, read, apart }: StepFiles, now: Fil
     if (file?.size == null) continue;
     const fits = file.text !== null && file.size <= left;
     if (fits) left -= file.size;
-    if (fits) whole.push(`FILE: ${path}\n${file.text}${file.text!.endsWith('\n') ? '' : '\n'}END FILE`);
+    if (fits) whole.push(inFull(file));
     else named.push(`\`${path}\` (${file.size.toLocaleString('en-US')} characters)`);
   }
   const toMake = make.filter((path) => !isThere(path));

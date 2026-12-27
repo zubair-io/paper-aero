@@ -116,8 +116,9 @@ test.skipIf(process.platform === 'win32')('the stand-in for xcrun runs Metal its
   expect(xcrun('metal', '-v')).toBe('metal -fmodules-cache-path=/copy/.tmp/modules -v');
   expect(xcrun('--sdk', 'macosx', 'metallib', 'a.air')).toBe('metallib a.air');
   for (const sdk of ['MacOSX.sdk', 'MacOSX27.0.sdk']) expect(xcrun('-sdk', `/Applications/Xcode 27.app/Developer/SDKs/${sdk}`, 'metal', '-c', 'a.metal')).toBe('metal -fmodules-cache-path=/copy/.tmp/modules -c a.metal');
+  // This one is Xcode's own, which looks through all of Xcode the first time. On GitHub's Macs that can take over five seconds.
   expect(xcrun('-sdk', 'iphoneos', 'metal', '-c', 'a.metal')).not.toContain('modules-cache');
-});
+}, 30_000);
 
 describe.skipIf(!canShut())('installed packages', () => {
   test('are there for a worker and for the check, and are never part of the change', async () => {
