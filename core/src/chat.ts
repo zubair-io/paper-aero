@@ -406,7 +406,12 @@ export class Chat {
     const follow = !acted && !worker && mayNeedMore(words, working.text, looks ? [] : this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
     if (!worker) this.settle(question);
-    if (asks && working.answer) this.unanswered.add(working.answer, holdsBack);
+    if (asks && working.answer) {
+      // Asked again, because what they said might have been about something else. Only the last one waits.
+      const same = SENT_OUT.exec(working.text)?.[0];
+      this.unanswered.all().filter(({ asks: before }) => same && SENT_OUT.exec(before)?.[0] === same).forEach(({ id }) => this.unanswered.settle(id, 'dropped'));
+      this.unanswered.add(working.answer, holdsBack);
+    }
     this.end(run, 'done', used);
     if (asks) this.unanswered.changed();
     if (working.answer) {
@@ -579,7 +584,7 @@ export class Chat {
       const input = readArguments(call);
       const { now } = this.workers.inTurns(this.known(asList(input['needs']).map(asText)));
       if (!this.workers.onlyLooksUp(now) || !this.workers.carriesOut(now) || this.mayGoOut(question, this.workers.goesTo(now))) continue;
-      const said = this.store.before(question.ord, 6, question.place).map(({ author, text }) => `${author === 'me' ? 'Person' : 'Assistant'}: ${text.slice(0, 600)}`);
+      const said = this.store.before(question.ord, 6, question.place).filter(({ told }) => !told).map(({ author, text }) => `${author === 'me' ? 'Person' : 'Assistant'}: ${text.slice(0, 600)}`);
       const one = await findQuestion(this.desk, { task: asText(input['task']), words, said }, signal).catch((error: unknown) => {
         if (signal.aborted) throw error;
         return null;
@@ -592,7 +597,7 @@ export class Chat {
   /** A question asked twice reads as not listening. What they said in between was an answer, or about something else. */
   private wasAsked(question: Message, ask: string): boolean {
     if (!ask) return false;
-    const asked = this.store.before(question.ord, 80, question.place).filter(({ author }) => author === 'chat');
+    const asked = this.store.before(question.ord, 80, question.place).filter(({ author, told }) => author === 'chat' && !told);
     return asked.some(({ text }) => text.toLowerCase().includes(ask.toLowerCase()) || sameWords(lastQuestion(text), ask));
   }
 
@@ -600,8 +605,15 @@ export class Chat {
   private exchange(question: Message): [Message, Message][] {
     const [answer, about] = this.askedBefore(question);
     if (answer?.author !== 'chat' || about?.author !== 'me' || !/\?\W*$/.test(answer.text)) return [];
+    if (!question.answers && this.mayAnswerTold(question, answer)) return [];
     if (!question.answers && passesOver(question.text, lastQuestion(answer.text))) return [];
     return [[about, answer], ...this.exchange(about)];
+  }
+
+  /** Whether a yes or no by itself may be to something the app posted after `answer`, and not to that. */
+  private mayAnswerTold(question: Message, answer: Message): boolean {
+    const agrees = plainAnswer(question.text, { yes: 'Yes', no: 'No' }) ?? agreesTo(question.text, '');
+    return agrees !== null && this.store.before(question.ord, 20, question.place).some(({ told, ord }) => told && ord > answer.ord);
   }
 
   /** What they say it answers, or else what was said last, and the message that was about. */

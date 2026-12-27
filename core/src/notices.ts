@@ -1,3 +1,4 @@
+import { unescaped } from './plain.ts';
 import type { Message, Store } from './store.ts';
 import { instantOf, wallOf } from './time.ts';
 
@@ -117,7 +118,7 @@ export class Notices {
     const notice: Notice = {
       id: message.id,
       title: details ? (message.subject ?? 'Paper Aero') : 'Paper Aero',
-      text: details ? short(message.text) : PLAIN[why],
+      text: details ? wordsOf(message) : PLAIN[why],
       place: message.worker ?? message.place,
       why,
     };
@@ -191,13 +192,16 @@ function msOf(time: string): number {
   return (hours! * 60 + minutes!) * 60_000;
 }
 
+/** What was posted for the app has every mark written out, and those count as what they are. */
+const wordsOf = ({ text, told }: Message): string => (told ? unescaped(short(text)) : short(text));
+
 /** The first words, without the marks that make them look like something on a page. */
 function short(text: string): string {
   const plain = text
     .replace(/```[\s\S]*?(```|$)/g, ' ')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/!?(?<!\\)\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^\s*(#{1,6}|[-*+>]|\d+\.)\s+/gm, '')
-    .replace(/[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}/g, '')
+    .replace(/(?<!\\)[*_`]{1,3}(?=\S)|(?<=[^\s\\])[*_`]{1,3}/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   return plain.length > MOST_WORDS ? `${plain.slice(0, MOST_WORDS).replace(/\s+\S*$/, '')}…` : plain;

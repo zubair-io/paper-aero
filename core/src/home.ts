@@ -26,6 +26,7 @@ import type { WayOutOptions } from './way-out.ts';
 import { Projects, type ProjectsOptions } from './projects.ts';
 import type { ProgramOptions } from './program.ts';
 import { Store, type Message } from './store.ts';
+import { Tell, type Told } from './tell.ts';
 import { VoiceModels } from './voice-models.ts';
 import { Workers, type Runner } from './workers.ts';
 
@@ -92,6 +93,11 @@ export interface Home extends Handler {
   news: News;
   /** Things that came in for the person, such as mail. It speaks up by itself when one matters. Without any, it only ever answers. */
   arrived: (arrivals: Arrival[]) => void;
+  /**
+   * Posts something in the main conversation, word for word and without a model, and lets them know the way news does.
+   * False when this id was posted before. Then nothing happens.
+   */
+  tell: (told: Told) => boolean;
   listen: (listener: (update: Update) => void) => () => void;
   /** Resolves when nothing is being answered, noted or worked on. */
   idle: () => Promise<void>;
@@ -145,6 +151,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
   const chat: Chat = new Chat(store, files, desk, notes, workers, laters, pictures, able, telling(() => 'set'), retryAfter);
   const announceNews = telling(() => 'news');
   const news = new News(store, desk, notes, notices, (message) => announceNews({ type: 'message', message, news: true }), newsOptions);
+  const told = new Tell(store, notices, (message) => announce({ type: 'message', message, news: true }));
   const voiceModels = new VoiceModels(folder, download, download ? 0 : 1);
   const handler = createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins: makers !== null, voiceModels, confirm, notices, news, pictures, able, announce, listen });
 
@@ -169,6 +176,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
     notices,
     news,
     arrived: (arrivals) => news.arrived(arrivals),
+    tell: (what) => told.post(what),
     listen,
     ...handler,
     async idle() {

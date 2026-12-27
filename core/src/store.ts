@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { picturesUnder, type Picture } from './pictures.ts';
+import { unescaped } from './plain.ts';
 
 /** The main conversation. Any other place is a worker's id. */
 export const MAIN = 'main';
@@ -49,6 +50,8 @@ export interface Message {
   heard: number | null;
   /** The question this answers, when something else was said in between. */
   answers: string | null;
+  /** The app around Paper Aero posted this. No model wrote it, and it may hold words from outside. */
+  told: boolean;
 }
 
 export interface Draft {
@@ -73,9 +76,11 @@ export interface Hit {
   author: Message['author'];
   file: string | null;
   snippet: string;
+  /** Posted for the app around Paper Aero. */
+  told: boolean;
 }
 
-type MessageRow = Omit<Message, 'replyTo' | 'files' | 'pictures' | 'noted' | 'spoken'> & { reply_to: string | null; notes_read: number; spoken: number };
+type MessageRow = Omit<Message, 'replyTo' | 'files' | 'pictures' | 'noted' | 'spoken' | 'told'> & { reply_to: string | null; notes_read: number; spoken: number; told: string | null };
 
 const COMMON = new Set(
   `about after again all also and any are back because been before being but can could did does doing done for from get
@@ -158,9 +163,10 @@ export class Store {
   private withFiles(rows: MessageRow[]): Message[] {
     const files = this.db.query(`SELECT ${FILE_COLUMNS} FROM files WHERE message = ? ORDER BY position`);
     const notes = this.db.query('SELECT text FROM notes WHERE message = ? ORDER BY at, rowid');
-    return rows.map(({ reply_to, notes_read: _, spoken, ...row }) => ({
+    return rows.map(({ reply_to, notes_read: _, spoken, told, ...row }) => ({
       ...row,
       spoken: spoken === 1,
+      told: told !== null,
       replyTo: reply_to,
       files: row.author === 'me' ? (files.all(row.id) as FileInfo[]) : [],
       pictures: row.author === 'chat' ? picturesUnder(this.db, row.id) : [],
@@ -210,13 +216,13 @@ export class Store {
   }
 
   /** Adds a finished message that isn't an answer: a task or change for a worker, or a worker's news for the main conversation. */
-  post(input: { place: string; author: 'chat' | 'main'; text: string; subject?: string; worker?: string; model?: string; pictures?: string[] }): Message {
+  post(input: { place: string; author: 'chat' | 'main'; text: string; subject?: string; worker?: string; model?: string; pictures?: string[]; told?: string }): Message {
     return this.db.transaction(() => {
       const id = crypto.randomUUID();
       this.db
         .query(
-          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, subject, worker, model)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'done', ?, ?, ?)`,
+          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, subject, worker, model, told)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'done', ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -229,11 +235,17 @@ export class Store {
           input.subject ?? null,
           input.worker ?? null,
           input.model ?? null,
+          input.told ?? null,
         );
       input.pictures?.forEach((picture, position) => this.db.query('INSERT INTO message_pictures VALUES (?, ?, ?)').run(id, position, picture));
       this.index('message', id, input.text);
       return this.message(id)!;
     })();
+  }
+
+  /** Whether the app around Paper Aero posted this already. */
+  hasTold(id: string): boolean {
+    return this.db.query('SELECT 1 FROM messages WHERE told = ?').get(id) !== null;
   }
 
   /** Puts photos under an answer, instead of any that were there. */
@@ -441,7 +453,7 @@ export class Store {
   private match(query: string, before: number, words: number, limit: number): Hit[] {
     return this.db
       .query(
-        `SELECT m.id AS message, m.ord, m.at, m.place, m.author, f.name AS file,
+        `SELECT m.id AS message, m.ord, m.at, m.place, m.author, m.told IS NOT NULL AND f.id IS NULL AS told, f.name AS file,
                 snippet(found, 2, char(2), char(3), '…', ?) AS snippet
          FROM found
          LEFT JOIN files f ON found.kind = 'file' AND f.id = found.id
@@ -449,7 +461,11 @@ export class Store {
          WHERE found MATCH ? AND m.ord < ? AND m.state != 'replaced'
          ORDER BY bm25(found) LIMIT ?`,
       )
-      .all(words, query, before, limit) as Hit[];
+      .all(words, query, before, limit)
+      .map((row) => {
+        const hit = row as Hit;
+        return { ...hit, told: Boolean(hit.told), snippet: hit.told ? unescaped(hit.snippet) : hit.snippet };
+      });
   }
 
   private index(kind: 'message' | 'file', id: string, text: string): void {

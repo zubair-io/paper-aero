@@ -378,6 +378,11 @@ const MIGRATIONS = [
   ALTER TABLE shown_pictures RENAME TO message_pictures;
   CREATE INDEX message_pictures_by_picture ON message_pictures (picture);
   `,
+  // What the app around Paper Aero posted itself, by the id it gave, so the same thing is never posted twice.
+  `
+  ALTER TABLE messages ADD COLUMN told TEXT;
+  CREATE UNIQUE INDEX messages_by_told ON messages (told) WHERE told IS NOT NULL;
+  `,
 ];
 
 export function openDatabase(path: string): Database {
