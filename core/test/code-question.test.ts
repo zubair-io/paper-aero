@@ -20,6 +20,10 @@ describe('a question about code', () => {
       'Is there a test for the tide table?',
       'Why does the hull have two lengths?',
       'How does the boat decide which sails a trip needs?',
+      'In my tide-times project, how does it work out the next high water?',
+      'In tide-times how is the next high water worked out?',
+      'Hey, in the boat’s code: where is the length set?',
+      'Where does it check that a yes was typed and not spoken?',
     ])
       expect([words, asksAboutCode(words)]).toEqual([words, true]);
   });
@@ -42,6 +46,14 @@ describe('a question about code', () => {
       'Does it compile?',
       'Have a worker look at the version.',
       'Do the tests pass?',
+      'In my tide-times project, can you make the header blue?',
+      'In my tide-times project, fix the version number.',
+      'In my tide-times project, why is the version wrong?',
+      'In the boat the sail is red, why is that?',
+      'In my boat project, how about a dark mode?',
+      'Why is the header red and not blue?',
+      'Where does it not work?',
+      'What is not saved?',
     ])
       expect([words, asksAboutCode(words)]).toEqual([words, false]);
   });
@@ -145,6 +157,24 @@ describe.skipIf(!canShut())('a question about a project', () => {
     expect(worker.parts.map(({ text }) => text)).toEqual([answer, expect.stringContaining('14')]);
     expect(worker).toMatchObject({ state: 'needs_you', asks: 'Save this change to 1 file in boat?' });
     expect(home.workers.detailOf(id, worker.approval!.id)).toContain('+export const length = 14;');
+  });
+
+  test('that says where to look first is answered in one go too', async () => {
+    const { home, asked, add } = boat({ task: 'Find out where the length of the hull is set' }, (_, __, write) => write(answer));
+    await add();
+    home.say('In my boat project, where is the length of the hull set?');
+    await home.idle();
+    expect(asked).toEqual(['look']);
+  });
+
+  test('that takes more than one look still rests on the code, when a worker may only look', async () => {
+    const { home, asked, add } = boat({ task: 'Find out why the hull is the wrong length' }, (_, __, write) => write(answer));
+    await add();
+    await home.handle(new Request('http://home/everywhere/role', { method: 'PUT', body: JSON.stringify({ role: 'look' }) }), '/everywhere/role', { id: 'mac', mayConnect: true });
+    home.say('Why is the hull the wrong length in the boat?');
+    await home.idle();
+    expect(asked[0]).toBe('plan');
+    expect(home.workers.all()[0]!.basis).toStartWith('Answered from a copy of the project’s code.');
   });
 
   test('is work like any other when Chat hands over a change', async () => {
