@@ -117,8 +117,13 @@ export class Notes {
   }
 
   /** Reads a message once the ones before it have been read, so a correction always finds what it corrects. */
-  read(message: string): void {
-    this.queue = this.queue.then(() => this.readOne(message)).catch((error: unknown) => {
+  read(message: string, answered?: Promise<void> | void): void {
+    const read = async () => {
+      // They're waiting for the answer, and a model on their own computer gives it later when it does both at once.
+      await answered;
+      if (!this.stopped.signal.aborted) await this.readOne(message);
+    };
+    this.queue = this.queue.then(read).catch((error: unknown) => {
       if (this.stopped.signal.aborted) return;
       console.error('Notes failed:', error instanceof ModelError ? error.message : error);
     });

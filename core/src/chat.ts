@@ -146,9 +146,8 @@ export class Chat {
       this.announce({ type: 'message', message });
       // A word can be misheard, so a yes that was spoken doesn't allow anything.
       const yes = input.spoken ? null : this.answersApproval(message, mayPlugIn);
-      if (yes === null) this.start(run);
-      else this.saysPlainly(run, yes ? DOING_IT : LEAVING_IT);
-      this.notes.read(message.id);
+      const answered = yes === null ? this.start(run) : this.saysPlainly(run, yes ? DOING_IT : LEAVING_IT);
+      this.notes.read(message.id, answered);
     }
     return message;
   }
@@ -196,11 +195,11 @@ export class Chat {
     this.store.endRun(run, { state: 'done', text }).forEach((changed) => this.announce({ type: 'message', message: changed }));
   }
 
-  private start(run: Run): void {
+  private start(run: Run): Promise<void> {
     const working: Working = { run, abort: new AbortController(), answer: run.answer, text: '', saved: 0 };
     this.working.set(run.id, working);
     if (run.answer) this.announce({ type: 'message', message: this.store.message(run.answer)! });
-    this.answer(working).catch((error: unknown) => {
+    return this.answer(working).catch((error: unknown) => {
       if (!this.working.has(run.id)) return;
       if (!(error instanceof ModelError)) console.error('Answer failed:', error);
       this.end(run, 'failed', {
