@@ -407,7 +407,12 @@ export class Chat {
     const follow = !acted && !worker && mayNeedMore(words, working.text, looks ? [] : this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
     if (!worker) this.settle(question);
-    if (asks && working.answer) this.unanswered.add(working.answer, holdsBack);
+    if (asks && working.answer) {
+      // Asked again, because what they said might have been about something else. Only the last one waits.
+      const same = SENT_OUT.exec(working.text)?.[0];
+      this.unanswered.all().filter(({ asks: before }) => same && SENT_OUT.exec(before)?.[0] === same).forEach(({ id }) => this.unanswered.settle(id, 'dropped'));
+      this.unanswered.add(working.answer, holdsBack);
+    }
     this.end(run, 'done', used);
     if (asks) this.unanswered.changed();
     if (working.answer) {
