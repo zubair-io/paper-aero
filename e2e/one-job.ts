@@ -9,9 +9,10 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { openHome, projectAt, workshop } from '../core/src/index.ts';
+import { openHome, projectAt } from '../core/src/index.ts';
 import { CompatibleModel, type Effort } from '../core/src/model.ts';
 import { wholePiece } from '../core/src/workers.ts';
+import { canShut } from '../core/src/workshop.ts';
 
 const [url, model, at, request, minutes = '120'] = process.argv.slice(2);
 if (!url || !model || !at || !request) throw new Error('Give the address of a provider, the name of a model, a project and what to ask.');
@@ -19,12 +20,12 @@ if (!url || !model || !at || !request) throw new Error('Give the address of a pr
 const folder = mkdtempSync(join(tmpdir(), 'paper-aero-one-job-'));
 const project = projectAt(resolve(at));
 if (!project) throw new Error('There is no git repository there.');
-const shop = workshop({ folder: join(folder, 'copies'), project });
-if (!shop) throw new Error('There is no way to shut commands in here.');
+if (!canShut()) throw new Error('There is no way to shut commands in here.');
 const effort = process.env['EFFORT'] as Effort | undefined;
 const home = openHome({
   folder: join(folder, 'home'),
-  capabilities: [shop],
+  // As the app adds a project, so it's treated as one of theirs in every way.
+  projects: { copies: join(folder, 'copies'), listed: [project.path] },
   connect: ({ url, key }, name) => {
     const behind = new CompatibleModel(url, key ?? undefined, name, true);
     return { name, reply: (turns, tools, signal, onText, wanted) => behind.reply(turns, tools, signal, onText, effort ?? wanted) };

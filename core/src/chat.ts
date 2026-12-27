@@ -15,7 +15,7 @@ import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts
 import { describeTime } from './time.ts';
 import { UnansweredQuestions, type Unanswered } from './unanswered.ts';
 import { cleaned } from './web.ts';
-import { type Approval, plainAnswer, readingFor, SHUT_IN, taskOf, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
+import { type Approval, isOneQuestion, plainAnswer, readingFor, SHUT_IN, taskOf, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
 
 export type Update =
   /** `news` is set when it came by itself and isn't an answer, so an app can let them know. */
@@ -347,7 +347,7 @@ export class Chat {
     // A model says "Unlocking the door" while nobody has said yes, or knows whether there is a door.
     if (preparing) working.text = [withoutClaims(working.text), GETTING_READY].filter(Boolean).join('\n\n');
     // Whatever it wrote by itself, it wrote without having read the message.
-    if (drafting) working.text = [withoutClaims(working.text.replace(/^>.*$/gm, '')), FINDING_IT].filter(Boolean).join('\n\n');
+    if (drafting) working.text = [isOneQuestion(question.text) ? '' : withoutClaims(working.text.replace(/^>.*$/gm, '')), FINDING_IT].filter(Boolean).join('\n\n');
     if (about && working.answer) this.store.nameAnswer(working.answer, about);
     const follow = !acted && !worker && mayNeedMore(words, working.text, this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);

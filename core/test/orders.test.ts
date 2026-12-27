@@ -244,6 +244,7 @@ describe('a reply to somebody’s message', () => {
         if (has(tools, 'hand_off')) {
           if (!String(last.content).startsWith('(Not from them')) return say(DRAFT);
           corrected = String(last.content);
+          say('Subject: Sam\n\nI’ll pull up Sam’s last text first so the reply matches it.');
           return call('hand_off', { ask_first: '', title: 'Reply to Sam', task: 'Find Sam’s last text. Do not draft anything yet.', difficulty: 2, needs: ['texts'] });
         }
         if (String(last.content).startsWith('There is no reply in that')) return nagged++, say('Sam wrote at 18:02:\n\n> Are you still coming at 6?\n\n> Running late, sorry!');
