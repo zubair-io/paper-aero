@@ -5,6 +5,7 @@ mod composer;
 mod conversation;
 mod editing;
 mod exchange;
+mod here;
 mod home;
 mod homes;
 mod lending;
@@ -17,6 +18,7 @@ mod rows;
 mod select;
 mod shell;
 mod sign_in;
+mod starter;
 mod text_box;
 mod theme;
 #[allow(dead_code)]
@@ -30,7 +32,7 @@ use gpui::{
 };
 use std::borrow::Cow;
 
-actions!(paper_aero, [Quit]);
+actions!(paper_aero, [OpenInBrowser, Quit]);
 
 const FONTS: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/Lato-Regular.ttf"),
@@ -85,7 +87,11 @@ pub fn run() {
             KeyBinding::new("cmd-q", Quit, None),
             KeyBinding::new("ctrl-q", Quit, None),
         ]);
-        cx.set_menus([Menu::new("Paper Aero").items([MenuItem::action("Quit Paper Aero", Quit)])]);
+        cx.set_menus([Menu::new("Paper Aero").items([
+            MenuItem::action("Open in Browser", OpenInBrowser),
+            MenuItem::separator(),
+            MenuItem::action("Quit Paper Aero", Quit),
+        ])]);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

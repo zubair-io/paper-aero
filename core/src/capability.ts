@@ -18,6 +18,8 @@ export interface Capability {
   tools: Tool[];
   /** True when it brings in text from outside. A worker that has one can't also look through private things. */
   readsOutside: boolean;
+  /** All that leaves is a question to look up. Before one goes that needs their yes, it is cut down to what they want to know. */
+  onlyLooksUp?: boolean;
   /** The tools that change something instead of only looking. */
   acts?: string[];
   /** For one that makes things: the tools that only look. Using nothing else means nothing was made. */
@@ -120,6 +122,13 @@ export interface Ask {
   yes: string;
   no: string;
   input: Record<string, unknown>;
+  /** It only proposes, and the person decides where it's proposed. So nobody has to be asked, unless they want to be each time. */
+  proposes?: boolean;
+  /**
+   * A mistake in it could let someone in, or can't be taken back. A yes only counts once the person has shown that
+   * they're there, and where the app has no way to ask for that, it isn't done.
+   */
+  sensitive?: boolean;
 }
 
 export interface After {
@@ -135,6 +144,8 @@ export interface Use {
   signal: AbortSignal;
   /** Set only when the person said yes to this very call. */
   approved?: boolean;
+  /** The answer is wanted in one go, so a search opens the likeliest few pages instead of one. */
+  atOnce?: boolean;
   /** Told about links that came up, so the worker may show them. */
   linked?: (links: string[]) => void;
   /**

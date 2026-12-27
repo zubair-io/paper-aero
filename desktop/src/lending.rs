@@ -142,7 +142,7 @@ impl Program {
             }
             Some(())
         });
-        Ok(Running(Some(child)))
+        Ok(Running::new(child))
     }
 }
 
@@ -160,7 +160,13 @@ impl Taker for Program {
 }
 
 /// The program while it stays connected. It ends when this goes.
-struct Running(Option<Child>);
+pub struct Running(Option<Child>);
+
+impl Running {
+    pub fn new(child: Child) -> Self {
+        Self(Some(child))
+    }
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
@@ -170,7 +176,7 @@ impl Drop for Running {
         // Closing its stdin tells it to end, and gives it a moment to stop what it's doing.
         drop(child.stdin.take());
         thread::spawn(move || {
-            for _ in 0..50 {
+            for _ in 0..100 {
                 if !matches!(child.try_wait(), Ok(None)) {
                     return;
                 }

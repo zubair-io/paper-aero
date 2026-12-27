@@ -4,6 +4,7 @@ const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require(
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { createHash } = require('node:crypto');
+const http = require('node:http');
 const assert = require('node:assert/strict');
 const { chromium, devices } = require('playwright');
 
@@ -129,6 +130,15 @@ async function check(name, act) {
     const forged = await phoneContext.request.post(`${origin}/api/messages`, { headers: { origin: 'https://evil.example' }, data: {} });
     assert.equal(forged.status(), 403);
     await stranger.close();
+  });
+
+  await check('the speech programs are sent again only when they changed', async () => {
+    const url = `${origin}/voice/phonon_tts_simd_bg.wasm`;
+    const etag = (await phoneContext.request.get(url)).headers()['etag'];
+    const again = (known) => phoneContext.request.get(url, { headers: { 'if-none-match': known } });
+    assert.equal((await again(etag)).status(), 304);
+    assert.equal((await again(`W/${etag}`)).status(), 304, 'also after a proxy compressed it');
+    assert.equal((await again('"older"')).status(), 200);
   });
 
   await check('a pasted document folds to a page and keeps its headings and lists', async () => {
@@ -314,6 +324,17 @@ async function check(name, act) {
     await phone.getByText('Said while the server was down').waitFor({ timeout: 25000 });
   });
 
+  await check('words to send to somebody have a button that copies exactly those', async () => {
+    await phoneContext.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    await say(phone, 'Draft a reply to Ann that I’m late');
+    const answer = phone.locator('aero-answer').last();
+    await answer.getByText('Order without me!').waitFor();
+    await answer.getByRole('button', { name: 'Copy', exact: true }).click();
+    await answer.getByRole('button', { name: 'Copied' }).waitFor();
+    assert.match(await phone.evaluate(() => navigator.clipboard.readText()), /^Running late, there at 7:20\.\s+Order without me!$/);
+    await phone.screenshot({ path: join(shots, 'phone-copy.png') });
+  });
+
   await check('search finds an old message and goes to it', async () => {
     await mac.getByRole('link', { name: 'Search' }).click();
     await mac.getByRole('searchbox').fill('sideways');
@@ -492,13 +513,40 @@ Investigate how we could achieve this. While you're working, I want to continue 
     assert.equal(yes.status(), 403);
     assert.equal(git('rev-parse', 'HEAD'), before);
     // The Mac used the passkey last, and the server takes no older copy of one.
-    await asked.getByRole('button', { name: 'Put it in' }).click();
-    await mac.getByText(/It’s in calculator, on main/).waitFor();
+    await asked.getByRole('button', { name: 'Save changes' }).click();
+    await mac.getByText(/Saved in calculator, on main/).waitFor();
     assert.equal(await asked.count(), 0);
     assert.match(readFileSync(join(project, 'src/add.sh'), 'utf8'), /\+/);
     assert.equal(git('log', '-1', '--format=%an %s'), 'Ada Fix adding');
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-17-in.png') });
+  });
+
+  await check('a project on a host with pull requests gets one, without a question', async () => {
+    const git = (...args) => execFileSync('git', ['-C', project, ...args]).toString().trim();
+    const bare = join(data, 'host.git');
+    const address = 'git@gitlab.example.com:ada/calculator.git';
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+    execFileSync('git', ['-C', bare, 'config', 'receive.advertisePushOptions', 'true']);
+    // The host has the project from before it was put right, so there is something to do again.
+    git('push', '-q', bare, 'HEAD~1:refs/heads/main');
+    writeFileSync(join(bare, 'hooks/post-receive'), "#!/bin/sh\necho 'https://gitlab.example.com/ada/calculator/-/merge_requests/3'\n", { mode: 0o755 });
+    git('config', 'remote.origin.url', address);
+    git('config', `url.${bare}.insteadOf`, address);
+    const before = git('rev-parse', 'HEAD');
+    await say(mac, 'Fix adding in my calculator, once more.');
+    const link = mac.getByRole('link', { name: 'Merge request 3 in calculator' }).first();
+    await link.waitFor({ timeout: 20000 });
+    assert.equal(await link.getAttribute('href'), 'https://gitlab.example.com/ada/calculator/-/merge_requests/3');
+    assert.equal(await mac.getByRole('group', { name: 'Asked by Fix adding' }).count(), 0);
+    assert.equal(git('rev-parse', 'HEAD'), before);
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-17-pull-request.png') });
+    await phone.goto(origin);
+    await phone.getByRole('link', { name: 'Merge request 3 in calculator' }).first().waitFor();
+    await phone.waitForTimeout(300);
+    await phone.screenshot({ path: join(shots, 'phone-17-pull-request.png') });
+    for (const name of [`url.${bare}.insteadOf`, 'remote.origin.url']) git('config', '--unset', name);
   });
 
   await check('one page shows computers, projects and data, and a project can be added and removed there', async () => {
@@ -737,6 +785,65 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.locator('aero-work').getByText(/Made with Calendar \(list_events; add_event, with your yes\)/).waitFor();
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-19-what-it-did.png') });
+  });
+
+  await check('tasks are kept in GitLab or GitHub, and a project can have a place of its own', async () => {
+    const issues = [];
+    const site = http.createServer((request, response) => {
+      const answers = request.headers.authorization === 'Bearer tasks-key' && /\/(projects\/ada%2F(all|boat)|repos\/ada\/car)\/issues/.test(request.url);
+      response.writeHead(answers ? 200 : 401, { 'content-type': 'application/json' }).end(JSON.stringify(answers ? issues : { message: '401 Unauthorized' }));
+    });
+    await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
+    const at = `http://127.0.0.1:${site.address().port}`;
+    await mac.goto(`${origin}/plugins`);
+    const tasks = mac.locator('aero-plugins').getByRole('region', { name: 'Your tasks' });
+    await tasks.screenshot({ path: join(shots, 'mac-20-tasks-nowhere.png') });
+    await tasks.getByLabel('Link to the project').fill(`${at}/ada/all`);
+    await tasks.getByLabel('Access token').fill('wrong');
+    await tasks.getByRole('button', { name: 'Connect GitLab' }).click();
+    await tasks.getByRole('alert').getByText('It refused the key').waitFor();
+    await tasks.getByLabel('Access token').fill('tasks-key');
+    await tasks.getByRole('button', { name: 'Connect GitLab' }).click();
+    const kept = tasks.getByLabel('Kept in');
+    await kept.waitFor();
+    const keptIn = () => kept.evaluate((el) => el.selectedOptions[0].text.trim());
+    assert.equal(await keptIn(), 'GitLab');
+    await tasks.getByText('Connect another place').click();
+    await tasks.locator('select[name=tasks]').selectOption('GitHub');
+    await tasks.getByText('fine-grained').waitFor();
+    await tasks.getByLabel('Link to the project').last().fill(`${at}/ada/car`);
+    await tasks.getByLabel('Access token').fill('tasks-key');
+    await tasks.screenshot({ path: join(shots, 'mac-20-tasks-another.png') });
+    await tasks.getByRole('button', { name: 'Connect GitHub' }).click();
+    await mac.locator('aero-plugins').getByRole('region', { name: 'GitHub' }).waitFor();
+    assert.equal(await keptIn(), 'GitLab');
+    await mac.waitForTimeout(300);
+    await mac.getByRole('heading', { name: 'Your tasks' }).scrollIntoViewIfNeeded();
+    await mac.screenshot({ path: join(shots, 'mac-20-tasks.png') });
+    await mac.locator('aero-plugins').getByLabel('For work on').selectOption('calculator');
+    await until('it follows the rest', async () => (await keptIn()) === 'Same: GitLab, ada/all');
+    await kept.selectOption('GitHub');
+    await tasks.getByLabel('Link to the project').waitFor();
+    assert.equal(await tasks.getByLabel('Link to the project').inputValue(), `${at}/ada/car`);
+    await kept.selectOption('GitLab');
+    await until('the link follows', async () => (await tasks.getByLabel('Link to the project').inputValue()) === `${at}/ada/all`);
+    await tasks.getByLabel('Link to the project').fill(`${at}/ada/boat/-/issues`);
+    await tasks.getByRole('button', { name: 'Save the link' }).click();
+    await until('it has its own', async () => (await tasks.getByLabel('Link to the project').inputValue()) === `${at}/ada/boat`);
+    await phone.goto(mac.url());
+    await phone.getByLabel('Kept in').waitFor();
+    await phone.waitForTimeout(300);
+    await phone.screenshot({ path: join(shots, 'phone-20-tasks-for-one.png') });
+    await mac.locator('aero-plugins').getByLabel('For work on').selectOption('Everything');
+    await until('everything else stays', async () => (await keptIn()) === 'GitLab');
+    for (const name of ['GitHub', 'GitLab']) {
+      const one = mac.locator('aero-plugins').getByRole('region', { name });
+      await one.getByText('Name and connection').click();
+      await one.getByRole('button', { name: 'Disconnect' }).click();
+      await one.waitFor({ state: 'detached' });
+    }
+    await phone.goto(origin);
+    site.close();
   });
 
   await check('a worker makes a plug-in, and it’s there once you saw what it can reach and said yes', async () => {

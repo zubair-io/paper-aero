@@ -170,13 +170,20 @@ export function recordOf({ how, command, said, isOurs, isAdded }: Checked): stri
   return `The project’s own check, ${inCode(command)}, couldn’t be run to its end: ${said}`;
 }
 
-/** For the person, beside the question whether it may go in. */
+/** For the person, beside what was changed. */
 export function noteOf(checked: Checked): string {
   const { how, command, said, isAdded } = checked;
   if (how === 'none' && said) return `Nothing was checked by Paper Aero itself. ${said}`;
   if (how === 'none') return `Nothing was checked by Paper Aero itself, because this project doesn’t say how. A command would, picked on the Connections page or written in ${CHECK_FILE}.`;
   if (how === 'failed') return `This breaks the project’s own check, ${inCode(command)}, which ${isAdded ? 'fails without it too, but not with this' : 'passes without it'}. ${said.slice(0, 600)}`;
   return recordOf(checked);
+}
+
+/** The same in a few words, for the conversation. The command and what it printed are beside the change. */
+export function plainly(checked: Checked): string {
+  if (checked.how === 'before') return 'The project’s own tests couldn’t confirm it, because they fail on this computer without the change too.';
+  if (checked.how === 'unable') return 'The project’s own tests couldn’t confirm it, because they couldn’t be run to their end.';
+  return noteOf(checked);
 }
 
 /** For the person, when the work changes what every later piece of work is judged by. */

@@ -2,7 +2,9 @@
 
 The one conversation as a desktop app for Mac, Windows and Linux, drawn with [GPUI](https://gpui.rs). iPhone and iPad get a Swift app around the web screens instead, which can also be built with this one behind a switch ([ios/README.md](../ios/README.md#the-gpui-chat)).
 
-It is a client of a home, the same `core/` API the web app talks to. Nothing of the conversation lives in the app. A home is a Paper Aero of its own, on this computer or another one, or one inside another app that hosts it. The desktop app doesn't know which: it gets an address, and the home says the rest ([CONNECTING.md](../CONNECTING.md)).
+On a Mac it holds a whole Paper Aero of its own: pick **Start here on this Mac**, then a model. It can also open one that runs elsewhere.
+
+It is a client of a home, the same `core/` API the web app talks to. Nothing of the conversation lives in the window. A home is a Paper Aero of its own, on this computer or another one, or one inside another app that hosts it. The desktop app doesn't know which: it gets an address, and the home says the rest ([CONNECTING.md](../CONNECTING.md)).
 
 What it does today:
 
@@ -40,6 +42,17 @@ Start the standalone server without sign-in on this computer, then the app:
 ```
 
 Without `--home` the app asks where your Paper Aero is, and remembers it.
+
+## Paper Aero inside the app
+
+The Mac app comes with the server (`standalone/src/inside.ts`), its pages for a browser, and [Ollama](https://ollama.com)'s engine. **Start here on this Mac** starts them.
+
+- **They live as long as the app.** A server that stops is started again, and quitting ends all of it, also when the app crashes. So reminders and longer work wait while the app is closed.
+- **Only the app gets in.** It makes a new key each time and hands it to the server where no other program can read it. The server answers on this computer only. **Open in Browser**, in the app's menu, lets your browser in with a link that works once: plug-ins and Talk are there.
+- **The model.** The first start lists what Ollama and LM Studio already have here, and offers Muse Glimmer 1.5 (19 GB). That download can be paused and goes on by itself after a break or a restart. It runs in an engine of its own, so an Ollama you have is never changed. We know it works well with 48 GB of memory. With less than 32 GB it isn't offered.
+- **Where it is.** Everything is in `~/Library/Application Support/Paper Aero`: the conversation in `home`, the model in `home/engine`, and what the server said in `server.log`. Keys of providers you connect aren't locked in that folder yet.
+
+To try it without packaging, put `paper-aero-server`, `web` and `engine` in one folder and name it in `PAPER_AERO_HERE`.
 
 ## Homes and signing in
 
@@ -86,5 +99,5 @@ Colours, type and fonts come from Transit in the Maple repo: `scripts/pull-trans
 Build with `cargo build --release` from this folder first; each script says what else it needs and writes to `target/packages/`. `smoke.sh` and `smoke.ps1` next to them start the result and check that its window opens and it stays up.
 
 - The Linux packages need glibc 2.39 (Ubuntu 24.04, Debian 13) or later, because they are built on Ubuntu 24.04, and a Vulkan driver.
-- On a Mac, always open the app that `packaging/macos/package.sh` makes, not `cargo run` or a bundle signed by hand, when you sign in to a home. macOS remembers "Always Allow" for the keychain by the app's signature, and one without a certificate is a new app after every build, so it asks again. The script needs a Developer ID Application certificate and stops without one. It isn't notarized, so it is for the Mac that made it.
+- On a Mac, always open the app that `packaging/macos/package.sh` makes, not `cargo run` or a bundle signed by hand, when you sign in to a home. macOS remembers "Always Allow" for the keychain by the app's signature, and one without a certificate is a new app after every build, so it asks again. The script needs a Developer ID Application certificate and stops without one. That app is for the Mac that made it. With `--notarize` Apple checks it, and it opens on other Macs too.
 - The icon is the web app's; `packaging/icon.sh` copies it again when that changes.

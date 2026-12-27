@@ -280,7 +280,7 @@ export class Projects {
     return { computer, folder, works: typeof why !== 'string', why: typeof why === 'string' ? why : null, fromSettings: listed === 1 };
   }
 
-  private capability({ id, name }: Row, places: Place[], others: OtherComputer[]): Capability | null {
+  private capability({ id, name, remote }: Row, places: Place[], others: OtherComputer[]): Capability | null {
     const usable = places.filter((place) => this.about(place, others).works);
     const inOrder = [...usable.filter(({ computer }) => computer === HOME), ...usable.filter(({ computer }) => computer !== HOME)];
     // One on a computer that is off stays, so that work on it can say so and go on later.
@@ -288,7 +288,7 @@ export class Projects {
     if (!first) return null;
     const there = others.find(({ id }) => id === first.computer);
     const packages = !there && this.mayUsePackages(id);
-    const { summary, about, tools, doing, ...rest } = describeShop(name, there?.tools ?? toolsHere(packages), there?.system ?? systemHere(), there ? undefined : this.minutesOf(id) * MINUTE_MS, packages);
+    const { summary, about, tools, doing, ...rest } = describeShop(name, there?.tools ?? toolsHere(packages), there?.system ?? systemHere(), there ? undefined : this.minutesOf(id) * MINUTE_MS, packages, remote);
     const where = there ? (usable.length ? ` It is on ${there.name}, another computer of theirs` : ` It can’t be changed now: ${whyNot(there, first.folder)} Tell them that instead of starting`) : '';
     const names = this.namesOf(places, others);
     const also = inOrder.length > 1 ? inOrder : [];

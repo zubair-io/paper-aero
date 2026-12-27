@@ -135,6 +135,16 @@ describe.skipIf(!canShut())('checking work', () => {
     expect(await broken.check()).toMatchObject({ how: 'passed' });
   });
 
+  test('a large file that was changed is there when the check runs', async () => {
+    const at = project({ ...FILES, '.paper-aero/check': 'test "$(tail -c 3 large.bin)" = new' });
+    writeFileSync(join(at, 'large.bin'), new Uint8Array(1));
+    git(at, 'add', '-A');
+    git(at, 'commit', '-qm', 'Large file');
+    const { use, check } = open(at);
+    await use('run', { command: 'head -c 11000000 /dev/urandom > large.bin; printf new >> large.bin' });
+    expect(await check()).toMatchObject({ how: 'passed' });
+  });
+
   test('where the check failed before, only what the work added is told', async () => {
     const files = { 'package.json': JSON.stringify({ scripts: { typecheck: 'bun types.ts', test: 'bun tests.ts' } }), 'types.ts': 'console.log("ok");\n', 'tests.ts': "import { readdirSync } from 'node:fs';\nconst wrong = readdirSync('.').filter((name) => name.endsWith('.bad'));\nwrong.forEach((name, i) => console.log(`${i + 1}: (fail) ${name}`));\nprocess.exit(wrong.length ? 1 : 0);\n", 'old.bad': '' };
     const { use, check, mind } = open(project(files));
@@ -257,7 +267,7 @@ describe.skipIf(!canShut())('checking work', () => {
       if (step === 'add.ts') return '';
       return turns.at(-1)!.role === 'tool' ? 'Changed.' : swap('twice.ts', 'export', 'export ');
     });
-    expect(worker.approval!.question).toStartWith('This isn’t finished. Put this change to 1 file in ');
+    expect(worker.approval!.question).toStartWith('This isn’t finished. Save this change to 1 file in ');
     expect(worker.approval!.mind[0]).toContain('it wasn’t finished, in: add.ts');
   });
 

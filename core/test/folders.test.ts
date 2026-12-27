@@ -144,7 +144,7 @@ describe.skipIf(!canShut())('working in a folder without git', () => {
 
     // What they change elsewhere meanwhile is kept, and doesn't get in the way.
     put(at, { 'mine.md': 'I wrote this meanwhile.\n' });
-    expect(await one.yes(ask!.input)).toEqual({ said: `It’s in ${at.split('/').at(-1)}.` });
+    expect(await one.yes(ask!.input)).toEqual({ said: `Saved in ${at.split('/').at(-1)}.` });
     const { 'compose.yml': _, ...rest } = before;
     expect(everything(at)).toEqual({ ...rest, 'mine.md': 'I wrote this meanwhile.\n', 'Read me.md': '# Lab\nThe router is at 192.0.2.9.\n', 'new/deep/go.sh': '#!/bin/sh\n' });
     expect(lstatSync(join(at, 'new/deep/go.sh')).mode & 0o111).toBeTruthy();
@@ -203,7 +203,7 @@ describe.skipIf(!canShut())('working in a folder without git', () => {
     await one.use('write_file', { path: 'b.md', text: 'b\n' });
     const ask = await one.ask();
     put(at, { 'b.md': 'b\n' });
-    expect((await one.yes(ask!.input)).said).toStartWith('It’s in');
+    expect((await one.yes(ask!.input)).said).toStartWith('Saved in');
     expect(readFileSync(join(at, 'Read me.md'), 'utf8')).toStartWith('# My lab');
   });
 

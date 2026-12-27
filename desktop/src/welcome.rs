@@ -1,7 +1,7 @@
 //! Where is your Paper Aero? Finds a home, signs this computer in to it, and switches between the
 //! ones it knows.
 use crate::access::Key;
-use crate::homes::{DEVICE, Home};
+use crate::homes::{DEVICE, Home, this_computer};
 use crate::pages::{Go, column, sheet, step};
 use crate::select::ring;
 use crate::sign_in::{self, Approval, Found, Place, Standing};
@@ -22,6 +22,19 @@ const HERE: &str = "http://localhost:8787";
 /// A home to open from now on, with the key it just gave if it gave one.
 pub struct Chosen(pub Home, pub Option<Key>);
 
+/// Paper Aero on this computer, inside this app.
+pub struct StartHere;
+
+/// How the one inside this app stands. Without its server there is none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Own {
+    Missing,
+    /// It was never started.
+    New,
+    Known,
+    Open,
+}
+
 /// A home to take off this computer.
 pub struct Forgotten(pub Home);
 
@@ -31,6 +44,7 @@ pub struct Welcome {
     /// The homes this computer knows, and the address of the one that is open behind this.
     homes: Vec<Home>,
     open: Option<String>,
+    own: Own,
     address: Entity<TextBox>,
     doing: Doing,
     problem: Option<String>,
@@ -48,6 +62,7 @@ enum Doing {
 }
 
 impl EventEmitter<Chosen> for Welcome {}
+impl EventEmitter<StartHere> for Welcome {}
 impl EventEmitter<Forgotten> for Welcome {}
 impl EventEmitter<Go> for Welcome {}
 
@@ -61,6 +76,7 @@ impl Welcome {
     pub fn new(
         homes: Vec<Home>,
         open: Option<String>,
+        own: Own,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -74,12 +90,19 @@ impl Welcome {
             }
             TextBoxEvent::Pasted(_) => {}
         });
-        window.focus(&address.focus_handle(cx), cx);
+        let focus = cx.focus_handle();
+        // The first thing to press is starting here, not typing an address.
+        let first = match own {
+            Own::New => focus.clone(),
+            _ => address.focus_handle(cx),
+        };
+        window.focus(&first, cx);
         Self {
             theme: Theme::dark(),
-            focus: cx.focus_handle(),
+            focus,
             homes,
             open,
+            own,
             address,
             doing: Doing::Choosing,
             problem: None,
@@ -331,32 +354,78 @@ impl Welcome {
     }
 
     fn render_choosing(&self, cx: &mut Context<Self>) -> Div {
+        let knows_own = matches!(self.own, Own::Known | Own::Open);
         let knows_here = self.homes.iter().any(|home| home.address == HERE);
         div()
+            .when(self.own == Own::New, |page| {
+                page.child(self.render_start(cx))
+                    .child(self.heading("I already have a Paper Aero"))
+            })
             .child(self.words("Type its address, or paste the link it gives you."))
             .child(self.render_box(cx))
             .children(self.render_problem())
-            .when(!knows_here && !cfg!(target_os = "ios"), |page| {
-                page.child(
-                    div().mt(px(8.0)).flex().child(
-                        self.button("here", "Use the one on this computer")
-                            .on_click(
-                                cx.listener(|welcome, _, _, cx| welcome.look(HERE.into(), cx)),
-                            ),
-                    ),
-                )
-            })
-            .when(!self.homes.is_empty(), |page| {
+            .when(
+                !knows_here && self.own == Own::Missing && !cfg!(target_os = "ios"),
+                |page| {
+                    page.child(
+                        div().mt(px(8.0)).flex().child(
+                            self.button("here", "Use the one on this computer")
+                                .on_click(
+                                    cx.listener(|welcome, _, _, cx| welcome.look(HERE.into(), cx)),
+                                ),
+                        ),
+                    )
+                },
+            )
+            .when(!self.homes.is_empty() || knows_own, |page| {
                 page.child(self.heading("Homes you know"))
+                    .when(knows_own, |page| page.child(self.render_own(cx)))
                     .children(self.homes.iter().map(|home| self.render_home(home, cx)))
             })
     }
 
-    fn render_home(&self, home: &Home, cx: &mut Context<Self>) -> AnyElement {
-        let theme = &self.theme;
-        let is_open = self.open.as_ref() == Some(&home.address);
-        let (chosen, forgotten) = (home.clone(), home.clone());
-        let name = home.name();
+    /// The way in for someone who has none yet.
+    fn render_start(&self, cx: &mut Context<Self>) -> Div {
+        let here = this_computer();
+        div()
+            .child(self.words(format!(
+                "Paper Aero runs in this app, and what you say is kept on {here}. Next you pick a \
+                 model to answer you, which can run here too."
+            )))
+            .child(
+                div().mt(px(8.0)).flex().child(
+                    self.button("start-here", format!("Start here on {here}"))
+                        .text_size(px(17.0))
+                        .text_color(self.theme.accent)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(StartHere))),
+                ),
+            )
+    }
+
+    fn render_own(&self, cx: &mut Context<Self>) -> AnyElement {
+        let name = this_computer();
+        let row = self.render_named(name.into(), "Runs in this app".into());
+        match self.own {
+            Own::Open => row.child(self.render_open_now()),
+            _ => row.child(
+                self.button("open own", "Open")
+                    .aria_label(SharedString::from(format!("Open {name}")))
+                    .text_color(self.theme.accent)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(StartHere))),
+            ),
+        }
+        .into_any_element()
+    }
+
+    fn render_open_now(&self) -> Div {
+        div()
+            .text_size(px(13.0))
+            .text_color(self.theme.ink_3)
+            .child("Open now")
+    }
+
+    /// A row for a home, to put buttons at the end of.
+    fn render_named(&self, name: SharedString, about: SharedString) -> Div {
         div()
             .max_w(px(560.0))
             .py(px(6.0))
@@ -367,26 +436,25 @@ impl Welcome {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(17.0))
-                            .line_height(px(24.0))
-                            .child(SharedString::from(name.clone())),
-                    )
+                    .child(div().text_size(px(17.0)).line_height(px(24.0)).child(name))
                     .child(
                         div()
                             .text_size(px(13.0))
                             .line_height(px(18.0))
-                            .text_color(theme.ink_3)
-                            .child(SharedString::from(home.address.clone())),
+                            .text_color(self.theme.ink_3)
+                            .child(about),
                     ),
             )
+    }
+
+    fn render_home(&self, home: &Home, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        let is_open = self.open.as_ref() == Some(&home.address);
+        let (chosen, forgotten) = (home.clone(), home.clone());
+        let name = home.name();
+        self.render_named(name.clone().into(), home.address.clone().into())
             .child(match is_open {
-                true => div()
-                    .text_size(px(13.0))
-                    .text_color(theme.ink_3)
-                    .child("Open now")
-                    .into_any_element(),
+                true => self.render_open_now().into_any_element(),
                 false => self
                     .button(format!("open {}", home.address), "Open")
                     .aria_label(SharedString::from(format!("Open {name}")))
@@ -455,6 +523,7 @@ impl Render for Welcome {
         let title = match &self.doing {
             Doing::Approving(_) => "Say yes in your browser",
             Doing::Locked(_) => "Paste a link",
+            _ if self.own == Own::New && self.homes.is_empty() => "Welcome to Paper Aero",
             _ => "Where is your Paper Aero?",
         };
         let body = match &self.doing {

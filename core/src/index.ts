@@ -14,6 +14,9 @@ export { FolderProblem, Folders, RECORDS, remoteFor, type Look, type Repository 
 export { projectAt, type Project } from './project.ts';
 export type { LeftOut } from './record.ts';
 export type { ProjectsOptions } from './projects.ts';
+export { github } from './github.ts';
+export { gitlab } from './gitlab.ts';
+export { TaskApi, TaskProblem, type TaskPlace, type TaskProvider } from './tasks.ts';
 export { workshop, type WorkshopOptions } from './workshop.ts';
 export type { Later } from './later.ts';
 export type { Arrival, NewsOptions, Plan } from './news.ts';

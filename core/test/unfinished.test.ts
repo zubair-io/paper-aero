@@ -63,8 +63,8 @@ describe.skipIf(!canShut)('work that stops early', () => {
 
   test('what is made so far is offered, says it isn’t finished, and goes in with a press', async () => {
     const { home, worker, last, added } = await start(stuck);
-    expect(worker()).toMatchObject({ state: 'needs_you', approval: { yes: 'Put it in', unfinished: true } });
-    expect(worker().approval!.question).toStartWith('This isn’t finished. Put this change to 1 file in ');
+    expect(worker()).toMatchObject({ state: 'needs_you', approval: { yes: 'Save changes', unfinished: true } });
+    expect(worker().approval!.question).toStartWith('This isn’t finished. Save this change to 1 file in ');
     expect(worker().approval!.mind[0]).toBe('1 of 2 steps are done. Not done: Test it.');
     expect(last()).toStartWith('I had to stop. The model can’t do this. 1 of 2 steps are done.');
     home.say('Okay');

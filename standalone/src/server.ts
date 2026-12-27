@@ -1,6 +1,8 @@
 import { join, normalize } from 'node:path';
 import type { Home } from '../../core/src/index.ts';
 import { bearer, Refused, type Auth, type Device } from './auth.ts';
+import type { Inside } from './inside.ts';
+import type { Starter } from './starter.ts';
 
 const SAFETY_HEADERS = {
   'content-security-policy':
@@ -23,41 +25,53 @@ export interface Parts {
   auth: Auth | null;
   /**
    * Who may come in here. `anyone` turns sign-in off, which main.ts only allows on this computer.
-   * `paired` knows only devices that were let in with a code from a device that was already in.
+   * `paired` knows only devices that were let in with a code from a device that was already in. `app` is Paper Aero inside
+   * an app on this computer, and lets in that app and the browsers it opened.
    */
-  entry: 'passkey' | 'paired' | 'anyone';
+  entry: 'passkey' | 'paired' | 'anyone' | 'app';
+  /** With `app`: who that lets in. */
+  inside?: Inside;
+  /** With `app`: gets it a first model. */
+  starter?: Starter;
   origin: string;
   /** Where phones come in, and the fingerprint of the certificate there when it's one we made. */
   phones: { origin: string; fingerprint?: string } | null;
   webFolder: string;
 }
 
+const THIS_COMPUTER: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '[::1]']);
+
 /** Paper Aero as an app of its own: one owner, passkeys, and its own pages around the core. */
-export function createServer({ home, auth, entry, origin, phones, webFolder }: Parts) {
+export function createServer({ home, auth, entry, inside, starter, origin, phones, webFolder }: Parts) {
   const remove = (id: string, current: string): Response => {
     auth!.remove(id);
     home.disconnect(id);
     return new Response(null, { status: 204, headers: id === current ? { 'set-cookie': auth!.cookie(null) } : {} });
   };
   return async (request: Request): Promise<Response> => {
-    const { pathname } = new URL(request.url);
+    const { pathname, hostname } = new URL(request.url);
+    // Any website can point a name of its own at this computer. Without sign-in, the name is all that tells it apart.
+    if ((entry === 'anyone' || entry === 'app') && !THIS_COMPUTER.has(hostname)) return refusal('Paper Aero only answers at localhost here.', 403);
     if (pathname === '/.well-known/paper-aero.json') return Response.json(entry === 'passkey' ? { ...PLACES, connect: '/connect' } : PLACES);
-    if (!pathname.startsWith(API)) return page(webFolder, pathname);
+    if (inside && pathname === '/enter') return enter(inside, new URL(request.url).searchParams.get('code') ?? '');
+    if (!pathname.startsWith(API)) return page(webFolder, pathname, request.headers.get('if-none-match'));
     if (request.method !== 'GET' && request.headers.get('origin') !== origin && !isFromAnApp(request)) {
       return refusal("That request didn't come from Paper Aero.", 403);
     }
     const path = pathname.slice(API.length - 1);
-    const device: Device | null = entry === 'anyone' ? { id: 'local', name: 'This computer', paired: false } : (auth?.device(request) ?? null);
+    const device: Device | null = entry === 'anyone' ? { id: 'local', name: 'This computer', paired: false } : ((inside ?? auth)?.device(request) ?? null);
     const key = `${request.method} ${path}`;
     if (key === 'GET /me') {
       return Response.json(
-        { signedIn: device !== null, setUp: entry !== 'passkey' || auth?.isSetUp === true, device: device?.id ?? null, passkeys: entry === 'passkey' },
+        { signedIn: device !== null, setUp: entry !== 'passkey' || auth?.isSetUp === true, device: device?.id ?? null, passkeys: entry === 'passkey', ...(inside ? { inApp: true } : {}) },
         { headers: { 'cache-control': 'no-store' } },
       );
     }
     if (auth && entry === 'passkey' && path.startsWith('/passkey/')) return passkeys(auth, request, key);
     if (auth && key === 'POST /pair') return pair(auth, request);
     if (!device) return refusal('Sign in first.', 401);
+    if (inside && key === 'POST /browser') return Response.json({ link: `${origin}/enter?code=${inside.newCode()}` }, { headers: { 'cache-control': 'no-store' } });
+    if (starter && /^\/starter(?=\/|$)/.test(path)) return starter.handle(request, path.slice('/starter'.length));
     if (auth && key === 'POST /leave') return remove(device.id, device.id);
     if (device.lends) return home.handle(request, path, { id: device.id, mayConnect: false, lends: device.lends });
     if (auth && key === 'GET /devices') return Response.json({ devices: auth.devices(), current: device.id, phones: phones !== null && !device.paired });
@@ -72,6 +86,12 @@ export function createServer({ home, auth, entry, origin, phones, webFolder }: P
     if (removal) return remove(removal[1]!, device.id);
     return home.handle(request, path, { id: device.id, mayConnect: !device.paired });
   };
+}
+
+/** Lets in a browser that the app opened. */
+function enter(inside: Inside, code: string): Response {
+  const cookie = inside.enter(code);
+  return new Response(null, { status: 303, headers: { location: '/', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', ...(cookie ? { 'set-cookie': cookie } : {}) } });
 }
 
 /** For the core: whether the owner showed a passkey for this approval. */
@@ -159,7 +179,8 @@ async function passkeys(auth: Auth, request: Request, key: string): Promise<Resp
   }
 }
 
-async function page(folder: string, path: string): Promise<Response> {
+/** `known` is the version the browser has, by the ETag it was sent with. */
+async function page(folder: string, path: string, known: string | null): Promise<Response> {
   const wanted = normalize(path).replace(/^(\.\.[/\\])+/, '');
   const asset = Bun.file(join(folder, wanted));
   const isAsset = wanted !== '/' && (await asset.exists());
@@ -168,9 +189,10 @@ async function page(folder: string, path: string): Promise<Response> {
     return new Response('Not found', { status: 404, headers: SAFETY_HEADERS });
   }
   const hashed = isAsset && /-[A-Z0-9]{8}\.\w+$/.test(wanted);
-  return new Response(file, {
-    headers: { ...SAFETY_HEADERS, 'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache' },
-  });
+  const etag = `"${file.size.toString(36)}-${file.lastModified.toString(36)}"`;
+  const headers = { ...SAFETY_HEADERS, etag, 'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache' };
+  // A proxy that compresses the file marks its version as weak.
+  return known?.replace(/^W\//, '') === etag ? new Response(null, { status: 304, headers }) : new Response(file, { headers });
 }
 
 function refusal(error: string, status: number): Response {
