@@ -1,6 +1,7 @@
 import type { Checked } from './check.ts';
 import type { FileNow, Files } from './step-files.ts';
 import type { Tool } from './model.ts';
+import type { Found, PictureSize } from './pictures.ts';
 import type { Worker } from './workers.ts';
 
 /**
@@ -60,6 +61,12 @@ export interface Capability {
   /** The steps it wrote that way. */
   fromWords?(said: string): { tool: string; input: Record<string, unknown> }[];
   use(tool: string, input: Record<string, unknown>, context: Use): Promise<string>;
+  /**
+   * One of the photos it told `pictured` about, asked for each time someone looks at it. Null once it's gone, or isn't
+   * theirs to see any more. Always a JPEG, PNG, WebP or GIF, upright. `small` is for a grid, about 640 pixels wide, and
+   * `large` fills a screen.
+   */
+  picture?(id: string, size: PictureSize, signal: AbortSignal): Promise<{ mime: string; body: Blob | ReadableStream<Uint8Array> } | null>;
   /**
    * True when it shows a worker something private, so that worker can never also reach outside. One that is private and
    * reads outside, like a calendar others can write in, is only ever used by a worker it was given to.
@@ -161,6 +168,8 @@ export interface Use {
   atOnce?: boolean;
   /** Told about links that came up, so the worker may show them. */
   linked?: (links: string[]) => void;
+  /** Told about photos that came up, so the worker may show them. What it gives back has to name each by the same id. */
+  pictured?: (photos: Found[]) => void;
   /**
    * Told about each page that was really read, so nothing else can be given as a source. What it answers stands in for
    * the page. `more` reads other passages of the same page.

@@ -46,6 +46,8 @@ export class ConnectionsPage {
   protected readonly toAdd = signal<{ within: boolean; found: FoundProject[] } | null>(null);
   /** By project, as soon as it's known. */
   protected readonly checks = signal<Record<string, ProjectCheck>>({});
+  /** The projects whose check is on its way, and whether something changed since it was asked for. */
+  private readonly checking = new Map<string, boolean>();
   protected readonly needsSearch = computed(() => (this.toAdd()?.found.length ?? 0) > EASY_TO_READ);
   protected readonly home = computed(() => this.all()?.computers.find(({ isHome }) => isHome));
   protected readonly shown = computed(() => {
@@ -61,7 +63,7 @@ export class ConnectionsPage {
   constructor() {
     effect(() => {
       this.conversation.connectedChanged();
-      void this.take(this.http.get<Connected>(this.places.api('/connected')));
+      void this.refresh();
     });
     effect(() => {
       const all = this.all();
@@ -128,11 +130,18 @@ export class ConnectionsPage {
     await this.take(this.http.put<Connected>(this.places.api(`/projects/${id}/check`), { command: picked }));
   }
 
+  /** One at a time, since each takes a while. An answer from before a change isn't shown over what is there. */
   private async loadCheck(id: string): Promise<void> {
+    const isOnItsWay = this.checking.has(id);
+    this.checking.set(id, isOnItsWay);
+    if (isOnItsWay) return;
     const check = await firstValueFrom(
       this.http.get<ProjectCheck>(this.places.api(`/projects/${id}/check`)),
     ).catch(() => null);
-    if (check) this.checks.update((checks) => ({ ...checks, [id]: check }));
+    const isOld = this.checking.get(id);
+    this.checking.delete(id);
+    if (check && !(isOld && this.checks()[id])) this.checks.update((checks) => ({ ...checks, [id]: check }));
+    if (isOld) await this.loadCheck(id);
   }
 
   protected hold(project: KnownProject | null, role: string): void {
@@ -165,6 +174,16 @@ export class ConnectionsPage {
 
   protected takeOff({ id }: Computer): void {
     void this.take(this.http.delete<Connected>(this.places.api(`/computers/${id}`)));
+  }
+
+  /** Leaves everything usable, because someone may be typing when a change from elsewhere comes in. */
+  private async refresh(): Promise<void> {
+    try {
+      this.all.set(await firstValueFrom(this.http.get<Connected>(this.places.api('/connected'))));
+      this.problem.set(null);
+    } catch (error) {
+      this.problem.set(reason(error, 'That didn’t work. Try once more.'));
+    }
   }
 
   private async take(change: Observable<Connected>): Promise<boolean> {

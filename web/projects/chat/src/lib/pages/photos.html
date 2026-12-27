@@ -1,0 +1,10 @@
+<aero-close />
+<div class="sheet">
+  <h1>{{ title() }}</h1>
+  @for (each of days(); track each.day) {
+    <h2>
+      {{ each.day }} <span>{{ each.places }}</span>
+    </h2>
+    <aero-photo-rows [photos]="each.photos" [of]="id()" [from]="'photos/' + id()" />
+  }
+</div>

@@ -17,6 +17,9 @@
 @if (parts().rest) {
   <aero-markdown class="rest" [text]="parts().rest" />
 }
+@if (line().message.pictures?.length) {
+  <aero-shown [message]="line().message" />
+}
 @if (line().work.length && line().message.state !== 'writing') {
   @if (line().message.worker) {
     @for (worker of line().work; track worker.id) {

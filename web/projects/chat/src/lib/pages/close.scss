@@ -2,7 +2,7 @@
   position: sticky;
   z-index: 1;
   top: calc(env(safe-area-inset-top) + 6px);
-  margin: 6px 8px -50px auto;
+  margin: var(--close-margin, 6px 8px -50px auto);
   display: grid;
   place-items: center;
   width: 44px;

@@ -17,6 +17,7 @@ import { News, type Arrival, type NewsOptions } from './news.ts';
 import { Notes } from './notes.ts';
 import { Notices, type Notice, type Why } from './notices.ts';
 import { making } from './making.ts';
+import { Pictures } from './pictures.ts';
 import { Plugins } from './plugins.ts';
 import { github } from './github.ts';
 import { gitlab } from './gitlab.ts';
@@ -128,6 +129,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
     retryAfter?.[0],
   );
   const levels = new Levels(store.db);
+  const pictures = new Pictures(store.db);
   const plugins = new Plugins(store.db, lock, programs, levels, join(folder, 'made'), reach, taskProviders);
   const makers = makesPlugins ? making(join(folder, 'making'), plugins) : null;
   const computers: Computers = new Computers(store.db, () => {
@@ -137,14 +139,14 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
   const projects: Projects = new Projects(store.db, computers, work ?? null, computer, levels);
   const able = () => [...capabilities, ...(makers?.() ?? []), ...projects.capabilities(), ...plugins.capabilities()];
   const connected = new Connected(plugins, projects, computers, capabilities, computer, harnesses);
-  const workers = new Workers(store, desk, notes, able, (update) => announceWork(update), retryAfter, runner, harnesses, levels, confirm !== undefined);
+  const workers = new Workers(store, desk, notes, able, (update) => announceWork(update), retryAfter, runner, harnesses, levels, confirm !== undefined, pictures);
   const announceWork = telling(({ worker }) => (worker && workers.get(worker)?.state === 'needs_you' ? 'needs_you' : 'finished'));
   const laters: Laters = new Laters(store.db, (later, late) => chat.happen(later, late), runner);
   const chat: Chat = new Chat(store, files, desk, notes, workers, laters, able, telling(() => 'set'), retryAfter);
   const announceNews = telling(() => 'news');
   const news = new News(store, desk, notes, notices, (message) => announceNews({ type: 'message', message, news: true }), newsOptions);
   const voiceModels = new VoiceModels(folder, download, download ? 0 : 1);
-  const handler = createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins: makers !== null, voiceModels, confirm, notices, news, announce, listen });
+  const handler = createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins: makers !== null, voiceModels, confirm, notices, news, pictures, able, announce, listen });
 
   chat.resume();
   notes.resume();

@@ -2,7 +2,7 @@
   @if (hasRoomBeside()) {
     <h2>Chat</h2>
   }
-  <nav aria-label="Paper Aero" [inert]="overlay() !== null && !along()">
+  <nav aria-label="Paper Aero" [inert]="isLooking() || (overlay() !== null && !along())">
     <aero-model-picker />
     <i class="space"></i>
     <a [routerLink]="along() && overlay() === 'mind' ? places.to() : places.to('mind')">
@@ -83,7 +83,7 @@
       }
     </div>
   </section>
-  <footer [inert]="overlay() !== null && !minding() && !along()">
+  <footer [inert]="isLooking() || (overlay() !== null && !minding() && !along())">
     @if (!atEnd()) {
       <button type="button" class="latest" (click)="toEnd()">Latest</button>
     }
@@ -117,12 +117,12 @@
     <aero-composer placeholder="Message Paper Aero" (said)="said()" (resized)="resized()" />
   </footer>
 </div>
-@let here = places.here();
-@switch (overlay()) {
+@let here = under();
+@switch (here?.page) {
   @case ('work') {
     @defer (on immediate) {
-      @for (id of [here.id]; track id) {
-        <aero-work [id]="id" [at]="here.query['at']" />
+      @for (id of [here?.id ?? '']; track id) {
+        <aero-work [id]="id" [at]="here?.query?.['at']" [inert]="isLooking()" />
       }
     }
   }
@@ -168,18 +168,28 @@
   }
   @case ('search') {
     @defer (on immediate) {
-      <aero-search [words]="here.query['words']" />
+      <aero-search [words]="here?.query?.['words']" />
     }
   }
   @case ('document') {
     @defer (on immediate) {
-      <aero-document [id]="here.id" />
+      <aero-document [id]="here?.id ?? ''" />
     }
   }
   @case ('photo') {
     @defer (on immediate) {
-      <aero-photo [id]="here.id" />
+      <aero-photo [id]="here?.id ?? ''" />
     }
+  }
+  @case ('photos') {
+    @defer (on immediate) {
+      <aero-photos [id]="here?.id ?? ''" [class.full]="full()" [inert]="isLooking()" />
+    }
+  }
+}
+@if (isLooking()) {
+  @defer (on immediate) {
+    <aero-shown-photo [id]="places.here().id" />
   }
 }
 @if (isCarrying()) {

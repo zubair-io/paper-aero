@@ -1,0 +1,24 @@
+@if (only(); as one) {
+  <a
+    class="one"
+    [routerLink]="places.to('picture', one.photo.id)"
+    [queryParams]="query()"
+    [style.width.px]="one.width"
+    [style.aspect-ratio]="one.ratio"
+    [attr.aria-label]="describe(one.photo)"
+  >
+    @defer (on viewport) {
+      <aero-picture class="fill" [id]="one.photo.id" size="large" />
+    } @placeholder {
+      <i></i>
+    }
+  </a>
+} @else {
+  <aero-photo-rows [photos]="first()" [of]="message().id" [from]="from()" />
+  @if (all().length > first().length) {
+    <a class="all" [routerLink]="places.to('photos', message().id)">
+      See all {{ all().length }} photos
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+    </a>
+  }
+}

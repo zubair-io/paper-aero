@@ -44,6 +44,9 @@
       </details>
       @if ((work.state === 'done' || work.approval) && work.summary) {
         <aero-markdown class="summary" [text]="work.summary" />
+        @if (answer(); as message) {
+          <aero-shown [message]="message" [from]="'work/' + work.id" />
+        }
       }
       @for (part of work.parts; track $index) {
         <section [class]="part.state">
