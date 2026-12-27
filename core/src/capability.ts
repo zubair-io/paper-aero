@@ -18,6 +18,8 @@ export interface Capability {
   tools: Tool[];
   /** True when it brings in text from outside. A worker that has one can't also look through private things. */
   readsOutside: boolean;
+  /** All that leaves is a question to look up. Before one goes that needs their yes, it is cut down to what they want to know. */
+  onlyLooksUp?: boolean;
   /** The tools that change something instead of only looking. */
   acts?: string[];
   /** For one that makes things: the tools that only look. Using nothing else means nothing was made. */
