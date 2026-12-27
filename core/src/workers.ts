@@ -6,7 +6,7 @@ import type { Choice, Desk } from './desk.ts';
 import { describeFiles, namesOf, pathIn, pathsIn, showFiles, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
 import { asList, asQuestion, asText, fillIn, findObject, fingerprint, readArguments, type Fields } from './form.ts';
 import { PUT_AWAY, RECORD, UNFINISHED, withRoomToAnswer, type Harness, type Held, type OtherHarness, type Outcome, type Step, type Words } from './harness.ts';
-import { LATER, SteppedAside } from './lane.ts';
+import { ASKED, LATER, SteppedAside } from './lane.ts';
 import type { LaterClock } from './later.ts';
 import { HAS_TOLD } from './news.ts';
 import { Levels } from './levels.ts';
@@ -128,6 +128,8 @@ const THEN = 'then ';
 const REFUSED = 'refused ';
 /** Work that read what the person said or keeps elsewhere, which may be nobody else's business. It stays known for good. */
 const READ_PRIVATE = 'read private ';
+/** Set once the main conversation itself was shown something by this private source. */
+const LOOKED_AT = 'looked at ';
 /** The question that finished work waited with, while it's found out whether what they said changes that work. */
 const WAITED = 'waited ';
 const SAID_NO = 'They said no, so it didn’t happen. Don’t ask for the same thing again. Go on without it, and say in your work that it wasn’t done.';
@@ -1381,8 +1383,15 @@ export class Workers {
     if (!outside) return false;
     // What came in and was brought up is somebody's private words too.
     if (this.store.setting(HAS_TOLD) !== null) return true;
+    const other = (name: string) => this.isPrivate(name) && !this.isPublic(name) && !can.includes(name);
+    if (this.store.settingsNamed(LOOKED_AT).some(({ name }) => other(name.slice(LOOKED_AT.length)))) return true;
     const seen = this.db.query("SELECT DISTINCT can FROM workers").all() as { can: string }[];
-    return seen.some((row) => (JSON.parse(row.can) as string[]).some((name) => this.isPrivate(name) && !this.isPublic(name) && !can.includes(name)));
+    return seen.some((row) => (JSON.parse(row.can) as string[]).some(other));
+  }
+
+  /** The main conversation is about to see what this one gives, so from now on it can't write what goes outside. */
+  lookedAt(name: string): void {
+    this.store.saveSetting(LOOKED_AT + name, 'yes');
   }
 
   /** Where work that was given these can send words, for a person to read. Empty when it was given nothing that reaches outside. */
@@ -1847,7 +1856,7 @@ export class Workers {
       const fit = await fitting(room - sizeOf(offered));
       const asking = this.desk.ask(this.choice(worker), {
         purpose: 'worker',
-        priority: LATER,
+        priority: !handsOn && this.isShortWork(worker) ? ASKED : LATER,
         signal,
         effort: 'medium',
         turns: fit,

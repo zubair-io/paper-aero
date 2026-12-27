@@ -1,11 +1,20 @@
-import type { Worker } from '../core/types';
+import type { Message, Worker } from '../core/types';
 import { howItGoes, newsOf } from './ready-lines';
+import { speakable } from './speakable';
+import type { Told } from './talk';
+
+/** About half a minute. Anything longer is quicker to read. */
+const MOST_READ_OUT = 450;
 
 /** What Talk needs to know of the conversation to speak about its workers. */
 export interface Work {
   connected(): boolean;
   workers(): Worker[];
   worker(id: string): Worker | undefined;
+  /** The messages of the conversation itself. */
+  messages(): Message[];
+  /** Whether someone asked this out loud in this talk, so that they're waiting to hear the answer. */
+  wasSpoken(question: string): boolean;
 }
 
 type Seen = Pick<Worker, 'state' | 'rev'>;
@@ -17,7 +26,7 @@ export class WorkAloud {
 
   constructor(
     private readonly work: Work,
-    private readonly tell: (line: () => string | null) => void,
+    private readonly tell: (line: () => string | Told | null) => void,
   ) {}
 
   status(text: string): string | null {
@@ -39,7 +48,7 @@ export class WorkAloud {
   }
 
   /** The news about a worker, unless it has moved on since. */
-  private stillNews({ id, rev, state }: Worker, before: Seen | undefined): string | null {
+  private stillNews({ id, rev, state }: Worker, before: Seen | undefined): string | Told | null {
     if (!this.work.connected()) {
       // Not told, so it's news again once the connection is back.
       if (before) this.seen.set(id, before);
@@ -47,6 +56,19 @@ export class WorkAloud {
       return null;
     }
     const now = this.work.worker(id);
-    return now && now.state === state && (state !== 'needs_you' || now.rev === rev) ? newsOf(now) : null;
+    if (!now || now.state !== state || (state === 'needs_you' && now.rev !== rev)) return null;
+    return this.answerOf(now) ?? newsOf(now);
+  }
+
+  /** What came of something they asked out loud, when that is short enough to listen to. */
+  private answerOf({ id, state, question, ended }: Worker): Told | null {
+    if (state !== 'done' || !this.work.wasSpoken(question)) return null;
+    const answer = this.work
+      .messages()
+      .filter(({ worker, at }) => worker === id && at >= (ended ?? Infinity))
+      .at(-1);
+    if (!answer) return null;
+    const { length } = speakable(answer.text);
+    return length > 0 && length <= MOST_READ_OUT ? { message: answer.id, text: answer.text } : null;
   }
 }

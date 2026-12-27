@@ -75,12 +75,25 @@ export interface Capability {
   onlyLooks?: boolean;
   /** It holds itself to the worker's role, because what its tools do can change while the work goes on. */
   knowsRoles?: boolean;
+  /** What the conversation looks up itself while the person waits. Only counts on one that is private and doesn't reach outside. */
+  quick?: Quick;
   /** What to ask before this call may happen, or null when it's free to. */
   needsYes?(tool: string, input: Record<string, unknown>, worker: Worker): Promise<Ask | null>;
   /** What to ask when the work is finished, such as whether it may go in. */
   whenDone?(worker: Worker, signal?: AbortSignal): Promise<Ask | null>;
   /** Does what they said yes to. Only ever called by this program, with the input that was in the question. */
   afterYes?(input: Record<string, unknown>, context: Use): Promise<After>;
+}
+
+/** Looking that takes no longer than a moment and changes nothing, so it needs no worker. */
+export interface Quick {
+  tools: Tool[];
+  use(tool: string, input: Record<string, unknown>, signal: AbortSignal): Promise<string>;
+  /**
+   * The answer to these words without any model, such as which lights are on. Null unless they ask that and nothing
+   * else: a model can still answer what this passes over, and nothing puts right what it gets wrong.
+   */
+  answer?(words: string, signal: AbortSignal): Promise<string | null>;
 }
 
 /** A program that works in a worker's folder, shut in the same way as the worker's commands. */

@@ -1,5 +1,5 @@
 import type { Capability } from './capability.ts';
-import { buildTurns, sizeOf, toolsFor, useTool, type Situation } from './context.ts';
+import { buildTurns, quickOf, sizeOf, toolsFor, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
 import { agreesTo, asksForMore, findFollowUp, findQuestion, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone, wantsReply } from './follow.ts';
@@ -14,7 +14,7 @@ import type { Role } from './roles.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
 import { describeTime } from './time.ts';
 import { UnansweredQuestions, type Unanswered } from './unanswered.ts';
-import { cleaned } from './web.ts';
+import { cleaned, fenced } from './web.ts';
 import { type Approval, isOneQuestion, plainAnswer, readingFor, SHUT_IN, taskOf, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
 
 export type Update =
@@ -40,6 +40,13 @@ interface Working {
 const RAN_OUT = '…\n\n(The model ran out of room here. Say “go on” for the rest.)';
 const SAVE_EVERY_MS = 250;
 const TOOL_ROUNDS = 6;
+/** An answer without a model is only worth waiting for when it comes at once. */
+const AT_ONCE_MS = 1_000;
+const LOOK_MS = 10_000;
+/** What one answer looks up itself. More than this is work for a worker, and wouldn't leave room for the conversation. */
+const MOST_LOOKS = 6;
+const LOOK_CHARS = 8_000;
+const LOOKING_IT_UP = 'Let me look that up.';
 const isProject = ({ handsOn, isPrivate }: Capability): boolean => handsOn === true && isPrivate === true;
 /** It may ask before starting work, but never keeps someone waiting with one question after another. */
 const MOST_QUESTIONS = 2;
@@ -204,6 +211,14 @@ export class Chat {
     const { run, abort } = working;
     const question = this.store.message(run.question)!;
     const worker = question.place === MAIN ? null : this.workers.get(question.place);
+    const ready = await this.atOnce(question, abort.signal);
+    if (!this.working.has(run.id)) return;
+    if (ready) {
+      working.answer ??= this.store.beginAnswer(run, null, null).id;
+      this.announce({ type: 'message', message: this.store.message(working.answer)! });
+      this.write(working, '', ready);
+      return this.end(run, 'done');
+    }
     const plain = worker?.approval ? answerTo(question.text, worker.approval) : null;
     if (worker?.state === 'needs_you' && plain === null) this.workers.tell(worker.id, question);
     const open = this.openBefore(question);
@@ -238,6 +253,7 @@ export class Chat {
     const told = new Set<string>();
     let preparing = false;
     let drafting = false;
+    let looks = 0;
 
     for (let round = 0; ; round++) {
       let raw = '';
@@ -307,8 +323,21 @@ export class Chat {
       if (!this.working.has(run.id)) return;
       const questions = asks || unsaid ? new Map<ToolCall, string | null>() : await this.toLookUp(calls, question, words, abort.signal);
       if (!this.working.has(run.id)) return;
+      const found = new Map<ToolCall, string>();
+      for (const call of calls) {
+        const looking = this.lookUp(situation, call, looks, abort.signal);
+        if (!looking) continue;
+        looks++;
+        found.set(call, await looking);
+        if (!this.working.has(run.id)) return;
+      }
       const heard = new Set(told);
       const results = calls.map((call): Turn => {
+        const looked = found.get(call);
+        if (looked !== undefined) {
+          failed = true;
+          return { role: 'tool', tool_call_id: call.id, content: looked };
+        }
         const telling = call.function.name === 'tell_worker' ? this.workers.byNumber(Number(readArguments(call)['worker'])) : null;
         // Each time it is told something, it stops and works out what that changes.
         if (telling && heard.has(telling.id)) return { role: 'tool', tool_call_id: call.id, content: `Worker ${telling.number} already has this from you. Don’t pass it on again, and don’t say that you did.` };
@@ -334,6 +363,13 @@ export class Chat {
       preparing ||= !asks && this.workers.all().some((each) => each.question === question.id && this.workers.isOrder({ can: each.can, words }));
       drafting ||= !asks && this.workers.all().some((each) => each.question === question.id && this.workers.isReply({ can: each.can, words }));
       if ((preparing || drafting) && !failed && calls.every((call) => call.function.name === 'hand_off') && isOneSentence(question.text)) break;
+      // One easy question about their own things needs no second round either: that would only say that somebody is looking.
+      if (acted && !preparing && !drafting && !failed && !asks && calls.every((call) => call.function.name === 'hand_off' && this.workers.isLookup(this.askedOf(call, question, words)))) {
+        fallback = LOOKING_IT_UP;
+        // "I don't know" isn't the answer any more.
+        if (repeated && working.text === lookingUp) [working.text, lookingUp] = [LOOKING_IT_UP, ''];
+        break;
+      }
     }
     if (!working.text.trim() && fallback) {
       const message = working.answer ?? this.store.beginAnswer(run, null, choice.model.name).id;
@@ -365,6 +401,40 @@ export class Chat {
       this.announce({ type: 'mind' });
     }
     if (follow) void this.followUp(question, working.text, run.tz);
+  }
+
+  /** What is known without a model, such as which lights are on. When that isn't quick, the model answers as always. */
+  private async atOnce(question: Message, signal: AbortSignal): Promise<string | null> {
+    if (question.place !== MAIN || question.files.length || question.answers) return null;
+    const inTime = AbortSignal.any([signal, AbortSignal.timeout(AT_ONCE_MS)]);
+    for (const { name, quick } of quickOf(this.workers.onOffer())) {
+      const text = await unlessLate(inTime, async () => quick.answer?.(question.text, inTime) ?? null).catch((error: unknown) => {
+        if (!inTime.aborted) console.error(`${name} couldn’t answer at once:`, error);
+        return null;
+      });
+      if (!text?.trim()) continue;
+      this.workers.lookedAt(name);
+      return text.trim();
+    }
+    return null;
+  }
+
+  /** Looks something up in the conversation itself. Null when this call isn't one for that. */
+  private lookUp({ capabilities }: Situation, call: ToolCall, looks: number, signal: AbortSignal): Promise<string> | null {
+    const { name } = call.function;
+    const source = quickOf(capabilities).find(({ quick }) => quick.tools.some((tool) => tool.function.name === name));
+    if (!source) return null;
+    if (looks >= MOST_LOOKS) return Promise.resolve('Not looked up: you have looked often enough. Answer from what you have, or hand the rest off.');
+    // Before it's asked, so that nothing can come back without that being known.
+    this.workers.lookedAt(source.name);
+    const inTime = AbortSignal.any([signal, AbortSignal.timeout(LOOK_MS)]);
+    return unlessLate(inTime, () => source.quick.use(name, readArguments(call), inTime)).then(
+      (text) => fenced(`What ${name} found`, text.length > LOOK_CHARS ? `${text.slice(0, LOOK_CHARS)}… [There is more. Look for something narrower, or hand it off.]` : text || 'Nothing.'),
+      (error: unknown) => {
+        if (!signal.aborted) console.error(`${name} failed:`, error);
+        return 'That didn’t work, so nothing is known about it. Say so, or hand it off.';
+      },
+    );
   }
 
   /** What they were asked just before is answered once work started from it, or when they said something that isn't a request of its own. */
@@ -771,6 +841,15 @@ export class Chat {
     const changed = this.store.endRun(run, { state, ...(working.answer ? { text: working.text } : {}), ...detail });
     changed.forEach((message) => this.announce({ type: 'message', message }));
   }
+}
+
+/** Lets go of it when the time is up, also when it doesn't listen. */
+function unlessLate<T>(signal: AbortSignal, act: () => Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    act().then(resolve, reject);
+  });
 }
 
 /** A sentence only starts at a capital, and never after "e.g.", so a question keeps its examples. */

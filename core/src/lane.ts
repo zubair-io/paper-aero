@@ -1,8 +1,10 @@
 /** Who goes first when a provider can only do so much at once. A higher one makes a lower one step aside. */
-export const NOW = 2;
+export const NOW = 3;
+/** Work that is over in a moment, and that somebody is waiting for. */
+export const ASKED = 2;
 export const SOON = 1;
 export const LATER = 0;
-export type Priority = typeof NOW | typeof SOON | typeof LATER;
+export type Priority = typeof NOW | typeof ASKED | typeof SOON | typeof LATER;
 
 /** The work was asked to make room. It isn't an error: do it again when there's a place. */
 export class SteppedAside extends Error {}
