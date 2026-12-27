@@ -233,8 +233,9 @@ export class PaperAero {
     return worker ? worker.title : PAGES[page]!;
   });
   private loading = false;
-  /** Of the conversation, when it was last scrolled into place. */
+  /** Of the conversation's window and of what is in it, when it was last scrolled into place. */
   private height = 0;
+  private length = 0;
 
   constructor() {
     this.conversation.start();
@@ -246,13 +247,15 @@ export class PaperAero {
     destroyed.onDestroy(() => sizes.disconnect());
     afterNextRender(() => {
       const { nativeElement: scroller } = this.scroller();
+      const column = scroller.querySelector<HTMLElement>('.column')!;
       const heights = new ResizeObserver(() => {
         this.height = scroller.clientHeight;
+        this.length = column.offsetHeight;
         this.resized();
       });
       heights.observe(scroller);
       // What draws a live card may grow long after the message came.
-      heights.observe(scroller.querySelector('.column')!);
+      heights.observe(column, { box: 'border-box' });
       destroyed.onDestroy(() => heights.disconnect());
       const { nativeElement: footer } = this.footer();
       const feet = new ResizeObserver(() => this.foot.set(footer.offsetHeight));
@@ -323,8 +326,9 @@ export class PaperAero {
 
   protected scrolled(): void {
     const { nativeElement: el } = this.scroller();
-    // It moved because its room changed, and not because someone scrolled.
-    if (el.clientHeight !== this.height) return;
+    // It moved because its room or what is in it changed, and not because someone scrolled.
+    const column = el.querySelector<HTMLElement>('.column')!;
+    if (el.clientHeight !== this.height || column.offsetHeight !== this.length) return;
     this.atEnd.set(Math.abs(this.restingPlace() - el.scrollTop) < NEAR_END);
     if (el.scrollTop < NEAR_START && this.conversation.more()) void this.loadEarlier();
   }
