@@ -115,3 +115,12 @@ jobs:
           packaging/macos/package.sh --unsigned "$RUNNER_TEMP/packages"
           DATA="$RUNNER_TEMP/lent" "$RUNNER_TEMP/packages/Paper Aero Desktop.app/Contents/MacOS/paper-aero-computer" list --json |
             grep -F '{"home":null,"folders":[]}'
+      - name: Start the server and the engine inside the app
+        run: |
+          contents="$RUNNER_TEMP/packages/Paper Aero Desktop.app/Contents"
+          codesign --verify --strict "$contents/Resources/engine/ollama"
+          "$contents/Resources/engine/ollama" --version
+          key=$(uuidgen)-$(uuidgen)
+          { echo "$key"; sleep 5; } |
+            DATA="$RUNNER_TEMP/home" WEB="$contents/Resources/web" ENGINE="$contents/Resources/engine/ollama" "$contents/MacOS/paper-aero-server" |
+            grep -F '{"at":"http://127.0.0.1:'

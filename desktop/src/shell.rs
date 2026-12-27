@@ -1,12 +1,16 @@
 //! The window: the conversation at one home, and the way to another.
+use crate::OpenInBrowser;
 use crate::access::{Access, Key};
 use crate::chat::{Chat, Homeward};
+use crate::here::{self, Here, State};
+use crate::home::Client;
 use crate::homes::{self, Home, Homes};
 use crate::lending::Program;
-use crate::pages::{self, Go};
+use crate::pages::{self, Go, Page, button, column, quiet};
 use crate::select::ring;
+use crate::starter::{self, Next, Starter};
 use crate::theme::{SANS, Theme};
-use crate::welcome::{Chosen, Forgotten, Welcome};
+use crate::welcome::{Chosen, Forgotten, Own, StartHere, Welcome};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
@@ -20,6 +24,7 @@ use std::sync::Arc;
 
 const NO_KEYCHAIN: &str = "This computer has nowhere safe to keep your sign-in, so you’ll sign in \
                            again the next time you open Paper Aero.";
+const NOT_OPENED: &str = "Paper Aero couldn’t open your browser. Try once more.";
 const NOT_KEPT: &str = "Paper Aero couldn’t save which home to open next time.";
 
 /// A home's key to keep in the system's keychain, by the name it is filed under, or none to take
@@ -32,7 +37,11 @@ pub struct Shell {
     folder: Option<PathBuf>,
     homes: Homes,
     chat: Option<(Entity<Chat>, [Subscription; 1])>,
-    welcome: Option<(Entity<Welcome>, [Subscription; 3])>,
+    welcome: Option<(Entity<Welcome>, [Subscription; 4])>,
+    /// The Paper Aero inside this app, once it was started. It goes on while another home is open.
+    here: Option<(Entity<Here>, [Subscription; 1])>,
+    /// Its first start, until it has a model.
+    starter: Option<(Entity<Starter>, [Subscription; 1])>,
     /// The ways in that are in use. One home has one, because its key changes as it is used.
     ways: HashMap<String, Arc<Access>>,
     keeping: Keeping,
@@ -58,6 +67,8 @@ impl Shell {
             keeping: Self::keep_keys(cx),
             chat: None,
             welcome: None,
+            here: None,
+            starter: None,
             ways: HashMap::new(),
             notice: None,
             _lock: lock,
@@ -68,8 +79,15 @@ impl Shell {
         let home = address
             .map(|address| Home::at(&address))
             .or_else(|| shell.homes.current().cloned());
+        let shown = cx.weak_entity();
+        App::on_action(cx, move |_: &OpenInBrowser, cx| {
+            let _ = shown.update(cx, |shell, cx| shell.open_in_browser(cx));
+        });
         match home {
             _ if already_open => {}
+            None if shell.homes.is_own() && shell.server().is_some() => {
+                shell.start_here(window, cx)
+            }
             Some(home) => shell.unlock(home, window, cx),
             None => shell.welcome(None, window, cx),
         }
@@ -147,6 +165,7 @@ impl Shell {
         // The old conversation goes first, so its box has saved its draft.
         self.chat = None;
         self.welcome = None;
+        self.starter = None;
         let program = (self.folder.as_ref())
             .filter(|_| !way.home.is_here())
             .and_then(|folder| Program::find(folder, &way.home));
@@ -163,11 +182,145 @@ impl Shell {
         cx.notify();
     }
 
+    /// The server that came with this app. With `--home` it isn't used.
+    fn server(&self) -> Option<here::Program> {
+        self.folder.as_deref().and_then(here::Program::find)
+    }
+
+    /// Opens the Paper Aero inside this app, and starts it if it isn't running.
+    fn start_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.homes.choose_own();
+        self.save();
+        self.chat = None;
+        self.welcome = None;
+        self.starter = None;
+        if self.here.is_none() {
+            let Some(program) = self.server() else {
+                return self.welcome(None, window, cx);
+            };
+            let here = cx.new(|cx| Here::new(program, cx));
+            let changing =
+                cx.subscribe_in(&here, window, |shell, _, _: &here::Changed, window, cx| {
+                    shell.follow_here(window, cx)
+                });
+            self.here = Some((here, [changing]));
+        }
+        self.follow_here(window, cx);
+    }
+
+    /// Shows what the Paper Aero inside this app has to show, once it's up. One that comes back at
+    /// the same address goes on where it was.
+    fn follow_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some((here, _)) = self.here.as_ref().filter(|_| self.homes.is_own()) else {
+            return;
+        };
+        let (state, key) = (here.read(cx).state.clone(), here.read(cx).key());
+        let State::Up(address) = state else {
+            return;
+        };
+        if self.welcome.is_some() || self.address(cx).as_ref() == Some(&address) {
+            return;
+        }
+        let way = match self.ways.get(&address) {
+            Some(way) => way.clone(),
+            None => self.way(Home::at(&address), key),
+        };
+        cx.spawn_in(window, async move |shell, cx| {
+            let asks = way.clone();
+            let looked = cx
+                .background_spawn(async move { starter::look(&asks) })
+                .await;
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                if shell.welcome.is_some() || !shell.homes.is_own() {
+                    return;
+                }
+                match looked {
+                    Ok(standing) if !standing.ready => shell.pick_model(way, standing, window, cx),
+                    // The conversation says it when the server can't be reached.
+                    _ => shell.open(way, window, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn pick_model(
+        &mut self,
+        way: Arc<Access>,
+        standing: starter::Standing,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let starter = cx.new(|cx| Starter::new(way.clone(), standing, window, cx));
+        let going = cx.subscribe_in(
+            &starter,
+            window,
+            move |shell, _, next, window, cx| match next {
+                Next::Talk => shell.open(way.clone(), window, cx),
+                Next::Elsewhere => shell.welcome(None, window, cx),
+                Next::Models => {
+                    shell.open(way.clone(), window, cx);
+                    if let Some((chat, _)) = &shell.chat {
+                        chat.update(cx, |chat, cx| chat.go(Go::Page(Page::Models), window, cx));
+                    }
+                }
+            },
+        );
+        self.starter = Some((starter, [going]));
+        cx.notify();
+    }
+
+    /// The same Paper Aero in the browser, which has plug-ins and talking out loud as well.
+    fn open_in_browser(&mut self, cx: &mut Context<Self>) {
+        let Some((chat, _)) = &self.chat else {
+            return;
+        };
+        let home = chat.read(cx).home.clone();
+        let own = (self.here.as_ref())
+            .is_some_and(|(here, _)| here.read(cx).state == State::Up(home.address.clone()));
+        let Some(way) = self.ways.get(&home.address).filter(|_| own) else {
+            return cx.open_url(&home.url(&home.paths.page));
+        };
+        let client = Client::new(way.clone());
+        cx.spawn(async move |shell, cx| {
+            #[derive(serde::Deserialize)]
+            struct Link {
+                link: String,
+            }
+            let asked = cx
+                .background_spawn(async move {
+                    client.ask::<Link>("POST", "/browser", None::<&()>, "It didn’t answer.")
+                })
+                .await;
+            let _ = shell.update(cx, |shell, cx| match asked {
+                Ok(Link { link }) if link.starts_with(&home.url("/")) => cx.open_url(&link),
+                _ => {
+                    shell.notice = Some(NOT_OPENED);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// How the Paper Aero inside this app stands, for the page that lists homes.
+    fn own(&self) -> Own {
+        match () {
+            _ if self.server().is_none() => Own::Missing,
+            _ if self.homes.is_own() && self.chat.is_some() => Own::Open,
+            _ if self.homes.own => Own::Known,
+            _ => Own::New,
+        }
+    }
+
     /// Asks where Paper Aero is, or signs in to `home` again.
     fn welcome(&mut self, home: Option<Home>, window: &mut Window, cx: &mut Context<Self>) {
         let open = self.address(cx);
         let homes = self.homes.all.clone();
-        let welcome = cx.new(|cx| Welcome::new(homes, open, window, cx));
+        let own = self.own();
+        self.starter = None;
+        let welcome = cx.new(|cx| Welcome::new(homes, open, own, window, cx));
         let listening = [
             cx.subscribe_in(&welcome, window, |shell, _, chosen: &Chosen, window, cx| {
                 shell.choose(chosen, window, cx)
@@ -177,6 +330,9 @@ impl Shell {
                 let homes = shell.homes.all.clone();
                 let open = shell.address(cx);
                 welcome.update(cx, |welcome, cx| welcome.know(homes, open, cx));
+            }),
+            cx.subscribe_in(&welcome, window, |shell, _, _: &StartHere, window, cx| {
+                shell.start_here(window, cx)
             }),
             cx.subscribe_in(&welcome, window, |shell, _, _: &Go, window, cx| {
                 shell.close_welcome(window, cx)
@@ -260,6 +416,53 @@ impl Shell {
             eprintln!("the homes could not be saved: {error}");
             self.notice = Some(NOT_KEPT);
         }
+    }
+
+    /// While the Paper Aero inside this app isn't up.
+    fn render_here(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        let Some((here, _)) = &self.here else {
+            return div().into_any_element();
+        };
+        let here = here.read(cx);
+        let State::Down(why) = &here.state else {
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(quiet(theme, "Starting Paper Aero…"))
+                .into_any_element();
+        };
+        let log = here.log().display();
+        let body = div()
+            .child(
+                div()
+                    .id("why")
+                    .role(Role::Alert)
+                    .child(quiet(theme, format!("{why} What it said is in {log}."))),
+            )
+            .child(
+                div()
+                    .mt(px(12.0))
+                    .flex()
+                    .gap(px(28.0))
+                    .child(
+                        button(theme, "try-again".into(), "Try again")
+                            .text_color(theme.accent)
+                            .on_click(cx.listener(|shell, _, _, cx| {
+                                if let Some((here, _)) = &shell.here {
+                                    here.update(cx, |here, cx| here.try_again(cx));
+                                }
+                            })),
+                    )
+                    .child(
+                        button(theme, "elsewhere".into(), "Open another Paper Aero").on_click(
+                            cx.listener(|shell, _, window, cx| shell.welcome(None, window, cx)),
+                        ),
+                    ),
+            );
+        column(Some("Paper Aero didn’t start".into()), body, None).into_any_element()
     }
 
     fn render_notice(&self, words: &'static str, cx: &mut Context<Self>) -> AnyElement {
@@ -354,7 +557,10 @@ impl Render for Shell {
                 (None, Some((chat, _))) => {
                     shell.child(div().flex_1().min_h_0().child(chat.clone()))
                 }
-                (None, None) => shell,
+                (None, None) => shell.child(div().flex_1().min_h_0().child(match &self.starter {
+                    Some((starter, _)) => starter.clone().into_any_element(),
+                    None => self.render_here(cx),
+                })),
             })
     }
 }

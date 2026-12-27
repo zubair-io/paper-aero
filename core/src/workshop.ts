@@ -868,6 +868,9 @@ async function tail(stream: ReadableStream<Uint8Array>, most = MOST_OUTPUT): Pro
   return dropped ? `${start}\n[${dropped} characters left out]\n${rest}` : start + rest;
 }
 
+/** Inside an app this program is the server itself. It holds all of Bun, and is only that when told so. */
+export const AS_BUN = { BUN_BE_BUN: '1' };
+
 const ON_PATH = [dirname(process.execPath), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'];
 
 /**
@@ -916,7 +919,7 @@ export function toolsHere(withPackages = false): string[] {
 export function alone(guest: Omit<Guest, 'isAlone'>): { line: string[]; cwd: string; env: Record<string, string> } | null {
   const shut = findShut();
   const { own, env } = guest;
-  return shut && { line: shut(own, `exec ${guest.line.map(quoted).join(' ')}`, ON_PATH.join(':'), [], { ...guest, isAlone: true }), cwd: own, env: { PATH: ON_PATH.join(':'), HOME: own, TMPDIR: own, LANG: 'en_US.UTF-8', ...env } };
+  return shut && { line: shut(own, `exec ${guest.line.map(quoted).join(' ')}`, ON_PATH.join(':'), [], { ...guest, isAlone: true }), cwd: own, env: { PATH: ON_PATH.join(':'), HOME: own, TMPDIR: own, LANG: 'en_US.UTF-8', ...AS_BUN, ...env } };
 }
 
 /** Runs a program to its end that way, in a new and empty folder. */

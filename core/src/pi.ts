@@ -5,7 +5,7 @@ import type { House } from './capability.ts';
 import { openDoor } from './door.ts';
 import { PUT_AWAY, RECORD, UNFINISHED, type OtherHarness, type Outcome, type Step } from './harness.ts';
 import { ModelError, Unreadable } from './model.ts';
-import { inMinutes } from './workshop.ts';
+import { AS_BUN, inMinutes } from './workshop.ts';
 
 const PACKAGE = join('node_modules', '@earendil-works', 'pi-coding-agent');
 const COMMAND = join('dist', 'bundle', 'cli.js');
@@ -100,7 +100,7 @@ async function work(step: Step, house: House, command: string): Promise<Outcome>
       own,
       reads: [command.slice(0, command.indexOf(`${sep}node_modules${sep}`)) + `${sep}node_modules`],
       port: door.port,
-      env: { HOME: own, PI_CODING_AGENT_DIR: own, ...(file ? { DOOR: file } : {}) },
+      env: { ...AS_BUN, HOME: own, PI_CODING_AGENT_DIR: own, ...(file ? { DOOR: file } : {}) },
     });
 
     const talk = follow(child, step, house);

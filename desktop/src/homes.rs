@@ -102,6 +102,14 @@ impl Home {
     }
 }
 
+/// What to call the computer this runs on, in a sentence.
+pub fn this_computer() -> &'static str {
+    match cfg!(target_os = "macos") {
+        true => "this Mac",
+        false => "this computer",
+    }
+}
+
 /// Whether a host, with or without a port, is this computer.
 pub fn is_here(host: &str) -> bool {
     host.starts_with("[::1]") || matches!(host.split(':').next(), Some("localhost" | "127.0.0.1"))
@@ -114,6 +122,10 @@ pub struct Homes {
     current: Option<String>,
     #[serde(default)]
     pub all: Vec<Home>,
+    /// Whether the one inside this app was ever started. It has no address to keep, because that
+    /// can be another one each time.
+    #[serde(default)]
+    pub own: bool,
 }
 
 impl Homes {
@@ -137,6 +149,16 @@ impl Homes {
         self.all.iter().find(|home| home.address == *current)
     }
 
+    /// Opens the one inside this app from now on.
+    pub fn choose_own(&mut self) {
+        self.current = Some(OWN.into());
+        self.own = true;
+    }
+
+    pub fn is_own(&self) -> bool {
+        self.own && self.current.as_deref() == Some(OWN)
+    }
+
     /// Opens this one from now on.
     pub fn choose(&mut self, home: Home) {
         self.current = Some(home.address.clone());
@@ -154,6 +176,8 @@ impl Homes {
     }
 }
 
+/// Stands for the one inside this app where an address would be.
+const OWN: &str = "own";
 const FILE: &str = "homes.json";
 
 /// Where this app keeps its settings, by each system's custom.
@@ -201,6 +225,16 @@ mod tests {
         homes.forget(&here.address);
         assert_eq!((homes.current(), homes.all.len()), (None, 1));
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_one_inside_the_app_can_be_the_one_to_open() {
+        let mut homes = Homes::default();
+        homes.choose(elsewhere());
+        homes.choose_own();
+        assert!(homes.is_own() && homes.current().is_none());
+        homes.choose(elsewhere());
+        assert!(homes.own && !homes.is_own());
     }
 
     #[test]
