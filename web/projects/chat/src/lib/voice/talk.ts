@@ -1,3 +1,4 @@
+import { soundsLike } from './echo';
 import { acknowledge, asksHowItGoes, STILL_THINKING } from './ready-lines';
 import { readyToSpeak } from './speakable';
 import type { Voice, VoiceEvents } from './voice';
@@ -87,8 +88,6 @@ const BACKCHANNEL = new Set([
 /** Of those, the ones that answer a question when one was just asked. */
 const ANSWERS = new Set(['yeah', 'yep', 'yes', 'ok', 'okay', 'right', 'sure']);
 const HUSH = new Set(['stop', 'wait', 'hold on', 'hang on', 'pause', 'quiet', 'shush', 'be quiet', 'enough']);
-/** Words heard while speaking that are mostly what was just said are the speaker, not the person. */
-const ECHO_SHARE = 0.6;
 const REMEMBERED = 3;
 /** How long after it stops speaking its own words can still reach the microphone. */
 const ECHO_TAIL_MS = 1500;
@@ -563,13 +562,9 @@ export class Talk {
     const speakingLately =
       wasInterrupted || this.pending.length > 0 || Date.now() - this.quietAt < ECHO_TAIL_MS;
     if (!speakingLately) return false;
-    const spoken = new Set(
-      [...this.recent, ...[...this.held, ...this.pending].map(({ text }) => normalise(text))].flatMap((s) =>
-        s.split(' '),
-      ),
-    );
-    const heard = words.split(' ');
-    return spoken.size > 0 && heard.filter((word) => spoken.has(word)).length / heard.length >= ECHO_SHARE;
+    const left = [...this.held, ...this.pending].map(({ text }) => normalise(text));
+    const spoken = [...this.recent, ...left].filter(Boolean).flatMap((sentence) => sentence.split(' '));
+    return soundsLike(words.split(' '), spoken);
   }
 
   private hush(): void {

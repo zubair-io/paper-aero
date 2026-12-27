@@ -162,6 +162,18 @@ describe('Talk', () => {
     expect(voice.queue.length).toBe(2);
   });
 
+  test('takes a request made of words it just said, over the answer and right after it', async () => {
+    const { voice, sent, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('Which lights are on?');
+    answer('q1', 'The kitchen light is on. So is the hall.', true);
+    await say('Turn off the hall light');
+    answer('q2', 'The hall light is off.', true);
+    voice.finishOne();
+    await say('Turn the hall light back on');
+    expect(sent).toEqual(['Which lights are on?', 'Turn off the hall light', 'Turn the hall light back on']);
+  });
+
   test('takes the same words as a real reply once it has been quiet a while', async () => {
     const { voice, sent, talk, answer, say } = setUp();
     await talk.begin();
