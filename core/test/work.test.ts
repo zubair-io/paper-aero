@@ -710,22 +710,6 @@ describe('workers', () => {
     expect(home.workers.byNumber(1)!.parts.map(({ title }) => title)).toEqual(['Launch in 200 ms', 'Memory']);
   });
 
-  test('an answer that says it is doing it already is a promise too', async () => {
-    for (const [asked, answer] of [['Make a timer for tea.', 'Setting three tea timers: green, black and herbal.'], ['Tell me a joke.', 'A man walks into a bar.']] as const) {
-      const home = openWith(
-        everything(async (_turns, write, _, tools) => {
-          if (has(tools, 'keep_notes')) return;
-          if (has(tools, 'follow_up')) return call('follow_up', { does: 'work', title: 'Tea timers', difficulty: 1 });
-          if (has(tools, 'plan')) return call('plan', { parts: ['All of it'] });
-          return write(answer);
-        }),
-      );
-      home.say(asked);
-      await home.idle();
-      expect(home.workers.all()).toHaveLength(asked.includes('timer') ? 1 : 0);
-    }
-  });
-
   test('a model that promises work and hands nothing off still gets a worker started, once', async () => {
     const home = openWith(
       everything(async (turns, write, _, tools) => {
