@@ -128,6 +128,7 @@ for (const message of home.store.latest(100)) {
   const who = message.author === 'me' ? 'Me' : message.worker ? `Worker, ${message.subject}` : `Paper Aero · ${message.subject ?? 'no subject'}`;
   const wait = firstWords.get(message.id) ? ` (first words after ${((firstWords.get(message.id)! - message.at) / 1000).toFixed(1)} s)` : '';
   console.log(`**${who}**${wait}\n\n${message.text || message.error}\n`);
+  for (const { title, words } of message.cards) console.log(`> **${title}** ${words}\n`);
   if (message.noted.length) console.log(`_Noted: ${message.noted.join(' · ')}_\n`);
 }
 console.log('---\n\n## Notes\n');

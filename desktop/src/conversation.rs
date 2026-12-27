@@ -655,6 +655,7 @@ mod tests {
             error: None,
             worker: None,
             files: Vec::new(),
+            cards: Vec::new(),
         }
     }
 

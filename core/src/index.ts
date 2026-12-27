@@ -1,4 +1,5 @@
-export type { Capability } from './capability.ts';
+export type { Card, InFront } from './card.ts';
+export type { Ask, Capability, Use } from './capability.ts';
 export type { HostConnection } from './desk.ts';
 export type { Update } from './chat.ts';
 export type { Harness, OtherHarness, Outcome, Step } from './harness.ts';

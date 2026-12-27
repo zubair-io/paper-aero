@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import type { Card, InFront } from './card.ts';
 
 /** The main conversation. Any other place is a worker's id. */
 export const MAIN = 'main';
@@ -46,6 +47,10 @@ export interface Message {
   heard: number | null;
   /** The question this answers, when something else was said in between. */
   answers: string | null;
+  /** Live things that go with these words, each with words of its own for where it can't be drawn. */
+  cards: Card[];
+  /** What they had open next to the conversation when they wrote this. */
+  inFront: InFront | null;
 }
 
 export interface Draft {
@@ -72,7 +77,7 @@ export interface Hit {
   snippet: string;
 }
 
-type MessageRow = Omit<Message, 'replyTo' | 'files' | 'noted' | 'spoken'> & { reply_to: string | null; notes_read: number; spoken: number };
+type MessageRow = Omit<Message, 'replyTo' | 'files' | 'noted' | 'spoken' | 'cards' | 'inFront'> & { reply_to: string | null; notes_read: number; spoken: number; cards: string | null; in_front: string | null };
 
 const COMMON = new Set(
   `about after again all also and any are back because been before being but can could did does doing done for from get
@@ -155,8 +160,10 @@ export class Store {
   private withFiles(rows: MessageRow[]): Message[] {
     const files = this.db.query(`SELECT ${FILE_COLUMNS} FROM files WHERE message = ? ORDER BY position`);
     const notes = this.db.query('SELECT text FROM notes WHERE message = ? ORDER BY at, rowid');
-    return rows.map(({ reply_to, notes_read: _, spoken, ...row }) => ({
+    return rows.map(({ reply_to, notes_read: _, spoken, cards, in_front, ...row }) => ({
       ...row,
+      cards: cards === null ? [] : (JSON.parse(cards) as Card[]),
+      inFront: in_front === null ? null : (JSON.parse(in_front) as InFront),
       spoken: spoken === 1,
       replyTo: reply_to,
       files: row.author === 'me' ? (files.all(row.id) as FileInfo[]) : [],
@@ -174,15 +181,16 @@ export class Store {
     spoken?: boolean;
     heard?: { message: string; upTo: number };
     answers?: string;
+    inFront?: InFront;
   }): { message: Message; run: Run | null } {
     return this.db.transaction(() => {
       const existing = this.message(input.id);
       if (existing) return { message: existing, run: null };
       this.db
         .query(
-          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, spoken, answers) VALUES (?, ?, ?, ?, ?, 'me', ?, 'answering', ?, ?)`,
+          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, spoken, answers, in_front) VALUES (?, ?, ?, ?, ?, 'me', ?, 'answering', ?, ?, ?)`,
         )
-        .run(input.id, this.next('ord'), this.next('rev'), this.now(), input.place ?? MAIN, input.text, input.spoken ? 1 : 0, input.answers ?? null);
+        .run(input.id, this.next('ord'), this.next('rev'), this.now(), input.place ?? MAIN, input.text, input.spoken ? 1 : 0, input.answers ?? null, input.inFront ? JSON.stringify(input.inFront) : null);
       if (input.heard) {
         this.db
           .query("UPDATE messages SET heard = ?, rev = ? WHERE id = ? AND author = 'chat' AND place = ?")
@@ -206,13 +214,13 @@ export class Store {
   }
 
   /** Adds a finished message that isn't an answer: a task or change for a worker, or a worker's news for the main conversation. */
-  post(input: { place: string; author: 'chat' | 'main'; text: string; subject?: string; worker?: string; model?: string }): Message {
+  post(input: { place: string; author: 'chat' | 'main'; text: string; subject?: string; worker?: string; model?: string; cards?: Card[] }): Message {
     return this.db.transaction(() => {
       const id = crypto.randomUUID();
       this.db
         .query(
-          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, subject, worker, model)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'done', ?, ?, ?)`,
+          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, subject, worker, model, cards)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'done', ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -225,6 +233,7 @@ export class Store {
           input.subject ?? null,
           input.worker ?? null,
           input.model ?? null,
+          input.cards?.length ? JSON.stringify(input.cards) : null,
         );
       this.index('message', id, input.text);
       return this.message(id)!;

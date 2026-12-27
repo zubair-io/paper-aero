@@ -1,7 +1,9 @@
 //! What the conversation and a worker's page share: how a line of talk is drawn, and what you can
 //! press in one.
 use crate::conversation::{Conversation, DetailKind, Line, describe, detail_lines, split_lead};
-use crate::home::{Act, Approval, Client, MessageState, Said, Worker, WorkerState, time_zone};
+use crate::home::{
+    Act, Approval, Card, Client, MessageState, Said, Worker, WorkerState, time_zone,
+};
 use crate::markdown::{self, Block};
 use crate::pages::{Go, Page};
 use crate::prose;
@@ -394,6 +396,7 @@ impl<'a> Draw<'a> {
                 column.child(self.lead(id, lead, !rest.is_empty()))
             })
             .child(prose::markdown(theme, id, rest))
+            .children(message.cards.iter().map(|card| self.card(id, card)))
             .when(message.state == MessageState::Failed, |column| {
                 column.child(
                     div()
@@ -460,6 +463,26 @@ impl<'a> Draw<'a> {
                         _ => lead.to_string().into_any_element(),
                     }),
             )
+            .into_any_element()
+    }
+
+    /// Something live, in words.
+    fn card(&self, message: &str, card: &Card) -> AnyElement {
+        let id = format!("{message}-{}-{}", card.kind, card.id);
+        div()
+            .id(SharedString::from(id))
+            .role(Role::Group)
+            .aria_label(SharedString::from(format!(
+                "{}. {}",
+                card.title, card.words
+            )))
+            .mt(px(16.0))
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child(SharedString::from(card.title.clone())),
+            )
+            .child(SharedString::from(card.words.clone()))
             .into_any_element()
     }
 

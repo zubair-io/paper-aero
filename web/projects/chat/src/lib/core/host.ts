@@ -1,8 +1,19 @@
-import { computed, inject, Injectable, InjectionToken, type Signal } from '@angular/core';
+import { computed, inject, Injectable, InjectionToken, signal, type Signal, type Type } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { NavigationEnd, Router } from '@angular/router';
 import { filter, map, startWith } from 'rxjs';
 import type { Voice } from '../voice/voice';
+
+/** Draws one kind of live card, and the whole thing behind it. */
+export interface Drawer {
+  /** A component that shows it in an answer. It gets the card as its input `card`. */
+  card: () => Promise<Type<unknown>>;
+  /**
+   * A component that shows all of it next to the conversation, at `open/<kind>/<id>`. It gets the id as its input
+   * `id`, and says what the thing is called with `Beside`.
+   */
+  page?: () => Promise<Type<unknown>>;
+}
 
 /** What the app around the conversation tells it. */
 export interface Host {
@@ -22,6 +33,8 @@ export interface Host {
    * they stopped, or do it somewhere else. What it throws is shown when it's a `Problem`.
    */
   confirm?: (asked: { worker: string; approval: string }) => Promise<object | null>;
+  /** What draws live cards, by their kind. Without one for its kind, a card's words show. */
+  draws?: Readonly<Record<string, Drawer>>;
   /** Speech, for talking to the conversation out loud. Without it there's no way to talk. */
   voice?: Voice;
 }
@@ -38,6 +51,8 @@ export interface Here {
   /** Empty for the conversation itself. */
   page: string;
   id: string;
+  /** What comes after the id: which chart, in `open/chart/12`. */
+  which: string;
   query: Readonly<Record<string, string | undefined>>;
 }
 
@@ -60,8 +75,8 @@ export class Places {
     const path = (root.children['primary']?.segments ?? []).map((segment) => segment.path);
     const base = this.to().slice(1);
     const inside = base.every((part, i) => part === path[i]);
-    const [page = '', id = ''] = inside ? path.slice(base.length) : [];
-    return { page, id, query: queryParams };
+    const [page = '', id = '', which = ''] = inside ? path.slice(base.length) : [];
+    return { page, id, which, query: queryParams };
   });
 
   api(path: string): string {
@@ -71,4 +86,10 @@ export class Places {
   to(...parts: string[]): string[] {
     return ['/', ...this.host.at.split('/').filter(Boolean), ...parts];
   }
+}
+
+/** What the thing next to the conversation is called, said by the page that shows it. */
+@Injectable({ providedIn: 'root' })
+export class Beside {
+  readonly title = signal<string | null>(null);
 }

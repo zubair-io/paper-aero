@@ -1,4 +1,5 @@
 import type { Ask, Capability, Use } from './capability.ts';
+import { asCard, withCard, type Card } from './card.ts';
 import { asksForWork, wantsReply } from './follow.ts';
 import { faultOf, isNamedIn, recordOf } from './check.ts';
 import { privateTools, useTool } from './context.ts';
@@ -128,6 +129,8 @@ const THEN = 'then ';
 const REFUSED = 'refused ';
 /** Work that read what the person said or keeps elsewhere, which may be nobody else's business. It stays known for good. */
 const READ_PRIVATE = 'read private ';
+/** What is to be shown with the next message about this work. */
+const CARDS = 'cards ';
 /** The question that finished work waited with, while it's found out whether what they said changes that work. */
 const WAITED = 'waited ';
 const SAID_NO = 'They said no, so it didn’t happen. Don’t ask for the same thing again. Go on without it, and say in your work that it wasn’t done.';
@@ -262,6 +265,12 @@ const FINISH = `Then call check. In "problems", only what would mislead them, wo
 const CARRY_IT_OUT = `Do this one thing now, with your tools. Look first only at what the call needs, such as the exact name of a thing. The person is shown exactly what would happen and says yes or no, so make the call as soon as you have what it takes, and don't ask them in words whether you may. If something is missing that only they can say, and a wrong guess would cost them, ask that one question.
 
 Then write one or two plain sentences to them: what came of it, as the tool told you, with its link if it gave one. If it wasn't done, begin with that and say why. Never write as if something happened that the tool didn't tell you happened, and don't offer more.`;
+/** One thing to be made or changed in their own app, where they see it and can take it back. */
+const MAKE_IT = `Do it now, with your tools. It shows up in front of them at once and they can take any change back, so don't ask whether you may, and don't write down a plan. Where they left something open, choose what most people would want. If the tool says that something is wrong with it, put that right and make the call again.
+
+Then write one or two short, plain sentences to them. The first says what they have now, and the second may say one thing it does or that they could ask for next. No code, no link, and no names of tools or files. If it didn't work, begin with that and say why. Never write as if something was made or changed that the tool didn't say was.`;
+const MADE_BEFORE = 'You did this work before. This is what you told them then';
+const THEN_CHANGE = 'Do only what they said since, on top of what is there now.';
 /** Words to send back to somebody. What they wrote has to be found first. */
 const WRITE_BACK = `Find the message they want to answer, and then write the reply. Do both, even if the task only says to find it: go by their own words.
 
@@ -810,7 +819,7 @@ export class Workers {
     const held = this.heldBy(id);
     if (held && worker.parts[held.position]) return this.writePart(worker, held.position, signal, held);
     const changes = this.pending(id);
-    if (!worker.parts.length && !worker.facts && SAID_TO_ASK.test(worker.task) && !this.isOrder({ ...worker, words: theirPart(worker.task) }) && !this.wasTold(id) && (await this.askFirst(worker, signal))) return true;
+    if (!worker.parts.length && !worker.facts && SAID_TO_ASK.test(worker.task) && !this.makesOne(worker.can) && !this.isOrder({ ...worker, words: theirPart(worker.task) }) && !this.wasTold(id) && (await this.askFirst(worker, signal))) return true;
     if (!worker.parts.length && !worker.facts && this.outside(worker).length && !this.handsOn(worker) && !this.asksWeb(worker)) await this.readUp(worker, signal);
     else if (!worker.parts.length) await this.plan(worker, signal);
     else if (changes.length) await this.reconsider(worker, changes, signal);
@@ -835,7 +844,7 @@ export class Workers {
       if (answer === 'doing') result = 'They said yes, but this was cut off while it was being done. It may have happened or not. Look before you ask for it again.';
       if (answer === 'yes') {
         this.saveApproval(id, { ...approval, answer: 'doing' });
-        result = capability ? `They said yes, just now and to exactly this. This came back: ${await capability.use(tool, input, { worker, signal, approved: true, linked: this.linking(id) })}` : 'They said yes, but this can’t be done here any more.';
+        result = capability ? `They said yes, just now and to exactly this. This came back: ${await capability.use(tool, input, { worker, signal, approved: true, linked: this.linking(id), shows: this.showing(id) })}` : 'They said yes, but this can’t be done here any more.';
         signal.throwIfAborted();
       }
       this.set(id, { held: JSON.stringify({ ...held, result }), approval: null });
@@ -952,8 +961,13 @@ export class Workers {
   /** One thing to be done with something of theirs. There is nothing to plan, and what came of it is all there is to say. */
   isOrder({ can, words }: { can: string[]; words: string }): boolean {
     const given = this.capabilities.filter(({ name }) => can.includes(name));
-    const acting = given.some(({ acts }) => acts?.length) && given.every(({ isPrivate, readsOutside, handsOn }) => isPrivate && !readsOutside && !handsOn);
+    const acting = !this.makesOne(can) && given.some(({ acts }) => acts?.length) && given.every(({ isPrivate, readsOutside, handsOn }) => isPrivate && !readsOutside && !handsOn);
     return acting && words.trim().length <= LONGEST_ORDER && (ORDERS.test(words) || ORDERS_TOO.test(words)) && !ASKS_ONLY.test(words) && !ONLY_WORDS.test(words) && !wantsReply(words);
+  }
+
+  /** Whether it makes or changes one thing in their own app, which takes no planning and no yes. */
+  makesOne(can: string[]): boolean {
+    return this.capabilities.some(({ name, makesOne }) => makesOne && can.includes(name));
   }
 
   /** A reply to a message that is among their own things. One look finds it, and the reply is all there is to write. */
@@ -1000,7 +1014,7 @@ export class Workers {
   /** One part, and what it writes is what they get to read. */
   private isShortWork(worker: Worker): boolean {
     const words = theirPart(worker.task);
-    return this.isOrder({ ...worker, words }) || this.isReply({ ...worker, words }) || this.isLookup({ ...worker, words }) || this.asksWeb(worker) || this.onlyAsks(worker);
+    return this.makesOne(worker.can) || this.isOrder({ ...worker, words }) || this.isReply({ ...worker, words }) || this.isLookup({ ...worker, words }) || this.asksWeb(worker) || this.onlyAsks(worker);
   }
 
   private async plan(worker: Worker, signal: AbortSignal): Promise<void> {
@@ -1008,7 +1022,7 @@ export class Workers {
     const most = length ? Math.min(MOST_PARTS, Math.max(1, Math.round(length / 130))) : MOST_PARTS;
     if (!this.pending(worker.id).length && this.isShortWork(worker)) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]);
     const seen = this.pending(worker.id);
-    if (this.having(worker).some(({ makesPlugins }) => makesPlugins)) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]), this.applied(seen);
+    if (this.makesOne(worker.can) || this.having(worker).some(({ makesPlugins }) => makesPlugins)) return this.savePlan(worker.id, [{ title: worker.title, text: '', state: 'waiting', fault: '' }]), this.applied(seen);
     this.set(worker.id, { state: 'working', doing: 'Planning the work' });
     const shop = this.filesOf(worker);
     const files = await shop?.filesFor?.(worker, [theirPart(worker.task), worker.title, worker.task]);
@@ -1183,6 +1197,10 @@ export class Workers {
   private async reconsider(worker: Worker, changes: Message[], signal: AbortSignal): Promise<void> {
     const wasWaiting = this.store.setting(WAITED + worker.id) !== null && worker.parts.every(({ state }) => state === 'done');
     if (wasWaiting && changes.every(({ text }) => HOW_IT_GOES.test(text)) && this.waitAgain(worker.id)) return this.applied(changes);
+    if (this.makesOne(worker.can)) {
+      this.savePlan(worker.id, worker.parts.map((part) => ({ ...part, state: 'waiting' })));
+      return this.applied(changes);
+    }
     // It has only looked so far, so what they want done now is still to be done, whatever was written before.
     if (this.onlyAsks(worker, changes) && !this.onlyAsks(worker)) {
       const title = changes.map(({ text }) => text).join(' ').replace(/\s+/g, ' ').trim().slice(0, 80);
@@ -1604,7 +1622,7 @@ export class Workers {
         const input = readArguments(call);
         const capability = outside.find(({ tools }) => tools.some((tool) => tool.function.name === call.function.name));
         if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(input)}` });
-        const content = capability ? await capability.use(call.function.name, input, { worker, signal, opened, linked: this.linking(worker.id) }) : 'You can’t use that here.';
+        const content = capability ? await capability.use(call.function.name, input, { worker, signal, opened, linked: this.linking(worker.id), shows: this.showing(worker.id) }) : 'You can’t use that here.';
         turns.push({ role: 'tool', tool_call_id: call.id, content });
       }
     }
@@ -1732,7 +1750,8 @@ export class Workers {
     const onlyReads = worker.task.startsWith(READ_FIRST);
     const length = handsOn ? null : lengthAsked(theirPart(worker.task));
     const writesBack = worker.parts.length === 1 && this.isReply({ ...worker, words: theirPart(worker.task) });
-    const ordered = !handsOn && !writesBack && !onlyReads && acts.length > 0 && ((worker.parts.length === 1 && this.isOrder({ ...worker, words: theirPart(worker.task) })) || (ORDERS.test(theirPart(worker.task)) && (worker.parts.length === 1 || ORDERS.test(part.title))));
+    const making = !handsOn && !onlyReads && acts.length > 0 && this.makesOne(worker.can) && (part.text !== '' || !ASKS_ONLY.test(theirPart(worker.task)));
+    const ordered = making || (!handsOn && !writesBack && !onlyReads && acts.length > 0 && ((worker.parts.length === 1 && this.isOrder({ ...worker, words: theirPart(worker.task) })) || (ORDERS.test(theirPart(worker.task)) && (worker.parts.length === 1 || ORDERS.test(part.title)))));
     const outside = web.some(({ readsOutside }) => readsOutside);
     const tools = this.toolsOf(worker).filter(({ function: { name } }) => !onlyReads || !acts.includes(name));
     const shop = this.filesOf(worker);
@@ -1751,6 +1770,8 @@ export class Workers {
         ? `Do part ${position + 1} now, "${part.title}", with your tools. Then write in a sentence or two what you did and what came of it, without a title.`
       : worker.parts.length > 1
         ? `Write part ${position + 1}, "${part.title}". Only its body, without its title. ${length ? `They want about ${length} words in all, so at most ${Math.round(length / worker.parts.length)} here, tables included.` : 'About 80 to 250 words, and shorter if that says it. A table or code can come on top.'}`
+        : making
+          ? MAKE_IT
         : ordered && this.isOrder({ ...worker, words: theirPart(worker.task) })
           ? CARRY_IT_OUT
         : writesBack
@@ -1804,7 +1825,7 @@ export class Workers {
     } else if (part.text) {
       turns.push({
         role: 'user',
-        content: `${handsOn ? DONE_BEFORE : 'This is the version from before the change. Rewrite it so it fits what they said last'}:\n"""\n${part.text}\n"""`,
+        content: `${handsOn ? DONE_BEFORE : making ? MADE_BEFORE : 'This is the version from before the change. Rewrite it so it fits what they said last'}:\n"""\n${part.text}\n"""${making ? `\n\n${THEN_CHANGE}` : ''}`,
       });
     }
 
@@ -1825,7 +1846,7 @@ export class Workers {
     let withoutTools = false;
     const howInWords = web.flatMap(({ inWords }) => inWords ?? []).join('\n\n');
     let recording = false;
-    let acted = !!held || part.text !== '';
+    let acted = !!held || (part.text !== '' && !making);
     let spoken = '';
     let squeezed = 0;
     let startedOver = false;
@@ -1930,7 +1951,7 @@ export class Workers {
         made = true;
         for (const { capability, tool, input } of inWords) {
           this.set(worker.id, { doing: `${doing}. ${capability.doing(input)}` });
-          did.push(await capability.use(tool, input, { worker, signal, opened, linked: this.linking(worker.id) }));
+          did.push(await capability.use(tool, input, { worker, signal, opened, linked: this.linking(worker.id), shows: this.showing(worker.id) }));
         }
         turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `${did.join('\n')}${await changedBeside(inWords.map(({ input }) => input))}\n\nGo on with this step.` });
         this.set(worker.id, { doing });
@@ -2018,7 +2039,7 @@ export class Workers {
         if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(readArguments(call))}` });
         if (!capability && !outside) this.store.saveSetting(READ_PRIVATE + worker.id, 'yes');
         const content = capability
-          ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened, atOnce, linked: this.linking(worker.id) })
+          ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened, atOnce, linked: this.linking(worker.id), shows: this.showing(worker.id) })
           : outside
             ? 'You can’t use that here.'
             : useTool(this.store, call, null);
@@ -2075,7 +2096,7 @@ export class Workers {
     const summary = this.isItsOwnSummary(worker) ? worker.parts[0]!.text : await this.shorten(worker, signal);
     if (this.pending(worker.id).length) return false;
     const text = this.onlyOpened(worker, summary.trim()) || inShort(worker);
-    if (!this.handsOn(worker)) this.set(worker.id, { basis: [this.onlyAsks(worker) ? FROM_CODE : describeBasis(this.get(worker.id)!, this.usesOf(worker)), this.timesChecked(worker) === UNCHECKED && NOT_CHECKED].filter(Boolean).join(' ') });
+    if (!this.handsOn(worker)) this.set(worker.id, { basis: this.makesOne(worker.can) ? '' : [this.onlyAsks(worker) ? FROM_CODE : describeBasis(this.get(worker.id)!, this.usesOf(worker)), this.timesChecked(worker) === UNCHECKED && NOT_CHECKED].filter(Boolean).join(' ') });
     const finished = { ...this.get(worker.id)!, summary: text };
     for (const capability of this.having(worker)) {
       const ask = await capability.whenDone?.(finished, signal);
@@ -2107,6 +2128,7 @@ export class Workers {
   /** What answers one easy question is short and written for them, so a shorter version of it only adds a chance to go wrong. */
   private isItsOwnSummary(worker: Worker): boolean {
     const [part, another] = worker.parts;
+    if (part && !another && this.makesOne(worker.can)) return part.text !== '' && lengthRead(part.text) <= LONGEST_ANSWER && !this.isCall(worker, part.text);
     if (!part || another || worker.summary || lengthRead(part.text) > (this.asksWeb(worker) ? LONGEST_FROM_WEB : LONGEST_ANSWER) || this.unmade(worker).length > 0 || this.isCall(worker, part.text)) return false;
     return this.isShortWork(worker);
   }
@@ -2192,6 +2214,7 @@ export class Workers {
     this.store.saveSetting(WAITED + id, null);
     this.store.saveSetting(FILES + id, null);
     this.store.saveSetting(REPAIRS + id, null);
+    if (state === 'stopped') this.store.saveSetting(CARDS + id, null);
     this.set(id, { state, error, asks: null, replies: '[]', approval: null, doing: '', ended: Date.now(), ...said });
     abort?.abort();
     const worker = this.get(id)!;
@@ -2217,6 +2240,7 @@ export class Workers {
 
   /** A worker speaks in the main conversation only when it has a result, a question or a failure. */
   private post(worker: Worker, text: string): void {
+    const cards = this.cardsOf(worker.id);
     const message = this.store.post({
       place: MAIN,
       author: 'chat',
@@ -2224,7 +2248,9 @@ export class Workers {
       subject: worker.title,
       worker: worker.id,
       ...(worker.modelName ? { model: worker.modelName } : {}),
+      cards,
     });
+    this.store.saveSetting(CARDS + worker.id, null);
     this.announce({ type: 'message', message, news: true });
   }
 
@@ -2357,6 +2383,18 @@ export class Workers {
 
   private linking(id: string): (links: string[]) => void {
     return (links) => links.forEach((link) => this.opened(id, link));
+  }
+
+  private cardsOf(id: string): Card[] {
+    return JSON.parse(this.store.setting(CARDS + id) ?? '[]') as Card[];
+  }
+
+  /** Kept until there is a message to show it with, so a restart in between doesn't lose it. */
+  private showing(id: string): (card: Card) => void {
+    return (given) => {
+      const card = asCard(given);
+      if (card) this.store.saveSetting(CARDS + id, JSON.stringify(withCard(this.cardsOf(id), card)));
+    };
   }
 
   private onlyOpened(worker: Worker, text: string): string {

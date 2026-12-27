@@ -100,6 +100,8 @@ function asMessage(unsent: NotSent['message'], files: FileInfo[]): Message {
     answers: unsent.answers ?? null,
     noted: [],
     files,
+    cards: [],
+    inFront: unsent.inFront ?? null,
   };
 }
 

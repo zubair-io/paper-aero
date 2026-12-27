@@ -10,6 +10,17 @@ export interface FileInfo {
   pages: number | null;
 }
 
+/** Something live in an answer. The app around the conversation draws the kinds it knows, and the words show for the rest. */
+export interface Card {
+  kind: string;
+  id: string;
+  title: string;
+  words: string;
+}
+
+/** What is open next to the conversation. */
+export type InFront = Pick<Card, 'kind' | 'id' | 'title'>;
+
 export interface Message {
   id: string;
   ord: number;
@@ -30,6 +41,9 @@ export interface Message {
   answers: string | null;
   files: FileInfo[];
   noted: string[];
+  cards: Card[];
+  /** What you had open when you wrote this. */
+  inFront: InFront | null;
 }
 
 export interface Part {

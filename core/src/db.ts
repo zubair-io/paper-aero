@@ -321,6 +321,11 @@ const MIGRATIONS = [
   );
   ALTER TABLE plugins ADD COLUMN version INTEGER;
   `,
+  // Something live that goes with a message, and what they had open when they wrote one.
+  `
+  ALTER TABLE messages ADD COLUMN cards TEXT;
+  ALTER TABLE messages ADD COLUMN in_front TEXT;
+  `,
 ];
 
 export function openDatabase(path: string): Database {

@@ -1,3 +1,5 @@
+import type { InFront } from './types';
+
 /** What this device holds until the server has it. */
 export interface Unsent {
   id: string;
@@ -8,6 +10,8 @@ export interface Unsent {
   tz: string;
   /** The question from Chat that this answers. */
   answers?: string;
+  /** What was open next to the conversation. */
+  inFront?: InFront;
   /** Heard, not typed. A misheard yes must never answer an approval. */
   spoken?: boolean;
   /** The answer this one spoke over, and how much of it had been read out. */

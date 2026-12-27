@@ -16,9 +16,9 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { MAIN } from '../core/types';
+import { MAIN, type InFront } from '../core/types';
 import { Conversation } from '../core/conversation';
-import { inPhoneApp, Places } from '../core/host';
+import { Beside, inPhoneApp, Places } from '../core/host';
 import { Looking } from '../core/looking';
 import { Answer } from './answer';
 import { Composer } from './composer';
@@ -35,6 +35,7 @@ import { PhotoView } from '../pages/photo';
 import { PluginsPage } from '../pages/plugins';
 import { Search } from '../pages/search';
 import { Tasks } from '../pages/tasks';
+import { Thing } from '../pages/thing';
 import { Work } from '../pages/work';
 import { TalkLine } from '../voice/talk-line';
 import { Talking } from '../voice/talking';
@@ -64,6 +65,7 @@ const PAGES: Readonly<Record<string, string>> = {
   search: 'Search',
   document: 'Document',
   photo: 'Photo',
+  open: 'Open',
 };
 
 /** The whole of Paper Aero's screens. It shows whatever the address below `Host.at` says. */
@@ -88,6 +90,7 @@ const PAGES: Readonly<Record<string, string>> = {
     Spoken,
     TalkLine,
     Tasks,
+    Thing,
     Work,
   ],
   templateUrl: './chat-page.html',
@@ -101,6 +104,8 @@ const PAGES: Readonly<Record<string, string>> = {
     '[class.full]': 'full()',
     '[class.carrying]': 'isCarrying()',
     '[class.minding]': 'minding()',
+    '[class.asking]': 'asking()',
+    '[style.--foot.px]': 'asking() && !beside() ? foot() : null',
     '[attr.role]': "places.host.at === '/' ? 'main' : null",
   },
 })
@@ -112,6 +117,7 @@ export class PaperAero {
   private readonly injector = inject(Injector);
   protected readonly conversation = inject(Conversation);
   private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
+  private readonly footer = viewChild.required<ElementRef<HTMLElement>>('footer');
   private readonly composer = viewChild.required(Composer);
   /** The name of the page on top of the conversation, for an app that shows where you are. */
   readonly opened = output<string | null>();
@@ -169,9 +175,28 @@ export class PaperAero {
     return Object.hasOwn(PAGES, page) ? page : null;
   });
   private readonly width = signal(0);
+  protected readonly foot = signal(0);
+  /** A live thing is open, and what is typed is most likely about that, so the box stays with it. */
+  protected readonly asking = computed(() => this.overlay() === 'open');
+  protected readonly inFront = computed((): InFront | null => {
+    const { id: kind, which: id } = this.places.here();
+    return this.asking() && kind && id ? { kind, id, title: this.thing.title() ?? kind } : null;
+  });
+  private readonly askedFrom = signal(Number.MAX_SAFE_INTEGER);
+  /** What came back on something said here, while the thing covers the conversation. */
+  protected readonly lastWord = computed(() => {
+    if (!this.asking() || this.beside()) return null;
+    const messages = this.conversation.messages();
+    const asked = messages.filter(({ author }) => author === 'me').at(-1);
+    if (!asked || asked.ord < this.askedFrom()) return null;
+    const answer = messages
+      .filter(({ author, ord, text }) => author === 'chat' && ord > asked.ord && text)
+      .at(-1);
+    return answer?.text ?? asked.error ?? 'Reading that…';
+  });
   /** These two set how wide the conversation is, so a page that covers it for a while doesn't move it. */
   protected readonly hasRoomBeside = computed(
-    () => this.overlay() === 'work' && this.width() >= ROOM_FOR_TWO,
+    () => (this.overlay() === 'work' || this.asking()) && this.width() >= ROOM_FOR_TWO,
   );
   protected readonly hasRoomAlong = computed(() => this.overlay() === 'mind' && this.width() >= ROOM_FOR_TWO);
   protected readonly beside = computed(() => this.hasRoomBeside() && !this.full());
@@ -181,10 +206,12 @@ export class PaperAero {
   protected readonly minding = computed(
     () => this.overlay() === 'mind' && !this.hasRoomAlong() && !this.full(),
   );
+  private readonly thing = inject(Beside);
   protected readonly talking = inject(Talking);
   /** A talk goes on under the pages that cover its box. */
   protected readonly isCarrying = computed(
-    () => this.talking.isOn() && this.overlay() !== null && !this.minding() && !this.along(),
+    () =>
+      this.talking.isOn() && this.overlay() !== null && !this.minding() && !this.along() && !this.asking(),
   );
   protected readonly showsConversation = computed(
     () => this.overlay() === null || this.beside() || this.along(),
@@ -200,6 +227,7 @@ export class PaperAero {
   private readonly showing = computed(() => {
     const page = this.overlay();
     if (!page) return null;
+    if (page === 'open') return this.thing.title();
     const { id } = this.places.here();
     const worker = page === 'work' && this.conversation.workers().find((each) => each.id === id);
     return worker ? worker.title : PAGES[page]!;
@@ -224,6 +252,10 @@ export class PaperAero {
       });
       heights.observe(scroller);
       destroyed.onDestroy(() => heights.disconnect());
+      const { nativeElement: footer } = this.footer();
+      const feet = new ResizeObserver(() => this.foot.set(footer.offsetHeight));
+      feet.observe(footer);
+      destroyed.onDestroy(() => feet.disconnect());
     });
     effect(() => this.opened.emit(this.showing()));
     afterRenderEffect(() => {
@@ -301,6 +333,7 @@ export class PaperAero {
 
   protected said(): void {
     this.atEnd.set(true);
+    if (this.asking()) return this.askedFrom.set((this.conversation.messages().at(-1)?.ord ?? 0) + 1);
     if (this.at() || (this.overlay() && !this.along())) void this.router.navigate(this.places.to());
   }
 

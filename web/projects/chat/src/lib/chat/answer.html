@@ -17,6 +17,9 @@
 @if (parts().rest) {
   <aero-markdown class="rest" [text]="parts().rest" />
 }
+@for (card of line().message.cards; track card.kind + '/' + card.id) {
+  <aero-live-card [card]="card" />
+}
 @if (line().work.length && line().message.state !== 'writing') {
   @if (line().message.worker) {
     @for (worker of line().work; track worker.id) {

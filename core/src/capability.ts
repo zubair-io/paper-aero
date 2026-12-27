@@ -1,3 +1,4 @@
+import type { Card } from './card.ts';
 import type { Checked } from './check.ts';
 import type { FileNow, Files } from './step-files.ts';
 import type { Tool } from './model.ts';
@@ -41,6 +42,11 @@ export interface Capability {
   filesNow?(worker: Worker, paths: string[], room: number): Promise<FileNow[]>;
   /** Runs the project's own check on what the worker made, by this program and not by the model. Null when there is nothing to check. */
   check?(worker: Worker, signal: AbortSignal): Promise<Checked | null>;
+  /**
+   * What its `acts` make or change is one thing in the person's own app, which they see at once and can take back. So
+   * it's one step of work however much they wrote about it, and nobody is told that they'll be asked first.
+   */
+  makesOne?: boolean;
   /** What that is, for the status line. Left out, it's the project's own check. */
   checking?: string;
   /** What it makes is a plug-in, which is one step of work, and done with nothing else at hand that is private or a project. */
@@ -146,6 +152,8 @@ export interface Use {
   approved?: boolean;
   /** The answer is wanted in one go, so a search opens the likeliest few pages instead of one. */
   atOnce?: boolean;
+  /** Puts something live in the message that tells what came of this work. */
+  shows?: (card: Card) => void;
   /** Told about links that came up, so the worker may show them. */
   linked?: (links: string[]) => void;
   /**

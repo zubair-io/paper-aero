@@ -10,6 +10,7 @@ import {
   MAIN,
   type Draft,
   type FileInfo,
+  type InFront,
   type Message,
   type Unanswered,
   type Update,
@@ -129,7 +130,12 @@ export class Conversation {
     text: string,
     files: FileInfo[],
     place = MAIN,
-    { spoken = false, heard, answers }: { spoken?: boolean; heard?: Unsent['heard']; answers?: string } = {},
+    {
+      spoken = false,
+      heard,
+      answers,
+      inFront,
+    }: { spoken?: boolean; heard?: Unsent['heard']; answers?: string; inFront?: InFront | null } = {},
   ): Promise<string> {
     const message: Unsent = {
       id: crypto.randomUUID(),
@@ -141,6 +147,7 @@ export class Conversation {
       ...(spoken ? { spoken } : {}),
       ...(heard ? { heard } : {}),
       ...(answers ? { answers } : {}),
+      ...(inFront ? { inFront } : {}),
     };
     await keep.message(message);
     this.unsent.update((list) => [...list, { message, files, problem: null }]);
@@ -297,7 +304,7 @@ export class Conversation {
   private async send({ message }: NotSent): Promise<'sent' | 'later' | { problem: string }> {
     try {
       for (const id of message.files) await this.upload(id);
-      const { id, place = MAIN, text, files, tz, spoken, heard, answers } = message;
+      const { id, place = MAIN, text, files, tz, spoken, heard, answers, inFront } = message;
       const body = {
         id,
         place,
@@ -307,6 +314,7 @@ export class Conversation {
         ...(spoken ? { spoken } : {}),
         ...(heard ? { heard } : {}),
         ...(answers ? { answers } : {}),
+        ...(inFront ? { inFront } : {}),
       };
       this.put([await firstValueFrom(this.http.post<Message>(this.places.api('/messages'), body))]);
       if (answers) this.settled(answers);

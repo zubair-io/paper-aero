@@ -83,7 +83,7 @@
       }
     </div>
   </section>
-  <footer [inert]="overlay() !== null && !minding() && !along()">
+  <footer #footer [inert]="overlay() !== null && !minding() && !along() && !asking()">
     @if (!atEnd()) {
       <button type="button" class="latest" (click)="toEnd()">Latest</button>
     }
@@ -114,7 +114,17 @@
         }
       </ul>
     }
-    <aero-composer placeholder="Message Paper Aero" (said)="said()" (resized)="resized()" />
+    @if (lastWord(); as words) {
+      <a class="word" [routerLink]="places.to()"
+        ><span role="status">{{ words }}</span></a
+      >
+    }
+    <aero-composer
+      [placeholder]="inFront() ? 'Ask for a change' : 'Message Paper Aero'"
+      [inFront]="inFront()"
+      (said)="said()"
+      (resized)="resized()"
+    />
   </footer>
 </div>
 @let here = places.here();
@@ -174,6 +184,13 @@
   @case ('document') {
     @defer (on immediate) {
       <aero-document [id]="here.id" />
+    }
+  }
+  @case ('open') {
+    @defer (on immediate) {
+      @for (id of [here.which]; track id) {
+        <aero-thing [kind]="here.id" [id]="id" />
+      }
     }
   }
   @case ('photo') {
