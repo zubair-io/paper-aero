@@ -1,0 +1,19 @@
+@for (row of rows(); track $index) {
+  <div class="row" [style.width.%]="row.width">
+    @for (each of row.photos; track each.photo.id) {
+      <a
+        [routerLink]="places.to('picture', each.photo.id)"
+        [queryParams]="query()"
+        [style.flex-grow]="each.ratio"
+        [style.aspect-ratio]="each.ratio"
+        [attr.aria-label]="describe(each.photo)"
+      >
+        @defer (on viewport) {
+          <aero-picture class="fill" [id]="each.photo.id" size="small" />
+        } @placeholder {
+          <i></i>
+        }
+      </a>
+    }
+  </div>
+}

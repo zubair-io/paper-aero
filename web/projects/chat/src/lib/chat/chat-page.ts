@@ -18,7 +18,7 @@ import {
 import { Router, RouterLink } from '@angular/router';
 import { MAIN } from '../core/types';
 import { Conversation } from '../core/conversation';
-import { inPhoneApp, Places } from '../core/host';
+import { type Here, inPhoneApp, Places } from '../core/host';
 import { Looking } from '../core/looking';
 import { Answer } from './answer';
 import { Composer } from './composer';
@@ -32,8 +32,10 @@ import { ModelsPage } from '../pages/models';
 import { Notes } from '../pages/notes';
 import { NotificationsPage } from '../pages/notifications';
 import { PhotoView } from '../pages/photo';
+import { PhotosPage } from '../pages/photos';
 import { PluginsPage } from '../pages/plugins';
 import { Search } from '../pages/search';
+import { ShownPhoto } from '../pages/shown-photo';
 import { Tasks } from '../pages/tasks';
 import { Work } from '../pages/work';
 import { TalkLine } from '../voice/talk-line';
@@ -64,7 +66,12 @@ const PAGES: Readonly<Record<string, string>> = {
   search: 'Search',
   document: 'Document',
   photo: 'Photo',
+  photos: 'Photos',
+  picture: 'Photo',
 };
+
+/** Pages that stay as they are while you look at one of their photos. */
+const UNDER_A_PHOTO = new Set(['photos', 'work']);
 
 /** The whole of Paper Aero's screens. It shows whatever the address below `Host.at` says. */
 @Component({
@@ -80,11 +87,13 @@ const PAGES: Readonly<Record<string, string>> = {
     ModelsPage,
     Notes,
     NotificationsPage,
+    PhotosPage,
     PhotoView,
     PluginsPage,
     RouterLink,
     Said,
     Search,
+    ShownPhoto,
     Spoken,
     TalkLine,
     Tasks,
@@ -168,12 +177,22 @@ export class PaperAero {
     const { page } = this.places.here();
     return Object.hasOwn(PAGES, page) ? page : null;
   });
+  protected readonly isLooking = computed(() => this.overlay() === 'picture');
+  /** The page a photo was opened from stays where it is under the photo. */
+  protected readonly under = computed((): Here | null => {
+    const here = this.places.here();
+    if (!this.isLooking()) return this.overlay() ? here : null;
+    const [page = '', id = ''] = (here.query['from'] ?? '').split('/');
+    return UNDER_A_PHOTO.has(page) ? { page, id, query: {} } : null;
+  });
   private readonly width = signal(0);
   /** These two set how wide the conversation is, so a page that covers it for a while doesn't move it. */
   protected readonly hasRoomBeside = computed(
-    () => this.overlay() === 'work' && this.width() >= ROOM_FOR_TWO,
+    () => this.under()?.page === 'work' && this.width() >= ROOM_FOR_TWO,
   );
-  protected readonly hasRoomAlong = computed(() => this.overlay() === 'mind' && this.width() >= ROOM_FOR_TWO);
+  protected readonly hasRoomAlong = computed(
+    () => ['mind', 'photos'].includes(this.under()?.page ?? '') && this.width() >= ROOM_FOR_TWO,
+  );
   protected readonly beside = computed(() => this.hasRoomBeside() && !this.full());
   /** The panel next to the conversation, which you can go on using. */
   protected readonly along = computed(() => this.hasRoomAlong() && !this.full());
@@ -184,10 +203,12 @@ export class PaperAero {
   protected readonly talking = inject(Talking);
   /** A talk goes on under the pages that cover its box. */
   protected readonly isCarrying = computed(
-    () => this.talking.isOn() && this.overlay() !== null && !this.minding() && !this.along(),
+    () =>
+      this.talking.isOn() &&
+      (this.isLooking() || (this.overlay() !== null && !this.minding() && !this.along())),
   );
   protected readonly showsConversation = computed(
-    () => this.overlay() === null || this.beside() || this.along(),
+    () => !this.isLooking() && (this.overlay() === null || this.beside() || this.along()),
   );
   /** The conversations that can be read right now. */
   private readonly inView = computed(
@@ -207,6 +228,7 @@ export class PaperAero {
   private loading = false;
   /** Of the conversation, when it was last scrolled into place. */
   private height = 0;
+  private placed = 0;
 
   constructor() {
     this.conversation.start();
@@ -223,6 +245,7 @@ export class PaperAero {
         this.resized();
       });
       heights.observe(scroller);
+      heights.observe(scroller.querySelector('.column')!);
       destroyed.onDestroy(() => heights.disconnect());
     });
     effect(() => this.opened.emit(this.showing()));
@@ -271,7 +294,9 @@ export class PaperAero {
   }
 
   protected toEnd(): void {
-    this.scroller().nativeElement.scrollTop = this.restingPlace();
+    const { nativeElement: el } = this.scroller();
+    el.scrollTop = this.restingPlace();
+    this.placed = el.scrollTop;
     this.atEnd.set(true);
   }
 
@@ -291,6 +316,8 @@ export class PaperAero {
     const { nativeElement: el } = this.scroller();
     // It moved because its room changed, and not because someone scrolled.
     if (el.clientHeight !== this.height) return;
+    // Nor when it's where it was put, and what was said got longer since.
+    if (this.atEnd() && Math.abs(el.scrollTop - this.placed) < 1) return;
     this.atEnd.set(Math.abs(this.restingPlace() - el.scrollTop) < NEAR_END);
     if (el.scrollTop < NEAR_START && this.conversation.more()) void this.loadEarlier();
   }

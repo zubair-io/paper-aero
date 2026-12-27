@@ -2,6 +2,7 @@ import type { Ask, Capability, Use } from './capability.ts';
 import { asksForWork, wantsReply } from './follow.ts';
 import { faultOf, isNamedIn, recordOf } from './check.ts';
 import { privateTools, useTool } from './context.ts';
+import { asksToSee, Pictures, SHOW_PHOTOS, showPhotos } from './pictures.ts';
 import type { Choice, Desk } from './desk.ts';
 import { describeFiles, namesOf, pathIn, pathsIn, showFiles, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
 import { asList, asQuestion, asText, fillIn, findObject, fingerprint, readArguments, type Fields } from './form.ts';
@@ -144,6 +145,9 @@ const ORDERS = /\b(add|assign|book|cancel|change|close|comment|create|delete|edi
 const ORDERS_TOO = /\b(brighten|close|dim|lock|lower|make|note|open|pause|play|raise|run|start|stop|unlock|warm|write)\b/i;
 const NOT_DONE_YET =
   '(Not from them: you haven’t changed anything in this part. If they asked for it, that is decided, so make the call now. Where it needs their yes, they are shown it first. If it is done already, or something is missing that only they can say, write that instead.)';
+const NONE_SHOWN =
+  '(Not from them: they asked to see photos, and none is shown yet. Call show_photos now with the ids of the photos that fit, then write your answer again. If none of them fits, only write your answer again.)';
+const idsIn = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).flatMap((id) => (typeof id === 'string' || typeof id === 'number' ? String(id).split(/[\s,]+/) : []));
 export const readingFor = (title: string): string => `Read up: ${title}`.slice(0, 80);
 const KEPT_IN =
   'You see something private, so you can’t use the web in this work. That is on purpose, and nothing is broken. If the task has something to look up on the web, do the rest, and say in one sentence that the web part is separate and waits for their OK. Never say that the web is missing or not available.';
@@ -461,6 +465,7 @@ export class Workers {
     private readonly others: OtherHarness[] = [],
     private readonly levels = new Levels(store.db),
     private readonly confirms = false,
+    private readonly pictures = new Pictures(store.db),
   ) {
     desk.onWait = (signal) => this.waitsFor(signal);
   }
@@ -1069,7 +1074,7 @@ export class Workers {
 
   private toolsOf(worker: Worker): Tool[] {
     const given = this.having(worker);
-    return [...(given.some(({ readsOutside }) => readsOutside) ? [] : privateTools), ...given.flatMap(({ tools }) => tools), ASK_PERSON];
+    return [...(given.some(({ readsOutside }) => readsOutside) ? [] : privateTools), ...given.flatMap(({ tools }) => tools), ...(given.some(({ picture }) => picture) ? [showPhotos] : []), ASK_PERSON];
   }
 
   /** The characters left for this step once it was told everything else, at the size its model has right now. */
@@ -1624,6 +1629,7 @@ export class Workers {
     this.live.set(key, already);
     this.set(worker.id, { state: 'working', doing });
 
+    if (!held && !already) this.pictures.clear(worker.id, position);
     const given = this.having(worker);
     const shop = this.filesOf(worker);
     let text = already;
@@ -1684,6 +1690,7 @@ export class Workers {
         return true;
       }
       if (!text.trim()) throw new ModelError('The model stopped answering.', true);
+      this.pictures.pickNamed(worker.id, position, text);
       const nothing = handsOn && !outcome.made && !text.startsWith(UNFINISHED);
       const checked = nothing ? null : await this.checkedBy(worker, given, position, doing, signal);
       const title = checked?.fault ? part.title : titleNow(text, part.title);
@@ -1825,6 +1832,7 @@ export class Workers {
     let withoutTools = false;
     const howInWords = web.flatMap(({ inWords }) => inWords ?? []).join('\n\n');
     let recording = false;
+    let toldToShow = false;
     let acted = !!held || part.text !== '';
     let spoken = '';
     let squeezed = 0;
@@ -1930,7 +1938,7 @@ export class Workers {
         made = true;
         for (const { capability, tool, input } of inWords) {
           this.set(worker.id, { doing: `${doing}. ${capability.doing(input)}` });
-          did.push(await capability.use(tool, input, { worker, signal, opened, linked: this.linking(worker.id) }));
+          did.push(await capability.use(tool, input, { worker, signal, opened, linked: this.linking(worker.id), ...this.picturing(worker.id, capability) }));
         }
         turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `${did.join('\n')}${await changedBeside(inWords.map(({ input }) => input))}\n\nGo on with this step.` });
         this.set(worker.id, { doing });
@@ -1978,6 +1986,16 @@ export class Workers {
         turns.push({ role: 'assistant', content: raw }, { role: 'user', content: NOT_SEARCHED });
         continue;
       }
+      // It found photos they asked to see and showed none, so they would only read about them.
+      if (!reply.toolCalls.length && !handsOn && !toldToShow && round < most && asksToSee(theirPart(worker.task)) && this.pictures.hasAny(worker.id) && !this.pictures.isShown(worker.id, position)) {
+        this.pictures.pickNamed(worker.id, position, raw);
+        if (!this.pictures.isShown(worker.id, position)) {
+          toldToShow = true;
+          words.backTo(already);
+          turns.push({ role: 'assistant', content: raw }, { role: 'user', content: NONE_SHOWN });
+          continue;
+        }
+      }
       if (!reply.toolCalls.length && writesBack) {
         const read = turns.flatMap(({ role, content }) => (role === 'tool' ? [asText(content)] : [])).join('\n');
         const text = onlyOwnQuotes(words.text, read);
@@ -2018,7 +2036,9 @@ export class Workers {
         if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(readArguments(call))}` });
         if (!capability && !outside) this.store.saveSetting(READ_PRIVATE + worker.id, 'yes');
         const content = capability
-          ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened, atOnce, linked: this.linking(worker.id) })
+          ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened, atOnce, linked: this.linking(worker.id), ...this.picturing(worker.id, capability) })
+          : call.function.name === SHOW_PHOTOS
+            ? this.pictures.pick(worker.id, position, idsIn(readArguments(call)['ids']))
           : outside
             ? 'You can’t use that here.'
             : useTool(this.store, call, null);
@@ -2118,7 +2138,7 @@ export class Workers {
 
   /** A model without tools sometimes writes the call it would have made. That is no report. */
   private isCall(worker: Worker, text: string): boolean {
-    const names = [...this.having(worker).flatMap(({ tools }) => tools), ...privateTools, ASK_PERSON].map((tool) => tool.function.name);
+    const names = [...this.having(worker).flatMap(({ tools }) => tools), ...privateTools, showPhotos, ASK_PERSON].map((tool) => tool.function.name);
     return looksLikeCall(text, names);
   }
 
@@ -2196,7 +2216,7 @@ export class Workers {
     abort?.abort();
     const worker = this.get(id)!;
     if (state === 'done' && says !== worker.summary) this.post(worker, says!);
-    else if (state === 'done' && basis === undefined) this.post(worker, worker.summary!);
+    else if (state === 'done' && basis === undefined) this.post(worker, worker.summary!, this.pictures.shown(id));
     if (state === 'failed') this.post(worker, [`I had to stop. ${error}`, whatIsKept(worker), this.whatWaits(worker)].filter(Boolean).join(' '));
     if (state === 'done') this.handOn(worker);
   }
@@ -2216,13 +2236,14 @@ export class Workers {
   }
 
   /** A worker speaks in the main conversation only when it has a result, a question or a failure. */
-  private post(worker: Worker, text: string): void {
+  private post(worker: Worker, text: string, pictures: string[] = []): void {
     const message = this.store.post({
       place: MAIN,
       author: 'chat',
       text,
       subject: worker.title,
       worker: worker.id,
+      pictures,
       ...(worker.modelName ? { model: worker.modelName } : {}),
     });
     this.announce({ type: 'message', message, news: true });
@@ -2355,6 +2376,10 @@ export class Workers {
     if (!pages.includes(link)) this.db.query('UPDATE workers SET pages = ? WHERE id = ?').run(JSON.stringify([...pages, link]), id);
   }
 
+  private picturing(id: string, { name, picture }: Capability): Pick<Use, 'pictured'> {
+    return picture ? { pictured: (photos) => this.pictures.found(id, name, photos) } : {};
+  }
+
   private linking(id: string): (links: string[]) => void {
     return (links) => links.forEach((link) => this.opened(id, link));
   }
@@ -2373,6 +2398,7 @@ export class Workers {
   private savePlan(id: string, parts: Part[]): void {
     this.db.transaction(() => {
       this.db.query('DELETE FROM parts WHERE worker = ?').run(id);
+      this.pictures.clearFrom(id, parts.length);
       parts.forEach((part, i) =>
         this.db
           .query('INSERT INTO parts (worker, position, title, text, state, fault) VALUES (?, ?, ?, ?, ?, ?)')

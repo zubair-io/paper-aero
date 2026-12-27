@@ -1,0 +1,35 @@
+:host {
+  display: block;
+  margin-top: 20px;
+}
+.one {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  background: var(--yours);
+}
+i,
+aero-picture {
+  display: block;
+  height: 100%;
+}
+.all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  margin-top: 8px;
+  color: var(--transit-ink-1);
+  font: var(--transit-label-font);
+  text-decoration: none;
+
+  svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+}

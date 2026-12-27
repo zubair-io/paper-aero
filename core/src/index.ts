@@ -9,6 +9,7 @@ export { fenced, web, type WebOptions } from './web.ts';
 export { nameHere } from './here.ts';
 export { lend, offeredFrom, type LendOptions } from './lend.ts';
 export { openHome, type Home, type HomeOptions } from './home.ts';
+export type { Found, PictureSize } from './pictures.ts';
 export type { ProgramOptions } from './program.ts';
 export { FolderProblem, Folders, RECORDS, remoteFor, type Look, type Repository } from './folders.ts';
 export { projectAt, type Project } from './project.ts';

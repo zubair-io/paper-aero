@@ -204,7 +204,8 @@ footer {
   .chat {
     width: calc(100% - var(--side));
   }
-  aero-mind-panel:not(.full) {
+  aero-mind-panel:not(.full),
+  aero-photos:not(.full) {
     left: auto;
     width: var(--side);
   }

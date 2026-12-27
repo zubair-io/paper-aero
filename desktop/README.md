@@ -14,6 +14,7 @@ What it does today:
 - The draft is shared with your other devices, both ways.
 - Answers a worker's question with its short replies, and a worker's request for a yes with the same card as the web: yes, no, and exactly what would happen.
 - Opens a worker's own page from its title: how it is going, what it was asked, what it wrote as it is written, and a conversation with that worker. In a window at least 1100 px wide the page stands next to the conversation.
+- Shows the photos an answer found under its words. All of them open on a page of their own, next to the conversation in a wide window, and one opens large, with the arrow keys for the others.
 - Fetches earlier messages as you scroll up (or press Page Up), and goes to one message when another page asks for it.
 - Stops or tries again what you asked.
 - Notes: what is kept from the conversation, which you can correct or forget.

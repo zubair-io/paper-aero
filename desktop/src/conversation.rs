@@ -1,6 +1,6 @@
 //! The main conversation as this app holds it, kept in step with the home's updates.
 use crate::home::{
-    Author, Client, Draft, Earlier, MAIN, Message, MessageState, Opened, Update, Worker,
+    Author, Client, Draft, Earlier, MAIN, Message, MessageState, Opened, Picture, Update, Worker,
     WorkerState,
 };
 use gpui::{Context, Task};
@@ -96,6 +96,20 @@ impl Conversation {
 
     pub fn worker(&self, id: &str) -> Option<&Worker> {
         self.workers.iter().find(|w| w.id == id)
+    }
+
+    /// The photos under one message.
+    pub fn pictures(&self, message: &str) -> Vec<Picture> {
+        let found = self.messages.iter().find(|m| m.id == message);
+        found.map(|m| m.pictures.clone()).unwrap_or_default()
+    }
+
+    /// A worker's result, when it has photos under it.
+    pub fn result_with_pictures(&self, worker: &str) -> Option<&Message> {
+        self.messages
+            .iter()
+            .rfind(|m| m.worker.as_deref() == Some(worker))
+            .filter(|m| !m.pictures.is_empty())
     }
 
     pub fn draft(&self, place: &str) -> Option<&Draft> {
@@ -655,6 +669,7 @@ mod tests {
             error: None,
             worker: None,
             files: Vec::new(),
+            pictures: Vec::new(),
         }
     }
 

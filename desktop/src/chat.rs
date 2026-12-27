@@ -2,7 +2,7 @@
 use crate::access::Access;
 use crate::composer::{Composer, Sent};
 use crate::conversation::{Conversation, Line, News, Taken, describe};
-use crate::exchange::{COLUMN, Draw, Exchange, Redrawn, in_column, is_about};
+use crate::exchange::{COLUMN, Draw, Exchange, Redrawn, column_in, in_column, is_about};
 use crate::home::{self, Author, Client, Event, MAIN, Resync, Worker, WorkerState};
 use crate::homes::Home;
 use crate::lending::{Lending, Program};
@@ -25,6 +25,35 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 actions!(chat, [PageUp, PageDown]);
+
+fn has_room(window: &Window) -> bool {
+    window.viewport_size().width >= px(ROOM_FOR_TWO)
+}
+
+/// How wide the conversation is next to a worker.
+fn side(window: &Window) -> Pixels {
+    (window.viewport_size().width * 0.34).clamp(px(340.0), px(440.0))
+}
+
+/// How wide a worker's page is.
+pub fn beside_chat(window: &Window) -> Pixels {
+    let all = window.viewport_size().width;
+    if has_room(window) {
+        all - side(window)
+    } else {
+        all
+    }
+}
+
+/// How wide the page with an answer's photos is.
+pub fn photos_beside(window: &Window) -> Pixels {
+    let all = window.viewport_size().width;
+    if has_room(window) {
+        (all * 0.34).clamp(px(380.0), px(480.0))
+    } else {
+        all
+    }
+}
 
 /// Closer to the end than this counts as being there.
 const NEAR_END: f32 = 120.0;
@@ -68,6 +97,10 @@ pub struct Chat {
     pub home: Home,
     conversation: Entity<Conversation>,
     page: Option<OpenPage>,
+    /// A photo over all of it.
+    photo: Option<OpenPage>,
+    /// How wide a line of the conversation is.
+    width: f32,
     lines: Vec<Line>,
     list: ListState,
     status: Status,
@@ -115,7 +148,7 @@ impl Chat {
     ) -> Self {
         let conversation = cx.new(|_| Conversation::default());
         let client = Client::new(access.clone());
-        let exchange = cx.new(|_| Exchange::new(client.clone(), conversation.clone()));
+        let exchange = cx.new(|cx| Exchange::new(client.clone(), conversation.clone(), cx));
         let composer = cx.new(|cx| Composer::new(&exchange, MAIN.into(), "Message Paper Aero", cx));
         // On a phone that would bring up the keyboard over the conversation.
         if !cfg!(target_os = "ios") {
@@ -153,6 +186,8 @@ impl Chat {
             home,
             conversation,
             page: None,
+            photo: None,
+            width: COLUMN,
             lines: Vec::new(),
             list,
             status: Status::Connecting,
@@ -339,12 +374,21 @@ impl Chat {
 
     pub fn go(&mut self, go: Go, window: &mut Window, cx: &mut Context<Self>) {
         match go {
+            Go::Close if self.photo.is_some() => {
+                self.photo = None;
+                self.take_keyboard(window, cx);
+                cx.notify();
+            }
             Go::Close => self.close(window, cx),
             Go::Message { place, ord } if place == MAIN => {
                 self.close(window, cx);
                 self.show(ord, window, cx);
             }
             Go::Message { place, ord } => self.open(Page::Work(place), Some(ord), window, cx),
+            Go::Page(page @ Page::Photo { .. }) => {
+                self.photo = Some(self.make(page, None, window, cx));
+                cx.notify();
+            }
             Go::Page(page) => {
                 let there = self.page.as_ref().is_some_and(|open| open.page == page);
                 if !there {
@@ -356,7 +400,7 @@ impl Chat {
 
     /// Puts the keyboard where it was: in the page that is open, or in the box.
     pub fn take_keyboard(&self, window: &mut Window, cx: &mut App) {
-        let focus = match &self.page {
+        let focus = match self.photo.as_ref().or(self.page.as_ref()) {
             Some(page) => page.focus.clone(),
             None if cfg!(target_os = "ios") => return window.blur(cx),
             None => self.composer.read(cx).focus_handle(cx),
@@ -373,7 +417,18 @@ impl Chat {
     fn open(&mut self, page: Page, at: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
         // The old page goes first, so its box has saved its draft when the new one reads it.
         self.page = None;
-        self.page = Some(pages::open(
+        self.page = Some(self.make(page, at, window, cx));
+        cx.notify();
+    }
+
+    fn make(
+        &self,
+        page: Page,
+        at: Option<i64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> OpenPage {
+        pages::open(
             page,
             at,
             self.exchange.clone(),
@@ -381,8 +436,7 @@ impl Chat {
             self.picker.read(cx).models.clone(),
             window,
             cx,
-        ));
-        cx.notify();
+        )
     }
 
     /// Whether the conversation stays next to the page that is open.
@@ -391,7 +445,16 @@ impl Chat {
             .page
             .as_ref()
             .is_some_and(|open| matches!(open.page, Page::Work(_)));
-        work && window.viewport_size().width >= px(ROOM_FOR_TWO)
+        work && has_room(window)
+    }
+
+    /// Whether an answer's photos stand next to the conversation, which goes on as it was.
+    fn along(&self, window: &Window) -> bool {
+        let photos = self
+            .page
+            .as_ref()
+            .is_some_and(|open| matches!(open.page, Page::Photos(_)));
+        photos && has_room(window)
     }
 
     fn render_nav(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -555,7 +618,7 @@ impl Chat {
         let Some(line) = self.lines.get(index) else {
             return div().into_any_element();
         };
-        let draw = Draw::new(&self.exchange, !beside, cx);
+        let draw = Draw::new(&self.exchange, !beside, self.width, cx);
         let body = match line.message.author {
             Author::Me => draw.said(line),
             Author::Chat | Author::Main => draw.answer(line),
@@ -788,7 +851,16 @@ impl Chat {
 impl Render for Chat {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let beside = self.beside(window);
-        let side = (window.viewport_size().width * 0.34).clamp(px(340.0), px(440.0));
+        let along = self.along(window);
+        let all = window.viewport_size().width;
+        let side = side(window);
+        let panel = photos_beside(window);
+        let left = match () {
+            _ if beside => side,
+            _ if along => all - panel,
+            _ => all,
+        };
+        self.width = column_in(left);
         self.load_earlier_when_near(cx);
         self.settle_after_drawing(window, cx);
         let theme = &self.theme;
@@ -803,7 +875,7 @@ impl Render for Chat {
             .relative()
             .key_context("Chat")
             .on_action(cx.listener(|chat, _: &pages::Close, window, cx| {
-                if chat.page.is_some() {
+                if chat.photo.is_some() || chat.page.is_some() {
                     chat.go(Go::Close, window, cx)
                 }
             }))
@@ -812,26 +884,26 @@ impl Render for Chat {
             }))
             .on_action(cx.listener(|chat, _: &PageUp, _, cx| chat.scroll(-PAGE, cx)))
             .on_action(cx.listener(|chat, _: &PageDown, _, cx| chat.scroll(PAGE, cx)))
-            .on_action(
-                cx.listener(|chat, _: &pages::NextStop, window, cx| match &chat.page {
+            .on_action(cx.listener(|chat, _: &pages::NextStop, window, cx| {
+                match chat.photo.as_ref().or(chat.page.as_ref()) {
                     Some(page) => pages::step(&page.focus, false, window, cx),
                     None => window.focus_next(cx),
-                }),
-            )
-            .on_action(cx.listener(
-                |chat, _: &pages::PreviousStop, window, cx| match &chat.page {
+                }
+            }))
+            .on_action(cx.listener(|chat, _: &pages::PreviousStop, window, cx| {
+                match chat.photo.as_ref().or(chat.page.as_ref()) {
                     Some(page) => pages::step(&page.focus, true, window, cx),
                     None => window.focus_prev(cx),
-                },
-            ))
+                }
+            }))
             .child(
                 div()
                     .h_full()
                     .flex()
                     .flex_col()
                     .map(|column| {
-                        if beside {
-                            column.w(side).border_r_1().border_color(theme.line)
+                        if beside || along {
+                            column.w(left).border_r_1().border_color(theme.line)
                         } else {
                             column.w_full()
                         }
@@ -846,10 +918,17 @@ impl Render for Chat {
                     .top_0()
                     .right_0()
                     .bottom_0()
-                    .left(if beside { side } else { px(0.0) })
+                    .left(if beside || along { left } else { px(0.0) })
                     .occlude()
                     .bg(theme.base)
                     .child(page.view.clone())
+            }))
+            .children(self.photo.as_ref().map(|photo| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .child(photo.view.clone())
             }))
     }
 }
