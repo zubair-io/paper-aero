@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the app, runs its tests, and has a conversation in the simulator with a real home on this Mac and a scripted model.
 # Needs Xcode, Bun and a built web app (cd web && bun install && bun run build). Pictures end up in shots/ios.
+# GPUI_CHAT=YES ./check.sh builds the GPUI Chat in as well, and only tries its switch. That needs rustup too.
 set -euo pipefail
 cd "$(dirname "$0")"
 root=$(cd .. && pwd)
@@ -25,6 +26,12 @@ device=${SIMULATOR:-$(xcrun simctl list devices available -j | bun -e '
   console.log(phones.find(({ name }) => name.startsWith("iPhone")).udid)')}
 result="$data/result.xcresult"
 xcode=(-project PaperAero.xcodeproj -scheme "Paper Aero" -destination "id=$device" CODE_SIGNING_ALLOWED=NO -quiet)
+gpui=${GPUI_CHAT:-NO}
+if [ "$gpui" = YES ]; then
+  xcode+=(GPUI_CHAT=YES -only-testing:UITests/GPUIChatUITests)
+else
+  xcode+=(-skip-testing:UITests/GPUIChatUITests)
+fi
 xcodebuild build-for-testing "${xcode[@]}"
 xcrun simctl bootstatus "$device" -b >/dev/null
 # A new simulator covers the keys with a tip about sliding.

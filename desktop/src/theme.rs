@@ -1,11 +1,19 @@
 //! Transit's dark theme, from the tokens `scripts/pull-transit.sh` copies out of Maple.
 use crate::transit_tokens::{TRANSIT_INK_STEPS, TRANSIT_THEMES, TransitTheme};
-use gpui::{Hsla, Rgba};
+use gpui::{Hsla, Rgba, Window, px};
 
 pub const SANS: &str = "Lato";
 /// Lato Light's files name no typographic family, so text systems file it as a family of its own.
 pub const LIGHT: &str = "Lato Light";
 pub const MONO: &str = "JetBrains Mono";
+
+/// Narrower than this, as on a phone, the page's margins are smaller and its links get a line of
+/// their own.
+const NARROW: f32 = 600.0;
+
+pub fn is_narrow(window: &Window) -> bool {
+    window.viewport_size().width < px(NARROW)
+}
 
 pub struct Theme {
     pub base: Hsla,

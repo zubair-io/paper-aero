@@ -1,6 +1,6 @@
 # Paper Aero for the desktop
 
-The one conversation as a desktop app for Mac, Windows and Linux, drawn with [GPUI](https://gpui.rs). iPhone and iPad get a Swift app around the web screens instead.
+The one conversation as a desktop app for Mac, Windows and Linux, drawn with [GPUI](https://gpui.rs). iPhone and iPad get a Swift app around the web screens instead, which can also be built with this one behind a switch ([ios/README.md](../ios/README.md#the-gpui-chat)).
 
 On a Mac it holds a whole Paper Aero of its own: pick **Start here on this Mac**, then a model. It can also open one that runs elsewhere.
 

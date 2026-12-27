@@ -10,12 +10,13 @@ use crate::model_picker::ModelPicker;
 use crate::pages::{self, Go, OpenPage, Page};
 use crate::rows;
 use crate::select::ring;
-use crate::theme::{LIGHT, SANS, Theme};
+use crate::theme::{LIGHT, SANS, Theme, is_narrow};
 use futures::StreamExt;
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, Context, Entity, EventEmitter, Focusable, FollowMode,
     FontWeight, IntoElement, KeyBinding, ListAlignment, ListState, ParentElement, Pixels, Render,
     Role, SharedString, Styled, Subscription, Window, actions, canvas, div, list, prelude::*, px,
+    text,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -116,8 +117,11 @@ impl Chat {
         let client = Client::new(access.clone());
         let exchange = cx.new(|_| Exchange::new(client.clone(), conversation.clone()));
         let composer = cx.new(|cx| Composer::new(&exchange, MAIN.into(), "Message Paper Aero", cx));
-        let focus = composer.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
+        // On a phone that would bring up the keyboard over the conversation.
+        if !cfg!(target_os = "ios") {
+            let focus = composer.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        }
         let picker = cx.new(|cx| ModelPicker::new(client.clone(), window, cx));
         let picking = cx.subscribe_in(&picker, window, |chat, _, go: &Go, window, cx| {
             chat.go(go.clone(), window, cx)
@@ -354,6 +358,7 @@ impl Chat {
     pub fn take_keyboard(&self, window: &mut Window, cx: &mut App) {
         let focus = match &self.page {
             Some(page) => page.focus.clone(),
+            None if cfg!(target_os = "ios") => return window.blur(cx),
             None => self.composer.read(cx).focus_handle(cx),
         };
         window.focus(&focus, cx);
@@ -389,7 +394,7 @@ impl Chat {
         work && window.viewport_size().width >= px(ROOM_FOR_TWO)
     }
 
-    fn render_nav(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_nav(&self, narrow: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         // Under a page it would still take the keyboard, and with nothing in it yet it has no
         // line for the names next to it to stand on.
@@ -401,12 +406,14 @@ impl Chat {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(24.0))
+            .gap(px(if narrow { 20.0 } else { 24.0 }))
+            .when(narrow, |nav| nav.w_full().overflow_x_scroll())
             .children(picking.then(|| self.picker.clone()))
             .children(pages::NAV.iter().map(|(name, page)| {
                 div()
                     .id(*name)
                     .role(Role::Link)
+                    .aria_label(*name)
                     .cursor_pointer()
                     .text_size(px(15.0))
                     .text_color(theme.ink_2)
@@ -656,14 +663,26 @@ impl Chat {
                     .text_size(px(40.0))
                     .line_height(px(44.0))
                     .text_color(self.theme.ink_2)
-                    .child("What are we making?"),
+                    .child(text!("What are we making?")),
             )
             .into_any_element()
     }
 
-    fn render_top(&self, beside: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_top(
+        &self,
+        beside: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let theme = &self.theme;
-        let top = if cfg!(target_os = "macos") {
+        let narrow = is_narrow(window);
+        // On a phone the conversation needs the room more while you type.
+        if narrow && window.insets().ime.bottom > px(0.0) {
+            return None;
+        }
+        let top = if narrow {
+            8.0
+        } else if cfg!(target_os = "macos") {
             36.0
         } else {
             20.0
@@ -676,7 +695,7 @@ impl Chat {
             .line_height(px(34.0));
         let bar = div().flex().justify_center().px(px(24.0)).pt(px(top));
         if beside {
-            return bar
+            let beside = bar
                 .pb(px(12.0))
                 .child(
                     title
@@ -686,8 +705,19 @@ impl Chat {
                         .child("Chat"),
                 )
                 .into_any_element();
+            return Some(beside);
         }
-        bar.pb(px(16.0))
+        let nav = self.render_nav(narrow, cx);
+        let (nav, below) = if narrow {
+            (None, Some(nav))
+        } else {
+            (Some(nav), None)
+        };
+        let bar = bar
+            .flex_col()
+            .items_center()
+            .gap(px(6.0))
+            .pb(px(if narrow { 10.0 } else { 16.0 }))
             .child(
                 div()
                     .w_full()
@@ -695,7 +725,12 @@ impl Chat {
                     .flex()
                     .items_baseline()
                     .gap(px(16.0))
-                    .child(title.aria_level(1).child("Paper Aero"))
+                    .child(
+                        title
+                            .aria_level(1)
+                            .aria_label("Paper Aero")
+                            .child("Paper Aero"),
+                    )
                     .when_some(self.status_words(), |bar, status| {
                         bar.child(
                             div()
@@ -710,18 +745,20 @@ impl Chat {
                     })
                     .children(self.render_sign_in(cx))
                     .child(div().flex_1())
-                    .child(self.render_nav(cx)),
+                    .children(nav),
             )
-            .into_any_element()
+            .children(below)
+            .into_any_element();
+        Some(bar)
     }
 
-    fn render_foot(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_foot(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let going = self.out_of_sight(cx);
         div()
             .flex()
             .justify_center()
-            .px(px(24.0))
-            .pb(px(20.0))
+            .px(px(if is_narrow(window) { 12.0 } else { 24.0 }))
+            .pb(px(if is_narrow(window) { 8.0 } else { 20.0 }))
             .child(
                 div()
                     .w_full()
@@ -799,9 +836,9 @@ impl Render for Chat {
                             column.w_full()
                         }
                     })
-                    .child(self.render_top(beside, cx))
+                    .children(self.render_top(beside, window, cx))
                     .child(self.render_talk(beside, cx))
-                    .when(!beside, |column| column.child(self.render_foot(cx))),
+                    .when(!beside, |column| column.child(self.render_foot(window, cx))),
             )
             .children(self.page.as_ref().map(|page| {
                 div()
