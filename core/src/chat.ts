@@ -417,7 +417,7 @@ export class Chat {
         const own = alone ? this.onlyTheirWords(question) : words;
         const { now, after } = turns;
         if (after) this.workers.startInTurns({ title: next.title, task: next.title, question, difficulty, tz }, { now, after }, own);
-        else this.workers.start({ title, task: question.inFront ? taskOf(`${title}${inFrontOf(question)}`, own) : own, question, difficulty, can, tz });
+        else this.workers.start({ title, task: question.inFront && !alone && this.workers.makesOne(can) ? taskOf(`${title}${inFrontOf(question)}`, own) : own, question, difficulty, can, tz });
       } else this.passOn(next.worker, question.text);
       const answered = this.store.answerTo(question.id);
       const named = answered && this.store.nameAnswer(answered.id, next.does === 'work' ? next.title : next.worker.title);

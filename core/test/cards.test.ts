@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Capability } from '../src/capability.ts';
 import { asCard, asInFront, withCard } from '../src/card.ts';
-import { call, cleanUp, folder, given, has, openWith, scripted, until, type Script } from './help.ts';
+import { call, cleanUp, everything, folder, given, has, openWith, scripted, until, type Script } from './help.ts';
 
 afterEach(cleanUp);
 
@@ -146,6 +146,29 @@ describe('what they have open', () => {
     expect(told[0]).toContain('They have the chart "Rain", id c1, open in front of them.');
     expect(told.at(-1)).toContain('What they had open when they said this: the chart "Rain", id c1.');
     expect(home.store.message(id)!.inFront).toEqual({ kind: 'chart', id: 'c1', title: 'Rain' });
+  });
+
+  test('stays out of work that goes outside', async () => {
+    const { capability } = charts();
+    const search = { type: 'function' as const, function: { name: 'web_search', description: 'Searches.', parameters: {} } };
+    const web: Capability = { name: 'web', summary: 'search the web', about: 'You can search.', tools: [search], readsOutside: true, doing: () => 'Searching', use: async () => 'Nothing.' };
+    const taskFor = async (needs: string) => {
+      const home = openWith(
+        everything(async (_turns, say, _signal, tools) => {
+          if (has(tools, 'keep_notes') || has(tools, 'before_start')) return;
+          if (has(tools, 'plan')) return call('plan', { parts: ['All of it'] });
+          if (has(tools, 'follow_up')) return call('follow_up', { does: 'work', title: 'Compare rain', difficulty: 1, needs: [needs] });
+          return say('I will look into it.');
+        }),
+        undefined,
+        { capabilities: [capability, web] },
+      );
+      home.chat.say({ id: crypto.randomUUID(), text: 'Compare it with a normal year', files: [], tz: 'UTC', inFront: { kind: 'chart', id: 'c1', title: 'Knee pain' } });
+      await until('work starts', () => home.workers.all().length > 0);
+      return home.workers.all()[0]!.task;
+    };
+    expect(await taskFor('charts')).toContain('Knee pain');
+    expect(await taskFor('web')).not.toContain('Knee pain');
   });
 
   test('comes in with a message, and nonsense is left out', async () => {

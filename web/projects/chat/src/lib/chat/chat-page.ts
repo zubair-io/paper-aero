@@ -186,6 +186,16 @@ export class PaperAero {
   /** What came back on something said here, while the thing covers the conversation. */
   protected readonly lastWord = computed(() => {
     if (!this.asking() || this.beside()) return null;
+    const unsent = this.conversation
+      .unsent()
+      .filter(({ message }) => (message.place ?? MAIN) === MAIN)
+      .at(-1);
+    if (unsent)
+      return unsent.problem
+        ? `Not sent. ${unsent.problem}`
+        : this.conversation.connected()
+          ? 'Sending…'
+          : 'Not sent yet. It goes when the connection is back.';
     const messages = this.conversation.messages();
     const asked = messages.filter(({ author }) => author === 'me').at(-1);
     if (!asked || asked.ord < this.askedFrom()) return null;
@@ -236,6 +246,7 @@ export class PaperAero {
   /** Of the conversation's window and of what is in it, when it was last scrolled into place. */
   private height = 0;
   private length = 0;
+  private top = 0;
 
   constructor() {
     this.conversation.start();
@@ -263,6 +274,10 @@ export class PaperAero {
       destroyed.onDestroy(() => feet.disconnect());
     });
     effect(() => this.opened.emit(this.showing()));
+    effect(() => this.talking.inFront.set(this.inFront()));
+    effect(() => {
+      if (this.talking.spoke()) untracked(() => this.asking() && this.listenForAnswer());
+    });
     afterRenderEffect(() => {
       this.lines();
       this.beside();
@@ -308,7 +323,9 @@ export class PaperAero {
   }
 
   protected toEnd(): void {
-    this.scroller().nativeElement.scrollTop = this.restingPlace();
+    const { nativeElement: el } = this.scroller();
+    el.scrollTop = this.restingPlace();
+    this.top = el.scrollTop;
     this.atEnd.set(true);
   }
 
@@ -327,8 +344,10 @@ export class PaperAero {
   protected scrolled(): void {
     const { nativeElement: el } = this.scroller();
     // It moved because its room or what is in it changed, and not because someone scrolled.
-    const column = el.querySelector<HTMLElement>('.column')!;
-    if (el.clientHeight !== this.height || column.offsetHeight !== this.length) return;
+    const isUp = el.scrollTop < this.top - 1;
+    this.top = el.scrollTop;
+    const { offsetHeight: length } = el.querySelector<HTMLElement>('.column')!;
+    if (el.clientHeight !== this.height || (length !== this.length && !isUp)) return;
     this.atEnd.set(Math.abs(this.restingPlace() - el.scrollTop) < NEAR_END);
     if (el.scrollTop < NEAR_START && this.conversation.more()) void this.loadEarlier();
   }
@@ -337,9 +356,14 @@ export class PaperAero {
     if (this.atEnd()) this.toEnd();
   }
 
+  /** Only what comes of something said from here on is shown over the open thing. */
+  private listenForAnswer(): void {
+    this.askedFrom.set((this.conversation.messages().at(-1)?.ord ?? 0) + 1);
+  }
+
   protected said(): void {
     this.atEnd.set(true);
-    if (this.asking()) return this.askedFrom.set((this.conversation.messages().at(-1)?.ord ?? 0) + 1);
+    if (this.asking()) return this.listenForAnswer();
     if (this.at() || (this.overlay() && !this.along())) void this.router.navigate(this.places.to());
   }
 
