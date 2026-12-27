@@ -2,7 +2,7 @@ import type { Ask, Capability, Use } from './capability.ts';
 import { asksForWork, wantsReply } from './follow.ts';
 import { faultOf, isNamedIn, recordOf } from './check.ts';
 import { privateTools, useTool } from './context.ts';
-import { asksToSee, idsIn, NONE_SHOWN, Pictures, SHOW_PHOTOS, showPhotos } from './pictures.ts';
+import { asksToSee, NONE_SHOWN, Pictures, SHOW_PHOTOS, showPhotos } from './pictures.ts';
 import type { Choice, Desk } from './desk.ts';
 import { describeFiles, namesOf, pathIn, pathsIn, showFiles, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
 import { asList, asQuestion, asText, fillIn, findObject, fingerprint, readArguments, type Fields } from './form.ts';
@@ -2044,7 +2044,7 @@ export class Workers {
         const content = capability
           ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened, atOnce, linked: this.linking(worker.id), ...this.picturing(worker.id, capability) })
           : call.function.name === SHOW_PHOTOS
-            ? this.pictures.pick(worker.id, position, idsIn(readArguments(call)['ids']))
+            ? this.pictures.pick(worker.id, position, readArguments(call))
           : outside
             ? 'You can’t use that here.'
             : useTool(this.store, call, null);

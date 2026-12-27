@@ -10,7 +10,7 @@ import { describeLater, ringing, type Later, type Laters } from './later.ts';
 import { saveMind } from './mind.ts';
 import { ModelError, type Reply, Unreadable, type ToolCall, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
-import { asksToSee, idsIn, NONE_SHOWN, SHOW_PHOTOS, type Pictures } from './pictures.ts';
+import { asksToSee, NONE_SHOWN, SHOW_PHOTOS, type Pictures } from './pictures.ts';
 import type { Role } from './roles.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
 import { describeTime } from './time.ts';
@@ -309,11 +309,11 @@ export class Chat {
       used.tokensOut += reply.tokensOut;
       if (!reply.toolCalls.length) {
         const places = situation.capabilities.filter(({ isPrivate, handsOn }) => isPrivate && !handsOn);
-        const unseen = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && CANT_SAY.test(working.text);
+        const unseen = !repeated && !acted && !looks && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && CANT_SAY.test(working.text);
         const again = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !question.text.includes('?') && this.wasAsked(question, lastQuestion(working.text));
         const unset = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !ASKS_WHAT_IS_SET.test(question.text) && SAYS_IT_IS_SET.test(working.text);
         const undone = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && WANTS_DONE.test(question.text) && !/\bdraft\b/i.test(question.text) && SAYS_IT_DID.test(working.text.replace(/^>.*$/gm, ''));
-        const unread = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && !question.files.length && wantsReply(question.text);
+        const unread = !repeated && !acted && !looks && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && !question.files.length && wantsReply(question.text);
         const seesNone = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && asksToSee(question.text) && this.showsNone(question, working.text);
         if (!again && !unseen && !unset && !undone && !unread && !seesNone) break;
         repeated = true;
@@ -330,7 +330,7 @@ export class Chat {
       const found = new Map<ToolCall, string>();
       for (const call of calls) {
         if (call.function.name === SHOW_PHOTOS && !worker) {
-          found.set(call, this.pictures.pick(question.id, 0, idsIn(readArguments(call)['ids'])));
+          found.set(call, this.pictures.pick(question.id, 0, readArguments(call)));
           continue;
         }
         const looking = this.lookUp(situation, call, looks, abort.signal);
@@ -364,7 +364,7 @@ export class Chat {
         return { role: 'tool', tool_call_id: call.id, content };
       });
       // What it says is there and so are the photos, so another round only says it again.
-      if (!asks && says() && calls.every((call) => call.function.name === SHOW_PHOTOS) && this.pictures.isShown(question.id, 0)) break;
+      if (!asks && withoutPromise(readHeader(raw, true, known)?.body ?? '') && calls.every((call) => call.function.name === SHOW_PHOTOS) && this.pictures.isShown(question.id, 0)) break;
       if ((failed && !acted) || asks) lookingUp = working.text;
       settled = !failed && !asks && isOneAsk(question.text);
       turns.push({ role: 'assistant', content: raw, tool_calls: calls }, ...afterSaying(readHeader(raw, true)!.body, results));
@@ -389,7 +389,7 @@ export class Chat {
     }
     if (!working.text.trim()) throw new ModelError(NOTHING_SAID, true);
     const answer = working.text.slice(lookingUp.length).trim();
-    if (lookingUp && answer) working.text = [repeated ? '' : withoutPromise(lookingUp), answer].filter(Boolean).join('\n\n');
+    if (lookingUp && answer) working.text = [repeated || (looks && !acted) ? '' : withoutPromise(lookingUp), answer].filter(Boolean).join('\n\n');
     // Whatever it said about starting isn't true yet, and the question is what they need to see.
     if (asks) {
       const put = lastQuestion(working.text);
@@ -404,7 +404,7 @@ export class Chat {
       this.pictures.pickNamed(question.id, 0, working.text);
       this.store.showPictures(working.answer, this.pictures.shown(question.id));
     }
-    const follow = !acted && !worker && mayNeedMore(words, working.text, this.workers.lately());
+    const follow = !acted && !worker && mayNeedMore(words, working.text, looks ? [] : this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
     if (!worker) this.settle(question);
     if (asks && working.answer) this.unanswered.add(working.answer, holdsBack);
@@ -889,7 +889,7 @@ function sameWords(one: string, other: string): boolean {
 function withoutPromise(said: string): string {
   const sentences = said.trim().split(/(?<=[.!?…:])(?=\s)/);
   return sentences
-    .filter((sentence) => !/\b(let me|i['’]ll|i will|one moment|hold on|give me a)\b|^\s*(checking|looking|searching|going (back|through)|digging)\b/i.test(sentence))
+    .filter((sentence) => !/\b(let me|i['’]ll|i will|one moment|hold on|give me a)\b|^\s*(checking|looking|searching|pulling|fetching|gathering|grabbing|going (back|through)|digging)\b/i.test(sentence))
     .join('')
     .trim();
 }

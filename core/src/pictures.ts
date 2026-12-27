@@ -38,11 +38,13 @@ export const showPhotos: Tool = {
   function: {
     name: SHOW_PHOTOS,
     description:
-      'Show photos to the person, under what you write. Call this when they asked to see photos, or when a photo is the answer. Give the ids of only the photos that fit, as your search gave them, in the order to show them.',
+      'Show photos to the person, under what you write. Call this when they asked to see photos, or when a photo is the answer. When every photo that came up fits, only set all: that is much quicker than writing ids. Otherwise give the ids of the photos that fit, as your search gave them, in the order to show them.',
     parameters: {
       type: 'object',
-      properties: { ids: { type: 'array', items: { type: 'string' }, description: `At most ${MOST_SHOWN}` } },
-      required: ['ids'],
+      properties: {
+        all: { type: 'boolean', description: 'Every photo that came up while you worked on this' },
+        ids: { type: 'array', items: { type: 'string' }, description: `At most ${MOST_SHOWN}. With all, the few to leave out.` },
+      },
     },
   },
 };
@@ -50,9 +52,9 @@ export const showPhotos: Tool = {
 const ASKS_TO_SEE = /\b(show|see|look at|pull up|bring up|display)\b[^.?!\n]*\b(photo(graph)?s?|pictures?|pics?|images?|snapshots?)\b/i;
 
 export const NONE_SHOWN =
-  '(Not from them: they asked to see photos, and none is shown yet. Call show_photos now with the ids of the photos that fit, then write your answer again. If none of them fits, only write your answer again.)';
+  '(Not from them: they asked to see photos, and none is shown yet. Call show_photos now, with all when every one fits or else with the ids of those that do, then write your answer again. If none of them fits, only write your answer again.)';
 
-export const idsIn = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).flatMap((id) => (typeof id === 'string' || typeof id === 'number' ? String(id).split(/[\s,]+/) : []));
+const idsIn = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).flatMap((id) => (typeof id === 'string' || typeof id === 'number' ? String(id).split(/[\s,]+/) : []));
 
 export const asksToSee = (text: string): boolean => ASKS_TO_SEE.test(text);
 
@@ -80,18 +82,21 @@ export class Pictures {
     )();
   }
 
-  /** Shows the ones it names, in that order, and says what came of it. Only what really came up in this work can be shown. */
-  pick(work: string, part: number, ids: string[]): string {
+  /** Shows the ones it names, in that order, or all but those, and says what came of it. Only what really came up in this work can be shown. */
+  pick(work: string, part: number, input: Record<string, unknown>): string {
+    const ids = idsIn(input['ids'] ?? []);
+    const wantsAll = input['all'] === true || input['all'] === 'true';
     const all = this.of(work);
     if (!all.length) return 'No photos have come up in this work yet, so none can be shown. Search for them first.';
     const wanted = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
     const known = [...new Set(wanted.flatMap((id) => all.find(({ ref }) => sameRef(ref, id)) ?? []))];
     const strange = wanted.filter((id) => !all.some(({ ref }) => sameRef(ref, id)));
     const missed = strange.length ? ` These aren’t ids of photos that came up: ${strange.slice(0, 5).map((id) => JSON.stringify(id.slice(0, 80))).join(', ')}.` : '';
-    if (!known.length) return `Nothing is shown.${missed} Copy the ids exactly as your search gave them.`;
-    const shown = known.slice(0, MOST_SHOWN);
+    const fits = wantsAll ? all.filter((each) => !known.includes(each)) : known;
+    if (!fits.length) return wantsAll ? 'Nothing is shown, because you left all of them out.' : `Nothing is shown.${missed} Copy the ids exactly as your search gave them.`;
+    const shown = fits.slice(0, MOST_SHOWN);
     this.set(part, work, shown);
-    const left = known.length - shown.length;
+    const left = fits.length - shown.length;
     return `The person will see ${shown.length === 1 ? 'this photo' : `these ${shown.length} photos`} under your answer.${left ? ` ${left} more didn’t fit, so say that there are more.` : ''}${missed} Don’t list them or link to them: say in a sentence or two what they are, and when they were taken if that isn’t what was asked for.`;
   }
 

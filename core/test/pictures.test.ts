@@ -196,6 +196,27 @@ describe('photos Chat finds itself', () => {
     expect([told, answer.text, answer.pictures.length]).toEqual([1, 'Here is one.', 1]);
   });
 
+  test('are all shown without naming one, or all but a few', async () => {
+    for (const [input, refs] of [[{ all: true }, ['photos:4', 'photos:41', 'photos:7']], [{ all: true, ids: ['photos:41'] }, ['photos:4', 'photos:7']]] as const) {
+      const { home, answer } = await ask('Show me the photos of the trip', async (turns, write) => {
+        if (turns.at(-1)!.role !== 'tool') return call('look_for_photos', {});
+        return write('The trip.'), call('show_photos', input);
+      });
+      const refOf = home.store.db.query('SELECT ref FROM pictures WHERE id = ?');
+      expect(answer.pictures.map(({ id }) => (refOf.get(id) as { ref: string }).ref)).toEqual([...refs]);
+    }
+  });
+
+  test('come with an answer, not with a word about getting them', async () => {
+    const { calls, answer } = await ask('Show me the photos of the trip', async (turns, write) => {
+      const { role, content } = turns.at(-1)!;
+      if (role !== 'tool') return write('Your trip photos, coming up.'), call('look_for_photos', {});
+      if (String(content).includes('photos:41')) return write('Pulling your photos…'), call('show_photos', { all: true });
+      return write('Three photos from the trip.');
+    });
+    expect([calls, answer.text]).toEqual([3, 'Three photos from the trip.']);
+  });
+
   test('can’t be ones that didn’t come up', async () => {
     let said = '';
     const { answer } = await ask('When was the trip?', async (turns, write) => {

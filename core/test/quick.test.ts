@@ -125,6 +125,17 @@ describe('looking something up in the conversation', () => {
     quiet.mockRestore();
   });
 
+  test('is believed when it found nothing', async () => {
+    const seen: Turn[][] = [];
+    const { answer, workers } = await ask('Is the shed locked?', house({ use: async () => 'Nothing.' }), async (turns, say) => {
+      seen.push([...turns]);
+      if (turns.at(-1)!.role !== 'tool') return call('home_now', {});
+      say('I couldn’t find a shed.');
+    });
+    expect([answer.text, seen.length]).toEqual(['I couldn’t find a shed.', 2]);
+    expect(workers.all()).toEqual([]);
+  });
+
   test('ends after a few looks, and none is too long to read', async () => {
     let looks = 0;
     const results: string[] = [];
