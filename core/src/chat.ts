@@ -601,8 +601,15 @@ export class Chat {
   private exchange(question: Message): [Message, Message][] {
     const [answer, about] = this.askedBefore(question);
     if (answer?.author !== 'chat' || about?.author !== 'me' || !/\?\W*$/.test(answer.text)) return [];
+    if (!question.answers && this.mayAnswerTold(question, answer)) return [];
     if (!question.answers && passesOver(question.text, lastQuestion(answer.text))) return [];
     return [[about, answer], ...this.exchange(about)];
+  }
+
+  /** Whether a yes or no by itself may be to something the app posted after `answer`, and not to that. */
+  private mayAnswerTold(question: Message, answer: Message): boolean {
+    const agrees = plainAnswer(question.text, { yes: 'Yes', no: 'No' }) ?? agreesTo(question.text, '');
+    return agrees !== null && this.store.before(question.ord, 20, question.place).some(({ told, ord }) => told && ord > answer.ord);
   }
 
   /** What they say it answers, or else what was said last, and the message that was about. */

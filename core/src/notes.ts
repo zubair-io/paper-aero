@@ -159,12 +159,13 @@ export class Notes {
     if (!message) return;
     const worthReading = message.text.trim().length > 3 && !(ONLY_ASKS.test(message.text.trim()) && !TELLS.test(message.text));
     if (!worthReading) return this.store.markReadByNotes(id);
+    // Right after something the app posted, a yes may be to that, and so it's to nothing.
     const answer = this.store
       .before(message.ord, 12, message.place)
-      .findLast(({ author, state, told }) => author === 'chat' && state !== 'replaced' && !told);
+      .findLast(({ author, state }) => author === 'chat' && state !== 'replaced');
     for (let tries = 1; ; tries++) {
       try {
-        const kept = await this.ask(message, answer ?? null);
+        const kept = await this.ask(message, answer && !answer.told ? answer : null);
         this.store.markReadByNotes(id);
         if (kept) this.changed(this.store.touch(id));
         return;

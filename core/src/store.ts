@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { picturesUnder, type Picture } from './pictures.ts';
+import { unescaped } from './plain.ts';
 
 /** The main conversation. Any other place is a worker's id. */
 export const MAIN = 'main';
@@ -75,6 +76,8 @@ export interface Hit {
   author: Message['author'];
   file: string | null;
   snippet: string;
+  /** Posted for the app around Paper Aero. */
+  told: boolean;
 }
 
 type MessageRow = Omit<Message, 'replyTo' | 'files' | 'pictures' | 'noted' | 'spoken' | 'told'> & { reply_to: string | null; notes_read: number; spoken: number; told: string | null };
@@ -450,7 +453,7 @@ export class Store {
   private match(query: string, before: number, words: number, limit: number): Hit[] {
     return this.db
       .query(
-        `SELECT m.id AS message, m.ord, m.at, m.place, m.author, f.name AS file,
+        `SELECT m.id AS message, m.ord, m.at, m.place, m.author, m.told IS NOT NULL AND f.id IS NULL AS told, f.name AS file,
                 snippet(found, 2, char(2), char(3), '…', ?) AS snippet
          FROM found
          LEFT JOIN files f ON found.kind = 'file' AND f.id = found.id
@@ -458,7 +461,11 @@ export class Store {
          WHERE found MATCH ? AND m.ord < ? AND m.state != 'replaced'
          ORDER BY bm25(found) LIMIT ?`,
       )
-      .all(words, query, before, limit) as Hit[];
+      .all(words, query, before, limit)
+      .map((row) => {
+        const hit = row as Hit;
+        return { ...hit, told: Boolean(hit.told), snippet: hit.told ? unescaped(hit.snippet) : hit.snippet };
+      });
   }
 
   private index(kind: 'message' | 'file', id: string, text: string): void {
