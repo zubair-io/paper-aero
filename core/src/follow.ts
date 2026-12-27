@@ -96,8 +96,10 @@ export function namedProjects(text: string, capabilities: Capability[]): string[
 }
 /** A correction reaches the only worker even when the model sees nothing to do: it's cheap to hear and costly to miss. */
 const CORRECTS = /^\W*(actually|instead|correction|change|make (it|that)|no,|wait|i meant)\b/i;
+/** "Setting three timers": it says it is at it, and it handed nothing off. */
+const IS_AT_IT = /^\W*(sett|mak|build|add|creat|chang|updat|putt|hand|gett|writ|start|work|splitt|mov|sort)ing\b/i;
 const PROMISES =
-  /^\W*(sett|mak|build|add|creat|chang|updat|putt|hand|gett|writ|start|work|splitt|mov|sort)ing\b|\b(worker|in the background|keep you (posted|updated|informed)|get back to you|pass(ed)? (it|that|this) on|(i['’]?ll|i will|let me|i['’]?m going to|i['’]?m|i['’]?ve) (now )?(start|begin|begun|started|investigat\w*|research\w*|look\w* into|work\w* on|adjust\w*|updat\w*|continu\w*|need to research))\b/i;
+  /\b(worker|in the background|keep you (posted|updated|informed)|get back to you|pass(ed)? (it|that|this) on|(i['’]?ll|i will|let me|i['’]?m going to|i['’]?m|i['’]?ve) (now )?(start|begin|begun|started|investigat\w*|research\w*|look\w* into|work\w* on|adjust\w*|updat\w*|continu\w*|need to research))\b/i;
 
 const JUDGE = `You check that an assistant did what its answer says. The assistant can only talk. Longer work is done by workers in the background, and it forgot to say whether one is needed.
 
@@ -112,7 +114,7 @@ export function mayNeedMore(question: string, answer: string, workers: Worker[])
   const onlyAsks = isShortQuestion && !/\b(can|could|would|will) you\b/i.test(question);
   if (onlyAsks) return false;
   if (ASKS_FOR_WORK.test(question)) return true;
-  return PROMISES.test(answer) || workers.length > 0;
+  return PROMISES.test(answer) || IS_AT_IT.test(answer) || workers.length > 0;
 }
 
 /**
@@ -172,7 +174,7 @@ export async function findFollowUp(
     },
   );
   const waitsForThem = /\?\W*$/.test(answer) && !PROMISES.test(answer);
-  if (fields?.['does'] === 'work' && !waitsForThem && ASKS_FOR_WORK.test(question.text)) {
+  if (fields?.['does'] === 'work' && !waitsForThem && (ASKS_FOR_WORK.test(question.text) || IS_AT_IT.test(answer))) {
     const title = asText(fields['title']).slice(0, 80) || nameOf(question.text);
     return { does: 'work', title, difficulty: Math.min(5, Math.max(1, Math.round(Number(fields['difficulty'])) || 3)), needs: asList(fields['needs']).map(asText) };
   }
