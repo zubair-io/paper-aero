@@ -2,7 +2,7 @@ import type { Capability } from './capability.ts';
 import { buildTurns, sizeOf, toolsFor, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
-import { agreesTo, asksForMore, findFollowUp, findQuestion, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone } from './follow.ts';
+import { agreesTo, asksForMore, findFollowUp, findQuestion, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone, wantsReply } from './follow.ts';
 import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
@@ -15,7 +15,7 @@ import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts
 import { describeTime } from './time.ts';
 import { UnansweredQuestions, type Unanswered } from './unanswered.ts';
 import { cleaned } from './web.ts';
-import { type Approval, plainAnswer, readingFor, SHUT_IN, taskOf, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
+import { type Approval, isOneQuestion, plainAnswer, readingFor, SHUT_IN, taskOf, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
 
 export type Update =
   /** `news` is set when it came by itself and isn't an answer, so an app can let them know. */
@@ -62,6 +62,21 @@ const ASKS_WHAT_IS_SET = /^\W*(what|which|when|how|do|does|did|is|are)\b[^?]*\?\
 const SAYS_IT_IS_SET =
   /\b(set|sets|setting|start\w*|schedul\w*|cancel\w*|remov\w*|clear\w*|mov(e|ed|ing)|chang\w*|turn\w* off)\b[^.?!\n]{0,80}\b(timer|reminder|alarm)s?\b|\b(timer|reminder|alarm)s?\b[^.?!\n]{0,80}\b(set|started|scheduled|cancell?ed|gone|removed|cleared|moved|changed)\b|\bI(['’]ll| will) remind you\b/i;
 const NOT_SET = 'You called neither set_later nor cancel_later, so nothing was set, changed or cancelled. If they want that, call it now. If they don’t, answer again without saying that it is.';
+const WANTS_DONE = /\b(add|book|cancel|close|create|delete|dim|lock|move|open|pause|play|post|put|remove|rename|reply|save|schedule|send|switch|turn|unlock|write (it|this|that) (down|up|to|in))\b/i;
+/** "Turning on the kitchen light", "I've added it", "Done". What it wrote in its answer it can say it wrote. */
+const SAYS_IT_DID =
+  /^\W*(done|all set)\b|^\W*(got it|noted|will do|ok(ay)?|sure)\b[^?.!]{0,20}\W*$|\b(I['’]?ve|I have|I['’]?m|I am|I['’]?ll|I will|just|now) (now |just |going to |already )?(add|book|cancel|clos|creat|delet|dimm?|lock|mov|open|paus|play|post|put|remov|renam|repl|sav|schedul|send|sent|switch|turn|unlock)\w*|(^|[.!?\n]\s*)(adding|booking|cancell?ing|closing|creating|deleting|dimming|locking|moving|opening|posting|putting|removing|renaming|saving|scheduling|sending|switching|turning|unlocking)\b/i;
+const GETTING_READY = 'I’m getting that ready. You’ll see exactly what would happen, and nothing happens before you say yes.';
+/** The same in the model's words. */
+const SAYS_IT_WAITS = /\bnothing (happens|will happen|has happened|changes|is changed)\b|\b(see|show you) exactly what\b|\b(before|until|once|when) you (say yes|confirm|approve)\b/i;
+const FINDING_IT = 'I’m finding that message first, and then I’ll write the reply.';
+const notRead = (places: Capability[]): string =>
+  `They want a reply to a message, and you wrote one without reading it. If that very message isn't in this conversation, call hand_off now, with a task to find it and to write the reply, and what it takes in needs: ${places.map(({ name, summary }) => `${name} (${summary})`).join('; ')}. If it is in this conversation, answer again. If nothing there can find it, say in your first sentence that you haven't read it.`;
+const DOING_IT = 'Doing that now.';
+const LEAVING_IT = 'All right, I’m leaving that.';
+const isOneSentence = (text: string) => text.trim().split(/[.!?]\s+|\n+/).length === 1;
+const NOT_DONE =
+  'You called no tool, so nothing outside this conversation was done, and nothing is being done. If they want that and a worker can do it, call hand_off now. If no worker can do that very thing, answer again and say so in the first sentence. If you only meant what you wrote here, answer again and make that clear.';
 const RETRY_AFTER_MS = [1_000, 4_000];
 const NOTHING_SAID = 'The model had nothing to say.';
 /** A short message that only tells it to do something. Once that is said and done, more words only repeat it. */
@@ -121,8 +136,9 @@ export class Chat {
       if (message.place === MAIN) this.notes.mentioned(message.text);
       this.announce({ type: 'message', message });
       // A word can be misheard, so a yes that was spoken doesn't allow anything.
-      if (!input.spoken) this.answersApproval(message, mayPlugIn);
-      this.start(run);
+      const yes = input.spoken ? null : this.answersApproval(message, mayPlugIn);
+      if (yes === null) this.start(run);
+      else this.saysPlainly(run, yes ? DOING_IT : LEAVING_IT);
       this.notes.read(message.id);
     }
     return message;
@@ -162,6 +178,13 @@ export class Chat {
     this.working.clear();
     working.forEach(({ abort }) => abort.abort());
     this.following.forEach((abort) => abort.abort());
+  }
+
+  /** What a yes or no comes to is already settled, and a model that puts it in its own words only comes after the result. */
+  private saysPlainly(run: Run, text: string): void {
+    const message = this.store.beginAnswer(run, null, null);
+    this.announce({ type: 'message', message });
+    this.store.endRun(run, { state: 'done', text }).forEach((changed) => this.announce({ type: 'message', message: changed }));
   }
 
   private start(run: Run): void {
@@ -213,6 +236,8 @@ export class Chat {
     let repeated = false;
     const words = this.theirWords(question);
     const told = new Set<string>();
+    let preparing = false;
+    let drafting = false;
 
     for (let round = 0; ; round++) {
       let raw = '';
@@ -268,10 +293,12 @@ export class Chat {
         const unseen = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && CANT_SAY.test(working.text);
         const again = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !question.text.includes('?') && this.wasAsked(question, lastQuestion(working.text));
         const unset = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !ASKS_WHAT_IS_SET.test(question.text) && SAYS_IT_IS_SET.test(working.text);
-        if (!again && !unseen && !unset) break;
+        const undone = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && WANTS_DONE.test(question.text) && !/\bdraft\b/i.test(question.text) && SAYS_IT_DID.test(working.text.replace(/^>.*$/gm, ''));
+        const unread = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && !question.files.length && wantsReply(question.text);
+        if (!again && !unseen && !unset && !undone && !unread) break;
         repeated = true;
         lookingUp = working.text;
-        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `(Not from them: ${unseen ? lookAgain(places) : unset ? NOT_SET : ASKED_ALREADY})` });
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `(Not from them: ${unread ? notRead(places) : unseen ? lookAgain(places) : unset ? NOT_SET : undone ? NOT_DONE : ASKED_ALREADY})` });
         continue;
       }
       const calls = this.withProject(reply.toolCalls, question);
@@ -304,6 +331,9 @@ export class Chat {
       turns.push({ role: 'assistant', content: raw, tool_calls: calls }, ...afterSaying(readHeader(raw, true)!.body, results));
       // It has said that it's being looked up, and another round only finds nothing to add while the work waits for the model.
       if (acted && !failed && !asks && says() && calls.every((call) => call.function.name === 'hand_off' && this.workers.isWebQuestion(this.askedOf(call, question, words)))) break;
+      preparing ||= !asks && this.workers.all().some((each) => each.question === question.id && this.workers.isOrder({ can: each.can, words }));
+      drafting ||= !asks && this.workers.all().some((each) => each.question === question.id && this.workers.isReply({ can: each.can, words }));
+      if ((preparing || drafting) && !failed && calls.every((call) => call.function.name === 'hand_off') && isOneSentence(question.text)) break;
     }
     if (!working.text.trim() && fallback) {
       const message = working.answer ?? this.store.beginAnswer(run, null, choice.model.name).id;
@@ -319,6 +349,10 @@ export class Chat {
       const put = lastQuestion(working.text);
       working.text = put && !SENT_OUT.test(asks) && !this.wasAsked(question, put) ? put : asks;
     }
+    // A model says "Unlocking the door" while nobody has said yes, or knows whether there is a door.
+    if (preparing) working.text = [withoutClaims(working.text), GETTING_READY].filter(Boolean).join('\n\n');
+    // Whatever it wrote by itself, it wrote without having read the message.
+    if (drafting) working.text = [isOneQuestion(question.text) ? '' : withoutClaims(working.text.replace(/^>.*$/gm, '')), FINDING_IT].filter(Boolean).join('\n\n');
     if (about && working.answer) this.store.nameAnswer(working.answer, about);
     const follow = !acted && !worker && mayNeedMore(words, working.text, this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
@@ -343,19 +377,19 @@ export class Chat {
   }
 
   /** Their own plain yes counts as a press, where it can only mean one thing. No model takes part in this. */
-  private answersApproval(question: Message, mayPlugIn: boolean): void {
+  private answersApproval(question: Message, mayPlugIn: boolean): boolean | null {
     // It says itself what it answers, and that's something else.
-    if (question.answers) return;
+    if (question.answers) return null;
     const worker = question.place === MAIN ? null : this.workers.get(question.place);
     const waiting = worker ? [worker] : this.workers.all().filter(({ approval }) => approval);
     const [one] = waiting;
-    if (waiting.length !== 1 || !one?.approval) return;
+    if (waiting.length !== 1 || !one?.approval) return null;
     const before = this.store.before(question.ord, 1, question.place)[0];
-    if (!worker && before?.worker !== one.id) return;
+    if (!worker && before?.worker !== one.id) return null;
     const yes = answerTo(question.text, one.approval);
-    if (yes && !mayPlugIn && this.workers.addsPlugin(one.id, one.approval.id)) return;
+    if (yes && !mayPlugIn && this.workers.addsPlugin(one.id, one.approval.id)) return null;
     // One that has to be confirmed stays open: words can't do that.
-    if (yes !== null) this.workers.decide(one.id, one.approval.id, yes);
+    return yes !== null && this.workers.decide(one.id, one.approval.id, yes) ? yes : null;
   }
 
   /** Makes true what the answer said would happen, when the model talked about it instead of doing it. */
@@ -553,6 +587,15 @@ export class Chat {
     return `${off.join(' and ')} ${off.length > 1 ? 'are' : 'is'} switched off for ${where}. You can change that under Plug-ins.`;
   }
 
+  /** Said when work on their own things starts, so they aren't told more than can happen. */
+  private whatItMayDo(can: string[]): string {
+    const given = this.workers.onOffer().filter(({ name }) => can.includes(name));
+    if (!given.length || !given.every(({ isPrivate, readsOutside, handsOn }) => isPrivate && !readsOutside && !handsOn)) return '';
+    return given.some(({ acts, onlyLooks }) => acts?.length && !onlyLooks)
+      ? 'Nothing has been changed yet, and they are asked before anything is. So say that you are getting it ready, never that it’s done or being done. '
+      : 'It only looks things up and changes nothing. If they asked for something to be done, say in your first sentence that you can’t do that. ';
+  }
+
   private passOn(worker: Worker, text: string): void {
     const message = this.store.post({ place: worker.id, author: 'main', text });
     this.announce({ type: 'message', message });
@@ -619,7 +662,7 @@ export class Chat {
         });
         if (typeof worker === 'string') return { content: worker, said: worker };
         return {
-          content: `Started. This is worker ${worker.number}, "${title}". ${goes && goes.task !== this.sentOut(question)[1] ? 'It was given only their own words, not what you know from other work, so don’t say that it has that. ' : ''}Now tell them in one or two sentences, and answer anything else in their message. Ask them nothing: it has started, and does without.`,
+          content: `Started. This is worker ${worker.number}, "${title}". ${goes && goes.task !== this.sentOut(question)[1] ? 'It was given only their own words, not what you know from other work, so don’t say that it has that. ' : ''}${this.whatItMayDo(can)}Now tell them in one or two sentences, and answer anything else in their message. Ask them nothing: it has started, and does without.`,
           said: `A worker has started on “${title}”.`,
           title,
         };
@@ -747,6 +790,15 @@ function withoutPromise(said: string): string {
   const sentences = said.trim().split(/(?<=[.!?…:])(?=\s)/);
   return sentences
     .filter((sentence) => !/\b(let me|i['’]ll|i will|one moment|hold on|give me a)\b|^\s*(checking|looking|searching|going (back|through)|digging)\b/i.test(sentence))
+    .join('')
+    .trim();
+}
+
+/** What it says is happening, or that somebody has it. The rest of the answer is about something else they asked. */
+function withoutClaims(said: string): string {
+  return said
+    .split(/(?<=[.!?…:]\s+|\n+)/)
+    .filter((sentence) => !SAYS_IT_WAITS.test(sentence) && !SAYS_IT_DID.test(sentence) && !/\bworkers?\b|\bhand(ed|ing)?\b[^.?!]*\b(off|over)\b|\bgetting (that|this|it)\b|\bgetting\b[^.?!]*\bready\b|\b(shown to|ask) you\b[^.?!]*\b(yes|first)\b|\b(I['’]?m|I am|I['’]?ll|I will|let me)\b[^.?!]*\b(find|look|draft|read)|^\W*(unlock|turn|dimm?|add|sav)\w*\b[^?]*$/i.test(sentence))
     .join('')
     .trim();
 }

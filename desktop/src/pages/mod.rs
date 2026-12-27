@@ -60,7 +60,7 @@ pub struct OpenPage {
     _going: Subscription,
 }
 
-fn quiet(theme: &Theme, words: impl Into<SharedString>) -> Div {
+pub fn quiet(theme: &Theme, words: impl Into<SharedString>) -> Div {
     div()
         .text_size(px(15.0))
         .line_height(px(21.0))
@@ -68,7 +68,7 @@ fn quiet(theme: &Theme, words: impl Into<SharedString>) -> Div {
         .child(words.into())
 }
 
-fn button(theme: &Theme, id: String, words: impl Into<SharedString>) -> Stateful<Div> {
+pub fn button(theme: &Theme, id: String, words: impl Into<SharedString>) -> Stateful<Div> {
     let ink = theme.ink;
     ring(div().id(SharedString::from(id)), theme)
         .role(Role::Button)

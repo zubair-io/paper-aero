@@ -79,6 +79,22 @@
       border-left: 2px solid var(--transit-line);
       color: var(--transit-ink-2);
     }
+    blockquote:has(+ .copy) {
+      margin-bottom: 0;
+    }
+    .copy {
+      min-height: 44px;
+      margin: 0 0 14px 18px;
+      padding: 0;
+      border: 0;
+      background: none;
+      font: var(--transit-callout-font);
+      color: var(--transit-ink-2);
+      cursor: pointer;
+    }
+    .copy:hover {
+      color: var(--transit-ink);
+    }
     table {
       display: block;
       overflow-x: auto;

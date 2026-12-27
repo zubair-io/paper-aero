@@ -2,7 +2,7 @@ import { dlopen } from 'bun:ffi';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { addedError, changeOf, commandOf, firstError, lineOf, noteOf, partsFor, partsOf, type Checked, type Part } from './check.ts';
+import { addedError, changeOf, commandOf, firstError, lineOf, noteOf, plainly, partsFor, partsOf, type Checked, type Part } from './check.ts';
 import type { After, Ask, Capability, Guest, House, Use } from './capability.ts';
 import type { System, Task } from './computers.ts';
 import { findFiles, sentSize, type FileNow, type PastChange } from './step-files.ts';
@@ -571,23 +571,23 @@ function proposing(project: Project, review: Review, { commit, base, branch, fil
     ...(keyIn(`${title}\n${summary ?? ''}\n${added}`) ? ['Something in it looks like a key or a password, and others may be able to see it there'] : []),
     ...(checked?.how === 'failed' ? [noteOf(checked)] : []),
   ];
-  const notes = [
-    ...(checked && !['failed', 'passed'].includes(checked.how) ? [checked.how === 'none' && !checked.said ? 'Paper Aero didn’t test it, because this project has no check. You can set one under Connections.' : noteOf(checked)] : []),
+  const notes = (say: (checked: Checked) => string) => [
+    ...(checked && !['failed', 'passed'].includes(checked.how) ? [checked.how === 'none' && !checked.said ? 'Paper Aero didn’t test it, because this project has no check. You can set one under Connections.' : say(checked)] : []),
     ...(tests.length ? [`It changes tests that were there: ${some(tests)}`] : []),
     ...(left.length ? [`Left out. ${left.slice(0, 8).join('; ')}`] : []),
     ...(review.unshared && !review.link ? [`Your folder has ${review.unshared === 1 ? 'a commit that isn’t' : `${review.unshared} commits that aren’t`} on ${review.host}, so this was made without ${review.unshared === 1 ? 'it' : 'them'}, from the newest ${review.main}.`] : []),
     ...more,
   ];
   const passed = checked?.how === 'passed' ? noteOf(checked) : '';
-  const body = [summary ?? '', listOf([passed, ...why, ...notes.filter((note) => !note.startsWith('Your folder'))].filter(Boolean)), 'Made by a worker in Paper Aero.'].filter(Boolean).join('\n\n');
+  const body = [summary ?? '', listOf([passed, ...why, ...notes(noteOf).filter((note) => !note.startsWith('Your folder'))].filter(Boolean)), 'Made by a worker in Paper Aero.'].filter(Boolean).join('\n\n');
   const changes = files === 1 ? '1 changed file' : `${files} changed files`;
   return {
     question: review.link ? `Add ${changes} to the ${wordFor(review)} for ${project.name}?` : `Open a ${wordFor(review)} with ${changes} for ${project.name}?`,
     detail: `${title}\n\n${body}\n\n${diff}`,
-    mind: [...why, ...notes],
+    mind: [...why, ...notes(noteOf)],
     yes: review.link ? 'Add them' : `Open ${wordFor(review)}`,
     no: 'Not now',
-    input: { commit, base, branch, body, notes: [...why, ...notes] },
+    input: { commit, base, branch, body, notes: [...why, ...notes(plainly)] },
     ...(!why.length && !failed && { proposes: true }),
   };
 }
@@ -868,6 +868,9 @@ async function tail(stream: ReadableStream<Uint8Array>, most = MOST_OUTPUT): Pro
   return dropped ? `${start}\n[${dropped} characters left out]\n${rest}` : start + rest;
 }
 
+/** Inside an app this program is the server itself. It holds all of Bun, and is only that when told so. */
+export const AS_BUN = { BUN_BE_BUN: '1' };
+
 const ON_PATH = [dirname(process.execPath), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'];
 
 /**
@@ -916,7 +919,7 @@ export function toolsHere(withPackages = false): string[] {
 export function alone(guest: Omit<Guest, 'isAlone'>): { line: string[]; cwd: string; env: Record<string, string> } | null {
   const shut = findShut();
   const { own, env } = guest;
-  return shut && { line: shut(own, `exec ${guest.line.map(quoted).join(' ')}`, ON_PATH.join(':'), [], { ...guest, isAlone: true }), cwd: own, env: { PATH: ON_PATH.join(':'), HOME: own, TMPDIR: own, LANG: 'en_US.UTF-8', ...env } };
+  return shut && { line: shut(own, `exec ${guest.line.map(quoted).join(' ')}`, ON_PATH.join(':'), [], { ...guest, isAlone: true }), cwd: own, env: { PATH: ON_PATH.join(':'), HOME: own, TMPDIR: own, LANG: 'en_US.UTF-8', ...AS_BUN, ...env } };
 }
 
 /** Runs a program to its end that way, in a new and empty folder. */

@@ -14,16 +14,19 @@ export class Session {
   readonly setUp = signal(true);
   /** Off where only paired phones come in: a passkey doesn't work at that address. */
   readonly passkeys = signal(true);
+  /** Paper Aero runs inside its app on this computer, which opens the browser by itself. */
+  readonly inApp = signal(false);
   readonly problem = signal<string | null>(null);
 
   async check(): Promise<void> {
     for (let wait = 1_000; ; wait = Math.min(wait * 2, 30_000)) {
       try {
         const me = await firstValueFrom(
-          this.http.get<{ signedIn: boolean; setUp: boolean; passkeys: boolean }>('/api/me'),
+          this.http.get<{ signedIn: boolean; setUp: boolean; passkeys: boolean; inApp?: boolean }>('/api/me'),
         );
         this.setUp.set(me.setUp);
         this.passkeys.set(me.passkeys);
+        this.inApp.set(me.inApp === true);
         this.enter(me.signedIn);
         return;
       } catch {

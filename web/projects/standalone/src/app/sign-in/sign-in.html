@@ -21,6 +21,8 @@
         <p role="alert">{{ words }}</p>
       }
     </form>
+  } @else if (session.inApp()) {
+    <p>This page opens from the Paper Aero app. Pick Open in Browser in its menu.</p>
   } @else {
     <p>This device isn’t let in. On your computer, open Paper Aero, then Devices, and connect a device.</p>
   }

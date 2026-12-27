@@ -249,7 +249,7 @@ export function newSetupCode(): string {
   return [...bytes].map((byte, i) => (i && i % 4 === 0 ? '-' : '') + letters[byte % letters.length]).join('');
 }
 
-function secret(): string {
+export function secret(): string {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
 }
 
