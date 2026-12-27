@@ -23,6 +23,11 @@ export interface Capability {
   onlyLooksUp?: boolean;
   /** The tools that change something instead of only looking. */
   acts?: string[];
+  /**
+   * What its `acts` make or change is one thing in the person's own app, which they see at once and can take back. So
+   * it's one step of work however much they wrote about it, and nobody is told that they'll be asked first.
+   */
+  makesOne?: boolean;
   /** For one that makes things: the tools that only look. Using nothing else means nothing was made. */
   looks?: string[];
   /** The tools that have nothing left to give this worker, so it isn't offered them any more. */
@@ -42,11 +47,6 @@ export interface Capability {
   filesNow?(worker: Worker, paths: string[], room: number): Promise<FileNow[]>;
   /** Runs the project's own check on what the worker made, by this program and not by the model. Null when there is nothing to check. */
   check?(worker: Worker, signal: AbortSignal): Promise<Checked | null>;
-  /**
-   * What its `acts` make or change is one thing in the person's own app, which they see at once and can take back. So
-   * it's one step of work however much they wrote about it, and nobody is told that they'll be asked first.
-   */
-  makesOne?: boolean;
   /** What that is, for the status line. Left out, it's the project's own check. */
   checking?: string;
   /** What it makes is a plug-in, which is one step of work, and done with nothing else at hand that is private or a project. */
