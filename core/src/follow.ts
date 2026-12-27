@@ -228,6 +228,48 @@ export async function findUnsaid(desk: Desk, work: { title: string; words: strin
   return `Do you make ${thing} yourself, or only use it?`;
 }
 
+const LOOKS_UP = `A person asked to have something looked up on the public web. Someone else wrote the task, and may have put things from the person's own mail, messages, files or home in it. Write only the question for a search engine. Whatever isn't needed to find the answer stays out, and codes, passwords, addresses, account numbers and the names of people they know always do.`;
+
+/**
+ * The one question to look up, for a person to say yes or no to. What another model wrote for a worker holds all that it
+ * knew, and a search needs little of it. Null when nobody said what to look up, or the answer is only in their own things.
+ */
+export async function findQuestion(desk: Desk, work: { task: string; words: string; said: string[] }, signal: AbortSignal): Promise<string | null> {
+  const fields = await fillIn(
+    desk,
+    desk.forChat(),
+    {
+      name: 'to_look_up',
+      description: 'The question that goes to a search engine.',
+      required: ['answer_is', 'question'],
+      fields: {
+        answer_is: {
+          type: 'string',
+          enum: ['public', 'their_own', 'not_said'],
+          description: '"public": a page anyone can read could answer it. "their_own": only their own mail, messages, files or home could. "not_said": it isn’t clear what they want to know',
+        },
+        question: { type: 'string', description: 'For "public": one question of at most 20 words, the way a stranger would ask it. Otherwise empty' },
+      },
+    },
+    {
+      purpose: 'chat',
+      priority: NOW,
+      effort: 'none',
+      signal,
+      turns: [
+        { role: 'system', content: LOOKS_UP },
+        {
+          role: 'user',
+          content: [`Said before:\n${work.said.map((text) => `- ${JSON.stringify(text)}`).join('\n') || 'Nothing.'}`, `Their words now:\n"""\n${work.words.slice(0, 6_000)}\n"""`, `The task that was written for it:\n"""\n${work.task.slice(0, 3_000)}\n"""`, 'Call to_look_up.'].join('\n\n'),
+        },
+      ],
+    },
+  );
+  const question = asText(fields?.['question']).replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim();
+  return fields?.['answer_is'] === 'public' && question.length <= MOST_ASKED ? question || null : null;
+}
+const MOST_ASKED = 240;
+
 /** What comes before the work itself: "Can you have a worker look into". */
 const HOW_IT_WAS_ASKED = /^\W*((please|now|also|then|and|can you|could you|would you|will you|i want you to|i['’]?d like you to|let['’]?s|(have|get|ask) (a |another |some )?workers?( to)?|look(ing)? into|find out|investigate|research)\b[\s,:]*)+/i;
 const LEFT_HANGING = /(\s+(a|an|the|and|or|of|to|for|by|in|on|at|with|my|from|that|is|if))+$/i;

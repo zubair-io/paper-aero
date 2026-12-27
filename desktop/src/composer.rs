@@ -18,7 +18,7 @@ const DOCUMENT_LINES: usize = 25;
 const SAVE_AFTER: Duration = Duration::from_millis(800);
 
 pub fn bind_keys(cx: &mut App) {
-    let attach = if cfg!(target_os = "macos") {
+    let attach = if cfg!(target_vendor = "apple") {
         "cmd-o"
     } else {
         "ctrl-o"

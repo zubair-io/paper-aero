@@ -111,6 +111,7 @@ export function web({ searchServer, searchKey, maySearch, mayOpen = isPublic, he
     about: `You can search ${everywhere ? 'the web' : 'Wikipedia'} and read pages. Do it whenever facts could have changed or you are not sure of them. Link each page once in a part, beside the most important thing you took from it.`,
     tools: [search, open],
     readsOutside: true,
+    onlyLooksUp: true,
     spent: ({ id }) => ((visits.get(id)?.searches ?? 0) >= MOST_SEARCHES ? ['web_search'] : []),
     doing: (input) => {
       const link = asText(input['link']);

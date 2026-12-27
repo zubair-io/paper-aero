@@ -26,6 +26,10 @@ def configure(target, signing, settings)
 end
 
 app = project.new_target(:application, "Paper Aero", :ios, "17.4")
+gpui = app.new_shell_script_build_phase("GPUI Chat, if asked for")
+gpui.shell_script = "./gpui.sh"
+gpui.always_out_of_date = "1"
+app.build_phases.move(gpui, 0)
 add(project, app, "Sources", "*.swift")
 add(project, app, "Fonts", "*.ttf").each { |font| app.resources_build_phase.add_file_reference(font) }
 app.resources_build_phase.add_file_reference(project.main_group.new_file("Assets.xcassets"))
@@ -35,6 +39,11 @@ app.resources_build_phase.add_file_reference(icon)
 configure(app, signing, {
   "PRODUCT_BUNDLE_IDENTIFIER" => "aero.paper.app", "INFOPLIST_FILE" => "Info.plist",
   "ASSETCATALOG_COMPILER_APPICON_NAME" => "AppIcon",
+  # Only with GPUI_CHAT = YES do these two lead to anything.
+  "GPUI_FLAG_YES" => "GPUI", "SWIFT_ACTIVE_COMPILATION_CONDITIONS" => "$(inherited) $(GPUI_FLAG_$(GPUI_CHAT))",
+  "GPUI_TARGET_iphoneos" => "aarch64-apple-ios", "GPUI_TARGET_iphonesimulator" => "aarch64-apple-ios-sim",
+  "GPUI_LINK_YES" => "\"@$(SRCROOT)/../desktop/target/$(GPUI_TARGET_$(PLATFORM_NAME))/release/link\"",
+  "OTHER_LDFLAGS" => "$(inherited) $(GPUI_LINK_$(GPUI_CHAT))",
   "INFOPLIST_KEY_CFBundleDisplayName" => "Paper Aero",
   "INFOPLIST_KEY_LSApplicationCategoryType" => "public.app-category.productivity",
   "INFOPLIST_KEY_ITSAppUsesNonExemptEncryption" => "NO",

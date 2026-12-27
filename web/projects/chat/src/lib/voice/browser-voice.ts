@@ -11,8 +11,8 @@ import { WhoseVoice } from './whose-voice';
 
 const RATE = 16_000;
 const FRAME = 512;
-/** What all the speech models come to, about. They arrive in turns, so what has been asked for so far says too little. */
-const ALL_MODELS_BYTES = 74_500_000;
+/** What the speech models and the runtime they need come to, about. They arrive in turns, so what has been asked for so far says too little. */
+const ALL_BYTES = 101_400_000;
 
 export interface BrowserVoiceFiles {
   /**
@@ -166,6 +166,8 @@ class BrowserVoice implements Voice {
     switch (message.type) {
       case 'fetch':
         return this.fetchFor(message.id, message.url);
+      case 'arriving':
+        return this.hasArrived(message.url, message.loaded);
       case 'ready':
         this.arriving.clear();
         return void this.startSpeaking(events, without);
@@ -244,8 +246,7 @@ class BrowserVoice implements Voice {
     this.http.get(url, { responseType: 'arraybuffer', observe: 'events', reportProgress: true }).subscribe({
       next: (event) => {
         if (event.type === HttpEventType.DownloadProgress) {
-          this.arriving.set(url, { loaded: event.loaded, total: event.total ?? event.loaded });
-          this.events?.loading(this.share());
+          this.hasArrived(url, event.loaded, event.total);
         }
         if (event.type === HttpEventType.Response && event.body) {
           this.tell({ type: 'file', id, status: event.status, bytes: event.body }, [event.body]);
@@ -260,10 +261,15 @@ class BrowserVoice implements Voice {
     });
   }
 
+  private hasArrived(url: string, loaded: number, total = loaded): void {
+    this.arriving.set(url, { loaded, total });
+    this.events?.loading(this.share());
+  }
+
   private share(): number {
     const all = [...this.arriving.values()];
     const total = all.reduce((sum, { total }) => sum + total, 0);
-    return Math.min(1, all.reduce((sum, { loaded }) => sum + loaded, 0) / Math.max(total, ALL_MODELS_BYTES));
+    return Math.min(1, all.reduce((sum, { loaded }) => sum + loaded, 0) / Math.max(total, ALL_BYTES));
   }
 
   private tell(message: ToListener, transfer: Transferable[] = []): void {

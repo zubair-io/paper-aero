@@ -79,8 +79,10 @@ pub fn quiet(theme: &Theme, words: impl Into<SharedString>) -> Div {
 
 pub fn button(theme: &Theme, id: String, words: impl Into<SharedString>) -> Stateful<Div> {
     let ink = theme.ink;
+    let words = words.into();
     ring(div().id(SharedString::from(id)), theme)
         .role(Role::Button)
+        .aria_label(words.clone())
         .tab_index(0)
         .min_h(px(44.0))
         .mx(px(-8.0))
@@ -94,11 +96,11 @@ pub fn button(theme: &Theme, id: String, words: impl Into<SharedString>) -> Stat
         .font_weight(FontWeight::BOLD)
         .text_color(theme.ink_2)
         .hover(move |button| button.text_color(ink))
-        .child(words.into())
+        .child(words)
 }
 
 pub fn bind_keys(cx: &mut App) {
-    let find = if cfg!(target_os = "macos") {
+    let find = if cfg!(target_vendor = "apple") {
         "cmd-f"
     } else {
         "ctrl-f"
@@ -251,6 +253,7 @@ pub fn column(
                         .id("page-title")
                         .role(Role::Heading)
                         .aria_level(1)
+                        .aria_label(title.clone())
                         .mb(px(28.0))
                         .font_family(LIGHT)
                         .text_size(px(40.0))

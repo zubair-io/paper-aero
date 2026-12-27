@@ -11,7 +11,7 @@ use crate::prose;
 use crate::theme::{LIGHT, MONO, Theme};
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FontWeight, Pixels,
-    Role, SharedString, Window, div, prelude::*, px,
+    Role, SharedString, Window, div, prelude::*, px, text,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -320,7 +320,12 @@ impl<'a> Draw<'a> {
                     .child(SharedString::from(file.name.clone()))
             }))
             .when(!shown.is_empty(), |bubble| {
-                bubble.child(div().text_size(px(17.0)).line_height(px(26.0)).child(shown))
+                bubble.child(
+                    div()
+                        .text_size(px(17.0))
+                        .line_height(px(26.0))
+                        .child(text!(id = format!("{id}-words"), shown)),
+                )
             })
             .when(long, |bubble| {
                 bubble.child(
@@ -521,7 +526,12 @@ impl<'a> Draw<'a> {
             .mt(px(8.0))
             .cursor_pointer()
             .text_size(px(13.0))
-            .text_color(gpui::transparent_black())
+            // Without a pointer nothing would ever bring it out.
+            .text_color(if cfg!(target_os = "ios") {
+                theme.ink_3
+            } else {
+                gpui::transparent_black()
+            })
             .group_hover(group, |copy| copy.text_color(theme.ink_3))
             .hover(|copy| copy.text_color(theme.ink))
             .child("Copy")

@@ -1,3 +1,6 @@
+// YES also builds the GPUI Chat from desktop/, with a switch for it in Settings. It needs Rust. See README.md.
+GPUI_CHAT = NO
+
 // Your own team, which isn't in git:
 //   DEVELOPMENT_TEAM = ABCDE12345
 #include? "Signing.local.xcconfig"

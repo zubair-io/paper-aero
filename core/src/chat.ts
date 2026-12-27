@@ -2,7 +2,7 @@ import type { Capability } from './capability.ts';
 import { buildTurns, sizeOf, toolsFor, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
-import { agreesTo, asksForMore, findFollowUp, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone, wantsReply } from './follow.ts';
+import { agreesTo, asksForMore, findFollowUp, findQuestion, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone, wantsReply } from './follow.ts';
 import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
@@ -49,6 +49,9 @@ const ASKED_ALREADY =
 const sendsOut = (task: string, where: string): string => `“${task}” may have something from your own things in it. May I send it to ${where}?`;
 const SENT_OUT = /^“([^”]*)” may have something from your own things in it\. May I send it to ([^]+)\?$/;
 const MOST_SENT = 600;
+/** Asks to have something looked up, and says only "that" for what. */
+const ONLY_POINTS = /^\W*((can|could|would|will) you |please )*(look|search|check|find|google)( (that|this|it|for|up|out|one|again|online|on|the|web|internet|please))+\W*$/i;
+const WHAT_TO_LOOK_UP = 'What would you like me to look up on the web? Only what you write next goes there, nothing from your own things.';
 const difficultyOf = (input: Record<string, unknown>): number => Math.min(5, Math.max(1, Math.round(Number(input['difficulty'])) || 3));
 /** It says it can't tell. What someone looked at for them may still hold it. */
 const CANT_SAY = /\b(i (don['’]t|do not) (know|have|see|recall)|i (can['’]t|cannot|couldn['’]t) (see|find|tell)|(not|never|isn['’]t|wasn['’]t) (been )?(mentioned|included|given|stated)|no .{1,60} (was|were|is) (mentioned|included|given|stated))\b/i;
@@ -302,12 +305,14 @@ export class Chat {
       let failed = false;
       const unsaid = asks ? null : await this.unsaid(calls, question, words, abort.signal);
       if (!this.working.has(run.id)) return;
+      const questions = asks || unsaid ? new Map<ToolCall, string | null>() : await this.toLookUp(calls, question, words, abort.signal);
+      if (!this.working.has(run.id)) return;
       const heard = new Set(told);
       const results = calls.map((call): Turn => {
         const telling = call.function.name === 'tell_worker' ? this.workers.byNumber(Number(readArguments(call)['worker'])) : null;
         // Each time it is told something, it stops and works out what that changes.
         if (telling && heard.has(telling.id)) return { role: 'tool', tool_call_id: call.id, content: `Worker ${telling.number} already has this from you. Don’t pass it on again, and don’t say that you did.` };
-        const { said, content, title, asked } = this.act(call, question, run.tz, words, asks, unsaid);
+        const { said, content, title, asked } = this.act(call, question, run.tz, words, asks, unsaid, questions.get(call));
         asks ||= asked ?? '';
         if (asked) holdsBack ||= title ?? '';
         about ??= title;
@@ -325,7 +330,7 @@ export class Chat {
       settled = !failed && !asks && isOneAsk(question.text);
       turns.push({ role: 'assistant', content: raw, tool_calls: calls }, ...afterSaying(readHeader(raw, true)!.body, results));
       // It has said that it's being looked up, and another round only finds nothing to add while the work waits for the model.
-      if (acted && !failed && !asks && says() && calls.every((call) => call.function.name === 'hand_off' && this.workers.isWebQuestion(this.askedOf(call, words)))) break;
+      if (acted && !failed && !asks && says() && calls.every((call) => call.function.name === 'hand_off' && this.workers.isWebQuestion(this.askedOf(call, question, words)))) break;
       preparing ||= !asks && this.workers.all().some((each) => each.question === question.id && this.workers.isOrder({ can: each.can, words }));
       drafting ||= !asks && this.workers.all().some((each) => each.question === question.id && this.workers.isReply({ can: each.can, words }));
       if ((preparing || drafting) && !failed && calls.every((call) => call.function.name === 'hand_off') && isOneSentence(question.text)) break;
@@ -448,9 +453,11 @@ export class Chat {
     return typeof worker !== 'string';
   }
 
-  private askedOf(call: ToolCall, words: string) {
+  private askedOf(call: ToolCall, question: Message, words: string) {
     const input = readArguments(call);
-    return { can: this.known(asList(input['needs']).map(asText)), difficulty: difficultyOf(input), words };
+    const can = this.known(asList(input['needs']).map(asText));
+    const goes = this.workers.carriesOut(can) && this.mayGoOut(question, this.workers.goesTo(can));
+    return { can, difficulty: difficultyOf(input), words: goes && goes !== 'no' ? goes.task : words };
   }
 
   /** Asked as a separate small form, because a model that is busy handing work off doesn't stop to wonder. */
@@ -462,7 +469,7 @@ export class Chat {
     const input = readArguments(starting);
     // What their mail or messages name isn't something they make.
     if (this.capabilities.some(({ name, isPrivate }) => isPrivate && asList(input['needs']).includes(name))) return null;
-    const asked = this.askedOf(starting, words);
+    const asked = this.askedOf(starting, question, words);
     if (!asText(input['ask_first']) && (this.workers.isLookup(asked) || this.workers.isWebQuestion(asked))) return null;
     const title = asText(input['title']);
     const notes = this.notes.inMind(`${title} ${words}`).map((note) => describeNote(note));
@@ -473,6 +480,23 @@ export class Chat {
       return null;
     });
     return ask && this.wasAsked(question, ask) ? null : ask;
+  }
+
+  /** What would be asked on the web for each call that needs their yes first. */
+  private async toLookUp(calls: ToolCall[], question: Message, words: string, signal: AbortSignal): Promise<Map<ToolCall, string | null>> {
+    const found = new Map<ToolCall, string | null>();
+    for (const call of calls.filter((each) => each.function.name === 'hand_off')) {
+      const input = readArguments(call);
+      const { now } = this.workers.inTurns(this.known(asList(input['needs']).map(asText)));
+      if (!this.workers.onlyLooksUp(now) || !this.workers.carriesOut(now) || this.mayGoOut(question, this.workers.goesTo(now))) continue;
+      const said = this.store.before(question.ord, 6, question.place).map(({ author, text }) => `${author === 'me' ? 'Person' : 'Assistant'}: ${text.slice(0, 600)}`);
+      const one = await findQuestion(this.desk, { task: asText(input['task']), words, said }, signal).catch((error: unknown) => {
+        if (signal.aborted) throw error;
+        return null;
+      });
+      found.set(call, one);
+    }
+    return found;
   }
 
   /** A question asked twice reads as not listening. What they said in between was an answer, or about something else. */
@@ -513,16 +537,23 @@ export class Chat {
     return [...this.exchange(question).toReversed().map(([about]) => about.text), question.text].join('\n\n');
   }
 
+  private sentOut(question: Message): string[] {
+    const [last] = this.exchange(question);
+    return [...((last && SENT_OUT.exec(last[1].text)) ?? [])];
+  }
+
   /** What may go outside without the model's own words in it: theirs, or exactly what they were shown and said yes to. */
   private mayGoOut(question: Message, where: string): { title: string; task: string } | 'no' | null {
-    const [last] = this.exchange(question);
-    const [, shown, to] = (last && SENT_OUT.exec(last[1].text)) ?? [];
+    const [, shown, to] = this.sentOut(question);
     const answer = shown ? (plainAnswer(question.text, { yes: 'Yes', no: 'No' }) ?? agreesTo(question.text, shown)) : null;
     if (answer === false) return 'no';
     if (shown && answer) return to === where ? { title: nameOf(shown), task: shown } : null;
     const asked = this.exchange(question).at(-1)?.[0] ?? question;
     const clear = [asked, question].find(({ text }) => standsAlone(text));
-    return clear ? { title: nameOf(clear.text), task: this.onlyTheirWords(question) } : null;
+    if (!clear) return null;
+    // "Look that up", and then what: the first says nothing that the second doesn't.
+    const task = clear === question && ONLY_POINTS.test(asked.text) ? question.text : this.onlyTheirWords(question);
+    return { title: nameOf(clear.text), task };
   }
 
   /** A project they name for a change is needed for it, also when the model only saw what has to be read first. */
@@ -572,7 +603,7 @@ export class Chat {
   }
 
   /** Does what the model asked for. `said` is what to tell them if the model then says nothing itself. */
-  private act(call: ToolCall, question: Message, tz: string, words: string, asked: string, unsaid: string | null): { content: string; said?: string; title?: string; asked?: string } {
+  private act(call: ToolCall, question: Message, tz: string, words: string, asked: string, unsaid: string | null, lookUp?: string | null): { content: string; said?: string; title?: string; asked?: string } {
     const input = readArguments(call);
     const number = Number(input['worker']);
     switch (call.function.name) {
@@ -603,8 +634,11 @@ export class Chat {
         if (first && this.questionsInARow(question) < MOST_QUESTIONS) {
           return { content: `Not started, because you need their answer first. Ask them now, in one sentence, and nothing else: ${first}`, said: first, title, asked: first };
         }
+        if (where && !goes && lookUp === null) {
+          return { content: `Not started. It isn’t clear what to look up on the web. Ask them only this: ${WHAT_TO_LOOK_UP}`, said: WHAT_TO_LOOK_UP, title, asked: WHAT_TO_LOOK_UP };
+        }
         if (where && !goes) {
-          const send = sendsOut(cleaned(task).replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim().slice(0, MOST_SENT), where);
+          const send = sendsOut(cleaned(lookUp ?? task).replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim().slice(0, MOST_SENT), where);
           return { content: 'Not started. They are asked first whether these words may go outside.', said: send, title, asked: send };
         }
         if (after) {
@@ -628,7 +662,7 @@ export class Chat {
         });
         if (typeof worker === 'string') return { content: worker, said: worker };
         return {
-          content: `Started. This is worker ${worker.number}, "${title}". ${goes?.task === this.onlyTheirWords(question) ? 'It was given only their own words, not what you know from other work, so don’t say that it has that. ' : ''}${this.whatItMayDo(can)}Now tell them in one or two sentences, and answer anything else in their message. Ask them nothing: it has started, and does without.`,
+          content: `Started. This is worker ${worker.number}, "${title}". ${goes && goes.task !== this.sentOut(question)[1] ? 'It was given only their own words, not what you know from other work, so don’t say that it has that. ' : ''}${this.whatItMayDo(can)}Now tell them in one or two sentences, and answer anything else in their message. Ask them nothing: it has started, and does without.`,
           said: `A worker has started on “${title}”.`,
           title,
         };
