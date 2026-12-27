@@ -2,12 +2,12 @@ import type { Ask, Capability, Use } from './capability.ts';
 import { asksForWork, wantsReply } from './follow.ts';
 import { faultOf, isNamedIn, recordOf } from './check.ts';
 import { privateTools, useTool } from './context.ts';
-import { asksToSee, Pictures, SHOW_PHOTOS, showPhotos } from './pictures.ts';
+import { asksToSee, NONE_SHOWN, Pictures, SHOW_PHOTOS, showPhotos } from './pictures.ts';
 import type { Choice, Desk } from './desk.ts';
 import { describeFiles, namesOf, pathIn, pathsIn, showFiles, splitUp, type FileNow, type Sized, type StepFiles } from './step-files.ts';
 import { asList, asQuestion, asText, fillIn, findObject, fingerprint, readArguments, type Fields } from './form.ts';
 import { PUT_AWAY, RECORD, UNFINISHED, withRoomToAnswer, type Harness, type Held, type OtherHarness, type Outcome, type Step, type Words } from './harness.ts';
-import { LATER, SteppedAside } from './lane.ts';
+import { ASKED, LATER, SteppedAside } from './lane.ts';
 import type { LaterClock } from './later.ts';
 import { HAS_TOLD } from './news.ts';
 import { Levels } from './levels.ts';
@@ -129,6 +129,8 @@ const THEN = 'then ';
 const REFUSED = 'refused ';
 /** Work that read what the person said or keeps elsewhere, which may be nobody else's business. It stays known for good. */
 const READ_PRIVATE = 'read private ';
+/** Set once the main conversation itself was shown something by this private source. */
+const LOOKED_AT = 'looked at ';
 /** The question that finished work waited with, while it's found out whether what they said changes that work. */
 const WAITED = 'waited ';
 const SAID_NO = 'They said no, so it didn’t happen. Don’t ask for the same thing again. Go on without it, and say in your work that it wasn’t done.';
@@ -145,9 +147,6 @@ const ORDERS = /\b(add|assign|book|cancel|change|close|comment|create|delete|edi
 const ORDERS_TOO = /\b(brighten|close|dim|lock|lower|make|note|open|pause|play|raise|run|start|stop|unlock|warm|write)\b/i;
 const NOT_DONE_YET =
   '(Not from them: you haven’t changed anything in this part. If they asked for it, that is decided, so make the call now. Where it needs their yes, they are shown it first. If it is done already, or something is missing that only they can say, write that instead.)';
-const NONE_SHOWN =
-  '(Not from them: they asked to see photos, and none is shown yet. Call show_photos now with the ids of the photos that fit, then write your answer again. If none of them fits, only write your answer again.)';
-const idsIn = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).flatMap((id) => (typeof id === 'string' || typeof id === 'number' ? String(id).split(/[\s,]+/) : []));
 export const readingFor = (title: string): string => `Read up: ${title}`.slice(0, 80);
 const KEPT_IN =
   'You see something private, so you can’t use the web in this work. That is on purpose, and nothing is broken. If the task has something to look up on the web, do the rest, and say in one sentence that the web part is separate and waits for their OK. Never say that the web is missing or not available.';
@@ -1386,8 +1385,15 @@ export class Workers {
     if (!outside) return false;
     // What came in and was brought up is somebody's private words too.
     if (this.store.setting(HAS_TOLD) !== null) return true;
+    const other = (name: string) => this.isPrivate(name) && !this.isPublic(name) && !can.includes(name);
+    if (this.store.settingsNamed(LOOKED_AT).some(({ name }) => other(name.slice(LOOKED_AT.length)))) return true;
     const seen = this.db.query("SELECT DISTINCT can FROM workers").all() as { can: string }[];
-    return seen.some((row) => (JSON.parse(row.can) as string[]).some((name) => this.isPrivate(name) && !this.isPublic(name) && !can.includes(name)));
+    return seen.some((row) => (JSON.parse(row.can) as string[]).some(other));
+  }
+
+  /** The main conversation is about to see what this one gives, so from now on it can't write what goes outside. */
+  lookedAt(name: string): void {
+    this.store.saveSetting(LOOKED_AT + name, 'yes');
   }
 
   /** Where work that was given these can send words, for a person to read. Empty when it was given nothing that reaches outside. */
@@ -1855,7 +1861,7 @@ export class Workers {
       const fit = await fitting(room - sizeOf(offered));
       const asking = this.desk.ask(this.choice(worker), {
         purpose: 'worker',
-        priority: LATER,
+        priority: !handsOn && this.isShortWork(worker) ? ASKED : LATER,
         signal,
         effort: 'medium',
         turns: fit,
@@ -2038,7 +2044,7 @@ export class Workers {
         const content = capability
           ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened, atOnce, linked: this.linking(worker.id), ...this.picturing(worker.id, capability) })
           : call.function.name === SHOW_PHOTOS
-            ? this.pictures.pick(worker.id, position, idsIn(readArguments(call)['ids']))
+            ? this.pictures.pick(worker.id, position, readArguments(call))
           : outside
             ? 'You can’t use that here.'
             : useTool(this.store, call, null);

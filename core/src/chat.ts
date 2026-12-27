@@ -1,5 +1,5 @@
 import type { Capability } from './capability.ts';
-import { buildTurns, sizeOf, toolsFor, useTool, type Situation } from './context.ts';
+import { buildTurns, quickOf, sizeOf, toolsFor, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
 import { agreesTo, asksForMore, findFollowUp, findQuestion, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone, wantsReply } from './follow.ts';
@@ -10,11 +10,12 @@ import { describeLater, ringing, type Later, type Laters } from './later.ts';
 import { saveMind } from './mind.ts';
 import { ModelError, type Reply, Unreadable, type ToolCall, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
+import { asksToSee, NONE_SHOWN, SHOW_PHOTOS, type Pictures } from './pictures.ts';
 import type { Role } from './roles.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
 import { describeTime } from './time.ts';
 import { UnansweredQuestions, type Unanswered } from './unanswered.ts';
-import { cleaned } from './web.ts';
+import { cleaned, fenced } from './web.ts';
 import { type Approval, isOneQuestion, plainAnswer, readingFor, SHUT_IN, taskOf, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
 
 export type Update =
@@ -40,6 +41,13 @@ interface Working {
 const RAN_OUT = '…\n\n(The model ran out of room here. Say “go on” for the rest.)';
 const SAVE_EVERY_MS = 250;
 const TOOL_ROUNDS = 6;
+/** An answer without a model is only worth waiting for when it comes at once. */
+const AT_ONCE_MS = 1_000;
+const LOOK_MS = 10_000;
+/** What one answer looks up itself. More than this is work for a worker, and wouldn't leave room for the conversation. */
+const MOST_LOOKS = 6;
+const LOOK_CHARS = 8_000;
+const LOOKING_IT_UP = 'Let me look that up.';
 const isProject = ({ handsOn, isPrivate }: Capability): boolean => handsOn === true && isPrivate === true;
 /** It may ask before starting work, but never keeps someone waiting with one question after another. */
 const MOST_QUESTIONS = 2;
@@ -103,6 +111,7 @@ export class Chat {
     private readonly notes: Notes,
     private readonly workers: Workers,
     private readonly laters: Laters,
+    private readonly pictures: Pictures,
     private readonly able: () => Capability[],
     private readonly announce: (update: Update) => void,
     private readonly retryAfter: number[] = RETRY_AFTER_MS,
@@ -204,6 +213,14 @@ export class Chat {
     const { run, abort } = working;
     const question = this.store.message(run.question)!;
     const worker = question.place === MAIN ? null : this.workers.get(question.place);
+    const ready = await this.atOnce(question, abort.signal);
+    if (!this.working.has(run.id)) return;
+    if (ready) {
+      working.answer ??= this.store.beginAnswer(run, null, null).id;
+      this.announce({ type: 'message', message: this.store.message(working.answer)! });
+      this.write(working, '', ready);
+      return this.end(run, 'done');
+    }
     const plain = worker?.approval ? answerTo(question.text, worker.approval) : null;
     if (worker?.state === 'needs_you' && plain === null) this.workers.tell(worker.id, question);
     const open = this.openBefore(question);
@@ -238,6 +255,8 @@ export class Chat {
     const told = new Set<string>();
     let preparing = false;
     let drafting = false;
+    let looks = 0;
+    this.pictures.clear(question.id, 0);
 
     for (let round = 0; ; round++) {
       let raw = '';
@@ -290,15 +309,16 @@ export class Chat {
       used.tokensOut += reply.tokensOut;
       if (!reply.toolCalls.length) {
         const places = situation.capabilities.filter(({ isPrivate, handsOn }) => isPrivate && !handsOn);
-        const unseen = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && CANT_SAY.test(working.text);
+        const unseen = !repeated && !acted && !looks && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && CANT_SAY.test(working.text);
         const again = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !question.text.includes('?') && this.wasAsked(question, lastQuestion(working.text));
         const unset = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !ASKS_WHAT_IS_SET.test(question.text) && SAYS_IT_IS_SET.test(working.text);
         const undone = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && WANTS_DONE.test(question.text) && !/\bdraft\b/i.test(question.text) && SAYS_IT_DID.test(working.text.replace(/^>.*$/gm, ''));
-        const unread = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && !question.files.length && wantsReply(question.text);
-        if (!again && !unseen && !unset && !undone && !unread) break;
+        const unread = !repeated && !acted && !looks && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && !question.files.length && wantsReply(question.text);
+        const seesNone = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && asksToSee(question.text) && this.showsNone(question, working.text);
+        if (!again && !unseen && !unset && !undone && !unread && !seesNone) break;
         repeated = true;
         lookingUp = working.text;
-        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `(Not from them: ${unread ? notRead(places) : unseen ? lookAgain(places) : unset ? NOT_SET : undone ? NOT_DONE : ASKED_ALREADY})` });
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: seesNone ? NONE_SHOWN : `(Not from them: ${unread ? notRead(places) : unseen ? lookAgain(places) : unset ? NOT_SET : undone ? NOT_DONE : ASKED_ALREADY})` });
         continue;
       }
       const calls = this.withProject(reply.toolCalls, question);
@@ -307,8 +327,25 @@ export class Chat {
       if (!this.working.has(run.id)) return;
       const questions = asks || unsaid ? new Map<ToolCall, string | null>() : await this.toLookUp(calls, question, words, abort.signal);
       if (!this.working.has(run.id)) return;
+      const found = new Map<ToolCall, string>();
+      for (const call of calls) {
+        if (call.function.name === SHOW_PHOTOS && !worker) {
+          found.set(call, this.pictures.pick(question.id, 0, readArguments(call)));
+          continue;
+        }
+        const looking = this.lookUp(situation, call, looks, abort.signal);
+        if (!looking) continue;
+        looks++;
+        found.set(call, await looking);
+        if (!this.working.has(run.id)) return;
+      }
       const heard = new Set(told);
       const results = calls.map((call): Turn => {
+        const looked = found.get(call);
+        if (looked !== undefined) {
+          failed = true;
+          return { role: 'tool', tool_call_id: call.id, content: looked };
+        }
         const telling = call.function.name === 'tell_worker' ? this.workers.byNumber(Number(readArguments(call)['worker'])) : null;
         // Each time it is told something, it stops and works out what that changes.
         if (telling && heard.has(telling.id)) return { role: 'tool', tool_call_id: call.id, content: `Worker ${telling.number} already has this from you. Don’t pass it on again, and don’t say that you did.` };
@@ -326,6 +363,8 @@ export class Chat {
         }
         return { role: 'tool', tool_call_id: call.id, content };
       });
+      // What it says is there and so are the photos, so another round only says it again.
+      if (!asks && withoutPromise(readHeader(raw, true, known)?.body ?? '') && calls.every((call) => call.function.name === SHOW_PHOTOS) && this.pictures.isShown(question.id, 0)) break;
       if ((failed && !acted) || asks) lookingUp = working.text;
       settled = !failed && !asks && isOneAsk(question.text);
       turns.push({ role: 'assistant', content: raw, tool_calls: calls }, ...afterSaying(readHeader(raw, true)!.body, results));
@@ -334,6 +373,13 @@ export class Chat {
       preparing ||= !asks && this.workers.all().some((each) => each.question === question.id && this.workers.isOrder({ can: each.can, words }));
       drafting ||= !asks && this.workers.all().some((each) => each.question === question.id && this.workers.isReply({ can: each.can, words }));
       if ((preparing || drafting) && !failed && calls.every((call) => call.function.name === 'hand_off') && isOneSentence(question.text)) break;
+      // One easy question about their own things needs no second round either: that would only say that somebody is looking.
+      if (acted && !preparing && !drafting && !failed && !asks && calls.every((call) => call.function.name === 'hand_off' && this.workers.isLookup(this.askedOf(call, question, words)))) {
+        fallback = LOOKING_IT_UP;
+        // "I don't know" isn't the answer any more.
+        if (repeated && working.text === lookingUp) [working.text, lookingUp] = [LOOKING_IT_UP, ''];
+        break;
+      }
     }
     if (!working.text.trim() && fallback) {
       const message = working.answer ?? this.store.beginAnswer(run, null, choice.model.name).id;
@@ -343,7 +389,7 @@ export class Chat {
     }
     if (!working.text.trim()) throw new ModelError(NOTHING_SAID, true);
     const answer = working.text.slice(lookingUp.length).trim();
-    if (lookingUp && answer) working.text = [repeated ? '' : withoutPromise(lookingUp), answer].filter(Boolean).join('\n\n');
+    if (lookingUp && answer) working.text = [repeated || (looks && !acted) ? '' : withoutPromise(lookingUp), answer].filter(Boolean).join('\n\n');
     // Whatever it said about starting isn't true yet, and the question is what they need to see.
     if (asks) {
       const put = lastQuestion(working.text);
@@ -354,7 +400,11 @@ export class Chat {
     // Whatever it wrote by itself, it wrote without having read the message.
     if (drafting) working.text = [isOneQuestion(question.text) ? '' : withoutClaims(working.text.replace(/^>.*$/gm, '')), FINDING_IT].filter(Boolean).join('\n\n');
     if (about && working.answer) this.store.nameAnswer(working.answer, about);
-    const follow = !acted && !worker && mayNeedMore(words, working.text, this.workers.lately());
+    if (working.answer && !worker && !asks) {
+      this.pictures.pickNamed(question.id, 0, working.text);
+      this.store.showPictures(working.answer, this.pictures.shown(question.id));
+    }
+    const follow = !acted && !worker && mayNeedMore(words, working.text, looks ? [] : this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
     if (!worker) this.settle(question);
     if (asks && working.answer) this.unanswered.add(working.answer, holdsBack);
@@ -365,6 +415,47 @@ export class Chat {
       this.announce({ type: 'mind' });
     }
     if (follow) void this.followUp(question, working.text, run.tz);
+  }
+
+  /** What is known without a model, such as which lights are on. When that isn't quick, the model answers as always. */
+  private async atOnce(question: Message, signal: AbortSignal): Promise<string | null> {
+    if (question.place !== MAIN || question.files.length || question.answers) return null;
+    const inTime = AbortSignal.any([signal, AbortSignal.timeout(AT_ONCE_MS)]);
+    for (const { name, quick } of quickOf(this.workers.onOffer())) {
+      const text = await unlessLate(inTime, async () => quick.answer?.(question.text, inTime) ?? null).catch((error: unknown) => {
+        if (!inTime.aborted) console.error(`${name} couldn’t answer at once:`, error);
+        return null;
+      });
+      if (!text?.trim()) continue;
+      this.workers.lookedAt(name);
+      return text.trim();
+    }
+    return null;
+  }
+
+  /** Photos came up and none is shown, also not after looking for the ones it only wrote down. */
+  private showsNone(question: Message, text: string): boolean {
+    if (!this.pictures.hasAny(question.id)) return false;
+    this.pictures.pickNamed(question.id, 0, text);
+    return !this.pictures.isShown(question.id, 0);
+  }
+
+  /** Looks something up in the conversation itself. Null when this call isn't one for that. */
+  private lookUp({ capabilities, question }: Situation, call: ToolCall, looks: number, signal: AbortSignal): Promise<string> | null {
+    const { name } = call.function;
+    const source = quickOf(capabilities).find(({ quick }) => quick.tools.some((tool) => tool.function.name === name));
+    if (!source) return null;
+    if (looks >= MOST_LOOKS) return Promise.resolve('Not looked up: you have looked often enough. Answer from what you have, or hand the rest off.');
+    // Before it's asked, so that nothing can come back without that being known.
+    this.workers.lookedAt(source.name);
+    const inTime = AbortSignal.any([signal, AbortSignal.timeout(LOOK_MS)]);
+    return unlessLate(inTime, () => source.quick.use(name, readArguments(call), inTime, source.picture && ((photos) => this.pictures.found(question.id, source.name, photos)))).then(
+      (text) => fenced(`What ${name} found`, text.length > LOOK_CHARS ? `${text.slice(0, LOOK_CHARS)}… [There is more. Look for something narrower, or hand it off.]` : text || 'Nothing.'),
+      (error: unknown) => {
+        if (!signal.aborted) console.error(`${name} failed:`, error);
+        return 'That didn’t work, so nothing is known about it. Say so, or hand it off.';
+      },
+    );
   }
 
   /** What they were asked just before is answered once work started from it, or when they said something that isn't a request of its own. */
@@ -773,6 +864,15 @@ export class Chat {
   }
 }
 
+/** Lets go of it when the time is up, also when it doesn't listen. */
+function unlessLate<T>(signal: AbortSignal, act: () => Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    act().then(resolve, reject);
+  });
+}
+
 /** A sentence only starts at a capital, and never after "e.g.", so a question keeps its examples. */
 export function lastQuestion(text: string): string {
   return text.split(/(?<=(?<!\b(?:e\.g|i\.e|etc|vs|approx))[.!?…])\s+(?=["“‘(*_]*\p{Lu})|\n+/u).findLast((sentence) => /\?\W*$/.test(sentence))?.trim() ?? '';
@@ -789,7 +889,7 @@ function sameWords(one: string, other: string): boolean {
 function withoutPromise(said: string): string {
   const sentences = said.trim().split(/(?<=[.!?…:])(?=\s)/);
   return sentences
-    .filter((sentence) => !/\b(let me|i['’]ll|i will|one moment|hold on|give me a)\b|^\s*(checking|looking|searching|going (back|through)|digging)\b/i.test(sentence))
+    .filter((sentence) => !/\b(let me|i['’]ll|i will|one moment|hold on|give me a)\b|^\s*(checking|looking|searching|pulling|fetching|gathering|grabbing|going (back|through)|digging)\b/i.test(sentence))
     .join('')
     .trim();
 }

@@ -59,6 +59,12 @@ export interface Heard {
   upTo: number;
 }
 
+/** An answer that came by itself, from a message in the chat. It's read out like any other. */
+export interface Told {
+  message: string;
+  text: string;
+}
+
 /** Sounds that keep a conversation going without asking for anything. */
 const BACKCHANNEL = new Set([
   'mm',
@@ -163,7 +169,7 @@ export class Talk {
   private acknowledged: string | null = null;
   private saidStill = false;
   /** Each says what is true when its turn comes, or nothing if that has passed. */
-  private news: (() => string | null)[] = [];
+  private news: (() => string | Told | null)[] = [];
   private silence: ReturnType<typeof setTimeout> | undefined;
   private newsTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -293,7 +299,7 @@ export class Talk {
    * Tells something that isn't part of an answer, such as work that finished. It waits for a pause, so it
    * never talks over anyone, and `line` is asked only then, so what it says is still true.
    */
-  tell(line: () => string | null): void {
+  tell(line: () => string | Told | null): void {
     if (this.state.mood === 'off' || this.state.mood === 'waking') return;
     this.news = [...this.news, line];
     this.tellNews();
@@ -312,9 +318,31 @@ export class Talk {
       this.newsTimer = setTimeout(() => this.tellNews(), wait);
       return;
     }
-    const lines = this.news.flatMap((line) => line() ?? []);
-    this.news = [];
-    this.speak(lines.map((text) => ({ text, end: null, kind: 'news' })));
+    const texts: string[] = [];
+    while (this.news.length) {
+      const [line, ...rest] = this.news;
+      const said = line!();
+      if (said !== null && typeof said === 'object') {
+        // An answer is told on its own, after a pause.
+        if (texts.length) break;
+        this.news = rest;
+        return this.readOut(said);
+      }
+      this.news = rest;
+      if (said) texts.push(said);
+    }
+    this.speak(texts.map((text) => ({ text, end: null, kind: 'news' })));
+  }
+
+  /** The conversation is quiet now, so this takes the place of the answer before it. */
+  private readOut({ message, text }: Told): void {
+    this.question = null;
+    this.answer = message;
+    this.heardUpTo = 0;
+    this.finished = true;
+    this.setReading(message, { begun: [], state: 'reading' });
+    this.speak(linesOf(message, text));
+    this.noticeEnd();
   }
 
   private speak(lines: Line[]): void {
@@ -586,6 +614,17 @@ export class Talk {
     this.changed(this.state);
     if (change.mood === 'listening') this.tellNews();
   }
+}
+
+/** Each sentence on its own, so that being cut off costs no more than the one she was in. */
+function linesOf(message: string, text: string): Line[] {
+  const { said, upTo } = readyToSpeak(text, 0, true);
+  return said.map((one, i) => ({
+    text: one,
+    end: i === said.length - 1 ? upTo : null,
+    kind: 'answer',
+    message,
+  }));
 }
 
 function normalise(text: string): string {

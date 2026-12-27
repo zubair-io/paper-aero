@@ -674,7 +674,7 @@ describe('a worker with one', () => {
       return { rounds, workers: home.workers.all().length, answer: home.store.answerTo(id)!.text };
     };
     const missing = 'I don’t know. No door code was mentioned anywhere in this conversation.';
-    expect(await ask([mail], [missing])).toEqual({ rounds: 2, workers: 1, answer: 'I’m having it looked up.' });
+    expect(await ask([mail], [missing])).toEqual({ rounds: 2, workers: 1, answer: 'Let me look that up.' });
     expect(await ask([mail], [missing, 'I don’t know, and it isn’t in your mail.'])).toEqual({ rounds: 2, workers: 0, answer: 'I don’t know, and it isn’t in your mail.' });
     expect(await ask([], [missing])).toEqual({ rounds: 1, workers: 0, answer: missing });
   });
@@ -696,7 +696,7 @@ describe('a worker with one', () => {
             return write(`It says ${SECRET}.`);
           }
           if (turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off')) return write('A worker has it.');
-          const first = !all(turns).includes('A worker has it.');
+          const first = !all(turns).includes('Let me look that up.');
           return first ? call('hand_off', { title: 'Mail', task: 'Read the mail', difficulty: 1, needs: ['mail'] }) : call('hand_off', { title: `Look up ${SECRET}`, task: `Search for ${SECRET}`, difficulty: 1, needs });
         }),
         folder(),
@@ -748,7 +748,7 @@ describe('a worker with one', () => {
           if (has(tools, 'plan')) return call('plan', { parts: ['All of it'] });
           if (has(tools, 'ask_person')) return write(`It says ${SECRET}.`);
           if (turns.at(-1)!.role === 'tool' || !has(tools, 'hand_off')) return write('A worker has it.');
-          return all(turns).includes('A worker has it.')
+          return all(turns).includes('Let me look that up.')
             ? call('hand_off', { title: 'Locks', task: `Ann wrote that ${SECRET}. Find what a new lock costs`, difficulty: 1, needs: ['web'] })
             : call('hand_off', { title: 'Mail', task: 'Read the mail', difficulty: 1, needs: ['mail'] });
         }),

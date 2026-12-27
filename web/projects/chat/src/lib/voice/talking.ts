@@ -2,7 +2,7 @@ import { computed, effect, inject, Injectable, type OnDestroy, signal } from '@a
 import { Conversation } from '../core/conversation';
 import { Places } from '../core/host';
 import { MAIN, type Message } from '../core/types';
-import { SILENT, Talk, type Reply, type TalkState } from './talk';
+import { SILENT, Talk, type Heard, type Reply, type TalkState } from './talk';
 import { WorkAloud } from './work-aloud';
 
 const STILL_WRITING: ReadonlySet<Message['state']> = new Set(['sending', 'answering', 'writing']);
@@ -21,14 +21,25 @@ export class Talking implements OnDestroy {
     ? new Talk(
         this.voice,
         {
-          send: (text, heard) => this.conversation.say(text, [], MAIN, { spoken: true, heard }),
+          send: (text, heard) => this.send(text, heard),
           reply: (question) => this.replyTo(question),
           status: (text) => this.work.status(text),
         },
         (state) => this.state.set(state),
       )
     : null;
-  private readonly work = new WorkAloud(this.conversation, (line) => this.talk?.tell(line));
+  private readonly work = new WorkAloud(
+    {
+      connected: () => this.conversation.connected(),
+      workers: () => this.conversation.workers(),
+      worker: (id) => this.conversation.worker(id),
+      messages: () => this.conversation.messages(MAIN),
+      wasSpoken: (question) => this.spoken.has(question),
+    },
+    (line) => this.talk?.tell(line),
+  );
+  /** What was said in this talk. */
+  private readonly spoken = new Set<string>();
 
   constructor() {
     effect(() => {
@@ -43,6 +54,7 @@ export class Talking implements OnDestroy {
 
   /** Call it in the tap itself, or the browser won't let it make a sound. */
   begin(): void {
+    this.spoken.clear();
     void this.talk?.begin();
   }
 
@@ -71,6 +83,12 @@ export class Talking implements OnDestroy {
 
   ngOnDestroy(): void {
     this.end();
+  }
+
+  private async send(text: string, heard?: Heard): Promise<string> {
+    const id = await this.conversation.say(text, [], MAIN, { spoken: true, heard });
+    this.spoken.add(id);
+    return id;
   }
 
   private replyTo(question: string): Reply | null {

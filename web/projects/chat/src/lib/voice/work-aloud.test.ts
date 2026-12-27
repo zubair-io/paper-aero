@@ -1,15 +1,22 @@
-import { expect, test } from 'bun:test';
-import type { Worker } from '../core/types';
+import { describe, expect, test } from 'bun:test';
+import type { Message, Worker } from '../core/types';
 import { WorkAloud } from './work-aloud';
 
 function setUp() {
-  const home = { connected: true, workers: [] as Worker[] };
-  const lines: (() => string | null)[] = [];
+  const home = {
+    connected: true,
+    workers: [] as Worker[],
+    messages: [] as Message[],
+    spoken: [] as string[],
+  };
+  const lines: Parameters<ConstructorParameters<typeof WorkAloud>[1]>[0][] = [];
   const aloud = new WorkAloud(
     {
       connected: () => home.connected,
       workers: () => home.workers,
       worker: (id) => home.workers.find((worker) => worker.id === id),
+      messages: () => home.messages,
+      wasSpoken: (question) => home.spoken.includes(question),
     },
     (line) => lines.push(line),
   );
@@ -18,6 +25,7 @@ function setUp() {
     const logo = {
       id: 'logo',
       title: 'Logo',
+      question: 'asked',
       state,
       rev,
       ended,
@@ -67,4 +75,32 @@ test('tells only what changed while talking, and what waits for an answer', () =
   expect(lines).toHaveLength(1);
   now('working', 3);
   expect(lines[0]!()).toBeNull();
+});
+
+describe('the answer to something asked out loud', () => {
+  function finished(text: string, spoken: string[], at = Date.now() + 1) {
+    const { home, lines, aloud, now } = setUp();
+    const post = (id: string, words: string, when: number) =>
+      ({ id, worker: 'logo', text: words, at: when }) as unknown as Message;
+    home.spoken = spoken;
+    now('working');
+    aloud.notice(true);
+    home.messages = [post('before', 'Which one?', 1), post('result', text, at)];
+    now('done');
+    aloud.notice(true);
+    return lines.pop()!();
+  }
+
+  test('is read out from its message', () => {
+    expect(finished('The **kitchen** light is on.', ['asked'])).toEqual({
+      message: 'result',
+      text: 'The **kitchen** light is on.',
+    });
+  });
+
+  test('is only announced when it was typed, is long, or isn’t there', () => {
+    expect(finished('It is on.', ['another'])).toStartWith('Logo is finished');
+    expect(finished('It is on. '.repeat(100), ['asked'])).toStartWith('Logo is finished');
+    expect(finished('It is on.', ['asked'], 2)).toStartWith('Logo is finished');
+  });
 });

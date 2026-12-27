@@ -163,7 +163,7 @@ export class Store {
       spoken: spoken === 1,
       replyTo: reply_to,
       files: row.author === 'me' ? (files.all(row.id) as FileInfo[]) : [],
-      pictures: row.author === 'chat' && row.worker ? picturesUnder(this.db, row.id) : [],
+      pictures: row.author === 'chat' ? picturesUnder(this.db, row.id) : [],
       noted: row.author === 'me' ? (notes.all(row.id) as { text: string }[]).map(({ text }) => text) : [],
     }));
   }
@@ -233,6 +233,14 @@ export class Store {
       input.pictures?.forEach((picture, position) => this.db.query('INSERT INTO message_pictures VALUES (?, ?, ?)').run(id, position, picture));
       this.index('message', id, input.text);
       return this.message(id)!;
+    })();
+  }
+
+  /** Puts photos under an answer, instead of any that were there. */
+  showPictures(message: string, pictures: string[]): void {
+    this.db.transaction(() => {
+      this.db.query('DELETE FROM message_pictures WHERE message = ?').run(message);
+      pictures.forEach((picture, position) => this.db.query('INSERT INTO message_pictures VALUES (?, ?, ?)').run(message, position, picture));
     })();
   }
 

@@ -285,6 +285,40 @@ describe('Talk', () => {
     expect(sent).toEqual(['Tell me about trains.']);
   });
 
+  test('reads out an answer that came by itself, and says how much of it was heard', async () => {
+    const { voice, heards, talk, answer, say } = setUp();
+    await talk.begin();
+    await say('Which lights are on?');
+    answer('q1', 'Let me look that up.', true);
+    const text = 'The kitchen light is on. So is the hall.';
+    talk.tell(() => 'Paris is finished.');
+    talk.tell(() => ({ message: 'result', text }));
+    talk.tell(() => ({ message: 'other', text: 'It is nine.' }));
+    voice.finishOne();
+    await Bun.sleep(5);
+    expect(voice.queue).toEqual(['Paris is finished.']);
+    voice.finishOne();
+    await Bun.sleep(5);
+    expect(voice.queue).toEqual(['The kitchen light is on.', 'So is the hall.']);
+    voice.finishOne();
+    expect(talk.now.read['result']).toEqual({
+      begun: ['The kitchen light is on.', 'So is the hall.'],
+      state: 'reading',
+    });
+    voice.finishOne();
+    expect(talk.now.read['result']!.state).toBe('done');
+    await Bun.sleep(5);
+    expect(voice.queue).toEqual(['It is nine.']);
+    voice.events.speechStarted();
+    voice.events.speechHeld();
+    voice.events.heard('What about tomorrow?');
+    await Bun.sleep(0);
+    expect(heards.at(-1)).toEqual({ message: 'other', upTo: 0 });
+    expect(talk.now.read['other']!.state).toBe('cut');
+    answer('q2', 'It rains.', true);
+    expect(voice.queue).toEqual(['It rains.']);
+  });
+
   test('news waits until nobody is speaking, and is dropped when it is no longer true', async () => {
     const { voice, talk, answer, say } = setUp({ gap: 10 });
     await talk.begin();

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Capability } from '../src/capability.ts';
 import { asksToSee, type Found } from '../src/pictures.ts';
-import { call, cleanUp, everything, folder, has, openWith } from './help.ts';
+import { call, cleanUp, everything, folder, has, openWith, scripted, type Script } from './help.ts';
 import type { Tool, Turn } from '../src/model.ts';
 
 afterEach(cleanUp);
@@ -144,6 +144,97 @@ describe('photos under an answer', () => {
     await home.idle();
     expect(offered).toBe(false);
     expect(answerOf(home).pictures).toEqual([]);
+  });
+});
+
+describe('photos Chat finds itself', () => {
+  const find: Tool = { type: 'function', function: { name: 'look_for_photos', description: '', parameters: {} } };
+  const quick = library({
+    quick: {
+      tools: [find],
+      async use(_, __, ___, pictured) {
+        pictured?.(FOUND);
+        return FOUND.map(({ id }) => id).join('\n');
+      },
+    },
+  });
+  const ask = async (words: string, script: Script, capability = quick) => {
+    let calls = 0;
+    const home = openWith(
+      scripted((turns, write, signal, tools) => {
+        calls++;
+        return script(turns, write, signal, tools);
+      }),
+      folder(),
+      { capabilities: [capability] },
+    );
+    const { id } = home.say(words);
+    await home.idle();
+    expect(home.workers.all()).toEqual([]);
+    return { home, calls, answer: home.store.answerTo(id)! };
+  };
+
+  test('are under its answer without a worker, and it is done once it says what they are', async () => {
+    const { home, calls, answer } = await ask('Show me the photos of the trip', async (turns, write) => {
+      if (turns.at(-1)!.role !== 'tool') return write('Subject: Trip\n\nLet me look.'), call('look_for_photos', {});
+      return write('Subject: Trip\n\nTwo photos from the trip.'), call('show_photos', { ids: ['photos:41', 'photos:4'] });
+    });
+    expect([calls, answer.text, answer.worker]).toEqual([2, 'Two photos from the trip.', null]);
+    expect(answer.pictures.map(({ taken }) => taken)).toEqual(['2026-10-09', '2026-10-08T15:02']);
+    expect(await (await get(home, `/pictures/${answer.pictures[1]!.id}`)).text()).toEndWith('photos:4 small');
+  });
+
+  test('are asked for once when it only wrote about them', async () => {
+    let told = 0;
+    const { answer } = await ask('Show me the photos of the trip', async (turns, write) => {
+      const { role, content } = turns.at(-1)!;
+      if (role === 'tool') return write(told ? 'Here is one.' : 'I found three.');
+      if (!String(content).includes('none is shown yet')) return call('look_for_photos', {});
+      told++;
+      return call('show_photos', { ids: ['photos:7'] });
+    });
+    expect([told, answer.text, answer.pictures.length]).toEqual([1, 'Here is one.', 1]);
+  });
+
+  test('are all shown without naming one, or all but a few', async () => {
+    for (const [input, refs] of [[{ all: true }, ['photos:4', 'photos:41', 'photos:7']], [{ all: true, ids: ['photos:41'] }, ['photos:4', 'photos:7']]] as const) {
+      const { home, answer } = await ask('Show me the photos of the trip', async (turns, write) => {
+        if (turns.at(-1)!.role !== 'tool') return call('look_for_photos', {});
+        return write('The trip.'), call('show_photos', input);
+      });
+      const refOf = home.store.db.query('SELECT ref FROM pictures WHERE id = ?');
+      expect(answer.pictures.map(({ id }) => (refOf.get(id) as { ref: string }).ref)).toEqual([...refs]);
+    }
+  });
+
+  test('come with an answer, not with a word about getting them', async () => {
+    const { calls, answer } = await ask('Show me the photos of the trip', async (turns, write) => {
+      const { role, content } = turns.at(-1)!;
+      if (role !== 'tool') return write('Your trip photos, coming up.'), call('look_for_photos', {});
+      if (String(content).includes('photos:41')) return write('Pulling your photos…'), call('show_photos', { all: true });
+      return write('Three photos from the trip.');
+    });
+    expect([calls, answer.text]).toEqual([3, 'Three photos from the trip.']);
+  });
+
+  test('can’t be ones that didn’t come up', async () => {
+    let said = '';
+    const { answer } = await ask('When was the trip?', async (turns, write) => {
+      const { role, content } = turns.at(-1)!;
+      if (role !== 'tool') return call('show_photos', { ids: ['photos:4'] });
+      said = String(content);
+      write('I don’t have that.');
+    });
+    expect(said).toContain('No photos have come up');
+    expect(answer.pictures).toEqual([]);
+  });
+
+  test('are only offered by something that has photos to give', async () => {
+    const { picture: _, ...plain } = quick;
+    await ask('When was the trip?', async (__, write, ___, tools) => {
+      expect([has(tools, 'look_for_photos'), has(tools, 'show_photos')]).toEqual([true, false]);
+      write('In October.');
+    }, plain);
   });
 });
 
