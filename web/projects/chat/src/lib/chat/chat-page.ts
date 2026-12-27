@@ -251,6 +251,8 @@ export class PaperAero {
         this.resized();
       });
       heights.observe(scroller);
+      // What draws a live card may grow long after the message came.
+      heights.observe(scroller.querySelector('.column')!);
       destroyed.onDestroy(() => heights.disconnect());
       const { nativeElement: footer } = this.footer();
       const feet = new ResizeObserver(() => this.foot.set(footer.offsetHeight));
