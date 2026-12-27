@@ -28,3 +28,7 @@ You need Xcode 26 or later. Put your team in `Signing.local.xcconfig` (see [Sign
 ```bash
 (cd ../web && bun install && bun run build) && ./check.sh   # unit tests, and a conversation in the simulator with a real home
 ```
+
+## TestFlight
+
+Xcode Cloud can build and send it: make a workflow in Xcode (**Product › Xcode Cloud**) that archives the scheme **Paper Aero** for iOS and gives it to TestFlight. `ci_scripts/ci_post_clone.sh` tells the build which team it's for.

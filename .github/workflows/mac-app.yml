@@ -1,0 +1,80 @@
+name: mac-app
+# Makes a Mac app that opens on any Mac: signed with the Developer ID certificate and checked by Apple. Only on request,
+# and it publishes nothing: the .zip is an artifact of the run.
+#
+# The environment apple-signing holds MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD, APPSTORE_PRIVATE_KEY, APPSTORE_KEY_ID
+# and APPSTORE_ISSUER_ID, and lets only main use them.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mac-app
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: rustup toolchain install
+      - run: cargo build --locked --release
+      - run: packaging/macos/package.sh --unsigned "$RUNNER_TEMP/packages"
+      # An artifact forgets which files are programs, and a .zip in it doesn't.
+      - run: ditto -c -k --keepParent "$RUNNER_TEMP/packages/Paper Aero Desktop.app" "$RUNNER_TEMP/unsigned.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned
+          path: ${{ runner.temp }}/unsigned.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  # Apart from the build, so nothing that the build downloads or runs is near the certificate.
+  sign:
+    needs: build
+    environment: apple-signing
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned
+          path: ${{ runner.temp }}
+      - name: Sign it, and have Apple check it
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.APPSTORE_ISSUER_ID }}
+        run: |
+          : "${MACOS_CERT_P12_BASE64:?isn't in the environment apple-signing}" "${MACOS_CERT_PASSWORD:?isn't in the environment apple-signing}"
+          : "${APPSTORE_PRIVATE_KEY:?isn't in the environment apple-signing}"
+          umask 077
+          safe=$(mktemp -d)
+          keychain=$safe/signing.keychain-db
+          password=$(openssl rand -hex 32)
+          trap 'security delete-keychain "$keychain" >/dev/null 2>&1 || true; rm -rf "$safe"' EXIT
+          printf '%s' "$MACOS_CERT_P12_BASE64" | openssl base64 -d -A > "$safe/certificate.p12"
+          printf '%s' "$APPSTORE_PRIVATE_KEY" > "$safe/key.p8"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$safe/certificate.p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          ditto -x -k "$RUNNER_TEMP/unsigned.zip" "$RUNNER_TEMP/app"
+          NOTARY_KEY="$safe/key.p8" desktop/packaging/macos/sign.sh --notarize "$RUNNER_TEMP/app/Paper Aero Desktop.app" "$RUNNER_TEMP/signed"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paper-aero-mac
+          path: ${{ runner.temp }}/signed/*.zip
+          if-no-files-found: error
