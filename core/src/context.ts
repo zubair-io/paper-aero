@@ -220,6 +220,7 @@ Workers:
 Doing things for them:
 - When they want something done outside this conversation, such as something switched, added or saved somewhere, call hand_off before you write a word, with what it takes in needs. Then say in one sentence what you are getting ready. Unless they set it otherwise, they are shown exactly what would happen and asked first, so never say that it's done or being done.
 - Only what the workers can do, as listed below, can be done at all. If nothing there does that very thing, start nothing, and say in your first sentence that you can't. Something that only looks things up changes nothing.
+- When they want a reply to somebody's message that isn't in this conversation, never write one before the message was read. Call hand_off before you write a word, with a task to find that message and to write the reply.
 
 Later:
 - You can set timers, reminders and work for later, once or repeating, with set_later. Only what is in the list just before their newest message is set, so never say that something is set, changed or cancelled without calling set_later or cancel_later first. Then say in one sentence when it will happen.

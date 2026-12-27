@@ -2,7 +2,7 @@ import type { Capability } from './capability.ts';
 import { buildTurns, sizeOf, toolsFor, useTool, type Situation } from './context.ts';
 import type { Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
-import { agreesTo, asksForMore, findFollowUp, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone } from './follow.ts';
+import { agreesTo, asksForMore, findFollowUp, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone, wantsReply } from './follow.ts';
 import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
 import { NOW } from './lane.ts';
@@ -66,6 +66,9 @@ const SAYS_IT_DID =
 const GETTING_READY = 'I’m getting that ready. You’ll see exactly what would happen, and nothing happens before you say yes.';
 /** The same in the model's words. */
 const SAYS_IT_WAITS = /\bnothing (happens|will happen|has happened|changes|is changed)\b|\b(see|show you) exactly what\b|\b(before|until|once|when) you (say yes|confirm|approve)\b/i;
+const FINDING_IT = 'I’m finding that message first, and then I’ll write the reply.';
+const notRead = (places: Capability[]): string =>
+  `They want a reply to a message, and you wrote one without reading it. If that very message isn't in this conversation, call hand_off now, with a task to find it and to write the reply, and what it takes in needs: ${places.map(({ name, summary }) => `${name} (${summary})`).join('; ')}. If it is in this conversation, answer again. If nothing there can find it, say in your first sentence that you haven't read it.`;
 const DOING_IT = 'Doing that now.';
 const LEAVING_IT = 'All right, I’m leaving that.';
 const isOneSentence = (text: string) => text.trim().split(/[.!?]\s+|\n+/).length === 1;
@@ -231,6 +234,7 @@ export class Chat {
     const words = this.theirWords(question);
     const told = new Set<string>();
     let preparing = false;
+    let drafting = false;
 
     for (let round = 0; ; round++) {
       let raw = '';
@@ -287,10 +291,11 @@ export class Chat {
         const again = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !question.text.includes('?') && this.wasAsked(question, lastQuestion(working.text));
         const unset = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !ASKS_WHAT_IS_SET.test(question.text) && SAYS_IT_IS_SET.test(working.text);
         const undone = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && WANTS_DONE.test(question.text) && !/\bdraft\b/i.test(question.text) && SAYS_IT_DID.test(working.text.replace(/^>.*$/gm, ''));
-        if (!again && !unseen && !unset && !undone) break;
+        const unread = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && !question.files.length && wantsReply(question.text);
+        if (!again && !unseen && !unset && !undone && !unread) break;
         repeated = true;
         lookingUp = working.text;
-        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `(Not from them: ${unseen ? lookAgain(places) : unset ? NOT_SET : undone ? NOT_DONE : ASKED_ALREADY})` });
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `(Not from them: ${unread ? notRead(places) : unseen ? lookAgain(places) : unset ? NOT_SET : undone ? NOT_DONE : ASKED_ALREADY})` });
         continue;
       }
       const calls = this.withProject(reply.toolCalls, question);
@@ -322,7 +327,8 @@ export class Chat {
       // It has said that it's being looked up, and another round only finds nothing to add while the work waits for the model.
       if (acted && !failed && !asks && says() && calls.every((call) => call.function.name === 'hand_off' && this.workers.isWebQuestion(this.askedOf(call, words)))) break;
       preparing ||= !asks && this.workers.all().some((each) => each.question === question.id && this.workers.isOrder({ can: each.can, words }));
-      if (preparing && !failed && calls.every((call) => call.function.name === 'hand_off') && isOneSentence(question.text)) break;
+      drafting ||= !asks && this.workers.all().some((each) => each.question === question.id && this.workers.isReply({ can: each.can, words }));
+      if ((preparing || drafting) && !failed && calls.every((call) => call.function.name === 'hand_off') && isOneSentence(question.text)) break;
     }
     if (!working.text.trim() && fallback) {
       const message = working.answer ?? this.store.beginAnswer(run, null, choice.model.name).id;
@@ -340,6 +346,8 @@ export class Chat {
     }
     // A model says "Unlocking the door" while nobody has said yes, or knows whether there is a door.
     if (preparing) working.text = [withoutClaims(working.text), GETTING_READY].filter(Boolean).join('\n\n');
+    // Whatever it wrote by itself, it wrote without having read the message.
+    if (drafting) working.text = [withoutClaims(working.text.replace(/^>.*$/gm, '')), FINDING_IT].filter(Boolean).join('\n\n');
     if (about && working.answer) this.store.nameAnswer(working.answer, about);
     const follow = !acted && !worker && mayNeedMore(words, working.text, this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
@@ -756,7 +764,7 @@ function withoutPromise(said: string): string {
 function withoutClaims(said: string): string {
   return said
     .split(/(?<=[.!?…:]\s+|\n+)/)
-    .filter((sentence) => !SAYS_IT_WAITS.test(sentence) && !SAYS_IT_DID.test(sentence) && !/\bworkers?\b|\bhand(ed|ing)?\b[^.?!]*\b(off|over)\b|\bgetting (that|this|it)\b|^\W*(unlock|turn|dimm?|add|sav)\w*\b[^?]*$/i.test(sentence))
+    .filter((sentence) => !SAYS_IT_WAITS.test(sentence) && !SAYS_IT_DID.test(sentence) && !/\bworkers?\b|\bhand(ed|ing)?\b[^.?!]*\b(off|over)\b|\bgetting (that|this|it)\b|\bgetting\b[^.?!]*\bready\b|\b(shown to|ask) you\b[^.?!]*\b(yes|first)\b|\b(I['’]?m|I am|I['’]?ll|I will|let me)\b[^.?!]*\b(find|look|draft|read)|^\W*(unlock|turn|dimm?|add|sav)\w*\b[^?]*$/i.test(sentence))
     .join('')
     .trim();
 }

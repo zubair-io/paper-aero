@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Ask, Capability } from '../src/capability.ts';
+import { wantsReply } from '../src/follow.ts';
 import { call, cleanUp, everything, given, has, openWith, scripted, until, type Script } from './help.ts';
 
 afterEach(cleanUp);
@@ -213,5 +214,67 @@ describe('what the main conversation says of it', () => {
     await home.chat.idle();
     expect(rules).toContain('Only what the workers can do');
     expect(rules).toContain('switch the lights at home');
+  });
+});
+
+describe('a reply to somebody’s message', () => {
+  const texts: Capability = {
+    name: 'texts',
+    summary: 'find their text messages',
+    about: 'You can read texts.',
+    tools: [{ type: 'function', function: { name: 'find_text', description: 'Finds texts.', parameters: {} } }],
+    isPrivate: true,
+    readsOutside: false,
+    doing: () => 'Looking through the texts',
+    use: async () => 'Sam, 18:02: Are you still\ncoming at 6?',
+  };
+  const DRAFT = 'Subject: Sam\n\n> Sorry, I’m late! Give me [X] minutes.';
+
+  test('is told from other writing', () => {
+    for (const words of ['Draft a reply to Sam’s last text saying I’m running late', 'Write a short reply to Ann’s email', 'What should I reply to Sam?', 'Draft a reply to that text from Sam', 'Draft a reply to Sam saying "I am running late, sorry about that"']) expect([words, wantsReply(words)]).toEqual([words, true]);
+    for (const words of ['Draft a reply to this: "Are you still coming at 6 tonight?"', 'Draft a reply to that', 'Draft a reply to this message:\n\nAre you coming?', 'Draft a plan for the garden', 'Turn off the lights', 'What did Sam reply?']) expect([words, wantsReply(words)]).toEqual([words, false]);
+  });
+
+  test('is written by whoever read the message, never before', async () => {
+    let corrected = '';
+    let nagged = 0;
+    const home = openWith(
+      scripted(async (turns, say, _signal, tools) => {
+        const last = turns.at(-1)!;
+        if (has(tools, 'hand_off')) {
+          if (!String(last.content).startsWith('(Not from them')) return say(DRAFT);
+          corrected = String(last.content);
+          return call('hand_off', { ask_first: '', title: 'Reply to Sam', task: 'Find Sam’s last text. Do not draft anything yet.', difficulty: 2, needs: ['texts'] });
+        }
+        if (String(last.content).startsWith('There is no reply in that')) return nagged++, say('Sam wrote at 18:02:\n\n> Are you still coming at 6?\n\n> Running late, sorry!');
+        if (last.role === 'tool') return say('Sam wrote:\n\n> Are you still coming at 6?');
+        return call('find_text', { who: 'Sam' });
+      }),
+      undefined,
+      { capabilities: [texts] },
+    );
+    home.say('Draft a reply to Sam’s last text saying I’m running late');
+    await until('it is written', () => home.workers.all()[0]?.state === 'done');
+    await home.chat.idle();
+    expect(corrected).toContain('without reading it');
+    expect(nagged).toBe(1);
+    expect(home.workers.all()[0]!.summary).toBe('Sam wrote at 18:02:\n\n“Are you still coming at 6?”\n\n> Running late, sorry!');
+    const said = home.store.before(Number.MAX_SAFE_INTEGER, 40, 'main').filter(({ author }) => author === 'chat').map(({ text }) => text);
+    expect(said[0]).toBe('I’m finding that message first, and then I’ll write the reply.');
+    expect(said.join('\n')).not.toContain('[X]');
+  });
+
+  test('is not made up when the message isn’t there', async () => {
+    const home = openWith(
+      scripted(async (turns, say, _signal, tools) => {
+        if (has(tools, 'hand_off')) return turns.at(-1)!.role === 'tool' ? say('Subject: Priya\n\nLooking.') : call('hand_off', { ask_first: '', title: 'Reply to Priya', task: 'Find it and write the reply', difficulty: 2, needs: ['texts'] });
+        return say('I found no message from Priya in your texts.');
+      }),
+      undefined,
+      { capabilities: [texts] },
+    );
+    home.say('Draft a reply to Priya’s last text');
+    await until('it ends', () => home.workers.all()[0]?.state === 'done');
+    expect(home.workers.all()[0]!.summary).toBe('I found no message from Priya in your texts.');
   });
 });
