@@ -88,7 +88,7 @@ Colours, type and fonts come from Transit in the Maple repo: `scripts/pull-trans
 
 ## Packages
 
-`.github/workflows/desktop.yml` checks and builds all of these when `desktop/`, `core/` or `standalone/` changes, starts the Linux and Windows ones, and keeps them as artifacts of the run. On macOS it makes the app without a certificate and doesn't start it. Nothing is published. Only the Mac app made on your own Mac is signed; Windows SmartScreen warns before it opens the installer or the app.
+`.github/workflows/desktop.yml` checks and builds all of these when `desktop/`, `core/` or `standalone/` changes, starts the Linux and Windows ones, and keeps them as artifacts of the run. On macOS it makes the app without a certificate and doesn't start it. Nothing is published. Windows SmartScreen warns before it opens the installer or the app.
 
 | System | Files | Made by |
 | --- | --- | --- |
@@ -100,4 +100,5 @@ Build with `cargo build --release` from this folder first; each script says what
 
 - The Linux packages need glibc 2.39 (Ubuntu 24.04, Debian 13) or later, because they are built on Ubuntu 24.04, and a Vulkan driver.
 - On a Mac, always open the app that `packaging/macos/package.sh` makes, not `cargo run` or a bundle signed by hand, when you sign in to a home. macOS remembers "Always Allow" for the keychain by the app's signature, and one without a certificate is a new app after every build, so it asks again. The script needs a Developer ID Application certificate and stops without one. That app is for the Mac that made it. With `--notarize` Apple checks it, and it opens on other Macs too.
+- `.github/workflows/mac-app.yml` does that without your Mac, when you run it from **Actions**: it builds the app, signs it in the environment `apple-signing`, has Apple check it, and keeps the `.zip` as an artifact of the run. The top of the file names the secrets it needs.
 - The icon is the web app's; `packaging/icon.sh` copies it again when that changes.
