@@ -324,6 +324,17 @@ async function check(name, act) {
     await phone.getByText('Said while the server was down').waitFor({ timeout: 25000 });
   });
 
+  await check('words to send to somebody have a button that copies exactly those', async () => {
+    await phoneContext.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+    await say(phone, 'Draft a reply to Ann that I’m late');
+    const answer = phone.locator('aero-answer').last();
+    await answer.getByText('Order without me!').waitFor();
+    await answer.getByRole('button', { name: 'Copy', exact: true }).click();
+    await answer.getByRole('button', { name: 'Copied' }).waitFor();
+    assert.match(await phone.evaluate(() => navigator.clipboard.readText()), /^Running late, there at 7:20\.\s+Order without me!$/);
+    await phone.screenshot({ path: join(shots, 'phone-copy.png') });
+  });
+
   await check('search finds an old message and goes to it', async () => {
     await mac.getByRole('link', { name: 'Search' }).click();
     await mac.getByRole('searchbox').fill('sideways');

@@ -7,6 +7,7 @@ interface Scripted {
 }
 
 const SCRIPT: Scripted[] = [
+  { when: /^Draft a reply/, wait: 100, answer: 'Subject: Reply to Ann\n\nHere it is:\n\n> Running late, there at 7:20.\n>\n> Order without me!' },
   { when: /tile/i, wait: 2500, pace: 25, answer: 'Subject: Kitchen\n\nThe grey one hides crumbs better. The white makes a small room feel bigger, and it needs wiping every day.\n\nIf the window faces north, I’d take the white.' },
   { when: /RAW viewer/i, wait: 300, answer: 'Subject: RAW viewer\n\nIt asks for three things: open a RAW quickly, page through a folder without waiting, and never change the original.\n\nTwo parts look risky:\n\n- **Speed.** One frame per photo needs the next photo decoded before you ask for it.\n- **Portraits.** The plan doesn’t say what happens to sideways photos.' },
   { when: /lemon tree/i, wait: 300, answer: 'A warm spot out of the wind is best.\n\nTurn the pot a little every week. Bring it in before the first frost.' },

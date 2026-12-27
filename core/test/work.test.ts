@@ -1113,6 +1113,7 @@ describe('workers', () => {
       sizes.length = 0;
       home.say('Yes');
       await until('the lamp is on', () => done.length);
+      home.say('How far is all of it?');
       await home.chat.idle();
       expect(sizes).toHaveLength(1);
       expect(sizes[0]).toBeLessThan(8_192 * 3);
