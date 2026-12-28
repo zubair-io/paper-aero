@@ -78,7 +78,7 @@ export interface Approval extends Pick<Ask, 'question' | 'mind' | 'yes' | 'no'> 
 }
 
 /** An approval with what it's for. The rest of it stays on the server. */
-interface Pending extends Approval, Pick<Ask, 'detail' | 'input' | 'sensitive'> {
+interface Pending extends Approval, Pick<Ask, 'detail' | 'input' | 'sensitive' | 'adds'> {
   capability: string;
   /** The call that waits for it, or null when it's about finished work. */
   tool: string | null;
@@ -617,10 +617,10 @@ export class Workers {
     return true;
   }
 
-  /** Whether a yes to it adds a plug-in that was made here. */
+  /** Whether a yes to it adds a plug-in that was made here, or an app that wasn't used before. */
   addsPlugin(id: string, approval: string): boolean {
     const pending = this.approvalOf(id);
-    return pending?.id === approval && !pending.tool && /^(make-plugin$|change-plugin:)/.test(pending.capability);
+    return pending?.id === approval && (pending.adds === true || (!pending.tool && /^(make-plugin$|change-plugin:)/.test(pending.capability)));
   }
 
   /** Exactly what would happen, to read before saying yes. */
@@ -911,8 +911,8 @@ export class Workers {
     return false;
   }
 
-  private askFor(worker: Worker, capability: Capability, tool: string | null, { question, detail, mind, yes, no, input, sensitive }: Ask, unfinished = false): void {
-    const approval: Pending = { id: crypto.randomUUID(), capability: capability.name, tool, question, detail, mind, yes, no, input, ...(sensitive && { sensitive }), ...(unfinished && { unfinished }) };
+  private askFor(worker: Worker, capability: Capability, tool: string | null, { question, detail, mind, yes, no, input, sensitive, adds }: Ask, unfinished = false): void {
+    const approval: Pending = { id: crypto.randomUUID(), capability: capability.name, tool, question, detail, mind, yes, no, input, ...(sensitive && { sensitive }), ...(adds && { adds }), ...(unfinished && { unfinished }) };
     this.set(worker.id, { state: 'needs_you', doing: 'Waiting for your yes', asks: question, replies: '[]', approval: JSON.stringify(approval) });
   }
 

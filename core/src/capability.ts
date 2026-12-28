@@ -156,6 +156,8 @@ export interface Ask {
    * they're there, and where the app has no way to ask for that, it isn't done.
    */
   sensitive?: boolean;
+  /** A yes also puts something on the list of what workers can use, as adding a plug-in does. So only a device that may do that can say it. */
+  adds?: boolean;
 }
 
 export interface After {

@@ -422,7 +422,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       }
       const { yes, proof } = await json(request);
       if (typeof yes !== 'boolean') throw new Bad("That request didn't make sense.");
-      if (yes && !mayPlugIn(device) && workers.addsPlugin(worker, approval)) throw new Bad('This device may not add plug-ins. Say yes to it on another one.', 403);
+      if (yes && !mayPlugIn(device) && workers.addsPlugin(worker, approval)) throw new Bad('This device may not add plug-ins or new apps. Say yes to it on another one.', 403);
       const asks = yes && workers.get(worker)?.approval;
       const confirmed = asks && asks.id === approval && asks.confirm && confirm ? proof !== undefined && (await confirm(proof, approval)) : false;
       if (asks && asks.id === approval && asks.confirm && !confirmed) throw new Bad('Confirm that it’s you to say yes to this.', 403);
