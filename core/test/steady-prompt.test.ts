@@ -115,12 +115,14 @@ describe('a model that is kept ready', () => {
     ahead: boolean;
   }
 
-  function kept({ keepLoaded = true, slots = 2, reading = async (_: AbortSignal) => {} } = {}) {
+  function kept({ keepLoaded = true, slots = 2, reading = async (_: AbortSignal) => {}, waits = (_: Turn[]): Promise<void> | undefined => undefined } = {}) {
     const sent: Sent[] = [];
     const model: Model = {
       name: 'big',
       async reply(turns, tools, signal, onText, effort, most) {
         const nothing = { toolCalls: [], tokensIn: 1, tokensOut: 1 };
+        const wait = waits(turns);
+        if (wait) await new Promise<void>((resolve, reject) => (wait.then(resolve), signal.addEventListener('abort', () => reject(signal.reason))));
         if (!has(tools, 'hand_off')) return nothing;
         sent.push({ turns: turns.slice(), tools, effort, ahead: most === 1 });
         if (most === 1) await reading(signal);
@@ -151,21 +153,53 @@ describe('a model that is kept ready', () => {
     }
   });
 
-  test('stops reading when they say something, and doesn’t count as busy', async () => {
-    let stopped = 0;
-    const { home, ahead } = kept({
-      slots: 1,
-      reading: (signal) => new Promise((_, reject) => signal.addEventListener('abort', () => (stopped++, reject(signal.reason)))),
-    });
+  test('finishes what it reads before it answers, and doesn’t count as busy', async () => {
+    const done = gate();
+    const { home, sent, ahead } = kept({ reading: () => done.opened });
     home.say('Hello');
     await until('reading ahead', () => ahead().length === 1);
     expect(home.chat.busy).toBe(false);
     const { id } = home.say('Are you there?');
+    await Bun.sleep(20);
+    expect(sent).toHaveLength(2);
+    done.open();
     await until('an answer', () => home.store.answerTo(id)?.state === 'done');
-    expect(stopped).toBe(1);
     await until('reading ahead again', () => ahead().length === 2);
+    expect(sent.map(({ ahead }) => ahead)).toEqual([false, true, false, true]);
+  });
+
+  test('is stopped when the server stops, and a question that was taken back never comes', async () => {
+    let stopped = 0;
+    const { home, sent, ahead } = kept({
+      reading: (signal) => new Promise((_, reject) => signal.addEventListener('abort', () => (stopped++, reject(signal.reason)))),
+    });
+    home.say('Hello');
+    await until('reading ahead', () => ahead().length === 1);
+    home.chat.stop(home.say('Never mind').id);
+    await Bun.sleep(20);
+    expect(stopped).toBe(0);
     home.close();
-    expect(stopped).toBe(2);
+    await Bun.sleep(20);
+    expect(stopped).toBe(1);
+    expect(sent).toHaveLength(2);
+  });
+
+  test('a question never waits for reading that has no place yet', async () => {
+    const other = gate();
+    const { home, sent, ahead } = kept({ slots: 1, waits: (turns) => (turns.length ? undefined : other.opened) });
+    home.say('Hello');
+    await until('reading ahead', () => ahead().length === 1);
+    await home.notes.idle();
+    const work = home.desk.ask(home.desk.forChat(), { purpose: 'worker', priority: 1, signal: new AbortController().signal, turns: [] }).catch((error: unknown) => error);
+    setSystemTime(Date.now() + 60_000);
+    home.notices.looks('window', ['main']);
+    await Bun.sleep(20);
+    expect(ahead()).toHaveLength(1);
+    const { id } = home.say('Are you there?');
+    await until('an answer', () => home.store.answerTo(id)?.state === 'done');
+    expect(sent.slice(0, 3).map(({ ahead }) => ahead)).toEqual([false, true, false]);
+    other.open();
+    await work;
   });
 
   test('gives its place to other work, and reads on after that', async () => {

@@ -58,6 +58,8 @@ export interface Request {
   effort?: Effort;
   /** The most tokens it may write. */
   most?: number;
+  /** Called when it has its place and the model begins. */
+  onStart?: () => void;
   onText?: (text: string) => void;
 }
 
@@ -215,13 +217,14 @@ export class Desk {
   }
 
   async ask({ model, connection }: Choice, request: Request): Promise<Reply> {
-    const { turns, tools = [], purpose, priority, signal, effort, most, onText = () => {} } = request;
+    const { turns, tools = [], purpose, priority, signal, effort, most, onStart, onText = () => {} } = request;
     await this.check(connection);
     const isOllama = await this.isOllama(connection);
     const lane = this.lane(connection);
     const waited = lane.full ? this.onWait?.(signal) : undefined;
     return lane.run(priority, signal, async (signal) => {
       waited?.();
+      onStart?.();
       const started = this.now();
       let heard = 0;
       const save = (tokensIn: number, tokensOut: number) =>
