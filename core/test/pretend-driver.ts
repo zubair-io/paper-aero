@@ -18,6 +18,8 @@ interface Part {
 export interface World {
   /** It doesn't know the app until it was started this often after that. */
   unknown?: number;
+  /** What macOS allows isn't known yet for this many calls. */
+  pending?: number;
   /** Writes nothing, and says it did. */
   isDeaf?: boolean;
   bundle: string;
@@ -41,7 +43,7 @@ if (command === 'serve') {
   const send = (message: object) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
   const elements = (parts: Part[]) => [
     { element_index: 0, role: 'AXWindow', depth: 0, label: 'window', element_token: 's0:0' },
-    ...parts.map(({ sets: _, plain, ...part }, i) => ({ element_index: i + 1, depth: 1, parent_index: 0, element_token: `s${reads}:${i + 1}`, ...(plain ? {} : { actions: ['press'] }), ...part })),
+    ...parts.map(({ sets: _, plain, ...part }, i) => ({ element_index: i + 1, depth: 1, parent_index: 0, element_token: `s${reads}:${i + 1}`, ...(plain ? {} : { actions: ['press'] }), ...part, ...(part.value !== undefined && { value: part.value.trim() }) })),
     { element_index: 90, role: 'AXMenuBar', depth: 0 },
     { element_index: 91, role: 'AXMenuBarItem', label: 'File', depth: 1, parent_index: 90, actions: ['press'] },
   ];
@@ -49,6 +51,7 @@ if (command === 'serve') {
   const no = (text: string) => ({ ...ok(text), isError: true });
   const answer = (name: string, input: Record<string, any>) => {
     const now = world();
+    if (now.pending) return (keep({ ...now, pending: now.pending - 1 }), no('permissions_pending: macOS Accessibility or Screen Recording permission is still pending; no action started, retry after the permission gate completes'));
     if (name === 'launch_app') {
       if (input['bundle_id'] !== now.bundle) return no(`Permission denied: launch_app bundle_id '${input['bundle_id']}' is outside the capability manifest`);
       if (now.opens) keep({ ...now, windows: [...now.windows, now.opens], opens: undefined });

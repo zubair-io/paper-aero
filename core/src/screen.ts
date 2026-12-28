@@ -84,6 +84,9 @@ function rowFrom(each: Fields, number: number | null): Row {
   };
 }
 
+/** Cua Driver leaves out blank space around a text, so that has to be known from elsewhere before the text is written again. */
+export const trimmed = (text: string): string => text.replace(/^\p{White_Space}+/u, '').replace(/\p{White_Space}+$/u, '');
+
 /** Where these words are in the text, the first character and the one after the last. What the model saw was cleaned, so that counts too. */
 export function placesIn(value: string, find: string): [number, number][] {
   const from = (text: string, words: string) => {

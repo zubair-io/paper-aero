@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { aboutApp, appAt, installed, isOffLimits, type App } from './apps.ts';
@@ -8,7 +8,7 @@ import type { Levels } from './levels.ts';
 import { McpError } from './mcp.ts';
 import type { Tool } from './model.ts';
 import { visible } from './plugins.ts';
-import { described, kindOf, placesIn, screenIn, type Row, type Screen } from './screen.ts';
+import { described, kindOf, placesIn, screenIn, trimmed, type Row, type Screen } from './screen.ts';
 import { fenced } from './web.ts';
 import type { Worker } from './workers.ts';
 
@@ -27,6 +27,7 @@ const WINDOW_MS = 6_000;
 const MOST_STARTS = 4;
 const MOST_ELEMENTS = 400;
 const MOST_TYPED = 4_000;
+const MOST_READ = 1_000_000;
 const SETTLE_MS = 250;
 
 export interface ControlOptions {
@@ -58,6 +59,8 @@ interface Job {
   known: Set<number>;
   /** What the worker saw last. Its numbers mean the things in here. */
   shown: Screen | null;
+  /** All of the text in the file it has open, with the blank space around it. Null when that isn't known. */
+  text: string | null;
   /** What was written in the window when they were asked, for each thing they were asked about. */
   asked: Map<string, string>;
   quiet: ReturnType<typeof setTimeout> | null;
@@ -83,7 +86,7 @@ const toolsFor = (apps: App[]): Tool[] => [
     window: text('Words from the title of the window, when several are open.'),
   }, ['app']),
   tool('read_window', 'Shows the window as it is now. Not needed after another tool: each shows the window when it’s done.', { look_for: text('Only what has these words in it, in a window with a lot in it.') }),
-  tool('type_text', 'Writes text. In a text area it’s added at the end, exactly as given, so begin with a line break for a new line. In a field of one line it takes the place of what is there.', { row: { ...row, description: `${row.description} Leave it out when there is only one place to write.` }, text: text('What to write.') }, ['text']),
+  tool('type_text', 'Writes text. In a text area it’s added at the end, exactly as given. In a field of one line it takes the place of what is there.', { row: { ...row, description: `${row.description} Leave it out when there is only one place to write.` }, text: text('What to write, without a line break in front.'), new_line: { type: 'boolean', description: 'True to begin on a new line. One is only added where the text doesn’t end with one already.' } }, ['text']),
   tool('replace_text', 'Finds these words in what is written in the window and puts others in their place, in one step. They have to be there exactly once, so give enough of the words around them.', { find: text('The words that are there now, exactly.'), with: text('What takes their place.') }, ['find', 'with']),
   tool('press', 'Presses a button, a box, a tab or anything else with a number.', { row, name: text('What it’s called, exactly as shown. Leave it empty if it has no name.') }, ['row', 'name']),
   tool('use_menu', 'Uses a command from the app’s menus.', { path: { type: 'array', items: { type: 'string' }, description: 'From the menu down to the command, in the app’s own words: ["Format", "Make Plain Text"].' } }, ['path']),
@@ -229,7 +232,7 @@ export class Control {
     const where = file ? `“${basename(file)}”` : title ? `the window “${title}”` : 'one window';
     return {
       question: visible(`May I use ${app.name} for this job, in ${where}?`),
-      detail: visible([`App: ${app.name} (${app.id})`, file && `File: ${file}`, title && `Window: ${title}`, `For: ${worker.title}`, 'In that one window I can read, write, press buttons, use menus and save, without asking each time. I still ask before anything that looks like sending, buying, deleting or signing in. I never write in a password field.'].filter(Boolean).join('\n')),
+      detail: visible([`App: ${app.name} (${app.id})`, file && `File: ${file}`, title && `Window: ${title}`, !file && 'To find the window, I may see the titles of the others it has open.', `For: ${worker.title}`, 'In that one window I can read, write, press buttons, use menus and save, without asking each time. I still ask before anything that looks like sending, buying, deleting or signing in. I never write in a password field.'].filter(Boolean).join('\n')),
       mind: [`It’s over when the job is done, when you stop it, or after ${LONGEST_MINUTES} minutes.`, 'What the window shows goes to the model that does this job.'],
       yes: 'Yes, for this job',
       no: 'Not now',
@@ -293,15 +296,17 @@ export class Control {
       return said;
     };
     if (called === 'type_text') {
-      const words = asText(input['text']);
-      if (!words) throw new NotDone('Nothing was done. There was no text to write.');
-      if (words.length > MOST_TYPED) throw new NotDone(`Nothing was done. That is too long for one time. Write at most ${MOST_TYPED} characters, then the rest.`);
+      const given = asText(input['text']);
+      if (!given) throw new NotDone('Nothing was done. There was no text to write.');
+      if (given.length > MOST_TYPED) throw new NotDone(`Nothing was done. That is too long for one time. Write at most ${MOST_TYPED} characters, then the rest.`);
       const field = placeFor(input, job, before);
       if (field.takes === 'line') {
-        if (/[\r\n]/.test(words)) throw new NotDone('Nothing was done. That field takes one line.');
-        await call('set_value', { element_token: field.token, value: words });
-        return { did: 'write', how: (now) => (sameAs(field, now)?.value === words ? 'Done. The field has that text now.' : NOT_AS_EXPECTED) };
+        if (/[\r\n]/.test(given)) throw new NotDone('Nothing was done. That field takes one line.');
+        await call('set_value', { element_token: field.token, value: given });
+        return { did: 'write', how: (now) => (sameAs(field, now)?.value === trimmed(given) ? 'Done. The field has that text now.' : NOT_AS_EXPECTED) };
       }
+      const whole = this.wholeText(job, field);
+      const words = input['new_line'] === true && !/(^|[\r\n])$/.test(whole ?? field.value) ? `\n${given}` : given;
       // Wherever the cursor was, new text goes at the end. What came of that is read afterwards.
       await this.call(job, 'press_key', { ...at, element_token: field.token, key: 'down', modifiers: ['cmd'] }, signal);
       const fresh = await this.look(job, signal);
@@ -310,7 +315,9 @@ export class Control {
         did: 'write',
         how: (now) => {
           const text = sameAs(field, now)?.value ?? '';
-          return text === field.value + words ? 'Done. The text is at the end now.' : text !== field.value && text.includes(words) ? 'The text is there, but look where it ended up.' : NOT_AS_EXPECTED;
+          const isAtEnd = whole === null ? text.startsWith(field.value) && trimmed(text.slice(field.value.length)) === trimmed(words) : text === trimmed(whole + words);
+          job.text = whole !== null && isAtEnd ? whole + words : null;
+          return isAtEnd ? 'Done. The text is at the end now.' : text !== field.value && text.includes(trimmed(words)) ? 'The text is there, but look where it ended up.' : NOT_AS_EXPECTED;
         },
       };
     }
@@ -322,14 +329,26 @@ export class Control {
       if (count !== 1) throw new NotDone(`Nothing was done. ${count ? `That is there ${count} times. Give more of the words around it, in both.` : 'That isn’t written in the window. Copy it exactly from what the window shows.'}${this.after(job, before)}`);
       const [field] = places as [Row];
       if (field.takes === 'line' && /[\r\n]/.test(other)) throw new NotDone('Nothing was done. That field takes one line.');
-      if (field.takes === 'text' && (field.isWeb || !PLAIN.test(job.file ?? titleOf(job)))) throw new NotDone('Nothing was done. Changing words only works in plain text files so far, because elsewhere the way the text looks could be lost. Tell the person which words to change.');
+      if (field.takes === 'text' && (field.isWeb || !job.file || !PLAIN.test(job.file))) throw new NotDone('Nothing was done. Changing words only works in a plain text file that open_window opened by its full path, because elsewhere the way the text looks could be lost. Tell the person which words to change.');
+      const whole = field.takes === 'text' ? this.wholeText(job, field) : null;
+      if (field.takes === 'text' && whole === null) throw new NotDone('Nothing was done. The window doesn’t show the same as the file on the disk, so changing words could lose something. Save first, then try again.');
       const [[from, to]] = placesIn(field.value, find) as [[number, number]];
       const wanted = field.value.slice(0, from) + other + field.value.slice(to);
-      await call('set_value', { element_token: field.token, value: wanted });
-      return { did: 'change words', how: (now) => (sameAs(field, now)?.value === wanted ? 'Done. Those words are changed now.' : NOT_AS_EXPECTED) };
+      const start = whole?.indexOf(field.value) ?? 0;
+      const all = whole === null ? wanted : whole.slice(0, start) + wanted + whole.slice(start + field.value.length);
+      await call('set_value', { element_token: field.token, value: all });
+      return {
+        did: 'change words',
+        how: (now) => {
+          const isThere = sameAs(field, now)?.value === trimmed(all);
+          if (field.takes === 'text') job.text = isThere ? all : null;
+          return isThere ? 'Done. Those words are changed now.' : NOT_AS_EXPECTED;
+        },
+      };
     }
     if (called === 'press') {
       const target = targetIn(input, job, before);
+      job.text = null;
       await call('click', { element_token: target.token, delivery_mode: 'background' });
       return { did: asked ?? `press ${called_(target)}`, how: () => 'Pressed. See what it did.' };
     }
@@ -337,12 +356,14 @@ export class Control {
       const path = pathOf(input);
       if (!path.length) throw new NotDone('Nothing was done. Give the menu and the command in it.');
       if (path.some((name) => BEYOND.test(name))) throw new NotDone('Nothing was done. That reaches past this one window, so it can’t be used from here.');
+      job.text = null;
       await call('invoke_menu', { path });
       return { did: asked ?? `use the menu command “${path.join(' > ')}”`, how: () => 'The command was used. See what it did.' };
     }
     if (called === 'press_key') {
       const key = KEYS[asText(input['key'])];
       if (!key) throw new NotDone(`Nothing was done. The keys are ${Object.keys(KEYS).join(', ')}.`);
+      if (key === 'return') job.text = null;
       await call('press_key', { key });
       return { did: `press the ${asText(input['key']).replace('_', ' ')} key`, how: () => 'Pressed. See what it did.' };
     }
@@ -350,10 +371,19 @@ export class Control {
       const since = job.file && changedAt(job.file);
       const said = await call('press_key', { key: 's', modifiers: ['cmd'] });
       await Bun.sleep(SETTLE_MS);
-      const isSaved = /was written to disk/.test(said) || (job.file !== null && changedAt(job.file) !== since);
+      const isWritten = /was written to disk/.test(said) || (job.file !== null && changedAt(job.file) !== since);
+      // The app may have saved by itself before. What is in the file says more than when it was written.
+      const isRight = job.file === null || job.text === null || textIn(job.file) === job.text;
+      const isSaved = isRight && (isWritten || job.text !== null);
+      if (isWritten && !isRight) return { did: 'save', how: () => 'It was saved, but the file isn’t exactly what it should be. Tell the person to look at it, and don’t say that it worked.' };
       return { did: isSaved ? 'save' : 'try to save', how: () => (isSaved ? 'Saved. The file on the disk is changed.' : 'It was told to save, but it couldn’t be seen that it did. If it had nothing new to save, that is fine. If the window asks for a name or a place, tell the person.') };
     }
     throw new NotDone('There is no such tool.');
+  }
+
+  /** All of a file's text, when what the window shows of it is the same. */
+  private wholeText({ file, text }: Job, { value }: Row): string | null {
+    return [text, file && textIn(file)].find((each): each is string => typeof each === 'string' && trimmed(each) === value) ?? null;
   }
 
   private async open(input: Record<string, unknown>, id: string, isApproved: boolean, signal: AbortSignal): Promise<string> {
@@ -363,7 +393,7 @@ export class Control {
     const isAllowed = this.allows(id, wanted);
     if (!isAllowed && !isApproved) return NEEDS_YES;
     if (!isAllowed) this.end(id);
-    const job: Job = isAllowed ? this.jobs.get(id)! : { app, file, until: Date.now() + ALLOWED_MS, driver: new Driver(this.command, app.id), pid: null, window: null, known: new Set(), shown: null, asked: new Map(), quiet: null };
+    const job: Job = isAllowed ? this.jobs.get(id)! : { app, file, until: Date.now() + ALLOWED_MS, driver: new Driver(this.command, app.id), pid: null, window: null, known: new Set(), shown: null, text: null, asked: new Map(), quiet: null };
     this.jobs.set(id, job);
     if (job.window && !(await this.windows(job, signal)).some((each) => each.id === job.window!.id)) {
       // The same file can be opened again. Any other window is one they didn't say yes to.
@@ -371,7 +401,7 @@ export class Control {
         this.end(id);
         return 'Nothing was done. That window was closed. Use open_window again, which asks them.';
       }
-      [job.window, job.shown] = [null, null];
+      [job.window, job.shown, job.text] = [null, null, null];
     }
     if (!job.window) {
       const { said, worked, data } = await this.call(job, 'launch_app', { bundle_id: app.id, ...(file && { urls: [file] }) }, signal);
@@ -473,7 +503,7 @@ function heavy(called: string, input: Record<string, unknown>, job: Job): string
   }
   // In a field or a chat it often sends.
   if (called === 'press_key') return input['key'] === 'return' ? 'press the return key' : null;
-  if (called === 'type_text' && /[\r\n]/.test(asText(input['text'])) && !job.file && !DOCUMENTS.has(job.app.id)) return `write “${shorter(asText(input['text']))}”, with line breaks, which can send it,`;
+  if (called === 'type_text' && (input['new_line'] === true || /[\r\n]/.test(asText(input['text']))) && !job.file && !DOCUMENTS.has(job.app.id)) return `write “${shorter(asText(input['text']))}”, with line breaks, which can send it,`;
   return null;
 }
 
@@ -482,7 +512,6 @@ const shorter = (text: string): string => (text.length > 80 ? `${text.slice(0, 8
 const asText = (value: unknown): string => (typeof value === 'string' ? value : '');
 const isSame = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 const pathOf = (input: Record<string, unknown>): string[] => (Array.isArray(input['path']) ? input['path'].map(asText).map((name) => name.trim()).filter(Boolean) : []);
-const titleOf = ({ window }: Job): string => window!.title.replace(/\s+[—–-]\s+(edited|locked)$/i, '');
 const writtenIn = ({ rows }: Screen): string => JSON.stringify(rows.filter(({ takes }) => takes).map(({ name, value }) => [name, value]));
 
 /** The same thing in a newer look at the window: at its number, or the only one like it. */
@@ -533,6 +562,15 @@ function fileAt(path: string): string | null {
     const library = join(realpathSync(homedir()), 'Library') + sep;
     const isHidden = real.split(sep).some((part) => part.startsWith('.')) || (real.startsWith(library) && !real.startsWith(join(library, 'Mobile Documents') + sep));
     return !isHidden && statSync(real).isFile() ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Null for one that isn't plain text, or is too long to be sure about. */
+function textIn(file: string): string | null {
+  try {
+    return statSync(file).size > MOST_READ ? null : new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file));
   } catch {
     return null;
   }

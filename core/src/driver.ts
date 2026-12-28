@@ -9,6 +9,8 @@ const TOOLS = ['launch_app', 'list_windows', 'get_window_state', 'click', 'type_
 /** It counts what it's used for and looks for updates, unless it's told not to. */
 const QUIET = { DO_NOT_TRACK: '1', CUA_DRIVER_RS_TELEMETRY_ENABLED: 'false', CUA_DRIVER_RS_UPDATE_CHECK: 'false' };
 const START_MS = 15_000;
+/** It answers before it has looked up what macOS allows it. */
+const ALLOWED_MS = 10_000;
 /** It holds itself to these too, in case this program is gone and can't stop it. */
 export const LONGEST_MINUTES = 30;
 const IDLE_MINUTES = 5;
@@ -43,7 +45,13 @@ export class Driver {
       this.close();
       throw error;
     }));
-    return mcp.call(tool, input, signal);
+    for (const late = Date.now() + ALLOWED_MS; ; await Bun.sleep(250)) {
+      signal.throwIfAborted();
+      const answer = await mcp.call(tool, input, signal);
+      // It says itself that nothing was started.
+      if (answer.worked || !answer.said.startsWith('permissions_pending')) return answer;
+      if (Date.now() > late) throw new McpError('macOS doesn’t let Cua Driver in yet. The person has to switch it on in System Settings, under Privacy & Security, in Accessibility and in Screen Recording.');
+    }
   }
 
   /** At once, in the middle of whatever it does. */

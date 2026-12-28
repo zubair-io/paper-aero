@@ -90,7 +90,7 @@ describe('using an app on this Mac', () => {
     expect(asked.map(({ question }) => question)).toEqual(['May I use TextEdit for this job, in “letter.txt”?']);
     expect(asked[0]!.detail).toContain(file);
     expect(await use('replace_text', { find: 'Tuesday', with: 'Friday' })).toContain('Done. Those words are changed now.');
-    expect(await use('type_text', { text: '\nSee you there.' })).toContain('Done. The text is at the end now.');
+    expect(await use('type_text', { text: 'See you there.', new_line: true })).toContain('Done. The text is at the end now.');
     expect(await use('save')).toContain('Saved.');
     expect(readFileSync(file, 'utf8')).toBe('Dear Sam,\nThe picnic is on Friday.\nSee you there.');
     expect(asked).toHaveLength(1);
@@ -160,7 +160,7 @@ describe('using an app on this Mac', () => {
   test('doesn’t change words where the look of the text could be lost, and never claims what didn’t happen', async () => {
     const { use, did } = working({ windows: [{ window_id: 3, title: 'Plan.rtf', parts: [area('On Tuesday')] }], opens: undefined, isDeaf: true });
     await use('open_window', { app: 'TextEdit' });
-    expect(await use('replace_text', { find: 'Tuesday', with: 'Friday' })).toContain('only works in plain text files');
+    expect(await use('replace_text', { find: 'Tuesday', with: 'Friday' })).toContain('only works in a plain text file');
     expect(did()).toEqual([]);
     expect(await use('type_text', { text: ' at noon' })).toContain('doesn’t show what it should');
     expect(await use('save')).toContain('couldn’t be seen that it did');
@@ -173,6 +173,28 @@ describe('using an app on this Mac', () => {
     expect(log().filter(({ call }) => call === 'launch_app')).toHaveLength(1);
     const never = working({ unknown: 99 });
     expect(await never.opened()).toContain('It didn’t work');
+  });
+
+  test('keeps the blank space around a text, which the driver leaves out', async () => {
+    const { use, file, set, now } = working();
+    const start = '\n\n  Tuesday title\r\n\tTab  \nLast\n\n';
+    writeFileSync(file, start);
+    set({ pending: 2, opens: { window_id: 7, title: 'letter.txt', file, parts: [area(start)] } });
+    await use('open_window', { app: 'TextEdit', file });
+    expect(await use('replace_text', { find: 'Tuesday', with: 'Friday' })).toContain('Done. Those words');
+    // It ends with a line break already, so there is no empty line in between.
+    expect(await use('type_text', { text: 'More\n', new_line: true })).toContain('Done. The text is at the end');
+    expect(await use('replace_text', { find: 'Last', with: 'Late' })).toContain('Done. Those words');
+    expect(await use('save')).toContain('Saved.');
+    expect(readFileSync(file, 'utf8')).toBe('\n\n  Friday title\r\n\tTab  \nLate\n\nMore\n');
+    // Someone wrote in the window in the meantime. What is around that isn't known.
+    const next = now();
+    next.windows[0]!.parts[0]!.value = 'Friday and mine\n';
+    set(next);
+    expect(await use('replace_text', { find: 'Friday', with: 'Monday' })).toContain('Save first');
+    await use('save');
+    expect(await use('replace_text', { find: 'Friday', with: 'Monday' })).toContain('Done.');
+    expect(now().windows[0]!.parts[0]!.value).toBe('Monday and mine\n');
   });
 
   test('held to looking, it can only open and read', () => {
@@ -232,6 +254,9 @@ describe('using an app on this Mac', () => {
     expect(await use('type_text', { text: 'Hi Ann' })).toContain('Done.');
     expect(asked).toHaveLength(1);
     await use('type_text', { text: 'Hi\nthere' }, { yes: false });
+    expect(asked).toHaveLength(2);
+    await use('type_text', { text: 'more', new_line: true }, { yes: false });
+    asked.pop();
     await use('press', { row: 2, name: 'Next' }, { yes: false });
     expect(asked.slice(1).map(({ question }) => question)).toEqual(['May I write “Hi there”, with line breaks, which can send it, in Messages?', 'May I press “Next” in Messages?']);
   });
