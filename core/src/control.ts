@@ -154,7 +154,7 @@ export class Control {
     const path = this.apps().get(name);
     const app = path === undefined ? null : appAt(name, path);
     if (!app) throw new ControlProblem('That app isn’t on this Mac.');
-    if (isOffLimits(app.id)) throw new ControlProblem(`${name} can’t be used here. It holds passwords, runs commands or changes what this Mac allows.`);
+    if (isOffLimits(app.id)) throw new ControlProblem(`${name} can’t be used here. Paper Aero never uses apps that hold passwords, run commands or change what this Mac allows.`);
     return app;
   }
 
@@ -168,7 +168,7 @@ export class Control {
       {
         name: 'apps',
         label: 'Apps on this Mac',
-        summary: `use an app on the person’s Mac by itself, in one window: open a file in it, read the window, write, change words, press buttons and save. The program asks them before an app is used, and they only have to say yes`,
+        summary: `use an app on the person’s Mac by itself, in one window: open a file in it, read the window, write, change words, press buttons and save. The program asks them before an app is used, and they only have to say yes. Only apps that hold passwords, run commands or change settings, such as Terminal, are never used: for those start nothing, and say in your first sentence that Paper Aero doesn’t use that app, and why`,
         about: `You can use one window of an app on the person’s Mac. Begin with open_window. Every tool shows the window as it is afterwards, so check there that it worked, and never say that something was done or saved when it doesn’t show. To change words use replace_text. Call save when what you changed has to be kept. ${ABOUT_WINDOW} The program asks the person when something needs their yes. If something isn’t possible, say so.`,
         aboutLooking: `You can open and read one window of an app on the person’s Mac, and change nothing in it. Begin with open_window. ${ABOUT_WINDOW}`,
         tools: TOOLS,
