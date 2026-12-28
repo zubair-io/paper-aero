@@ -322,10 +322,13 @@
           <p role="alert">{{ words }}</p>
         }
         <p class="quiet explain">
-          {{ control.picked.length ? '' : 'None yet. An app comes here when you say yes to it in a conversation. ' }}A worker asks you once for each job,
-          then works in one window of the app until it’s done or you stop it. It asks again before anything
-          that looks like sending, buying or deleting. What the window shows goes to the model that does the
-          job.
+          {{
+            control.picked.length
+              ? ''
+              : 'None yet. An app comes here when you say yes to it in a conversation. '
+          }}A worker asks you once for each job, then works in one window of the app until it’s done or you
+          stop it. It asks again before anything that looks like sending, buying or deleting. What the window
+          shows goes to the model that does the job.
         </p>
       </section>
     }
