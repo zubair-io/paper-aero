@@ -1,8 +1,11 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import type { Model, Tool, Turn } from '../src/model.ts';
 import { cleanUp, folder, gate, given, has, openWith, scripted, until } from './help.ts';
 
-afterEach(cleanUp);
+afterEach(() => {
+  setSystemTime();
+  cleanUp();
+});
 
 /** How many turns are exactly what was sent the time before, counted from the start. */
 const same = (before: Turn[], now: Turn[]): number => {
@@ -177,6 +180,28 @@ describe('a model that is kept ready', () => {
     const work = home.desk.ask(home.desk.forChat(), { purpose: 'worker', priority: 1, signal: new AbortController().signal, turns: [] }).then(other.open);
     await other.opened;
     await work;
+    await until('reading ahead again', () => ahead().length === 2);
+  });
+
+  test('reads again while they look at the conversation, now and then and never twice at once', async () => {
+    const done = gate();
+    const { home, ahead } = kept({ reading: () => done.opened });
+    const looks = (places: string[]) => home.notices.looks('window', places);
+    looks([]);
+    looks(['main']);
+    looks(['main']);
+    await until('reading ahead', () => ahead().length === 1);
+    setSystemTime(Date.now() + 60_000);
+    looks(['main']);
+    await Bun.sleep(20);
+    expect(ahead()).toHaveLength(1);
+    done.open();
+    await Bun.sleep(20);
+    looks(['main']);
+    await Bun.sleep(20);
+    expect(ahead()).toHaveLength(1);
+    setSystemTime(Date.now() + 45_000);
+    looks(['main']);
     await until('reading ahead again', () => ahead().length === 2);
   });
 

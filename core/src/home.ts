@@ -25,7 +25,7 @@ import type { TaskProvider } from './tasks.ts';
 import type { WayOutOptions } from './way-out.ts';
 import { Projects, type ProjectsOptions } from './projects.ts';
 import type { ProgramOptions } from './program.ts';
-import { Store, type Message } from './store.ts';
+import { MAIN, Store, type Message } from './store.ts';
 import { Tell, type Told } from './tell.ts';
 import { VoiceModels } from './voice-models.ts';
 import { Workers, type Runner } from './workers.ts';
@@ -117,7 +117,10 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
     listeners.add(listener);
     return () => listeners.delete(listener);
   };
-  const notices = new Notices(store, notify, seen);
+  const notices = new Notices(store, notify, (places) => {
+    if (places.includes(MAIN)) chat.looked();
+    seen?.(places);
+  });
   /** The same, and lets them know when something came by itself. */
   const telling = (why: (message: Message) => Why) => (update: Update) => {
     announce(update);
