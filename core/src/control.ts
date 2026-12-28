@@ -350,7 +350,7 @@ export class Control {
       const target = targetIn(input, job, before);
       job.text = null;
       await call('click', { element_token: target.token, delivery_mode: 'background' });
-      return { did: asked ?? `press ${called_(target)}`, how: () => 'Pressed. See what it did.' };
+      return { did: asked ?? `press ${called_(target)}`, how: (now) => (described(now) === described(before) ? NO_CHANGE : 'Pressed. See what it did.') };
     }
     if (called === 'use_menu') {
       const path = pathOf(input);
@@ -358,7 +358,7 @@ export class Control {
       if (path.some((name) => BEYOND.test(name))) throw new NotDone('Nothing was done. That reaches past this one window, so it can’t be used from here.');
       job.text = null;
       await call('invoke_menu', { path });
-      return { did: asked ?? `use the menu command “${path.join(' > ')}”`, how: () => 'The command was used. See what it did.' };
+      return { did: asked ?? `use the menu command “${path.join(' > ')}”`, how: (now) => (described(now) === described(before) ? NO_CHANGE : 'The command was used. See what it did.') };
     }
     if (called === 'press_key') {
       const key = KEYS[asText(input['key'])];
@@ -425,6 +425,9 @@ export class Control {
       open = await this.windows(job, signal);
       const meant = job.file ? open.filter((each) => isCalled(each.title, basename(job.file!), true)) : title ? open.filter((each) => isCalled(each.title, title)) : open;
       if (meant.length === 1) return meant[0]!;
+      // Apps keep small windows without a title beside the one that is meant.
+      const titled = meant.filter((each) => each.title);
+      if (titled.length === 1) return titled[0]!;
       if (Date.now() < late) continue;
       if (meant.length > 1) return `Several windows are open. Use open_window again with the title of one, or ask the person which. ${fenced('The titles', meant.map((each) => each.title || '(no title)').join('\n'))}`;
       return job.file ? `${job.app.name} is open, but no window for that file came up. It may have asked something first, or it can’t open such a file. Tell the person.` : title && open.length ? `No window has that title. ${fenced('The titles', open.map((each) => each.title || '(no title)').join('\n'))}` : `${job.app.name} is open, but it has no window. Ask the person to open the one they mean, or for the path of a file.`;
@@ -488,6 +491,8 @@ export class Control {
 }
 
 const NOT_AS_EXPECTED = 'It was done, but the window doesn’t show what it should. Look at it before you go on, and don’t say that it worked unless it did.';
+
+const NO_CHANGE = 'It was sent, but nothing in the window looks different. It may only have changed something that can’t be seen here, or done nothing. Don’t say that it worked.';
 
 /** What has to be asked first, in the words of the question. Null for all that one yes covers. */
 function heavy(called: string, input: Record<string, unknown>, job: Job): string | null {

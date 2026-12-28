@@ -123,7 +123,7 @@ describe('using an app on this Mac', () => {
   test('asks again before it sends, and not when the words changed after they were asked', async () => {
     const { use, asked, opened, now, set, did, capability, worker, signal } = working();
     await opened();
-    expect(await use('press', { row: 3, name: 'Bold' })).toContain('Pressed.');
+    expect(await use('press', { row: 3, name: 'Bold' })).toContain('It was sent, but nothing');
     expect(asked).toHaveLength(1);
     expect(await use('press', { row: 2, name: 'Bold' })).toContain('Number 2 is “Send”');
     expect(await use('press', { row: 2, name: 'Send' }, { yes: false })).toBe('no');
@@ -136,11 +136,11 @@ describe('using an app on this Mac', () => {
     set(before);
     expect(await capability.use('press', ask!.input, { worker: worker(), signal, approved: true })).toContain('changed since they were asked');
     expect(did()).toEqual(['click']);
-    expect(await use('press', { row: 2, name: 'Send' })).toContain('Pressed.');
+    expect(await use('press', { row: 2, name: 'Send' })).toContain('It was sent, but nothing');
     await use('press_key', { key: 'return' }, { yes: false });
     await use('use_menu', { path: ['File', 'Move to Trash'] }, { yes: false });
     expect(asked.slice(-2).map(({ question }) => question)).toEqual(['May I press the return key in TextEdit?', 'May I use the menu command “File > Move to Trash” in TextEdit?']);
-    expect(await use('use_menu', { path: ['Format', 'Make Rich Text'] })).toContain('The command was used');
+    expect(await use('use_menu', { path: ['Format', 'Make Rich Text'] })).toContain('nothing in the window looks different');
     expect(await use('use_menu', { path: ['Edit', 'Paste'] })).toContain('reaches past this one window');
   });
 
@@ -219,6 +219,11 @@ describe('using an app on this Mac', () => {
     file.set({ opens: { window_id: 8, title: 'letter.txt — Edited', parts: [area('Again')] } });
     expect(await file.opened()).toContain('Again');
     expect(file.asked).toHaveLength(1);
+  });
+
+  test('a small window without a title isn’t taken for another document', async () => {
+    const { use } = working({ windows: [{ window_id: 1, title: '', parts: [] }, { window_id: 2, title: 'Untitled 6', parts: [area('Mine')] }], opens: undefined });
+    expect(await use('open_window', { app: 'TextEdit' })).toContain('Mine');
   });
 
   test('with several windows it doesn’t guess', async () => {
