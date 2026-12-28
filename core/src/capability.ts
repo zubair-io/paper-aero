@@ -90,6 +90,8 @@ export interface Capability {
   quick?: Quick;
   /** What to ask before this call may happen, or null when it's free to. */
   needsYes?(tool: string, input: Record<string, unknown>, worker: Worker): Promise<Ask | null>;
+  /** The question for a call that is only asked about because the person wants to be asked before each. Without it, one is made from the name of the tool. */
+  askFirst?(tool: string, input: Record<string, unknown>, worker: Worker): Ask | null;
   /** What to ask when the work is finished, such as whether it may go in. */
   whenDone?(worker: Worker, signal?: AbortSignal): Promise<Ask | null>;
   /** Does what they said yes to. Only ever called by this program, with the input that was in the question. */

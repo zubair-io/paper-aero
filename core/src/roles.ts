@@ -42,7 +42,7 @@ export function heldTo(each: Capability, role: Role, now: () => Role): Capabilit
     ...each,
     needsYes: async (tool, input, worker) => {
       const own = (await each.needsYes?.(tool, input, worker)) ?? null;
-      return own || each.knowsRoles || now() !== 'ask' || !acts.includes(tool) ? own : askingFor(each, tool, input);
+      return own || each.knowsRoles || now() !== 'ask' || !acts.includes(tool) ? own : (each.askFirst?.(tool, input, worker) ?? askingFor(each, tool, input));
     },
     use: async (tool, input, context) => {
       const role = now();

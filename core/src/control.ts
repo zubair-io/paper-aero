@@ -177,6 +177,7 @@ export class Control {
         readsOutside: true,
         doing: ({ app }) => (typeof app === 'string' ? `Opening ${app}` : 'Using an app on your Mac'),
         needsYes: async (called, input, worker) => this.asks(called, input, worker),
+        askFirst: (called, input, worker) => this.questionFor(called, input, worker, inWords),
         use: async (called, input, context) => {
           try {
             return await this.use(called, input, context);
@@ -208,10 +209,13 @@ export class Control {
   }
 
   private asks(called: string, input: Record<string, unknown>, worker: Worker): Ask | null {
-    if (called === 'open_window') return this.asksToOpen(input, worker);
+    return called === 'open_window' ? this.asksToOpen(input, worker) : this.questionFor(called, input, worker, heavy);
+  }
+
+  private questionFor(called: string, input: Record<string, unknown>, worker: Worker, words: typeof heavy): Ask | null {
     const job = this.jobs.get(worker.id);
     if (!job?.window || !job.shown || Date.now() > job.until) return null;
-    const what = heavy(called, input, job);
+    const what = words(called, input, job);
     if (!what) return null;
     job.asked.set(what, writtenIn(job.shown));
     const written = job.shown.rows.filter(({ takes, value }) => takes && value).map(({ name, value }) => `${name || 'Text'}: ${value.length > 1_500 ? `${value.slice(0, 1_500)}…` : value}`);
@@ -512,6 +516,20 @@ function heavy(called: string, input: Record<string, unknown>, job: Job): string
   return null;
 }
 
+/** The same for what one yes covers, when they want to be asked before each thing. */
+function inWords(called: string, input: Record<string, unknown>, job: Job): string | null {
+  const said = (key: string) => `“${shorter(asText(input[key]))}”`;
+  if (called === 'type_text') return `write ${said('text')}`;
+  if (called === 'replace_text') return `change ${said('find')} to ${said('with')}`;
+  if (called === 'press') {
+    const target = job.shown?.rows.find(({ number }) => number !== null && number === Number(input['row']));
+    return target ? `press ${called_(target)}` : null;
+  }
+  if (called === 'use_menu') return `use the menu command “${pathOf(input).join(' > ')}”`;
+  if (called === 'press_key') return `press the ${asText(input['key']).replace('_', ' ')} key`;
+  return called === 'save' ? 'save' : null;
+}
+
 const called_ = (row: Row): string => (row.name ? `“${row.name}”` : `a ${kindOf(row)} without a name`);
 const shorter = (text: string): string => (text.length > 80 ? `${text.slice(0, 80)}…` : text).replace(/\s+/g, ' ');
 const asText = (value: unknown): string => (typeof value === 'string' ? value : '');
@@ -590,10 +608,12 @@ function changedAt(file: string): number | null {
 }
 
 function counted(did: string[]): string {
+  const last = (starts: RegExp) => did.findLastIndex((each) => starts.test(each));
+  const isUnsaved = last(/^(write|change words) in /) > last(/^save in /);
   return [...new Set(did)].map((each) => {
     const times = did.filter((other) => other === each).length;
     return times > 1 ? `${each} (${times} times)` : each;
-  }).join('; ');
+  }).concat(isUnsaved ? ['the last change wasn’t saved, but the app may still save it by itself'] : []).join('; ');
 }
 
 /** Only a Mac, only this version, and only once it's there. Nothing is installed from here. */

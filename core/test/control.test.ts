@@ -221,6 +221,23 @@ describe('using an app on this Mac', () => {
     expect(file.asked).toHaveLength(1);
   });
 
+  test('asked before each thing, it says which', async () => {
+    const { capability, opened, worker, use } = working();
+    await opened();
+    const held = heldTo(capability, 'ask', () => 'ask')!;
+    const asks = async (tool: string, input: object) => (await held.needsYes!(tool, { ...input }, worker()))?.question;
+    expect(await asks('use_menu', { path: ['Format', 'Wrap to Page'] })).toBe('May I use the menu command “Format > Wrap to Page” in TextEdit?');
+    expect(await asks('replace_text', { find: 'Tuesday', with: 'Friday' })).toBe('May I change “Tuesday” to “Friday” in TextEdit?');
+    expect(await asks('press', { row: 3, name: 'Bold' })).toBe('May I press “Bold” in TextEdit?');
+    expect(await asks('save', {})).toBe('May I save in TextEdit?');
+    expect(await held.use('save', {}, { worker: worker(), signal: new AbortController().signal })).toContain('yes');
+    // Stopped in between, the work says that the app may still save what it wrote.
+    await use('replace_text', { find: 'Tuesday', with: 'Friday' });
+    expect(capability.used!(worker())).toContain('the last change wasn’t saved, but the app may still save it');
+    await use('save');
+    expect(capability.used!(worker())).not.toContain('wasn’t saved');
+  });
+
   test('a small window without a title isn’t taken for another document', async () => {
     const { use } = working({ windows: [{ window_id: 1, title: '', parts: [] }, { window_id: 2, title: 'Untitled 6', parts: [area('Mine')] }], opens: undefined });
     expect(await use('open_window', { app: 'TextEdit' })).toContain('Mine');
