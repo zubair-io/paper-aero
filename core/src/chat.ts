@@ -123,6 +123,8 @@ export class Chat {
     private readonly able: () => Capability[],
     private readonly announce: (update: Update) => void,
     private readonly retryAfter: number[] = RETRY_AFTER_MS,
+    /** What they could still switch on, for the model to know. */
+    private readonly notYet: () => string = () => '',
   ) {
     this.unanswered = new UnansweredQuestions(store, () => announce({ type: 'unanswered', questions: this.unanswered.all() }));
   }
@@ -248,7 +250,7 @@ export class Chat {
         signal: AbortSignal.any([cancel.signal, this.closing.signal]),
         effort: 'low',
         most: 1,
-        ...turnsAhead({ store: this.store, workers: this.workers.lately(), capabilities: this.workers.onOffer(), context: choice.model.context }),
+        ...turnsAhead({ store: this.store, workers: this.workers.lately(), capabilities: this.workers.onOffer(), notYet: this.notYet(), context: choice.model.context }),
         onStart: () => {
           waiting.removeEventListener('abort', stop);
           this.reading = over.promise;
@@ -309,6 +311,7 @@ export class Chat {
       worker: worker && this.workers.withLive(this.workers.get(worker.id)!),
       laters: this.laters.all(),
       capabilities: this.workers.onOffer(),
+      notYet: this.notYet(),
       context: choice.model.context,
     };
     const { turns, mind } = buildTurns(situation);

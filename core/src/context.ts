@@ -262,6 +262,8 @@ export interface Situation {
   /** What is set to happen by itself. */
   laters: Later[];
   capabilities: Capability[];
+  /** What workers could do once the person switches it on, and how. */
+  notYet: string;
   /** How much the model can take in, in tokens, when that's known. */
   context: number | null;
 }
@@ -274,11 +276,11 @@ export function toolsFor({ worker, workers, capabilities }: Pick<Situation, 'wor
 export const charsIn = (context: number | null): number => Math.min(context ?? CONTEXT_TOKENS, 200_000) * CHARS_PER_TOKEN;
 
 /** What it takes to know how the next message's turns begin, before there is one. */
-type Beginning = Pick<Situation, 'store' | 'worker' | 'workers' | 'capabilities' | 'context'> & { question: Pick<Message, 'ord' | 'place'> };
+type Beginning = Pick<Situation, 'store' | 'worker' | 'workers' | 'capabilities' | 'notYet' | 'context'> & { question: Pick<Message, 'ord' | 'place'> };
 
 /** The part that stays the same from one message to the next. */
 function steadyPart(beginning: Beginning): { room: number; earlier: Message[]; shown: Message[]; turns: Turn[] } {
-  const { store, question, worker, capabilities, context } = beginning;
+  const { store, question, worker, capabilities, notYet, context } = beginning;
   const room = charsIn(context) - JSON.stringify(toolsFor(beginning)).length;
   const earlier = store.saidBefore(question.ord, RECENT_MESSAGES, question.place);
   const shown = recent(store, earlier, Math.min(RECENT_CHARS, room * 0.4));
@@ -291,7 +293,7 @@ function steadyPart(beginning: Beginning): { room: number; earlier: Message[]; s
     ? `Workers can also: ${capabilities.map(({ summary }) => summary).join('; ')}. You can't do that yourself, so hand it off.${capabilities.some(({ picture }) => picture) ? ' A worker can also show photos of theirs under its answer, so never say that you can’t show any.' : ''}${capabilities.some(({ isPrivate, readsOutside }) => isPrivate && readsOutside) ? " A worker with a plug-in can't search the web as well: for both, use two workers. If the work builds on what another plug-in gave, put that plug-in in needs too, or the worker won’t know what was found." : ''}${atHand}`
     : "Neither you nor the workers can open links, search the web, or change anything on a computer yet. If that's needed, say so.";
   const turns: Turn[] = [
-    { role: 'system', content: worker ? `${WORKER_RULES}\n\nThe task:\n${worker.task}\n\nWhat you've written:\n"""\n${clip(wholePiece(worker), room * 0.4)}\n"""` : `${MAIN_RULES}\n\n${can}` },
+    { role: 'system', content: worker ? `${WORKER_RULES}\n\nThe task:\n${worker.task}\n\nWhat you've written:\n"""\n${clip(wholePiece(worker), room * 0.4)}\n"""` : [MAIN_RULES, can, notYet].filter(Boolean).join('\n\n') },
     ...shown.map((message) => pastTurn(store, message)),
   ];
   return { room, earlier, shown, turns };

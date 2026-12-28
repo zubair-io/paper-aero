@@ -307,10 +307,13 @@ describe('in a home', () => {
   test('the owner picks the apps, the work waits for one yes, and stopping it ends the driver', async () => {
     const its = desk();
     const heard: string[] = [];
+    const rules: string[] = [];
     const steps = [call('open_window', { app: 'TextEdit', file: its.file }), call('replace_text', { find: 'Tuesday', with: 'Friday' }), call('save', {})];
     const home = openWith(
       scripted(async (turns, write, signal, tools) => {
         const last = turns.at(-1)!;
+        if (has(tools, 'hand_off')) rules.push(String(turns[0]!.content));
+        if (last.content === 'Can you use TextEdit?') return write('Add it first.');
         if (has(tools, 'hand_off')) return last.role === 'tool' ? write('A worker has it.') : call('hand_off', { ask_first: '', title: 'The letter', task: 'Change Tuesday to Friday in the letter', difficulty: 1, needs: ['apps'] });
         if (has(tools, 'plan')) return call('plan', { parts: ['The letter'] });
         if (!has(tools, 'open_window')) return write('Fine.');
@@ -330,6 +333,11 @@ describe('in a home', () => {
     expect((await page('GET', '/plugins', undefined, { id: 'phone', mayConnect: false })).control).toBeNull();
     expect((await page('PUT', '/plugins/control', { app: 'TextEdit', on: true }, { id: 'phone', mayConnect: false })).status).toBe(403);
     expect(await page('PUT', '/plugins/control', { app: 'Nope', on: true })).toMatchObject({ status: 422, error: 'That app isn’t on this Mac.' });
+    // Before one is added, the conversation knows where to do that.
+    home.say('Can you use TextEdit?');
+    await home.idle();
+    expect(rules.at(-1)).toContain('none is added yet');
+    expect(rules.at(-1)).toContain('on the Plug-ins page, under “Apps on this Mac”');
     expect((await page('PUT', '/plugins/control', { app: 'TextEdit', on: true })).control).toMatchObject({ picked: ['TextEdit'] });
 
     home.say('Change Tuesday to Friday in my letter.');
@@ -337,6 +345,7 @@ describe('in a home', () => {
     const [worker] = home.workers.all();
     expect(worker).toMatchObject({ state: 'needs_you', asks: 'May I use TextEdit for this job, in “letter.txt”?' });
     expect(its.log()).toEqual([]);
+    expect(rules.at(-1)).toContain('workers can use only these: TextEdit.');
     home.workers.decide(worker!.id, worker!.approval!.id, true);
     await until('it saved', () => heard.length === 3, 10_000);
     expect(readFileSync(its.file, 'utf8')).toContain('Friday');
