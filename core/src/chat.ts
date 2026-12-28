@@ -1,6 +1,6 @@
 import type { Capability } from './capability.ts';
 import { buildTurns, quickOf, sizeOf, toolsFor, turnsAhead, useTool, type Situation } from './context.ts';
-import type { Desk } from './desk.ts';
+import type { Choice, Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
 import { agreesTo, asksForMore, findFollowUp, findQuestion, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone, wantsReply } from './follow.ts';
 import { asList, asQuestion, asText, readArguments } from './form.ts';
@@ -105,7 +105,9 @@ export class Chat {
   private readonly working = new Map<string, Working>();
   private readonly following = new Set<AbortController>();
   private ahead = new AbortController();
-  private closed = false;
+  private readonly closing = new AbortController();
+  /** The model is reading ahead right now. */
+  private reading: Promise<void> | null = null;
   /** When it last read ahead. Never over while it still does. */
   private readAheadAt = -Infinity;
   readonly unanswered: UnansweredQuestions;
@@ -188,7 +190,7 @@ export class Chat {
 
   /** Lets go of everything without marking it, so the next start picks it up. */
   close(): void {
-    this.closed = true;
+    this.closing.abort();
     const working = [...this.working.values()];
     this.working.clear();
     working.forEach(({ abort }) => abort.abort());
@@ -214,34 +216,52 @@ export class Chat {
    */
   private async readAhead(): Promise<void> {
     this.ahead.abort();
-    if (this.closed) return;
+    if (this.closing.signal.aborted) return;
     const { signal } = (this.ahead = new AbortController());
     this.readAheadAt = Infinity;
     try {
+      await this.reading;
       await this.notes.idle();
       if (signal.aborted || this.busy) return;
       const choice = this.desk.forChat();
       if (!this.desk.staysReady(choice)) return;
-      const read = (): Promise<unknown> =>
-        this.desk
-          .ask(choice, {
-            purpose: 'reading ahead',
-            priority: LATER,
-            signal,
-            effort: 'low',
-            most: 1,
-            ...turnsAhead({ store: this.store, workers: this.workers.lately(), capabilities: this.workers.onOffer(), context: choice.model.context }),
-          })
-          .catch((error: unknown) => {
-            if (error instanceof SteppedAside && !signal.aborted) return read();
-            throw error;
-          });
-      await read();
+      await this.readFor(choice, signal);
     } catch (error) {
       // The next answer takes longer, and nothing else is lost.
-      if (!signal.aborted && !(error instanceof ModelError)) console.error('Reading ahead failed:', error);
+      if (!signal.aborted && !this.closing.signal.aborted && !(error instanceof ModelError)) console.error('Reading ahead failed:', error);
     } finally {
       if (this.ahead.signal === signal) this.readAheadAt = Date.now();
+    }
+  }
+
+  /** `waiting` ends it only while it has no place yet. Once the model reads, it reads to the end: what is broken off is lost. */
+  private async readFor(choice: Choice, waiting: AbortSignal): Promise<void> {
+    const cancel = new AbortController();
+    const stop = () => cancel.abort();
+    const over = Promise.withResolvers<void>();
+    waiting.addEventListener('abort', stop, { once: true });
+    try {
+      waiting.throwIfAborted();
+      await this.desk.ask(choice, {
+        purpose: 'reading ahead',
+        priority: LATER,
+        signal: AbortSignal.any([cancel.signal, this.closing.signal]),
+        effort: 'low',
+        most: 1,
+        ...turnsAhead({ store: this.store, workers: this.workers.lately(), capabilities: this.workers.onOffer(), context: choice.model.context }),
+        onStart: () => {
+          waiting.removeEventListener('abort', stop);
+          this.reading = over.promise;
+        },
+      });
+    } catch (error) {
+      if (!(error instanceof SteppedAside)) throw error;
+      over.resolve();
+      return this.readFor(choice, waiting);
+    } finally {
+      waiting.removeEventListener('abort', stop);
+      over.resolve();
+      if (this.reading === over.promise) this.reading = null;
     }
   }
 
@@ -271,6 +291,8 @@ export class Chat {
       this.write(working, '', ready);
       return this.end(run, 'done');
     }
+    if (!worker) await this.reading;
+    if (!this.working.has(run.id)) return;
     const plain = worker?.approval ? answerTo(question.text, worker.approval) : null;
     if (worker?.state === 'needs_you' && plain === null) this.workers.tell(worker.id, question);
     const open = this.openBefore(question);
