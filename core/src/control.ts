@@ -195,6 +195,15 @@ export class Control {
     ];
   }
 
+  /** For the conversation: what they can switch on, so it never says that there is no such thing. */
+  notYet(): string {
+    const why = this.whyNot();
+    if (why) return `Workers could use an app on this Mac, but not yet: ${why} If they want something done in an app here, start nothing and tell them that.`;
+    const names = this.picked().map(({ name }) => name);
+    const now = names.length ? `Of the apps on this Mac, workers can use only these: ${names.join(', ')}.` : 'Workers can use an app on this Mac, such as opening a file in it, changing words and saving, but only one that the person added, and none is added yet.';
+    return `${now} If they want something done in ${names.length ? 'another app' : 'an app'} here, start nothing, and never say that it isn’t possible. Tell them to add that app first: on the Plug-ins page, under “Apps on this Mac”. In the Mac app, “Open in Browser” in the Paper Aero menu leads there. Then they ask you again.`;
+  }
+
   private picked(): App[] {
     const kept = this.levels.own(null, PICKED);
     return kept ? (JSON.parse(kept) as App[]).filter(({ id }) => !isOffLimits(id)) : [];
