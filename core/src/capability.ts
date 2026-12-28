@@ -54,6 +54,10 @@ export interface Capability {
   receipt?(worker: Worker): string | Promise<string>;
   /** Everything it was used for in this work, from the record, so the work can say so. Empty when it wasn't. */
   used?(worker: Worker): string;
+  /** This work is over or was stopped, so what was only allowed for it is over too. */
+  ended?(worker: string): void;
+  /** How often it may use tools in one part, where the usual isn't enough. */
+  rounds?: number;
   /** What the person calls it. */
   label?: string;
   /** How to do in plain words what a call keeps failing at, for a model whose calls get lost. */
@@ -86,6 +90,8 @@ export interface Capability {
   quick?: Quick;
   /** What to ask before this call may happen, or null when it's free to. */
   needsYes?(tool: string, input: Record<string, unknown>, worker: Worker): Promise<Ask | null>;
+  /** The question for a call that is only asked about because the person wants to be asked before each. Without it, one is made from the name of the tool. */
+  askFirst?(tool: string, input: Record<string, unknown>, worker: Worker): Ask | null;
   /** What to ask when the work is finished, such as whether it may go in. */
   whenDone?(worker: Worker, signal?: AbortSignal): Promise<Ask | null>;
   /** Does what they said yes to. Only ever called by this program, with the input that was in the question. */

@@ -8,6 +8,7 @@ export type { Confirm, Device } from './handler.ts';
 export { fenced, web, type WebOptions } from './web.ts';
 export { nameHere } from './here.ts';
 export { lend, offeredFrom, type LendOptions } from './lend.ts';
+export type { ControlOptions } from './control.ts';
 export { openHome, type Home, type HomeOptions } from './home.ts';
 export type { Found, PictureSize } from './pictures.ts';
 export type { ProgramOptions } from './program.ts';

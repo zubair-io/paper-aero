@@ -278,8 +278,59 @@
         <p class="quiet explain">These run as programs there and can do whatever this app can.</p>
       </section>
     }
+    @if (all.control; as control) {
+      <section aria-label="Apps on this Mac">
+        <h2>Apps on this Mac</h2>
+        @if (control.why) {
+          <p class="quiet explain">{{ control.why }}</p>
+        }
+        @if (control.picked.length) {
+          <ul>
+            @for (app of control.picked; track app) {
+              <li>
+                <div>
+                  <b>{{ app }}</b>
+                </div>
+                <button
+                  type="button"
+                  [disabled]="busy()"
+                  [attr.aria-label]="'Stop using ' + app"
+                  (click)="useApp(app, false)"
+                >
+                  Remove
+                </button>
+              </li>
+            }
+          </ul>
+        }
+        @if (!control.why) {
+          <form class="stack" (submit)="$event.preventDefault(); useApp(app.value, true)">
+            <label>
+              <span>Let workers use</span>
+              <select #app required>
+                @for (each of control.installed; track each) {
+                  @if (!control.picked.includes(each)) {
+                    <option [value]="each">{{ each }}</option>
+                  }
+                }
+              </select>
+            </label>
+            <button type="submit" class="go" [disabled]="busy()">Add</button>
+          </form>
+        }
+        @if (isAboutApps() && problem(); as words) {
+          <p role="alert">{{ words }}</p>
+        }
+        <p class="quiet explain">
+          {{ control.picked.length ? '' : 'None yet, so this is off. ' }}A worker asks you once for each job,
+          then works in one window of the app until it’s done or you stop it. It asks again before anything
+          that looks like sending, buying or deleting. What the window shows goes to the model that does the
+          job.
+        </p>
+      </section>
+    }
     @if (all.mayConnect && all.project) {
-      @if (!isAboutTasks() && problem(); as words) {
+      @if (!isAboutTasks() && !isAboutApps() && problem(); as words) {
         <p role="alert">{{ words }}</p>
       }
     } @else if (all.mayConnect) {
@@ -303,7 +354,7 @@
             <input name="key" type="password" autocomplete="off" />
           </label>
           <button type="submit" class="go" [disabled]="busy()">{{ busy() ? 'Looking…' : 'Connect' }}</button>
-          @if (!isAboutTasks() && problem(); as words) {
+          @if (!isAboutTasks() && !isAboutApps() && problem(); as words) {
             <p role="alert">{{ words }}</p>
           }
         </form>
@@ -315,7 +366,7 @@
       </section>
     } @else {
       <p class="quiet explain">Plug-ins can’t be connected from this app.</p>
-      @if (!isAboutTasks() && problem(); as words) {
+      @if (!isAboutTasks() && !isAboutApps() && problem(); as words) {
         <p role="alert">{{ words }}</p>
       }
     }

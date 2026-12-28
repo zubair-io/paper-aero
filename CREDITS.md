@@ -21,3 +21,7 @@ None of these files are in this repository. A home fetches them from Hugging Fac
 
 - [Ollama](https://github.com/ollama/ollama) runs the model. MIT. The app holds their own build, as they signed it, with the licences of what is in it.
 - [Muse Glimmer 1.5](https://ollama.com/library/muse-glimmer-1.5) is offered on the first start. Apache 2.0, with a policy on how it may be used. It isn't in the app: it's downloaded from Ollama when you pick it.
+
+## The program that uses apps on a Mac
+
+- [Cua Driver](https://github.com/trycua/cua) by Cua AI reads windows and presses buttons in them. MIT. It isn't in the app or this repository: you install it yourself.
