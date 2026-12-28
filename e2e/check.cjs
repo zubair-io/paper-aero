@@ -787,7 +787,7 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.screenshot({ path: join(shots, 'mac-19-what-it-did.png') });
   });
 
-  await check('apps on this Mac are off until one is picked, and can be taken off again', async () => {
+  await check('apps on this Mac can be put on the list and taken off again', async () => {
     // Only a Mac has any, so what the server would say is put in here. The server's own side is in core/test/control.test.ts.
     const control = { why: null, picked: [], installed: ['Notes', 'TextEdit'] };
     await mac.route(/\/plugins(\/control)?$/, async (route) => {
@@ -802,14 +802,14 @@ Investigate how we could achieve this. While you're working, I want to continue 
     });
     await mac.goto(`${origin}/plugins`);
     const apps = mac.locator('aero-plugins').getByRole('region', { name: 'Apps on this Mac' });
-    await apps.getByText('None yet, so this is off.').waitFor();
+    await apps.getByText('None yet.').waitFor();
     await apps.getByLabel('Let workers use').selectOption('TextEdit');
     await apps.getByRole('button', { name: 'Add' }).click();
     await apps.getByRole('button', { name: 'Stop using TextEdit' }).waitFor();
     await mac.waitForTimeout(300);
     await apps.screenshot({ path: join(shots, 'mac-18-apps.png') });
     await apps.getByRole('button', { name: 'Stop using TextEdit' }).click();
-    await apps.getByText('None yet, so this is off.').waitFor();
+    await apps.getByText('None yet.').waitFor();
     await mac.unroute(/\/plugins(\/control)?$/);
   });
 

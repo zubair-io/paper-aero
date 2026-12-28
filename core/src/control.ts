@@ -17,7 +17,8 @@ export const DRIVER_VERSION = '0.87.0';
 export const DRIVER_APP = '/Applications/CuaDriver.app';
 
 const PICKED = 'apps on this computer';
-const MOST_PICKED = 12;
+/** The app that a piece of work asked for and that nobody said yes to before, until they answer. */
+const OFFERED = 'app asked for';
 const ALLOWED_MS = LONGEST_MINUTES * 60_000;
 /** It stops when nothing was done for this long, and starts again when it's needed. */
 const QUIET_MS = 60_000;
@@ -79,9 +80,9 @@ const row = { type: 'integer', description: 'The number in front of it, as the w
 
 const KEYS: Record<string, string> = { escape: 'escape', tab: 'tab', up: 'up', down: 'down', left: 'left', right: 'right', page_up: 'pageup', page_down: 'pagedown', return: 'return' };
 
-const toolsFor = (apps: App[]): Tool[] => [
+const TOOLS: Tool[] = [
   tool('open_window', 'Opens an app, or a file in it, and shows what is in the window. Always first. It stays with that one window.', {
-    app: { type: 'string', enum: apps.map(({ name }) => name) },
+    app: text('The name of the app, as in the Applications folder, such as TextEdit.'),
     file: text('The full path of a file to open in it, such as /Users/ada/Documents/list.txt. Only when the task names one.'),
     window: text('Words from the title of the window, when several are open.'),
   }, ['app']),
@@ -111,8 +112,9 @@ const OVER = 'Nothing was done. The time they allowed is over. Use open_window a
 const NEEDS_YES = 'That needs the person’s yes, so nothing was done. Make the same call again and they are asked.';
 
 /**
- * Lets a worker use one window of an app that the person picked, on the Mac this runs on. Off until they pick one. They
- * are asked once for each piece of work, and again before anything that reaches other people or can't be taken back.
+ * Lets a worker use one window of an app on the Mac this runs on. The person is asked once for each piece of work, and
+ * again before anything that reaches other people or can't be taken back. The first yes for an app puts it on the list on
+ * the page, where they can take it off again.
  */
 export class Control {
   private readonly jobs = new Map<string, Job>();
@@ -139,19 +141,21 @@ export class Control {
   /** By its name in the list of what is installed, never by a place the page names. */
   pick(name: string, isOn: boolean): void {
     const others = this.picked().filter((app) => app.name !== name);
-    if (isOn) {
-      const why = this.whyNot();
-      if (why) throw new ControlProblem(why);
-      const path = this.apps().get(name);
-      const app = path === undefined ? null : appAt(name, path);
-      if (!app) throw new ControlProblem('That app isn’t on this Mac.');
-      if (isOffLimits(app.id)) throw new ControlProblem(`${name} can’t be picked. It holds passwords, runs commands or changes what this Mac allows.`);
-      if (others.length >= MOST_PICKED) throw new ControlProblem(`The most is ${MOST_PICKED} apps.`);
-      others.push(app);
-    }
+    if (isOn) others.push(this.pickable(name));
     this.levels.pick(null, PICKED, others.length ? JSON.stringify(others) : null);
     // Taken off the list in the middle of something, it stops there.
     [...this.jobs].filter(([, { app }]) => !others.some(({ id }) => id === app.id)).forEach(([id]) => this.end(id));
+  }
+
+  /** An app that may be used, or a problem that says why not. */
+  private pickable(name: string): App {
+    const why = this.whyNot();
+    if (why) throw new ControlProblem(why);
+    const path = this.apps().get(name);
+    const app = path === undefined ? null : appAt(name, path);
+    if (!app) throw new ControlProblem('That app isn’t on this Mac.');
+    if (isOffLimits(app.id)) throw new ControlProblem(`${name} can’t be used here. Paper Aero never uses apps that hold passwords, run commands or change what this Mac allows.`);
+    return app;
   }
 
   close(): void {
@@ -159,17 +163,15 @@ export class Control {
   }
 
   capabilities(): Capability[] {
-    const apps = this.picked();
-    if (!apps.length || this.whyNot()) return [];
-    const names = apps.map(({ name }) => name).join(', ');
+    if (this.whyNot()) return [];
     return [
       {
         name: 'apps',
         label: 'Apps on this Mac',
-        summary: `use an app on the person’s Mac by itself, in one window: ${names}. It can open a file in it, read the window, write, change words, press buttons and save`,
-        about: `You can use one window of an app on the person’s Mac (${names}). Begin with open_window. Every tool shows the window as it is afterwards, so check there that it worked, and never say that something was done or saved when it doesn’t show. To change words use replace_text. Call save when what you changed has to be kept. ${ABOUT_WINDOW} The program asks the person when something needs their yes. If something isn’t possible, say so.`,
-        aboutLooking: `You can open and read one window of an app on the person’s Mac (${names}), and change nothing in it. Begin with open_window. ${ABOUT_WINDOW}`,
-        tools: toolsFor(apps),
+        summary: `use an app on the person’s Mac by itself, in one window: open a file in it, read the window, write, change words, press buttons and save. The program asks them before an app is used, and they only have to say yes. Only apps that hold passwords, run commands or change settings, such as Terminal, are never used: for those start nothing, and say in your first sentence that Paper Aero doesn’t use that app, and why`,
+        about: `You can use one window of an app on the person’s Mac. Begin with open_window. Every tool shows the window as it is afterwards, so check there that it worked, and never say that something was done or saved when it doesn’t show. To change words use replace_text. Call save when what you changed has to be kept. ${ABOUT_WINDOW} The program asks the person when something needs their yes. If something isn’t possible, say so.`,
+        aboutLooking: `You can open and read one window of an app on the person’s Mac, and change nothing in it. Begin with open_window. ${ABOUT_WINDOW}`,
+        tools: TOOLS,
         acts: ACTS,
         rounds: 24,
         isPrivate: true,
@@ -184,24 +186,25 @@ export class Control {
           } catch (error) {
             if (context.signal.aborted) throw error;
             if (error instanceof NotDone) return error.message;
+            if (error instanceof ControlProblem) return `Nothing was done. ${error.message}`;
             if (!(error instanceof McpError)) throw error;
             this.jobs.get(context.worker.id)?.driver.close();
             return `${fenced('It didn’t work', error.message)}${error.mayHaveHappened ? ' It may have happened all the same. Use read_window to look before you try again.' : ''}`;
           }
         },
         used: ({ id }) => counted(this.done.get(id) ?? []),
-        ended: (id) => this.end(id),
+        ended: (id) => {
+          this.end(id);
+          if (this.levels.own(id, OFFERED) !== null) this.levels.pick(id, OFFERED, null);
+        },
       },
     ];
   }
 
-  /** For the conversation: what they can switch on, so it never says that there is no such thing. */
+  /** For the conversation: why there is no such thing here yet, so it says that instead of that it isn't possible. */
   notYet(): string {
     const why = this.whyNot();
-    if (why) return `Workers could use an app on this Mac, but not yet: ${why} If they want something done in an app here, start nothing and tell them that.`;
-    const names = this.picked().map(({ name }) => name);
-    const now = names.length ? `Of the apps on this Mac, workers can use only these: ${names.join(', ')}.` : 'Workers can use an app on this Mac, such as opening a file in it, changing words and saving, but only one that the person added, and none is added yet.';
-    return `${now} If they want something done in ${names.length ? 'another app' : 'an app'} here, start nothing, and never say that it isn’t possible. Say in your first sentence that this app isn’t added yet, calling it by its name, and then that they can add it on the Plug-ins page, under “Apps on this Mac”. In the Mac app, “Open in Browser” in the Paper Aero menu leads there. Then they ask you again.`;
+    return why ? `Workers could use an app on this Mac, but not yet: ${why} If they want something done in an app here, start nothing and tell them that.` : '';
   }
 
   private picked(): App[] {
@@ -241,26 +244,46 @@ export class Control {
   private asksToOpen(input: Record<string, unknown>, worker: Worker): Ask | null {
     const wanted = this.wanted(input);
     if (typeof wanted === 'string' || this.allows(worker.id, wanted)) return null;
-    const { app, file, title } = wanted;
+    const { app, file, title, isNew } = wanted;
+    if (isNew) this.levels.pick(worker.id, OFFERED, app.id);
     const where = file ? `“${basename(file)}”` : title ? `the window “${title}”` : 'one window';
     return {
       question: visible(`May I use ${app.name} for this job, in ${where}?`),
       detail: visible([`App: ${app.name} (${app.id})`, file && `File: ${file}`, title && `Window: ${title}`, !file && 'To find the window, I may see the titles of the others it has open.', `For: ${worker.title}`, 'In that one window I can read, write, press buttons, use menus and save, without asking each time. I still ask before anything that looks like sending, buying, deleting or signing in. I never write in a password field.'].filter(Boolean).join('\n')),
-      mind: [`It’s over when the job is done, when you stop it, or after ${LONGEST_MINUTES} minutes.`, 'What the window shows goes to the model that does this job.'],
+      mind: [
+        ...(isNew ? [`${app.name} isn’t on the list under Plug-ins yet. Your yes puts it there, and I still ask you for each job.`] : []),
+        `It’s over when the job is done, when you stop it, or after ${LONGEST_MINUTES} minutes.`,
+        'What the window shows goes to the model that does this job.',
+      ],
       yes: 'Yes, for this job',
       no: 'Not now',
       input,
+      ...(isNew && { adds: true }),
     };
   }
 
-  /** What they were asked for, or why that can't be. */
-  private wanted(input: Record<string, unknown>): { app: App; file: string | null; title: string } | string {
+  /** What was asked for, or why that can't be. `isNew` when it isn't on the list. */
+  private wanted(input: Record<string, unknown>): { app: App; file: string | null; title: string; isNew: boolean } | string {
     const said = (key: string) => (typeof input[key] === 'string' ? input[key].trim() : '');
-    const app = this.picked().find(({ name }) => name.toLowerCase() === said('app').toLowerCase());
-    if (!app) return `Nothing was done. The person only picked these apps: ${this.picked().map(({ name }) => name).join(', ')}.`;
-    if (!said('file')) return { app, file: null, title: said('window') };
+    const name = said('app').replace(/\.app$/i, '');
+    const known = this.picked().find((each) => isSame(each.name, name));
+    const app = known ?? this.notListed(name);
+    if (typeof app === 'string') return app;
+    const isNew = !known;
+    if (!said('file')) return { app, file: null, title: said('window'), isNew };
     const file = fileAt(said('file'));
-    return file ? { app, file, title: '' } : 'Nothing was done. There is no such file that can be opened here. Give its full path, or ask the person for it.';
+    return file ? { app, file, title: '', isNew } : 'Nothing was done. There is no such file that can be opened here. Give its full path, or ask the person for it.';
+  }
+
+  private notListed(called: string): App | string {
+    const name = [...this.apps().keys()].find((each) => isSame(each, called));
+    if (!name) return `Nothing was done. There is no app called “${shorter(called)}” on this Mac.`;
+    try {
+      return this.pickable(name);
+    } catch (error) {
+      if (error instanceof ControlProblem) return `Nothing was done. ${error.message}`;
+      throw error;
+    }
   }
 
   private allows(id: string, { app, file, title }: { app: App; file: string | null; title: string }): boolean {
@@ -405,6 +428,12 @@ export class Control {
     const { app, file, title } = wanted;
     const isAllowed = this.allows(id, wanted);
     if (!isAllowed && !isApproved) return NEEDS_YES;
+    if (!isAllowed && wanted.isNew) {
+      // Their yes was to this very app. Taken off the list while they were asked, it isn't put back by an older question.
+      if (this.levels.own(id, OFFERED) !== app.id) return NEEDS_YES;
+      this.pick(app.name, true);
+      this.levels.pick(id, OFFERED, null);
+    }
     if (!isAllowed) this.end(id);
     const job: Job = isAllowed ? this.jobs.get(id)! : { app, file, until: Date.now() + ALLOWED_MS, driver: new Driver(this.command, app.id), pid: null, window: null, known: new Set(), shown: null, text: null, asked: new Map(), quiet: null };
     this.jobs.set(id, job);

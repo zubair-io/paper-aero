@@ -65,23 +65,43 @@ const isThere = (pid: number) => {
 };
 
 describe('using an app on this Mac', () => {
-  test('is off until an app is picked, and some never can be', async () => {
+  test('keeps a list of apps, some can never be used, and without the driver there is nothing', () => {
     const { options } = desk();
     const levels = new Levels(openDatabase(':memory:'));
     const control = new Control(levels, options);
-    expect([control.capabilities(), control.now()]).toEqual([[], { why: null, picked: [], installed: ['TextEdit'] }]);
+    expect(control.now()).toEqual({ why: null, picked: [], installed: ['TextEdit'] });
     expect(() => control.pick('Mail', true)).toThrow('isn’t on this Mac');
     control.pick('TextEdit', true);
-    expect(control.capabilities()[0]!.summary).toContain('TextEdit');
     // Picked for good, until it's taken back.
     expect(new Control(levels, options).now().picked).toEqual(['TextEdit']);
     control.pick('TextEdit', false);
-    expect(control.capabilities()).toEqual([]);
+    expect(control.now().picked).toEqual([]);
     for (const bundle of ['com.apple.Terminal', 'com.1password.1password', 'com.apple.systempreferences', 'com.microsoft.VSCode', 'com.trycua.driver']) {
       const no = desk({}, 'Other', bundle);
-      expect(() => new Control(levels, no.options).pick('Other', true)).toThrow('can’t be picked');
+      expect(() => new Control(levels, no.options).pick('Other', true)).toThrow('can’t be used here');
     }
     expect(new Control(levels, { ...options, whyNot: () => 'It isn’t here.' }).capabilities()).toEqual([]);
+  });
+
+  test('an app that wasn’t used before needs nothing but the same yes, which puts it on the list', async () => {
+    const { control, capability, worker, signal, use, asked, opened, log, file } = working();
+    control.pick('TextEdit', false);
+    expect(await use('open_window', { app: 'textedit.app', file }, { yes: false })).toBe('no');
+    expect([asked[0]!.question, asked[0]!.adds, asked[0]!.mind[0]]).toEqual(['May I use TextEdit for this job, in “letter.txt”?', true, 'TextEdit isn’t on the list under Plug-ins yet. Your yes puts it there, and I still ask you for each job.']);
+    expect([control.now().picked, log()]).toEqual([[], []]);
+    expect(await opened()).toContain('The picnic is on Tuesday.');
+    expect(control.now().picked).toEqual(['TextEdit']);
+    // Asked while it was on the list and taken off since, a yes doesn't put it back.
+    const ask = await capability.needsYes!('open_window', { app: 'TextEdit' }, worker('two'));
+    expect(ask!.adds).toBeUndefined();
+    control.pick('TextEdit', false);
+    expect(await capability.use('open_window', ask!.input, { worker: worker('two'), signal, approved: true })).toContain('needs the person’s yes');
+    expect(control.now().picked).toEqual([]);
+    const locked = working({}, 'Notes', 'com.apple.Notes');
+    writeFileSync(join(locked.at, 'Notes.app', 'Contents', 'Info.plist'), '<plist><dict><key>CFBundleIdentifier</key><string>com.apple.Terminal</string></dict></plist>');
+    locked.control.pick('Notes', false);
+    expect(await locked.opened()).toContain('can’t be used here');
+    expect(locked.asked).toEqual([]);
   });
 
   test('asks once, then opens, writes, changes one word and saves without asking again', async () => {
@@ -112,7 +132,7 @@ describe('using an app on this Mac', () => {
     writeFileSync(join(at, 'other.txt'), 'x');
     expect(await use('open_window', { app: 'TextEdit', file: join(at, 'other.txt') }, { yes: false })).toBe('no');
     expect(await use('open_window', { app: 'TextEdit', window: 'Diary' }, { yes: false })).toBe('no');
-    expect(await use('open_window', { app: 'Mail' })).toContain('only picked these apps: TextEdit');
+    expect(await use('open_window', { app: 'Mail' })).toContain('no app called “Mail” on this Mac');
     expect(await use('open_window', { app: 'TextEdit', file: join(at, 'gone.txt') })).toContain('no such file');
     mkdirSync(join(at, '.ssh'));
     writeFileSync(join(at, '.ssh', 'key'), 'x');
@@ -304,16 +324,13 @@ describe('what a window shows', () => {
 
 describe('in a home', () => {
   const owner: Device = { id: 'mac', mayConnect: true };
-  test('the owner picks the apps, the work waits for one yes, and stopping it ends the driver', async () => {
+  test('the work waits for one yes, which not every device may give, and stopping it ends the driver', async () => {
     const its = desk();
     const heard: string[] = [];
-    const rules: string[] = [];
     const steps = [call('open_window', { app: 'TextEdit', file: its.file }), call('replace_text', { find: 'Tuesday', with: 'Friday' }), call('save', {})];
     const home = openWith(
       scripted(async (turns, write, signal, tools) => {
         const last = turns.at(-1)!;
-        if (has(tools, 'hand_off')) rules.push(String(turns[0]!.content));
-        if (last.content === 'Can you use TextEdit?') return write('Add it first.');
         if (has(tools, 'hand_off')) return last.role === 'tool' ? write('A worker has it.') : call('hand_off', { ask_first: '', title: 'The letter', task: 'Change Tuesday to Friday in the letter', difficulty: 1, needs: ['apps'] });
         if (has(tools, 'plan')) return call('plan', { parts: ['The letter'] });
         if (!has(tools, 'open_window')) return write('Fine.');
@@ -333,22 +350,18 @@ describe('in a home', () => {
     expect((await page('GET', '/plugins', undefined, { id: 'phone', mayConnect: false })).control).toBeNull();
     expect((await page('PUT', '/plugins/control', { app: 'TextEdit', on: true }, { id: 'phone', mayConnect: false })).status).toBe(403);
     expect(await page('PUT', '/plugins/control', { app: 'Nope', on: true })).toMatchObject({ status: 422, error: 'That app isn’t on this Mac.' });
-    // Before one is added, the conversation knows where to do that.
-    home.say('Can you use TextEdit?');
-    await home.idle();
-    expect(rules.at(-1)).toContain('none is added yet');
-    expect(rules.at(-1)).toContain('on the Plug-ins page, under “Apps on this Mac”');
-    expect((await page('PUT', '/plugins/control', { app: 'TextEdit', on: true })).control).toMatchObject({ picked: ['TextEdit'] });
 
     home.say('Change Tuesday to Friday in my letter.');
     await home.idle();
     const [worker] = home.workers.all();
     expect(worker).toMatchObject({ state: 'needs_you', asks: 'May I use TextEdit for this job, in “letter.txt”?' });
     expect(its.log()).toEqual([]);
-    expect(rules.at(-1)).toContain('workers can use only these: TextEdit.');
-    home.workers.decide(worker!.id, worker!.approval!.id, true);
+    const press = (device: Device) => home.handle(new Request('http://home/', { method: 'POST', body: JSON.stringify({ yes: true }) }), `/workers/${worker!.id}/approvals/${worker!.approval!.id}`, device);
+    expect((await press({ id: 'phone', mayConnect: true, mayPlugIn: false })).status).toBe(403);
+    expect((await press(owner)).status).toBe(204);
     await until('it saved', () => heard.length === 3, 10_000);
     expect(readFileSync(its.file, 'utf8')).toContain('Friday');
+    expect((await page('GET', '/plugins')).control).toMatchObject({ picked: ['TextEdit'] });
     const { serve } = its.log().findLast(({ serve }) => serve)!;
     expect(isThere(serve!)).toBe(true);
     home.workers.stop(worker!.id);
