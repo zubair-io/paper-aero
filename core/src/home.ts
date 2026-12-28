@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Capability } from './capability.ts';
 import { Chat, type Update } from './chat.ts';
+import { Control, type ControlOptions } from './control.ts';
 import { Computers } from './computers.ts';
 import { Connected } from './connected.ts';
 import { openDatabase } from './db.ts';
@@ -54,6 +55,8 @@ export interface HomeOptions {
   harnesses?: OtherHarness[];
   /** Where the person can keep their tasks, to pick from. GitLab and GitHub when left out. */
   taskProviders?: TaskProvider[];
+  /** Lets the person pick apps on this Mac for workers to use, one window at a time. Left out, there is no such thing. None are picked at first. */
+  control?: ControlOptions;
   /** What to call this computer. */
   computer?: string;
   /** Decides when workers run and keeps the time for what is set for later. Only for an app that already has something that does. */
@@ -105,7 +108,7 @@ export interface Home extends Handler {
 }
 
 /** One person's Paper Aero: a conversation, what it knows, and the workers beside it. */
-export function openHome({ folder, connections, secret, capabilities = [], programs, makesPlugins = false, reach, projects: work, harnesses = [], taskProviders = [gitlab, github], computer = nameHere(), connect, download, retryAfter, patienceMs, runner, notify, seen, news: newsOptions, confirm }: HomeOptions): Home {
+export function openHome({ folder, connections, secret, capabilities = [], programs, makesPlugins = false, reach, projects: work, harnesses = [], control: controls, taskProviders = [gitlab, github], computer = nameHere(), connect, download, retryAfter, patienceMs, runner, notify, seen, news: newsOptions, confirm }: HomeOptions): Home {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const store = new Store(openDatabase(join(folder, 'paper-aero.sqlite')));
   const lock = new Lock(secret);
@@ -146,7 +149,8 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
     announce({ type: 'connected' });
   }, patienceMs);
   const projects: Projects = new Projects(store.db, computers, work ?? null, computer, levels);
-  const able = () => [...capabilities, ...(makers?.() ?? []), ...projects.capabilities(), ...plugins.capabilities()];
+  const control = controls ? new Control(levels, controls) : null;
+  const able = () => [...capabilities, ...(control?.capabilities() ?? []), ...(makers?.() ?? []), ...projects.capabilities(), ...plugins.capabilities()];
   const connected = new Connected(plugins, projects, computers, capabilities, computer, harnesses);
   const workers = new Workers(store, desk, notes, able, (update) => announceWork(update), retryAfter, runner, harnesses, levels, confirm !== undefined, pictures);
   const announceWork = telling(({ worker }) => (worker && workers.get(worker)?.state === 'needs_you' ? 'needs_you' : 'finished'));
@@ -156,7 +160,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
   const news = new News(store, desk, notes, notices, (message) => announceNews({ type: 'message', message, news: true }), newsOptions);
   const told = new Tell(store, notices, (message) => announce({ type: 'message', message, news: true }));
   const voiceModels = new VoiceModels(folder, download, download ? 0 : 1);
-  const handler = createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins: makers !== null, voiceModels, confirm, notices, news, pictures, able, announce, listen });
+  const handler = createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins: makers !== null, voiceModels, confirm, notices, news, pictures, able, control, announce, listen });
 
   chat.resume();
   notes.resume();
@@ -200,6 +204,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
       computers.close();
       desk.close();
       plugins.close();
+      control?.close();
       store.db.close();
     },
   };

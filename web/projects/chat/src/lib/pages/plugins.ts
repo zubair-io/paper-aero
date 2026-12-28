@@ -21,6 +21,8 @@ interface Answer {
   makes: boolean;
   /** Listed on the server's computer, and not connected yet. */
   programs: { name: string; about: string }[];
+  /** Apps on the Mac this runs on, for workers to use. Null where there is no such thing. */
+  control: { why: string | null; picked: string[]; installed: string[] } | null;
 }
 
 const RULES: { value: Rule; name: string }[] = [
@@ -66,6 +68,7 @@ export class PluginsPage {
   protected readonly problem = signal<string | null>(null);
   /** What went wrong is said where it was tried. */
   protected readonly isAboutTasks = signal(false);
+  protected readonly isAboutApps = signal(false);
 
   constructor() {
     void this.open();
@@ -97,6 +100,10 @@ export class PluginsPage {
 
   protected addProgram(program: string): void {
     void this.act(this.http.post<Answer>(this.url(), { program }));
+  }
+
+  protected async useApp(app: string, on: boolean): Promise<void> {
+    await this.act(this.http.put<Answer>(this.url('/control'), { app, on }), false, true);
   }
 
   protected choose(kind: string): void {
@@ -215,9 +222,10 @@ export class PluginsPage {
     return this.places.api(`/plugins${path}${project ? `?project=${encodeURIComponent(project)}` : ''}`);
   }
 
-  private async act(change: Observable<Answer>, isAboutTasks = false): Promise<boolean> {
+  private async act(change: Observable<Answer>, isAboutTasks = false, isAboutApps = false): Promise<boolean> {
     this.busy.set(true);
     this.isAboutTasks.set(isAboutTasks);
+    this.isAboutApps.set(isAboutApps);
     try {
       const answer = await firstValueFrom(change);
       this.all.set(answer);

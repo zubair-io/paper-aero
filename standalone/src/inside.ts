@@ -68,6 +68,7 @@ async function main(): Promise<void> {
     capabilities: [web({})],
     projects: { copies: join(folder, 'copies'), listed: [], within: [] },
     makesPlugins: true,
+    ...(process.platform === 'darwin' ? { control: {} } : {}),
   });
   const starter = new Starter({ home, engine, folder });
   const inside = new Inside(key);

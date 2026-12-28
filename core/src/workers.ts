@@ -1831,7 +1831,7 @@ export class Workers {
       filesNow = next;
       return other.length ? `\n\nThat changed ${other.join(', ')}. Read ${other.length > 1 ? 'them' : 'it'} again before you change ${other.length > 1 ? 'them' : 'it'}.` : '';
     };
-    const most = handsOn ? HANDS_ON_ROUNDS : asks ? ASKED_ROUNDS : TOOL_ROUNDS;
+    const most = handsOn ? HANDS_ON_ROUNDS : asks ? ASKED_ROUNDS : Math.max(TOOL_ROUNDS, ...web.map(({ rounds = 0 }) => rounds));
     /** How often in a row nothing usable came. */
     let unread = 0;
     /** For one answer its tools are put away, because its calls keep coming out broken. Without tools none can. */
@@ -2227,6 +2227,7 @@ export class Workers {
     this.store.saveSetting(REPAIRS + id, null);
     this.set(id, { state, error, asks: null, replies: '[]', approval: null, doing: '', ended: Date.now(), ...said });
     abort?.abort();
+    this.capabilities.forEach((each) => each.ended?.(id));
     const worker = this.get(id)!;
     if (state === 'done' && says !== worker.summary) this.post(worker, says!);
     else if (state === 'done' && basis === undefined) this.post(worker, worker.summary!, this.pictures.shown(id));

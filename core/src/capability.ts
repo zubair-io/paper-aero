@@ -54,6 +54,10 @@ export interface Capability {
   receipt?(worker: Worker): string | Promise<string>;
   /** Everything it was used for in this work, from the record, so the work can say so. Empty when it wasn't. */
   used?(worker: Worker): string;
+  /** This work is over or was stopped, so what was only allowed for it is over too. */
+  ended?(worker: string): void;
+  /** How often it may use tools in one part, where the usual isn't enough. */
+  rounds?: number;
   /** What the person calls it. */
   label?: string;
   /** How to do in plain words what a call keeps failing at, for a model whose calls get lost. */

@@ -787,6 +787,32 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.screenshot({ path: join(shots, 'mac-19-what-it-did.png') });
   });
 
+  await check('apps on this Mac are off until one is picked, and can be taken off again', async () => {
+    // Only a Mac has any, so what the server would say is put in here. The server's own side is in core/test/control.test.ts.
+    const control = { why: null, picked: [], installed: ['Notes', 'TextEdit'] };
+    await mac.route(/\/plugins(\/control)?$/, async (route) => {
+      const request = route.request();
+      if (request.resourceType() === 'document') return route.continue();
+      if (request.method() === 'PUT') {
+        const { app, on } = request.postDataJSON();
+        control.picked = on ? [...control.picked, app] : control.picked.filter((name) => name !== app);
+      }
+      const response = await route.fetch({ url: request.url().replace(/\/control$/, ''), method: 'GET', postData: undefined });
+      await route.fulfill({ response, json: { ...(await response.json()), control } });
+    });
+    await mac.goto(`${origin}/plugins`);
+    const apps = mac.locator('aero-plugins').getByRole('region', { name: 'Apps on this Mac' });
+    await apps.getByText('None yet, so this is off.').waitFor();
+    await apps.getByLabel('Let workers use').selectOption('TextEdit');
+    await apps.getByRole('button', { name: 'Add' }).click();
+    await apps.getByRole('button', { name: 'Stop using TextEdit' }).waitFor();
+    await mac.waitForTimeout(300);
+    await apps.screenshot({ path: join(shots, 'mac-18-apps.png') });
+    await apps.getByRole('button', { name: 'Stop using TextEdit' }).click();
+    await apps.getByText('None yet, so this is off.').waitFor();
+    await mac.unroute(/\/plugins(\/control)?$/);
+  });
+
   await check('tasks are kept in GitLab or GitHub, and a project can have a place of its own', async () => {
     const issues = [];
     const site = http.createServer((request, response) => {

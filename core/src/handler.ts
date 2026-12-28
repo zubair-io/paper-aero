@@ -11,6 +11,7 @@ import { inMind } from './mind.ts';
 import type { News } from './news.ts';
 import type { Notes } from './notes.ts';
 import type { Notices } from './notices.ts';
+import { ControlProblem, type Control } from './control.ts';
 import { isRule, PluginProblem, type Plugins } from './plugins.ts';
 import { FolderProblem } from './folders.ts';
 import { ProjectProblem, type Projects } from './projects.ts';
@@ -66,6 +67,7 @@ export interface Parts {
   harnesses: OtherHarness[];
   /** Whether workers can make plug-ins here. */
   makesPlugins: boolean;
+  control: Control | null;
   voiceModels: VoiceModels;
   confirm?: Confirm | undefined;
   notices: Notices;
@@ -92,7 +94,7 @@ export interface Handler {
   disconnect(device: string): void;
 }
 
-export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins, voiceModels, confirm, notices, news, pictures, able, announce, listen }: Parts): Handler {
+export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins, voiceModels, confirm, notices, news, pictures, able, control, announce, listen }: Parts): Handler {
   const streams = new Map<string, Set<() => void>>();
   return {
     disconnect(device) {
@@ -111,7 +113,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
         if (error instanceof Bad) return Response.json({ error: error.message }, { status: error.status });
         if (error instanceof MissingFile) return Response.json({ error: error.message, file: error.file }, { status: 409 });
         if (error instanceof UnreadableFile) return Response.json({ error: error.message }, { status: 415 });
-        if (error instanceof PluginProblem || error instanceof ProjectProblem || error instanceof FolderProblem || error instanceof ComputerProblem) return Response.json({ error: error.message }, { status: 422 });
+        if (error instanceof PluginProblem || error instanceof ControlProblem || error instanceof ProjectProblem || error instanceof FolderProblem || error instanceof ComputerProblem) return Response.json({ error: error.message }, { status: 422 });
         if (error instanceof ModelError) return Response.json({ error: error.message }, { status: 502 });
         console.error(`${key} failed:`, error);
         return Response.json({ error: 'Something went wrong on the server.' }, { status: 500 });
@@ -316,6 +318,8 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
         tasks: plugins.tasks(project, may),
         mayConnect: may,
         makes: makesPlugins,
+        // Only for work on everything, because an app isn't part of a project.
+        control: may && !project ? (control?.now() ?? null) : null,
         programs: may ? plugins.toConnect() : [],
       });
     if (key === 'GET /plugins') return answer();
@@ -337,6 +341,12 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       const body = await json(request);
       const said = (name: string) => (typeof body[name] === 'string' ? body[name] : null);
       await plugins.signedIn({ state: words(body['state']), code: said('code'), iss: said('iss'), error: said('error'), says: said('says') });
+      return answer();
+    }
+    if (key === 'PUT /plugins/control' && control) {
+      const { app, on } = await json(request);
+      if (typeof on !== 'boolean') throw new Bad("That request didn't make sense.");
+      control.pick(words(app), on);
       return answer();
     }
     if (key === 'PUT /plugins/tasks') {
