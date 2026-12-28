@@ -40,6 +40,8 @@ interface Working {
 
 const RAN_OUT = '…\n\n(The model ran out of room here. Say “go on” for the rest.)';
 const SAVE_EVERY_MS = 250;
+/** Other work can make a model let go of what it has read. While they look, it's read again this often, which takes a moment when nothing was lost. */
+const READ_AGAIN_MS = 40_000;
 const TOOL_ROUNDS = 6;
 /** An answer without a model is only worth waiting for when it comes at once. */
 const AT_ONCE_MS = 1_000;
@@ -104,6 +106,8 @@ export class Chat {
   private readonly following = new Set<AbortController>();
   private ahead = new AbortController();
   private closed = false;
+  /** When it last read ahead. Never over while it still does. */
+  private readAheadAt = -Infinity;
   readonly unanswered: UnansweredQuestions;
 
   constructor(
@@ -199,6 +203,11 @@ export class Chat {
     this.store.endRun(run, { state: 'done', text }).forEach((changed) => this.announce({ type: 'message', message: changed }));
   }
 
+  /** The conversation is in front of them, so a question may come. */
+  looked(): void {
+    if (!this.busy && Date.now() - this.readAheadAt >= READ_AGAIN_MS) void this.readAhead();
+  }
+
   /**
    * Has a model that is kept ready read the conversation again while nobody waits for it. The end of what it was sent
    * last changes with every message, and some models then start over, which takes longer than the answer itself.
@@ -207,6 +216,7 @@ export class Chat {
     this.ahead.abort();
     if (this.closed) return;
     const { signal } = (this.ahead = new AbortController());
+    this.readAheadAt = Infinity;
     try {
       await this.notes.idle();
       if (signal.aborted || this.busy) return;
@@ -230,6 +240,8 @@ export class Chat {
     } catch (error) {
       // The next answer takes longer, and nothing else is lost.
       if (!signal.aborted && !(error instanceof ModelError)) console.error('Reading ahead failed:', error);
+    } finally {
+      if (this.ahead.signal === signal) this.readAheadAt = Date.now();
     }
   }
 
