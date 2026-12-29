@@ -78,6 +78,8 @@ export interface Capability {
   isPrivate?: boolean;
   /** It's kept apart like something private, but what it shows anybody could look up. Having used it puts nothing of the person's at risk. */
   onlyPublic?: boolean;
+  /** What it shows can be different a moment later, like a window, so the next part looks for itself. */
+  passes?: boolean;
   /** The project it changes, by its id. */
   project?: string;
   /** How it is in work for this project, or for none, the way the person set it there. Null where it's off. Left out, it's the same everywhere. */
