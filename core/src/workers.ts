@@ -139,6 +139,14 @@ const FILES = 'files ';
 /** How often each step was sent back because the project's own check failed, by the name of the step. */
 const REPAIRS = 'repairs ';
 const MOST_REPAIRS = 2;
+/** How far each unfinished part of this work is, saved around every tool call. */
+const PLACES = 'places ';
+/** How often Paper Aero itself went down while this was worked on, since the last part was finished. */
+const CRASHES = 'crashes ';
+const MOST_CRASHES = 5;
+const MAYBE_DONE = 'This was cut off while it was being done, so it may have happened or not. Look before you do it again.';
+const LOOK_CUT_OFF = 'This was cut off before it answered. Call it again if you still need it.';
+const NOT_REACHED = 'Not done, because the work was cut off first. Call it again if you still want it.';
 const READ_FIRST =
   'Read up on what the request below needs, for another worker who does it after you and can’t look there. Change nothing. Give every detail that work needs, and quote exact names, values and wording. Where something isn’t said or is left to the person, say so. The other worker has the project and its files, so don’t ask where they are or say that you can’t reach them.';
 /** Something to be done, and not only read or written about. */
@@ -435,6 +443,21 @@ interface Next extends Omit<Start, 'question'> {
   words: string;
 }
 
+/** Where a part is, with all its model had in mind, so an interruption costs no more than the answer it was writing. */
+interface Place {
+  position: number;
+  /** After the task itself, which is put together again each time. */
+  turns: Turn[];
+  text: string;
+  round: number;
+  made: boolean;
+  acted: boolean;
+  /** It went on from a question to the person. */
+  answered: boolean;
+  /** What they said since, that isn't in the turns yet. */
+  told: string[];
+}
+
 /** Decides when workers run and keeps the time, for an app that already has something that does. Without one, Paper Aero does both itself. */
 export interface Runner extends LaterClock {
   /**
@@ -447,6 +470,8 @@ export interface Runner extends LaterClock {
 /** Longer work, done beside the conversation. Everything about it is saved as it goes, so a restart carries on. */
 export class Workers {
   private readonly working = new Map<string, AbortController>();
+  /** Calls that change something and are under way. They may finish when something new was said, and end when the work does. */
+  private readonly acting = new Map<string, AbortController>();
   private readonly live = new Map<string, string>();
   private readonly own: Harness = { take: (step) => this.ownWay(step) };
   private readonly inLine = new Set<string>();
@@ -706,7 +731,19 @@ export class Workers {
       const worker = this.get(name.slice(THEN.length));
       if (worker?.state === 'done') this.handOn(worker);
     });
-    this.waiting().forEach((id) => this.run(id));
+    this.waiting().forEach((id) => {
+      if (!this.keepsCrashing(id)) this.run(id);
+    });
+  }
+
+  /** What was being worked on when Paper Aero went down may be what brought it down. True when it's given up on. */
+  private keepsCrashing(id: string): boolean {
+    if (this.get(id)!.state !== 'working') return false;
+    const times = Number(this.store.setting(CRASHES + id) ?? 0) + 1;
+    this.store.saveSetting(CRASHES + id, String(times));
+    if (times <= MOST_CRASHES) return false;
+    this.finish(id, 'failed', `Paper Aero stopped ${times} times in a row while this was being done, so I left it. Try it again if you like.`);
+    return true;
   }
 
   /** Every worker with something to do, for a runner to compare with what it holds. */
@@ -732,8 +769,11 @@ export class Workers {
   close(): void {
     this.closed = true;
     const working = [...this.working.values()];
+    // Closed on purpose, so nothing crashed.
+    [...this.working.keys()].forEach((id) => this.store.saveSetting(CRASHES + id, null));
     this.working.clear();
     working.forEach((abort) => abort.abort());
+    this.acting.forEach((abort) => abort.abort());
   }
 
   async idle(): Promise<void> {
@@ -795,6 +835,8 @@ export class Workers {
         const why = error instanceof ModelError ? error.message : 'Something went wrong on the server.';
         // Trying again later is what helps when the model is away, or its plan has run out.
         const isAway = error instanceof ModelError && !(error instanceof Unreadable) && (error.temporary || error.usedUp);
+        // Going back to where it went wrong would go wrong again.
+        if (!isAway) this.savePlaces(id, []);
         if (!isAway && (await this.offerUnfinished(id, why, abort.signal))) return;
         if (!abort.signal.aborted) this.finish(id, 'failed', why);
       })
@@ -836,11 +878,11 @@ export class Workers {
     if (tool) {
       const held = this.heldBy(id)!;
       let result = SAID_NO;
-      if (answer === 'doing') result = 'They said yes, but this was cut off while it was being done. It may have happened or not. Look before you ask for it again.';
+      if (answer === 'doing') result = `They said yes. ${MAYBE_DONE}`;
       if (answer === 'yes') {
-        this.saveApproval(id, { ...approval, answer: 'doing' });
-        result = capability ? `They said yes, just now and to exactly this. This came back: ${await capability.use(tool, input, { worker, signal, approved: true, linked: this.linking(id) })}` : 'They said yes, but this can’t be done here any more.';
-        signal.throwIfAborted();
+        this.set(id, { held: JSON.stringify({ ...held, result: `They said yes. ${MAYBE_DONE}` }), approval: JSON.stringify({ ...approval, answer: 'doing' }) });
+        const use = (signal: AbortSignal) => capability!.use(tool, input, { worker, signal, approved: true, linked: this.linking(id) });
+        result = capability ? `They said yes, just now and to exactly this. This came back: ${await this.toTheEnd(id, signal, use)}` : 'They said yes, but this can’t be done here any more.';
       }
       this.set(id, { held: JSON.stringify({ ...held, result }), approval: null });
       return false;
@@ -882,6 +924,46 @@ export class Workers {
     return false;
   }
 
+  /** Does something that can't be taken back. Something new they say waits until it's over, so it's known what came of it. */
+  private async toTheEnd(id: string, signal: AbortSignal, use: (signal: AbortSignal) => Promise<string>): Promise<string> {
+    signal.throwIfAborted();
+    const acting = new AbortController();
+    const end = () => {
+      if (!(signal.reason instanceof Changed)) acting.abort(signal.reason);
+    };
+    signal.addEventListener('abort', end);
+    this.acting.set(id, acting);
+    try {
+      const result = await use(acting.signal);
+      this.checkStillOn(id, signal);
+      return result;
+    } finally {
+      signal.removeEventListener('abort', end);
+      if (this.acting.get(id) === acting) this.acting.delete(id);
+    }
+  }
+
+  /** Whoever was stopped may have been started again already, and must not write over that. */
+  private checkStillOn(id: string, signal: AbortSignal): void {
+    if (this.working.get(id)?.signal !== signal) throw new Error('This was stopped.');
+  }
+
+  private placesOf(id: string): Place[] {
+    return JSON.parse(this.store.setting(PLACES + id) ?? '[]') as Place[];
+  }
+
+  private placeAt(id: string, position: number): Place | null {
+    return this.placesOf(id).find((place) => place.position === position) ?? null;
+  }
+
+  private savePlaces(id: string, places: Place[]): void {
+    this.store.saveSetting(PLACES + id, places.length ? JSON.stringify(places) : null);
+  }
+
+  private leavePlace(id: string, position: number): void {
+    this.savePlaces(id, this.placesOf(id).filter((place) => place.position !== position));
+  }
+
   /** All it had in mind when it stopped for something only the person can answer, so it can go on from here. */
   private heldAt(position: number, turns: Turn[], reply: Reply, raw: string, call: string, results: Turn[], replies: string[]): Held {
     const others = reply.toolCalls
@@ -918,8 +1000,8 @@ export class Workers {
 
   /** What an answer means to a part that was waiting for one. */
   private answerFor({ result }: Held, answers: Message[]): string {
-    if (result) return result;
     const said = answers.map(({ text }) => JSON.stringify(text)).join('\n');
+    if (result) return said ? `${result}\n\nMeanwhile they said: ${said}` : result;
     return said ? `They answered: ${said}\nCarry on from where you were.` : 'No answer came. Carry on with a sensible assumption, and say which.';
   }
 
@@ -1121,7 +1203,7 @@ export class Workers {
     const make = [...new Set([...chosen.make, ...chosen.change])].filter((path) => !sizes.has(path));
     const read = [...new Set(chosen.read)].filter((path) => sizes.has(path) && !change.includes(path));
     // What was done before is put right in one go, and how many steps there can be has an end.
-    const most = text ? 1 : Math.max(1, MOST_STEPS - worker.parts.length + 1);
+    const most = text || this.placeAt(worker.id, position) ? 1 : Math.max(1, MOST_STEPS - worker.parts.length + 1);
     const steps = splitUp({ change, make, read }, (path) => sizes.get(path) ?? 0, room, most);
     if (!change.length && !make.length && !read.length) return this.saveFiles(worker, { [title]: null }), false;
     if (steps.length === 1) return this.saveFiles(worker, { [title]: steps[0]! }), false;
@@ -1191,6 +1273,7 @@ export class Workers {
     if (this.onlyAsks(worker, changes) && !this.onlyAsks(worker)) {
       const title = changes.map(({ text }) => text).join(' ').replace(/\s+/g, ' ').trim().slice(0, 80);
       this.savePlan(worker.id, [...worker.parts.filter(({ state }) => state === 'done'), { title, text: '', state: 'waiting', fault: '' }]);
+      this.savePlaces(worker.id, []);
       this.set(worker.id, { state: 'working', checked: 0 });
       return this.applied(changes);
     }
@@ -1255,7 +1338,14 @@ export class Workers {
     const next = [...kept, ...added.map((title): Part => ({ title, text: '', state: 'waiting', fault: '' }))].slice(0, MOST_PARTS + 4);
     if (fields && !added.length && kept.length === worker.parts.length && kept.every(({ state }) => state === 'done') && this.waitAgain(worker.id)) return this.applied(changes);
     this.store.saveSetting(WAITED + worker.id, null);
-    this.savePlan(worker.id, next.length ? next : worker.parts);
+    const told = changes.map((message) => this.withQuestion(message));
+    const places = this.placesOf(worker.id)
+      .filter(({ position }) => !remove.has(position))
+      .map((place): Place => ({ ...place, position: place.position - [...remove].filter((i) => i >= 0 && i < place.position).length, text: '', round: 0, told: [...place.told, ...told] }));
+    this.db.transaction(() => {
+      this.savePlan(worker.id, next.length ? next : worker.parts);
+      this.savePlaces(worker.id, places);
+    })();
     // What they said may need other files.
     this.store.saveSetting(FILES + worker.id, null);
     const title = asText(fields?.['title']).slice(0, 80);
@@ -1627,7 +1717,9 @@ export class Workers {
     const part = worker.parts[position]!;
     const key = `${worker.id}/${position}`;
     const handsOn = this.handsOn(worker);
-    const already = !handsOn && part.state === 'writing' ? part.text : '';
+    const place = held ? null : this.placeAt(worker.id, position);
+    const written = place && part.text.length < place.text.length ? place.text : part.text;
+    const already = !handsOn && part.state === 'writing' ? written : '';
     const doing = part.fault
       ? `Putting right part ${position + 1} of ${worker.parts.length}: ${part.title}`
       : worker.parts.length > 1 ? `Part ${position + 1} of ${worker.parts.length}: ${part.title}` : part.title;
@@ -1635,7 +1727,7 @@ export class Workers {
     this.live.set(key, already);
     this.set(worker.id, { state: 'working', doing });
 
-    if (!held && !already) this.pictures.clear(worker.id, position);
+    if (!held && !already && !place) this.pictures.clear(worker.id, position);
     const given = this.having(worker);
     const shop = this.filesOf(worker);
     let text = already;
@@ -1687,6 +1779,7 @@ export class Workers {
         signal.throwIfAborted();
         this.savePart(worker.id, position, { text });
         this.applied(answers);
+        this.leavePlace(worker.id, position);
         this.set(worker.id, { held: JSON.stringify(outcome.held) });
         if (outcome.how === 'asks') this.askPerson(worker, outcome.question, outcome.held.replies);
         else {
@@ -1701,11 +1794,9 @@ export class Workers {
       const checked = nothing ? null : await this.checkedBy(worker, given, position, doing, signal);
       const title = checked?.fault ? part.title : titleNow(text, part.title);
       this.savePart(worker.id, position, { title, text: [...(nothing ? [NOTHING_MADE] : []), ...(missing.length ? [`(Paper Aero did this step itself, because ${other!.label} can’t use ${missing.join(' and ')}.)`] : []), notAgain(oneLinkEach(this.onlyOpened(worker, withoutTitle(text, title))), worker.parts.slice(0, position)), await this.notThere(worker, text), ...(await Promise.all(given.map((each) => each.receipt?.(worker) ?? ''))), checked?.record ?? ''].filter(Boolean).join('\n\n'), state: checked?.fault ? 'waiting' : 'done', fault: checked?.fault ?? '' });
-      if (held) {
-        // An answer they picked from the list was for this part. Anything else may matter to the parts before it.
-        const alone = !worker.parts.some(({ state }, i) => i !== position && state === 'done');
-        this.applied(answers.filter((answer) => alone || held.replies.includes(answer.text.trim())));
-      }
+      if (held) this.tookIn(worker, position, held, answers);
+      this.leavePlace(worker.id, position);
+      this.store.saveSetting(CRASHES + worker.id, null);
       this.set(worker.id, { held: null });
       return false;
     } catch (error) {
@@ -1714,6 +1805,12 @@ export class Workers {
     } finally {
       this.live.delete(key);
     }
+  }
+
+  /** An answer they picked from the list was for this part. Anything else may matter to the parts before it. */
+  private tookIn(worker: Worker, position: number, { replies }: Held, answers: Message[]): void {
+    const alone = !worker.parts.some(({ state }, i) => i !== position && state === 'done');
+    this.applied(answers.filter((answer) => alone || replies.includes(answer.text.trim())));
   }
 
   /** What the person picked instead of Paper Aero's own way. When that can't be used they hear it, and nothing else quietly takes over. */
@@ -1736,7 +1833,10 @@ export class Workers {
     const part = worker.parts[position]!;
     const handsOn = this.handsOn(worker);
     const already = words.text;
-    const carryingOn = already !== '';
+    const place = held ? null : this.placeAt(worker.id, position);
+    /** What it wrote after its last tool call. Everything before that is in its place. */
+    const unsaved = place ? already.slice(place.text.length).trim() : already;
+    const carryingOn = unsaved !== '';
 
     // Whoever builds from a page needs all of it, and whoever answers one question has it in view until it's answered.
     const atOnce = !handsOn && this.asksWeb(worker);
@@ -1755,7 +1855,7 @@ export class Workers {
     const look = async (): Promise<FileNow[]> => (chosen ? shop!.filesNow!(worker, [...new Set([...chosen.change, ...chosen.make, ...chosen.read])], forFiles) : []);
     let filesNow = await look();
     const stand = (await Promise.all(web.map((each) => each.now?.(worker, chosen && each.name === shop?.name ? Math.floor(space / 5) : undefined) ?? ''))).filter(Boolean).join('\n\n');
-    const asks = !held && this.onlyAsks(worker);
+    const asks = !held && !place?.answered && this.onlyAsks(worker);
     const likely = asks ? await this.likelyFiles(worker, web, Math.floor(space * ASKED_SHARE)) : '';
     const standing = (room: number) => (chosen ? [stand, describeFiles(chosen, filesNow, room), OTHER_FILES].filter(Boolean).join('\n\n') : stand);
     const taskWith = (room: number) => handsOn
@@ -1781,7 +1881,16 @@ export class Workers {
       : [
           { role: 'system', content: this.background(worker) },
           opening(forFiles),
+          ...(place?.turns ?? []),
         ];
+    const versionBefore: Turn = {
+      role: 'user',
+      content: `${handsOn ? DONE_BEFORE : 'This is the version from before the change. Rewrite it so it fits what they said last'}:\n"""\n${part.text}\n"""`,
+    };
+    if (place?.told.length) {
+      if (part.text && !carryingOn) turns.push(versionBefore);
+      turns.push({ role: 'user', content: `They said this while you were on it:\n${place.told.join('\n')}\n\nGo on from where you are, with that in mind. Repeat nothing you did already unless this changes it.${handsOn ? '' : ' In the end, write the whole part.'}` });
+    }
     /**
      * Its files take less when everything else takes more, and what it did last never falls out. This is also when they
      * are looked at again: until then what it did is only added at the end, because a model reads everything again after
@@ -1801,9 +1910,11 @@ export class Workers {
       // It has all of that in mind already.
     } else if (carryingOn) {
       turns.push(
-        { role: 'assistant', content: already },
+        { role: 'assistant', content: unsaved },
         { role: 'user', content: 'You were interrupted there. Carry on with the next paragraph. Repeat nothing. If it was already complete, send only "Done."' },
       );
+    } else if (place) {
+      // So it has here.
     } else if (handsOn && part.fault) {
       turns.push({
         role: 'user',
@@ -1815,10 +1926,7 @@ export class Workers {
         content: `You wrote this part already:\n"""\n${part.text}\n"""\n\nChecking it found this:\n${part.fault}\n\nWrite the part again with that put right, and keep everything else as it is, links included. ${outside ? 'Look up anything new you put in. ' : ''}Put the link beside a fact that came with one. Don't mention the checking.`,
       });
     } else if (part.text) {
-      turns.push({
-        role: 'user',
-        content: `${handsOn ? DONE_BEFORE : 'This is the version from before the change. Rewrite it so it fits what they said last'}:\n"""\n${part.text}\n"""`,
-      });
+      turns.push(versionBefore);
     }
 
     /** Its own words say what it wrote itself. What a command did to the files of this step it can't know. */
@@ -1839,16 +1947,25 @@ export class Workers {
     const howInWords = web.flatMap(({ inWords }) => inWords ?? []).join('\n\n');
     let recording = false;
     let toldToShow = false;
-    let acted = !!held || part.text !== '';
+    let acted = !!held || part.text !== '' || !!place?.acted;
     let spoken = '';
     let squeezed = 0;
     let startedOver = false;
     let cuts = 0;
     let goingOn = false;
-    let made = !!held || (part.text !== '' && !cameToNothing(part));
+    let made = !!held || !!place?.made || (part.text !== '' && !cameToNothing(part));
     let reminded = 0;
     let room = this.room(worker);
-    for (let round = 0; ; round++) {
+    let round = place?.round ?? 0;
+    const keepPlace = (now: Turn[]) =>
+      this.db.transaction(() => {
+        const next: Place = { position, turns: now.slice(2), text: handsOn ? '' : words.text, round: round + 1, made, acted, answered: !!held || !!place?.answered, told: [] };
+        this.savePlaces(worker.id, [...this.placesOf(worker.id).filter((other) => other.position !== position), next]);
+        if (!held || !this.heldBy(worker.id)) return;
+        this.tookIn(worker, position, held, answers);
+        this.set(worker.id, { held: null });
+      })();
+    for (; ; round++) {
       if (handsOn) {
         // What it says between steps is thinking aloud. Only the last words are the record.
         words.backTo('');
@@ -1947,6 +2064,8 @@ export class Workers {
           did.push(await capability.use(tool, input, { worker, signal, opened, linked: this.linking(worker.id), ...this.picturing(worker.id, capability) }));
         }
         turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `${did.join('\n')}${await changedBeside(inWords.map(({ input }) => input))}\n\nGo on with this step.` });
+        this.checkStillOn(worker.id, signal);
+        keepPlace(turns);
         this.set(worker.id, { doing });
         continue;
       }
@@ -2024,7 +2143,11 @@ export class Workers {
         words.backTo(before);
       }
       const results: Turn[] = [];
+      const said: Turn = { role: 'assistant', content: raw, tool_calls: reply.toolCalls };
+      /** Every call gets an answer, with what is true if nothing more ever happens. */
+      const keepRound = (so: Turn[]) => keepPlace([...turns, said, ...so, ...reply.toolCalls.slice(so.length).map(({ id }): Turn => ({ role: 'tool', tool_call_id: id, content: NOT_REACHED }))]);
       for (const call of reply.toolCalls) {
+        signal.throwIfAborted();
         const capability = web.find((c) => c.tools.some((tool) => tool.function.name === call.function.name));
         const ask = await capability?.needsYes?.(call.function.name, readArguments(call), worker);
         if (ask && this.refusals(worker.id).includes(sameCall(call.function.name, readArguments(call)))) {
@@ -2041,19 +2164,28 @@ export class Workers {
         }
         if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(readArguments(call))}` });
         if (!capability && !outside) this.store.saveSetting(READ_PRIVATE + worker.id, 'yes');
+        const { name } = call.function;
+        const isAct = !!capability?.acts?.includes(name);
+        const changes = isAct || (!!capability?.handsOn && !capability.looks?.includes(name));
+        keepRound([...results, { role: 'tool', tool_call_id: call.id, content: changes ? MAYBE_DONE : LOOK_CUT_OFF }]);
+        const use = (signal: AbortSignal) => capability!.use(name, readArguments(call), { worker, signal, opened, atOnce, linked: this.linking(worker.id), ...this.picturing(worker.id, capability!) });
         const content = capability
-          ? await capability.use(call.function.name, readArguments(call), { worker, signal, opened, atOnce, linked: this.linking(worker.id), ...this.picturing(worker.id, capability) })
+          ? await (isAct ? this.toTheEnd(worker.id, signal, use) : use(signal))
           : call.function.name === SHOW_PHOTOS
             ? this.pictures.pick(worker.id, position, readArguments(call))
           : outside
             ? 'You can’t use that here.'
             : useTool(this.store, call, null);
+        this.checkStillOn(worker.id, signal);
         results.push({ role: 'tool', tool_call_id: call.id, content });
+        keepRound(results);
       }
       const isWork = reply.toolCalls.some(({ function: { name } }) => shop?.tools.some((tool) => tool.function.name === name) && !shop.looks?.includes(name));
       const last = results.at(-1);
       if (isWork && last?.role === 'tool') last.content += await changedBeside(reply.toolCalls.map(readArguments));
-      turns.push({ role: 'assistant', content: raw, tool_calls: reply.toolCalls }, ...results);
+      turns.push(said, ...results);
+      this.checkStillOn(worker.id, signal);
+      keepPlace(turns);
       this.set(worker.id, { doing });
     }
     if (handsOn && this.isCall(worker, words.text)) words.backTo(UNFINISHED);
@@ -2225,8 +2357,11 @@ export class Workers {
     this.store.saveSetting(WAITED + id, null);
     this.store.saveSetting(FILES + id, null);
     this.store.saveSetting(REPAIRS + id, null);
+    this.store.saveSetting(CRASHES + id, null);
+    if (state === 'done') this.savePlaces(id, []);
     this.set(id, { state, error, asks: null, replies: '[]', approval: null, doing: '', ended: Date.now(), ...said });
     abort?.abort();
+    this.acting.get(id)?.abort();
     this.capabilities.forEach((each) => each.ended?.(id));
     const worker = this.get(id)!;
     if (state === 'done' && says !== worker.summary) this.post(worker, says!);
