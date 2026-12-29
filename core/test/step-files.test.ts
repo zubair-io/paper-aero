@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Unreadable, type Turn } from '../src/model.ts';
@@ -6,7 +6,10 @@ import { describeFiles, findFiles, namesOf, NEW_FILE, pathIn, splitUp } from '..
 import { workshop } from '../src/workshop.ts';
 import { call, cleanUp, folder, has, openWith, scripted } from './help.ts';
 
-afterEach(cleanUp);
+afterEach(() => {
+  setSystemTime();
+  cleanUp();
+});
 
 function filled(files: Record<string, string>): string {
   const at = realpathSync(folder());
@@ -163,6 +166,8 @@ describe.skipIf(!canShut)('a step and its files', () => {
   const startsLike = (turns: Turn[], before: Turn[]) => JSON.stringify(turns.slice(0, before.length)) === JSON.stringify(before);
 
   test('what was sent stays as it was until it’s full, and then a lot goes at once', async () => {
+    // How often it's full depends on every character, and the date is one of the things it's told: "Tuesday" is longer than "Monday".
+    setSystemTime(new Date('2026-12-29T04:20:00Z'));
     const edit = (n: number) => call('change_file', { path: 'a.ts', old: `const a7 = ${n === 1 ? 7 : n - 1 + 700};`, new: `const a7 = ${n + 700};` });
     const looks = (n: number) => (n % 2 ? edit((n + 1) / 2) : call('run', { command: `seq 1 ${900 + n}` }));
     for (const [context, most] of [[32_768, 1], [8_192, isMac ? 21 : 16]] as const) {

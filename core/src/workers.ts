@@ -131,6 +131,8 @@ const REFUSED = 'refused ';
 const READ_PRIVATE = 'read private ';
 /** Set once the main conversation itself was shown something by this private source. */
 const LOOKED_AT = 'looked at ';
+/** The private sources it used that keep no record of that themselves. */
+const USED = 'used ';
 /** The question that finished work waited with, while it's found out whether what they said changes that work. */
 const WAITED = 'waited ';
 const SAID_NO = 'They said no, so it didn’t happen. Don’t ask for the same thing again. Go on without it, and say in your work that it wasn’t done.';
@@ -883,6 +885,7 @@ export class Workers {
         this.set(id, { held: JSON.stringify({ ...held, result: `They said yes. ${MAYBE_DONE}` }), approval: JSON.stringify({ ...approval, answer: 'doing' }) });
         const use = (signal: AbortSignal) => capability!.use(tool, input, { worker, signal, approved: true, linked: this.linking(id) });
         result = capability ? `They said yes, just now and to exactly this. This came back: ${await this.toTheEnd(id, signal, use)}` : 'They said yes, but this can’t be done here any more.';
+        if (capability) this.noteUse(id, capability, tool, true);
       }
       this.set(id, { held: JSON.stringify({ ...held, result }), approval: null });
       return false;
@@ -1706,6 +1709,7 @@ export class Workers {
         const capability = outside.find(({ tools }) => tools.some((tool) => tool.function.name === call.function.name));
         if (capability) this.set(worker.id, { doing: `${doing}. ${capability.doing(input)}` });
         const content = capability ? await capability.use(call.function.name, input, { worker, signal, opened, linked: this.linking(worker.id) }) : 'You can’t use that here.';
+        if (capability) this.noteUse(worker.id, capability, call.function.name);
         turns.push({ role: 'tool', tool_call_id: call.id, content });
       }
     }
@@ -2062,6 +2066,7 @@ export class Workers {
         for (const { capability, tool, input } of inWords) {
           this.set(worker.id, { doing: `${doing}. ${capability.doing(input)}` });
           did.push(await capability.use(tool, input, { worker, signal, opened, linked: this.linking(worker.id), ...this.picturing(worker.id, capability) }));
+          this.noteUse(worker.id, capability, tool);
         }
         turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `${did.join('\n')}${await changedBeside(inWords.map(({ input }) => input))}\n\nGo on with this step.` });
         this.checkStillOn(worker.id, signal);
@@ -2177,6 +2182,7 @@ export class Workers {
             ? 'You can’t use that here.'
             : useTool(this.store, call, null);
         this.checkStillOn(worker.id, signal);
+        if (capability) this.noteUse(worker.id, capability, name);
         results.push({ role: 'tool', tool_call_id: call.id, content });
         keepRound(results);
       }
@@ -2336,10 +2342,26 @@ export class Workers {
   }
 
   private usesOf(worker: Worker): string[] {
+    const noted = this.notedUses(worker.id);
     return this.having(worker).flatMap((each) => {
+      const called = each.label ?? each.name;
       const uses = each.used?.(worker);
-      return each.label && uses ? [`${each.label} (${uses})`] : [];
+      if (uses) return [`${called} (${uses})`];
+      return noted.includes(each.name) ? [called] : [];
     });
+  }
+
+  /** Without this, work that rests on a source with no record of its own would say that nothing was looked up. */
+  private noteUse(id: string, { name, used, isPrivate, handsOn, acts, knowsRoles }: Capability, tool: string, approved = false): void {
+    if (used || !isPrivate || handsOn) return;
+    // One that decides itself what needs a yes answers in words until it has it, and has changed nothing.
+    if (knowsRoles && !approved && acts?.includes(tool)) return;
+    const noted = this.notedUses(id);
+    if (!noted.includes(name)) this.store.saveSetting(USED + id, JSON.stringify([...noted, name]));
+  }
+
+  private notedUses(id: string): string[] {
+    return JSON.parse(this.store.setting(USED + id) ?? '[]') as string[];
   }
 
   private askPerson(worker: Worker, question: string, replies: string[]): void {
