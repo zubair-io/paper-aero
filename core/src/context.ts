@@ -1,5 +1,6 @@
 import type { Capability, Quick } from './capability.ts';
 import type { FileStore } from './files.ts';
+import type { Finder } from './finder.ts';
 import { readArguments } from './form.ts';
 import { describeLater, REPEATS, type Later } from './later.ts';
 import { SHOW_PHOTOS, showPhotos } from './pictures.ts';
@@ -249,6 +250,7 @@ ${MANNER}
 
 export interface Situation {
   store: Store;
+  finder: Finder;
   files: FileStore;
   question: Message;
   tz: string;
@@ -307,7 +309,7 @@ export function turnsAhead(ahead: Omit<Beginning, 'question' | 'worker'>): { tur
 
 /** What the model gets to see, and the list of what that is. */
 export function buildTurns(situation: Situation): { turns: Turn[]; mind: Mind } {
-  const { store, files, question, tz, now, notes, workers, unanswered, worker, laters } = situation;
+  const { store, finder, files, question, tz, now, notes, workers, unanswered, worker, laters } = situation;
   const items: Item[] = [];
   const { room, earlier, shown, turns: steady } = steadyPart(situation);
   const open = earlier.filter(({ state }) => state === 'answering');
@@ -341,7 +343,7 @@ export function buildTurns(situation: Situation): { turns: Turn[]; mind: Mind } 
   ].filter(Boolean);
 
   shown.forEach(({ id }) => items.push({ kind: 'message', id }));
-  const older = findOlder(store, question, shown[0]?.ord ?? question.ord);
+  const older = findOlder(store, finder, question, shown[0]?.ord ?? question.ord);
   question.files.forEach(({ id }) => items.push({ kind: 'file', id }));
 
   // A provider reads again from the first thing that differs from last time. So what stays the same goes first, and what is only true now goes last.
@@ -371,8 +373,8 @@ function saidDirectly(store: Store, worker: Worker): string {
 }
 
 /** Looks further back before the model starts, because it can't know what it isn't being shown. */
-function findOlder(store: Store, question: Message, shownFrom: number): string[] {
-  const hits = store.related(question.text, shownFrom, OLDER_HITS);
+function findOlder(store: Store, finder: Finder, question: Message, shownFrom: number): string[] {
+  const hits = finder.related(question.text, shownFrom, OLDER_HITS);
   if (!hits.length) return [];
   const lines = hits
     .toSorted((a, b) => a.ord - b.ord)
@@ -451,13 +453,13 @@ function questionContent(store: Store, files: FileStore, question: Message, room
   ];
 }
 
-export function useTool(store: Store, call: ToolCall, question: Message | null): string {
+export function useTool(store: Store, finder: Finder, call: ToolCall, question: Message | null): string {
   const input = readArguments(call);
   if (call.function.name === 'search_conversation' && typeof input['words'] === 'string') {
     const others = ({ message }: Hit) => message !== question?.id;
-    const all = store.search(input['words'], 12).filter(others);
+    const all = finder.search(input['words'], 12).filter(others);
     // A model asks in more words than were said, and one that isn't there would hide the rest.
-    const hits = all.length ? all : store.related(input['words'], Number.MAX_SAFE_INTEGER, 12).filter(others);
+    const hits = all.length ? all : finder.related(input['words'], Number.MAX_SAFE_INTEGER, 12).filter(others);
     if (!hits.length) return 'Nothing found.';
     return [...(all.length ? [] : ['Nothing has all of these words. This has some of them:']), ...hits.map((hit) => describeHit(store, hit))].join('\n');
   }

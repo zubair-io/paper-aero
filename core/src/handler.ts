@@ -2,6 +2,7 @@ import { safeTimeZone } from './context.ts';
 import type { Desk, Period } from './desk.ts';
 import { MAX_FILE_BYTES, UnreadableFile, type FileStore } from './files.ts';
 import type { Chat, Update } from './chat.ts';
+import type { Finder } from './finder.ts';
 import { ModelError } from './model.ts';
 import type { OtherHarness } from './harness.ts';
 import { ComputerProblem, type Computers, type Order } from './computers.ts';
@@ -58,6 +59,7 @@ export interface Parts {
   files: FileStore;
   desk: Desk;
   notes: Notes;
+  finder: Finder;
   workers: Workers;
   laters: Laters;
   plugins: Plugins;
@@ -94,7 +96,7 @@ export interface Handler {
   disconnect(device: string): void;
 }
 
-export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins, voiceModels, confirm, notices, news, pictures, able, control, announce, listen }: Parts): Handler {
+export function createHandler({ store, chat, files, desk, notes, finder, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins, voiceModels, confirm, notices, news, pictures, able, control, announce, listen }: Parts): Handler {
   const streams = new Map<string, Set<() => void>>();
   return {
     disconnect(device) {
@@ -190,7 +192,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       return nothing();
     }
     if (key === 'GET /mind') return Response.json(inMind(store, notes));
-    if (key === 'GET /search') return Response.json({ hits: store.search(url.searchParams.get('words') ?? '', 40) });
+    if (key === 'GET /search') return Response.json({ hits: finder.search(url.searchParams.get('words') ?? '', 40) });
 
     const file = /^(GET|PUT) \/files\/([^/]+)(\/text)?$/.exec(key);
     if (file) {

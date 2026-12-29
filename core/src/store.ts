@@ -80,18 +80,32 @@ export interface Hit {
   told: boolean;
 }
 
+/** Words of a text. When they are the name of a thing, with the other names it has had, in lower case and without punctuation. */
+export interface Named {
+  words: string[];
+  others: string[];
+}
+
 type MessageRow = Omit<Message, 'replyTo' | 'files' | 'pictures' | 'noted' | 'spoken' | 'told'> & { reply_to: string | null; notes_read: number; spoken: number; told: string | null };
 
 const COMMON = new Set(
-  `about after again all also and any are back because been before being but can could did does doing done for from get
+  `am an as at be by do go he if in is it me my no of on or so to up us we
+   about after again all also and any are back because been before being but can could did does doing done for from get
    going got had has have her here him his how into its just know like look make many more most much need not now off one
    only other our out over please really say see she should some something still such take tell than that the their them
    then there these they thing things think this those too use very want was way we were what when where which while who
    why will with would yes yet you your`.split(/\s+/),
 );
+export const wordsOf = (text: string): string[] => text.match(/[\p{L}\p{N}]+/gu) ?? [];
+/** Whether a name says anything by itself. "It" doesn't. */
+export const isTelling = (name: string): boolean => name.split(' ').some((word) => word.length > 1 && !COMMON.has(word));
+const quoted = (words: string) => `"${words}"`;
+
 const FILE_COLUMNS = 'id, name, kind, mime, bytes, pages';
 
 const WAS_SAID = "(state != 'replaced' OR heard > 0)";
+
+const named = (text: string | Named[]): Named[] => (typeof text === 'string' ? [{ words: wordsOf(text), others: [] }] : text).filter(({ words }) => words.length);
 
 /** Everything the conversation remembers. Each change takes the next `rev`, so a device that was away asks for what it missed. */
 export class Store {
@@ -438,15 +452,22 @@ export class Store {
     return this.draft(place);
   }
 
-  search(words: string, limit: number): Hit[] {
-    const query = (words.match(/[\p{L}\p{N}]+/gu) ?? []).map((word) => `"${word}"*`).join(' ');
+  /** What has all of these words, or another name in place of one. */
+  search(text: string | Named[], limit: number): Hit[] {
+    const query = named(text)
+      .map(({ words, others }) => {
+        const all = words.map((word) => `${quoted(word)}*`).join(' AND ');
+        return others.length ? `((${all}) OR ${others.map(quoted).join(' OR ')})` : all;
+      })
+      .join(' AND ');
     return query ? this.match(query, Number.MAX_SAFE_INTEGER, 18, limit) : [];
   }
 
-  /** What was said before `ord` that shares any telling word with this text. */
-  related(text: string, ord: number, limit: number): Hit[] {
-    const words = (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 2 && !COMMON.has(w));
-    const query = [...new Set(words)].slice(0, 40).map((word) => `"${word}"`).join(' OR ');
+  /** What was said before `ord` that shares any telling word with this text, or uses another name for what it's about. */
+  related(text: string | Named[], ord: number, limit: number): Hit[] {
+    const parts = named(text);
+    const words = parts.flatMap(({ words }) => words.map((word) => word.toLowerCase())).filter((word) => word.length > 2 && !COMMON.has(word));
+    const query = [...new Set([...parts.flatMap(({ others }) => others), ...words])].slice(0, 40).map(quoted).join(' OR ');
     return query ? this.match(query, ord, 48, limit) : [];
   }
 

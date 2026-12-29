@@ -269,9 +269,9 @@ describe('finding older things', () => {
   });
 
   test('a search with a word too many still finds what shares the others, and says so', () => {
-    const { store, say } = open(null);
+    const { store, finder, say } = open(null);
     say('The train back from Ghent broke down near Aalst.');
-    const search = (words: string) => useTool(store, call('search_conversation', { words }).toolCalls![0]!, null);
+    const search = (words: string) => useTool(store, finder, call('search_conversation', { words }).toolCalls![0]!, null);
     expect(search('train Ghent')).toStartWith('2');
     expect(search('train breakdown location Ghent')).toMatch(/^Nothing has all of these words\. .*\n.*Aalst/);
     expect(search('submarine')).toBe('Nothing found.');

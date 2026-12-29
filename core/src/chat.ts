@@ -2,6 +2,7 @@ import type { Capability } from './capability.ts';
 import { buildTurns, quickOf, sizeOf, toolsFor, turnsAhead, useTool, type Situation } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
+import type { Finder } from './finder.ts';
 import { agreesTo, asksForMore, findFollowUp, findQuestion, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone, wantsReply } from './follow.ts';
 import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
@@ -117,6 +118,7 @@ export class Chat {
     private readonly files: FileStore,
     private readonly desk: Desk,
     private readonly notes: Notes,
+    private readonly finder: Finder,
     private readonly workers: Workers,
     private readonly laters: Laters,
     private readonly pictures: Pictures,
@@ -301,6 +303,7 @@ export class Chat {
     const choice = this.desk.forChat();
     const situation: Situation = {
       store: this.store,
+      finder: this.finder,
       files: this.files,
       question,
       tz: run.tz,
@@ -894,7 +897,7 @@ export class Chat {
         return { content: worker ? wholePiece(this.workers.withLive(worker)) : 'There is no worker with that number.' };
       }
       default:
-        return { content: useTool(this.store, call, question) };
+        return { content: useTool(this.store, this.finder, call, question) };
     }
   }
 

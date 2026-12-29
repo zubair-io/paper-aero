@@ -1,4 +1,5 @@
 import type { Ask, Capability, Use } from './capability.ts';
+import type { Finder } from './finder.ts';
 import { asksForWork, wantsReply } from './follow.ts';
 import { faultOf, isNamedIn, recordOf } from './check.ts';
 import { privateTools, useTool } from './context.ts';
@@ -502,6 +503,7 @@ export class Workers {
     private readonly store: Store,
     private readonly desk: Desk,
     private readonly notes: Notes,
+    private readonly finder: Finder,
     private readonly able: () => Capability[],
     private readonly announce: (update: WorkerUpdate | { type: 'message'; message: Message; news?: true }) => void,
     private readonly retryAfter: number[] = RETRY_AFTER_MS,
@@ -2228,7 +2230,7 @@ export class Workers {
             ? this.pictures.pick(worker.id, position, readArguments(call))
           : outside
             ? 'You can’t use that here.'
-            : useTool(this.store, call, null);
+            : useTool(this.store, this.finder, call, null);
         this.checkStillOn(worker.id, signal);
         const isOfTheirs = capability ? !changes && !capability.handsOn && !capability.project && !capability.passes && (capability.isPrivate || !capability.readsOutside) : !outside && name !== SHOW_PHOTOS;
         if (isOfTheirs) this.keepLookUp(worker, capability?.name ?? ITSELF, call, content);
