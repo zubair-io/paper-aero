@@ -15,6 +15,7 @@ import { nameHere } from './here.ts';
 import { Laters } from './later.ts';
 import { Levels } from './levels.ts';
 import { Lock } from './lock.ts';
+import { Meanings, type Meaning } from './meaning.ts';
 import { News, type Arrival, type NewsOptions } from './news.ts';
 import { Notes } from './notes.ts';
 import { Notices, type Notice, type Why } from './notices.ts';
@@ -58,6 +59,11 @@ export interface HomeOptions {
   taskProviders?: TaskProvider[];
   /** Lets the person pick apps on this Mac for workers to use, one window at a time. Left out, there is no such thing. None are picked at first. */
   control?: ControlOptions;
+  /**
+   * Turns text into meaning, so that a search also finds what was said in other words. Everything said here goes through it, and so do
+   * the documents. `meaningFrom` makes one from an address and a model. Left out, only words are searched.
+   */
+  meaning?: Meaning;
   /** What to call this computer. */
   computer?: string;
   /** Decides when workers run and keeps the time for what is set for later. Only for an app that already has something that does. */
@@ -110,14 +116,17 @@ export interface Home extends Handler {
 }
 
 /** One person's Paper Aero: a conversation, what it knows, and the workers beside it. */
-export function openHome({ folder, connections, secret, capabilities = [], programs, makesPlugins = false, reach, projects: work, harnesses = [], control: controls, taskProviders = [gitlab, github], computer = nameHere(), connect, download, retryAfter, patienceMs, runner, notify, seen, news: newsOptions, confirm }: HomeOptions): Home {
+export function openHome({ folder, connections, secret, capabilities = [], programs, makesPlugins = false, reach, projects: work, harnesses = [], control: controls, taskProviders = [gitlab, github], computer = nameHere(), connect, download, retryAfter, patienceMs, runner, notify, seen, news: newsOptions, confirm, meaning }: HomeOptions): Home {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const store = new Store(openDatabase(join(folder, 'paper-aero.sqlite')));
   const lock = new Lock(secret);
   lock.closeAll(store.db);
   const files = new FileStore(folder);
   const listeners = new Set<(update: Update) => void>();
-  const announce = (update: Update) => listeners.forEach((listener) => listener(update));
+  const announce = (update: Update) => {
+    listeners.forEach((listener) => listener(update));
+    if (update.type === 'message') meanings.catchUp();
+  };
   const listen = (listener: (update: Update) => void) => {
     listeners.add(listener);
     return () => listeners.delete(listener);
@@ -142,7 +151,8 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
     },
     retryAfter?.[0],
   );
-  const finder = new Finder(store, notes);
+  const meanings = new Meanings(store, meaning ?? null, () => chat.busy, retryAfter?.[0]);
+  const finder = new Finder(store, notes, meanings);
   const levels = new Levels(store.db);
   const pictures = new Pictures(store.db);
   const plugins = new Plugins(store.db, lock, programs, levels, join(folder, 'made'), reach, taskProviders);
@@ -171,6 +181,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
   laters.resume();
   notices.resume();
   news.resume();
+  meanings.catchUp();
 
   return {
     store,
@@ -195,7 +206,8 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
       await notes.idle();
       await workers.idle();
       await news.idle();
-      if (chat.busy || workers.busy) await this.idle();
+      if (chat.busy || workers.busy) return this.idle();
+      await meanings.idle();
     },
     close() {
       listeners.clear();
@@ -204,6 +216,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
       workers.close();
       laters.close();
       news.close();
+      meanings.close();
       notices.close();
       computers.close();
       desk.close();

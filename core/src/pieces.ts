@@ -1,7 +1,7 @@
-/** About 400 tokens, which every model that turns text into meaning can take in at once. */
+/** About 400 tokens. */
 export const PIECE = 1_600;
-/** What a piece repeats of the one before it, so that nothing said across a cut is lost. */
-const OVERLAP = 200;
+/** The share that a piece repeats of the one before it, so that nothing said across a cut is lost. */
+const OVERLAP = 1 / 8;
 /** Where to cut, the best place first. */
 const ENDS = [/\n\s*\n/g, /\n/g, /[.!?…]["')\]”’]*\s|[。！？]/g, /\s/g];
 
@@ -12,15 +12,16 @@ export interface Piece {
 }
 
 /** A text in overlapping pieces, cut where a paragraph, a line, a sentence or a word ends. */
-export function piecesOf(text: string): Piece[] {
+export function piecesOf(text: string, size = PIECE): Piece[] {
+  const overlap = Math.floor(size * OVERLAP);
   const pieces: Piece[] = [];
   for (let start = 0; ; ) {
-    const end = start + PIECE >= text.length ? text.length : start + endIn(text.slice(start, start + PIECE));
+    const end = start + size >= text.length ? text.length : start + endIn(text.slice(start, start + size));
     pieces.push({ start, text: text.slice(start, end) });
     if (end === text.length) return pieces;
-    const back = text.slice(end - OVERLAP, end);
+    const back = text.slice(end - overlap, end);
     const word = back.search(/\s\S/);
-    start = whole(text, end - OVERLAP + (word === -1 ? 0 : word + 1));
+    start = whole(text, end - overlap + (word === -1 ? 0 : word + 1));
   }
 }
 

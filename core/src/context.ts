@@ -1,6 +1,6 @@
 import type { Capability, Quick } from './capability.ts';
 import type { FileStore } from './files.ts';
-import type { Finder } from './finder.ts';
+import type { Asked, Finder } from './finder.ts';
 import { readArguments } from './form.ts';
 import { describeLater, REPEATS, type Later } from './later.ts';
 import { SHOW_PHOTOS, showPhotos } from './pictures.ts';
@@ -34,6 +34,8 @@ const SUBJECTS = 12;
 const OLDER_HITS = 8;
 /** Places in the part of a document that doesn't fit. */
 const PLACES_FURTHER_ON = 2;
+/** What is close in meaning, besides what has all of the words. */
+const NEAR_HITS = 4;
 const MOST_UNANSWERED = 8;
 /** How much of what a model can take in goes to the list of workers. */
 export const WORKERS_SHARE = 0.2;
@@ -254,6 +256,8 @@ ${MANNER}
 export interface Situation {
   store: Store;
   finder: Finder;
+  /** What the question means, when there is a model that knows. */
+  asked: Asked;
   files: FileStore;
   question: Message;
   tz: string;
@@ -312,7 +316,7 @@ export function turnsAhead(ahead: Omit<Beginning, 'question' | 'worker'>): { tur
 
 /** What the model gets to see, and the list of what that is. */
 export function buildTurns(situation: Situation): { turns: Turn[]; mind: Mind } {
-  const { store, finder, files, question, tz, now, notes, workers, unanswered, worker, laters } = situation;
+  const { store, finder, asked, files, question, tz, now, notes, workers, unanswered, worker, laters } = situation;
   const items: Item[] = [];
   const { room, earlier, shown, turns: steady } = steadyPart(situation);
   const open = earlier.filter(({ state }) => state === 'answering');
@@ -346,7 +350,7 @@ export function buildTurns(situation: Situation): { turns: Turn[]; mind: Mind } 
   ].filter(Boolean);
 
   shown.forEach(({ id }) => items.push({ kind: 'message', id }));
-  const older = findOlder(store, finder, question, shown[0]?.ord ?? question.ord);
+  const older = findOlder(finder, question, asked, shown[0]?.ord ?? question.ord);
   question.files.forEach(({ id }) => items.push({ kind: 'file', id }));
 
   // A provider reads again from the first thing that differs from last time. So what stays the same goes first, and what is only true now goes last.
@@ -376,8 +380,8 @@ function saidDirectly(store: Store, worker: Worker): string {
 }
 
 /** Looks further back before the model starts, because it can't know what it isn't being shown. */
-function findOlder(store: Store, finder: Finder, question: Message, shownFrom: number): string[] {
-  const hits = finder.related(question.text, shownFrom, OLDER_HITS, question.ord);
+function findOlder(finder: Finder, question: Message, asked: Asked, shownFrom: number): string[] {
+  const hits = finder.related(question.text, asked, shownFrom, OLDER_HITS, question.ord);
   if (!hits.length) return [];
   const lines = hits
     .toSorted((a, b) => a.ord - b.ord)
@@ -461,15 +465,24 @@ function questionContent(store: Store, finder: Finder, files: FileStore, questio
   ];
 }
 
-export function useTool(store: Store, finder: Finder, call: ToolCall, question: Message | null): string {
+export const NO_SENSE = 'That tool call made no sense. Check its name and arguments.';
+/** Whether it looks through what was said and the documents here. */
+export const looksBack = ({ function: { name } }: ToolCall): boolean => privateTools.some((tool) => tool.function.name === name);
+
+export async function useTool(store: Store, finder: Finder, call: ToolCall, question: Message | null): Promise<string> {
   const input = readArguments(call);
   if (call.function.name === 'search_conversation' && typeof input['words'] === 'string') {
+    const words = input['words'];
     const others = ({ message }: Hit) => message !== question?.id;
-    const all = finder.search(input['words'], 12).filter(others);
+    const asked = await finder.understand(words);
+    const all = finder.search(words, 12).filter(others);
+    if (all.length) {
+      const near = finder.near(asked, 24, all).filter(others).slice(0, NEAR_HITS);
+      return [...all.map(describeHit), ...(near.length ? ['In other words, but close in meaning:', ...near.map(describeHit)] : [])].join('\n');
+    }
     // A model asks in more words than were said, and one that isn't there would hide the rest.
-    const hits = all.length ? all : finder.related(input['words'], Number.MAX_SAFE_INTEGER, 12).filter(others);
-    if (!hits.length) return 'Nothing found.';
-    return [...(all.length ? [] : ['Nothing has all of these words. This has some of them:']), ...hits.map((hit) => describeHit(hit))].join('\n');
+    const some = finder.related(words, asked, Number.MAX_SAFE_INTEGER, 12).filter(others);
+    return some.length ? [`Nothing has all of these words. This has some of them${asked ? ', or is close in meaning' : ''}:`, ...some.map(describeHit)].join('\n') : 'Nothing found.';
   }
   if (call.function.name === 'read_document' && typeof input['id'] === 'string') {
     const file = store.file(input['id']);
@@ -479,7 +492,7 @@ export function useTool(store: Store, finder: Finder, call: ToolCall, question: 
     const next = from + READ_CHARS < file.text.length ? `\n[It continues from ${from + READ_CHARS}.]` : '\n[End]';
     return part + next;
   }
-  return 'That tool call made no sense. Check its name and arguments.';
+  return NO_SENSE;
 }
 
 function clip(text: string, length: number): string {

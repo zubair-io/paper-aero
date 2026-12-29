@@ -105,13 +105,21 @@ export const wordsOf = (text: string): string[] => text.match(/[\p{L}\p{N}]+/gu)
 export const isTelling = (name: string): boolean => name.split(' ').some((word) => word.length > 1 && !COMMON.has(word));
 const quoted = (words: string) => `"${words}"`;
 
+const HIT = 'm.id AS message, m.ord, m.at, m.place, m.author, m.told IS NOT NULL AND f.id IS NULL AS told, f.name AS file, f.id AS fileId';
+/** All that can be found, with the message it was said in or came with. */
+const FOUND_WHERE_SAID = `found
+  LEFT JOIN files f ON found.kind != 'message' AND f.id = found.id
+  JOIN messages m ON m.id = CASE found.kind WHEN 'message' THEN found.id ELSE f.message END`;
 /** More would let one long document push out what was said. */
-const PLACES_IN_ONE = 2;
+export const PLACES_IN_ONE = 2;
 const FILE_COLUMNS = 'id, name, kind, mime, bytes, pages';
 
 const WAS_SAID = "(state != 'replaced' OR heard > 0)";
 
 const named = (text: string | Named[]): Named[] => (typeof text === 'string' ? [{ words: wordsOf(text), others: [] }] : text).filter(({ words }) => words.length);
+
+/** Whether a text has a word in it that is worth looking for. */
+export const saysSomething = (text: string): boolean => anyOf(named(text)) !== '';
 
 const anyOf = (parts: Named[]): string => {
   const words = parts.flatMap(({ words }) => words.map((word) => word.toLowerCase())).filter((word) => word.length > 2 && !COMMON.has(word));
@@ -498,15 +506,27 @@ export class Store {
     return query ? this.match(query, before, [ord, filesBefore], 48, limit, { each: PLACES_IN_ONE, all: Math.ceil(limit / 2) }) : [];
   }
 
+  /** The words at one place, as if they were found there. */
+  hitAt(row: number, start: number, length: number): Hit | null {
+    const hit = this.db
+      .query(
+        `SELECT ${HIT}, CASE found.kind WHEN 'piece' THEN found.start + ?1 END AS "from", found.text AS snippet
+         FROM ${FOUND_WHERE_SAID} WHERE found.rowid = ?2 AND m.state != 'replaced'`,
+      )
+      .get(start, row) as Hit | null;
+    if (!hit) return null;
+    const text = hit.snippet.slice(start, start + length);
+    const whole = `${start ? '…' : ''}${text.trim()}${start + length < hit.snippet.length ? '…' : ''}`;
+    return { ...hit, told: Boolean(hit.told), snippet: hit.told ? unescaped(whole) : whole };
+  }
+
   /** The best first. From documents it takes at most so many places in each, and in all of them together. */
   private match(query: string, where: string, values: (string | number)[], words: number, limit: number, inFiles = { each: 1, all: limit }): Hit[] {
     const picked: { row: number; id: string; kind: string; start: number }[] = [];
     const found = this.db
       .query(
         `SELECT found.rowid AS row, found.id, found.kind, found.start
-         FROM found
-         LEFT JOIN files f ON found.kind != 'message' AND f.id = found.id
-         JOIN messages m ON m.id = CASE found.kind WHEN 'message' THEN found.id ELSE f.message END
+         FROM ${FOUND_WHERE_SAID}
          WHERE found MATCH ? AND m.state != 'replaced' AND ${where}
          ORDER BY bm25(found)`,
       )
@@ -521,12 +541,10 @@ export class Store {
       if (fits && picked.push(each) === limit) break;
     }
     const describe = this.db.query(
-      `SELECT m.id AS message, m.ord, m.at, m.place, m.author, m.told IS NOT NULL AND f.id IS NULL AS told, f.name AS file, f.id AS fileId,
+      `SELECT ${HIT},
               CASE found.kind WHEN 'piece' THEN found.start END AS "from",
               snippet(found, 3, char(2), char(3), '…', ?) AS snippet
-       FROM found
-       LEFT JOIN files f ON found.kind != 'message' AND f.id = found.id
-       JOIN messages m ON m.id = CASE found.kind WHEN 'message' THEN found.id ELSE f.message END
+       FROM ${FOUND_WHERE_SAID}
        WHERE found MATCH ? AND found.rowid = ?`,
     );
     return picked.map(({ row }) => {
@@ -547,7 +565,11 @@ export class Store {
   }
 
   private unindex(id: string): void {
-    this.db.query('DELETE FROM found WHERE id = ?').run(id);
+    const rows = this.db.query('SELECT rowid AS row FROM found WHERE id = ?').all(id) as { row: number }[];
+    rows.forEach(({ row }) => {
+      this.db.query('DELETE FROM meanings WHERE row = ?').run(row);
+      this.db.query('DELETE FROM found WHERE rowid = ?').run(row);
+    });
   }
 }
 
