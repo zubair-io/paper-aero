@@ -688,7 +688,7 @@ export class Plugins {
         if (!tool || !isPicked(input) || tool.rule !== 'ask' || missing(tool, input).length) return null;
         const before = this.doneBefore(row, worker, tool, input);
         // Nothing will happen, so there is nothing to allow.
-        if (before && !this.told.get(worker)?.has(before)) return null;
+        if (before && !this.told.get(worker)?.has(before.key)) return null;
         if (await this.shutOut(row)) return null;
         const what = plainName(tool.name).replace(/[_-]+/g, ' ');
         const brief = Object.entries(input).flatMap(([name, value]) => (value && typeof value !== 'object' ? [`${name}: ${shorter(visible(String(value)), 80)}`] : []));
@@ -696,7 +696,7 @@ export class Plugins {
           question: `May I use ${row.name} to do “${what}”?${brief.length ? ` With ${shorter(brief.join(', '), 240)}.`.replace('….', '…') : ''}`,
           detail: `${row.name}: ${visible(tool.name)}\n\n${visible(JSON.stringify(input, null, 2))}${tool.description ? `\n\nWhat ${row.name} says this does:\n${visible(tool.description).slice(0, 1_500)}` : ''}`,
           mind: [
-            ...(before ? ['Exactly this was already done once in this work, so it would happen a second time.'] : []),
+            ...(before ? [before.isSure ? 'Exactly this was already done once in this work, so it would happen a second time.' : 'Exactly this was already started once in this work, and may have happened. Then this would be a second time.'] : []),
             ...(tool.destroys ? [`${row.name} says this can change or delete what is already there.`] : []),
           ],
           yes: 'Yes, do it',
@@ -712,16 +712,20 @@ export class Plugins {
         const lacks = missing(tool, input);
         if (lacks.length) return `That needs ${lacks.join(' and ')} as well. Nothing was done.`;
         const before = this.doneBefore(row, worker, tool, input);
-        if (before && !approved && !this.told.get(worker)?.has(before)) {
-          this.told.set(worker, new Set(this.told.get(worker)).add(before));
-          return 'You already did exactly this earlier in this work, and it worked, so it was not done again. Go on as it is. Only if it really has to happen a second time, call it once more.';
+        if (before && !approved && !this.told.get(worker)?.has(before.key)) {
+          this.told.set(worker, new Set(this.told.get(worker)).add(before.key));
+          return before.isSure
+            ? 'You already did exactly this earlier in this work, and it worked, so it was not done again. Go on as it is. Only if it really has to happen a second time, call it once more.'
+            : 'You started exactly this earlier in this work, and nobody knows whether it happened, so it was not done again. Look first. Only if it didn’t happen, call it once more. If you can’t tell, say so to the person instead.';
         }
         const shutOut = (row.reach || (tool.rule !== 'free' && !approved)) && (await this.shutOut(row));
         if (shutOut) return `Nothing was done. ${shutOut}`;
         // Whoever calls this has asked already. If something forgot to, it stops here.
         if (tool.rule !== 'free' && !approved) return 'That needs the person’s yes, so nothing was done.';
-        const note = (outcome: string) => this.db.query('INSERT INTO plugin_calls (plugin, worker, tool, approved, outcome, at, given) VALUES (?, ?, ?, ?, ?, ?, ?)').run(row.id, worker.id, tool.name, approved ? 1 : 0, outcome, Date.now(), fingerprint(input));
-        if (before) this.told.get(worker)?.delete(before);
+        // Written down before it starts, so a call that was cut off is never taken for one that didn't happen.
+        const noted = this.db.query("INSERT INTO plugin_calls (plugin, worker, tool, approved, outcome, at, given) VALUES (?, ?, ?, ?, 'unknown', ?, ?)").run(row.id, worker.id, tool.name, approved ? 1 : 0, Date.now(), fingerprint(input)).lastInsertRowid;
+        const note = (outcome: string) => this.db.query('UPDATE plugin_calls SET outcome = ? WHERE rowid = ?').run(outcome, noted);
+        if (before) this.told.get(worker)?.delete(before.key);
         const run = row.reach && this.runFor(this.row(row.id), worker);
         run?.errors.clear();
         try {
@@ -733,11 +737,11 @@ export class Plugins {
         } catch (error) {
           // It may still be busy with this, or not be there any more.
           run?.end();
-          if (error instanceof PluginProblem) return `Nothing was done. ${error.message}`;
-          if (!(error instanceof McpError)) {
-            if (signal.aborted) note('unknown');
-            throw error;
+          if (error instanceof PluginProblem) {
+            this.db.query('DELETE FROM plugin_calls WHERE rowid = ?').run(noted);
+            return `Nothing was done. ${error.message}`;
           }
+          if (!(error instanceof McpError)) throw error;
           note(error.mayHaveHappened ? 'unknown' : 'failed');
           const doubt = error.mayHaveHappened && tool.rule === 'ask' ? ' It may have happened all the same, so look before you try again, and tell them you aren’t sure.' : '';
           return `${fenced(`${row.name} didn’t do it`, error.message)}${doubt}`;
@@ -748,12 +752,12 @@ export class Plugins {
     };
   }
 
-  /** A part that is written again must not act again. Null for looking something up, which is free to happen any number of times. */
-  private doneBefore(row: Row, worker: Worker, tool: ToolRow, input: Record<string, unknown>): string | null {
+  /** A part that is written again must not act again, also when nobody knows what came of the first time. Null for looking something up, which is free to happen any number of times. */
+  private doneBefore(row: Row, worker: Worker, tool: ToolRow, input: Record<string, unknown>): { key: string; isSure: boolean } | null {
     if (tool.reads_only) return null;
     const given = fingerprint(input);
-    const done = this.db.query("SELECT 1 FROM plugin_calls WHERE plugin = ? AND worker = ? AND tool = ? AND given = ? AND outcome = 'done'").get(row.id, worker.id, tool.name, given);
-    return done ? [row.id, worker.id, tool.name, given].join(' ') : null;
+    const outcomes = (this.db.query("SELECT outcome FROM plugin_calls WHERE plugin = ? AND worker = ? AND tool = ? AND given = ? AND outcome != 'failed'").all(row.id, worker.id, tool.name, given) as { outcome: string }[]).map(({ outcome }) => outcome);
+    return outcomes.length ? { key: [row.id, worker.id, tool.name, given].join(' '), isSure: outcomes.includes('done') } : null;
   }
 
   /** What was really asked of it, from the record and not from what the model says it did. A part written again changes nothing here. */
