@@ -52,7 +52,7 @@ export interface Capability {
   harness?: string;
   /** What really happened since the last time this was called, as this program saw it. Added to the worker's own words. */
   receipt?(worker: Worker): string | Promise<string>;
-  /** Everything it was used for in this work, from the record, so the work can say so. Empty when it wasn't. */
+  /** Everything it was used for in this work, from the record, so the work can say so. Empty when it wasn't. Left out, the work of a private one only says that it was used. */
   used?(worker: Worker): string;
   /** This work is over or was stopped, so what was only allowed for it is over too. */
   ended?(worker: string): void;
