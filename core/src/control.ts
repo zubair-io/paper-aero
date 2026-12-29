@@ -174,6 +174,7 @@ export class Control {
         tools: TOOLS,
         acts: ACTS,
         rounds: 24,
+        passes: true,
         isPrivate: true,
         // Mail, chats and web pages in a window were written by others.
         readsOutside: true,
