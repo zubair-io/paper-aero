@@ -45,7 +45,7 @@ export const privateTools: Tool[] = [
     function: {
       name: 'search_conversation',
       description:
-        'Search everything ever said here and in its documents, with the character to read a document from. Use it when the person refers to something you cannot see above.',
+        'Search everything ever said here and in its documents, with the character to read from. Use it when the person refers to something you cannot see above.',
       parameters: {
         type: 'object',
         properties: { words: { type: 'string', description: 'A few distinctive words' } },
