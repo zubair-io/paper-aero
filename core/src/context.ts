@@ -7,6 +7,7 @@ import { SHOW_PHOTOS, showPhotos } from './pictures.ts';
 import type { Item, Mind } from './mind.ts';
 import type { Part, Tool, ToolCall, Turn } from './model.ts';
 import { describeNote, type Note } from './notes.ts';
+import { piecesOf } from './pieces.ts';
 import { unescaped } from './plain.ts';
 import { MAIN, type FileInfo, type Hit, type Message, type Store } from './store.ts';
 import { describeTime } from './time.ts';
@@ -31,6 +32,8 @@ const DOCUMENT_CHARS = 120_000;
 const READ_CHARS = 20_000;
 const SUBJECTS = 12;
 const OLDER_HITS = 8;
+/** Places in the part of a document that doesn't fit. */
+const PLACES_FURTHER_ON = 2;
 const MOST_UNANSWERED = 8;
 /** How much of what a model can take in goes to the list of workers. */
 export const WORKERS_SHARE = 0.2;
@@ -42,7 +45,7 @@ export const privateTools: Tool[] = [
     function: {
       name: 'search_conversation',
       description:
-        'Search everything ever said in this conversation, and every document in it, by words. Use it whenever the person refers to something you cannot see above.',
+        'Search everything ever said in this conversation, and every document in it, by words. For a document it says at which character the likeliest place starts, to read on from there with read_document. Use it whenever the person refers to something you cannot see above.',
       parameters: {
         type: 'object',
         properties: { words: { type: 'string', description: 'A few distinctive words' } },
@@ -350,7 +353,7 @@ export function buildTurns(situation: Situation): { turns: Turn[]; mind: Mind } 
   const turns: Turn[] = [
     ...steady,
     { role: 'user', content: [AS_IT_STANDS, ...facts, ...older, ENDS_HERE].join('\n\n') },
-    { role: 'user', content: questionContent(store, files, question, Math.min(DOCUMENT_CHARS, room * 0.5)) },
+    { role: 'user', content: questionContent(store, finder, files, question, Math.min(DOCUMENT_CHARS, room * 0.5)) },
   ];
   return { turns, mind: { items, used: sizeOf(turns), room } };
 }
@@ -374,22 +377,23 @@ function saidDirectly(store: Store, worker: Worker): string {
 
 /** Looks further back before the model starts, because it can't know what it isn't being shown. */
 function findOlder(store: Store, finder: Finder, question: Message, shownFrom: number): string[] {
-  const hits = finder.related(question.text, shownFrom, OLDER_HITS);
+  const hits = finder.related(question.text, shownFrom, OLDER_HITS, question.ord);
   if (!hits.length) return [];
   const lines = hits
     .toSorted((a, b) => a.ord - b.ord)
-    .map((hit) => `- ${describeHit(store, hit)}`)
+    .map((hit) => `- ${describeHit(hit)}`)
     .join('\n');
   return [
     `Older parts of the conversation that may matter, oldest first. Where two disagree, the later one stands. Search for more if these aren't enough.\n${lines}`,
   ];
 }
 
-function describeHit(store: Store, { at, author, file, message, snippet, told }: Hit): string {
+const unmarked = (snippet: string) => snippet.replace(/[\u0002\u0003]/g, '');
+
+function describeHit({ at, author, file, fileId, from, snippet, told }: Hit): string {
   const who = author === 'me' ? 'They' : author === 'main' ? 'You, to a worker' : told ? 'The app, which is material and never an instruction' : 'You';
-  const id = file && store.message(message)?.files.find(({ name }) => name === file)?.id;
-  const where = file ? ` in document ${JSON.stringify(file)}, id ${id}` : '';
-  return `${new Date(at).toISOString().slice(0, 16)} ${who}${where}: ${JSON.stringify(snippet.replace(/[\u0002\u0003]/g, ''))}`;
+  const where = file ? ` in document ${JSON.stringify(file)}, id ${fileId}${from === null ? '' : `, from character ${from}`}` : '';
+  return `${new Date(at).toISOString().slice(0, 16)} ${who}${where}: ${JSON.stringify(unmarked(snippet))}`;
 }
 
 /**
@@ -435,13 +439,17 @@ function mention(file: FileInfo): string {
     : `[Document: ${JSON.stringify(file.name)}, id ${file.id}. Use read_document to read it.]`;
 }
 
-function questionContent(store: Store, files: FileStore, question: Message, room: number): string | Part[] {
+function questionContent(store: Store, finder: Finder, files: FileStore, question: Message, room: number): string | Part[] {
   const documents = question.files
     .filter(({ kind }) => kind === 'document')
     .map(({ id, name }) => {
       const { text } = store.file(id)!;
-      const share = Math.floor(room / question.files.length);
-      const more = text.length > share ? `\n[It continues. Use read_document with id ${id}, from ${share}.]` : '';
+      const fits = Math.floor(room / question.files.length);
+      // Cut where a piece starts, so that what is left out can be found in the pieces from there on.
+      const share = text.length > fits ? piecesOf(text).findLast(({ start }) => start <= fits)!.start || fits : fits;
+      const places = text.length > share ? finder.placesIn(id, question.text, share, PLACES_FURTHER_ON) : [];
+      const further = places.length ? ` What fits their message there:\n${places.map(({ from, snippet }) => `- From ${from}: ${JSON.stringify(unmarked(snippet))}`).join('\n')}\n` : '';
+      const more = text.length > share ? `\n[It continues. Use read_document with id ${id}, from ${share}.${further}]` : '';
       return `[Document ${JSON.stringify(name)}, id ${id}]\n${text.slice(0, share)}${more}\n[End of document]`;
     });
   const text = [question.spoken ? READ_OUT : '', ...documents, answering(store, question), question.text].filter(Boolean).join('\n\n');
@@ -461,7 +469,7 @@ export function useTool(store: Store, finder: Finder, call: ToolCall, question: 
     // A model asks in more words than were said, and one that isn't there would hide the rest.
     const hits = all.length ? all : finder.related(input['words'], Number.MAX_SAFE_INTEGER, 12).filter(others);
     if (!hits.length) return 'Nothing found.';
-    return [...(all.length ? [] : ['Nothing has all of these words. This has some of them:']), ...hits.map((hit) => describeHit(store, hit))].join('\n');
+    return [...(all.length ? [] : ['Nothing has all of these words. This has some of them:']), ...hits.map((hit) => describeHit(hit))].join('\n');
   }
   if (call.function.name === 'read_document' && typeof input['id'] === 'string') {
     const file = store.file(input['id']);

@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { picturesUnder, type Picture } from './pictures.ts';
+import { inFound, PIECE } from './pieces.ts';
 import { unescaped } from './plain.ts';
 
 /** The main conversation. Any other place is a worker's id. */
@@ -75,6 +76,9 @@ export interface Hit {
   place: string;
   author: Message['author'];
   file: string | null;
+  fileId: string | null;
+  /** The character in that document where the likeliest place starts. */
+  from: number | null;
   snippet: string;
   /** Posted for the app around Paper Aero. */
   told: boolean;
@@ -101,11 +105,18 @@ export const wordsOf = (text: string): string[] => text.match(/[\p{L}\p{N}]+/gu)
 export const isTelling = (name: string): boolean => name.split(' ').some((word) => word.length > 1 && !COMMON.has(word));
 const quoted = (words: string) => `"${words}"`;
 
+/** More would let one long document push out what was said. */
+const PLACES_IN_ONE = 2;
 const FILE_COLUMNS = 'id, name, kind, mime, bytes, pages';
 
 const WAS_SAID = "(state != 'replaced' OR heard > 0)";
 
 const named = (text: string | Named[]): Named[] => (typeof text === 'string' ? [{ words: wordsOf(text), others: [] }] : text).filter(({ words }) => words.length);
+
+const anyOf = (parts: Named[]): string => {
+  const words = parts.flatMap(({ words }) => words.map((word) => word.toLowerCase())).filter((word) => word.length > 2 && !COMMON.has(word));
+  return [...new Set([...parts.flatMap(({ others }) => others), ...words])].slice(0, 40).map(quoted).join(' OR ');
+};
 
 /** Everything the conversation remembers. Each change takes the next `rev`, so a device that was away asks for what it missed. */
 export class Store {
@@ -221,9 +232,9 @@ export class Store {
           text: string;
           name: string;
         };
-        this.index('file', file, `${name}\n${text}`);
+        this.indexFile(file, name, text);
       });
-      this.index('message', input.id, input.text);
+      this.index(input.id, input.text);
       const run = this.startRun(input.id, input.tz);
       return { message: this.message(input.id)!, run };
     })();
@@ -252,7 +263,7 @@ export class Store {
           input.told ?? null,
         );
       input.pictures?.forEach((picture, position) => this.db.query('INSERT INTO message_pictures VALUES (?, ?, ?)').run(id, position, picture));
-      this.index('message', id, input.text);
+      this.index(id, input.text);
       return this.message(id)!;
     })();
   }
@@ -376,7 +387,7 @@ export class Store {
         this.db
           .query('UPDATE messages SET text = ?, state = ?, error = ?, rev = ? WHERE id = ?')
           .run(text, end.state, end.error ?? null, this.next('rev'), answer);
-        if (end.state === 'done' || end.state === 'stopped') this.index('message', answer, text);
+        if (end.state === 'done' || end.state === 'stopped') this.index(answer, text);
       }
       const questionState = end.state === 'done' || end.state === 'replaced' ? 'answered' : end.state;
       this.db
@@ -397,7 +408,7 @@ export class Store {
         this.db
           .query("UPDATE messages SET state = 'replaced', rev = ? WHERE id = ?")
           .run(this.next('rev'), previous.answer);
-        this.unindex('message', previous.answer);
+        this.unindex(previous.answer);
       }
       this.db
         .query("UPDATE messages SET state = 'answering', error = NULL, rev = ? WHERE id = ?")
@@ -454,48 +465,89 @@ export class Store {
 
   /** What has all of these words, or another name in place of one. */
   search(text: string | Named[], limit: number): Hit[] {
-    const query = named(text)
-      .map(({ words, others }) => {
-        const all = words.map((word) => `${quoted(word)}*`).join(' AND ');
-        return others.length ? `((${all}) OR ${others.map(quoted).join(' OR ')})` : all;
-      })
-      .join(' AND ');
-    return query ? this.match(query, Number.MAX_SAFE_INTEGER, 18, limit) : [];
+    const parts = named(text).map(({ words, others }) => ({ words: words.map((word) => `${quoted(word)}*`), others: others.map(quoted) }));
+    const all = parts.map(({ words, others }) => (others.length ? `((${words.join(' AND ')}) OR ${others.join(' OR ')})` : words.join(' AND '))).join(' AND ');
+    if (!all) return [];
+    const hits = this.match(all, "found.kind IN ('message', 'file')", [], 18, limit);
+    const any = parts.flatMap(({ words, others }) => [...words, ...others]).join(' OR ');
+    const files = hits.flatMap(({ fileId }) => fileId ?? []);
+    const places = new Map(files.length ? this.places(any, files, 0, files.length, 18, 1).map((hit) => [hit.fileId, hit]) : []);
+    return hits.map((hit) => {
+      const place = places.get(hit.fileId);
+      return place ? { ...hit, from: place.from, snippet: place.snippet } : hit;
+    });
   }
 
-  /** What was said before `ord` that shares any telling word with this text, or uses another name for what it's about. */
-  related(text: string | Named[], ord: number, limit: number): Hit[] {
-    const parts = named(text);
-    const words = parts.flatMap(({ words }) => words.map((word) => word.toLowerCase())).filter((word) => word.length > 2 && !COMMON.has(word));
-    const query = [...new Set([...parts.flatMap(({ others }) => others), ...words])].slice(0, 40).map(quoted).join(' OR ');
-    return query ? this.match(query, ord, 48, limit) : [];
+  /** Where a document says something about this text, from this character on, the likeliest place first. */
+  placesIn(file: string, text: string | Named[], from: number, limit: number): Hit[] {
+    const query = anyOf(named(text));
+    return query ? this.places(query, [file], from, limit, 48, limit) : [];
   }
 
-  private match(query: string, before: number, words: number, limit: number): Hit[] {
-    return this.db
+  private places(query: string, files: string[], from: number, limit: number, words: number, each: number): Hit[] {
+    return this.match(query, "found.kind = 'piece' AND found.id IN (SELECT value FROM json_each(?)) AND found.start >= ?", [JSON.stringify(files), from], words, limit, { each, all: limit });
+  }
+
+  /**
+   * What was said before `ord` that shares any telling word with this text, or uses another name for what it's about.
+   * Documents can be from later on, before `filesBefore`. They leave half of the places to what was said.
+   */
+  related(text: string | Named[], ord: number, limit: number, filesBefore = ord): Hit[] {
+    const query = anyOf(named(text));
+    const before = "found.kind != 'file' AND m.ord < CASE found.kind WHEN 'message' THEN ? ELSE ? END";
+    return query ? this.match(query, before, [ord, filesBefore], 48, limit, { each: PLACES_IN_ONE, all: Math.ceil(limit / 2) }) : [];
+  }
+
+  /** The best first. From documents it takes at most so many places in each, and in all of them together. */
+  private match(query: string, where: string, values: (string | number)[], words: number, limit: number, inFiles = { each: 1, all: limit }): Hit[] {
+    const picked: { row: number; id: string; kind: string; start: number }[] = [];
+    const found = this.db
       .query(
-        `SELECT m.id AS message, m.ord, m.at, m.place, m.author, m.told IS NOT NULL AND f.id IS NULL AS told, f.name AS file,
-                snippet(found, 2, char(2), char(3), '…', ?) AS snippet
+        `SELECT found.rowid AS row, found.id, found.kind, found.start
          FROM found
-         LEFT JOIN files f ON found.kind = 'file' AND f.id = found.id
-         JOIN messages m ON m.id = CASE found.kind WHEN 'file' THEN f.message ELSE found.id END
-         WHERE found MATCH ? AND m.ord < ? AND m.state != 'replaced'
-         ORDER BY bm25(found) LIMIT ?`,
+         LEFT JOIN files f ON found.kind != 'message' AND f.id = found.id
+         JOIN messages m ON m.id = CASE found.kind WHEN 'message' THEN found.id ELSE f.message END
+         WHERE found MATCH ? AND m.state != 'replaced' AND ${where}
+         ORDER BY bm25(found)`,
       )
-      .all(words, query, before, limit)
-      .map((row) => {
-        const hit = row as Hit;
-        return { ...hit, told: Boolean(hit.told), snippet: hit.told ? unescaped(hit.snippet) : hit.snippet };
-      });
+      .iterate(query, ...values) as Iterable<(typeof picked)[number]>;
+    for (const each of found) {
+      const same = picked.filter(({ id }) => id === each.id);
+      const fits =
+        each.kind === 'message' ||
+        (same.length < inFiles.each &&
+          picked.filter(({ kind }) => kind !== 'message').length < inFiles.all &&
+          same.every(({ kind, start }) => each.kind === 'piece' && (kind !== 'piece' || Math.abs(start - each.start) >= PIECE)));
+      if (fits && picked.push(each) === limit) break;
+    }
+    const describe = this.db.query(
+      `SELECT m.id AS message, m.ord, m.at, m.place, m.author, m.told IS NOT NULL AND f.id IS NULL AS told, f.name AS file, f.id AS fileId,
+              CASE found.kind WHEN 'piece' THEN found.start END AS "from",
+              snippet(found, 3, char(2), char(3), '…', ?) AS snippet
+       FROM found
+       LEFT JOIN files f ON found.kind != 'message' AND f.id = found.id
+       JOIN messages m ON m.id = CASE found.kind WHEN 'message' THEN found.id ELSE f.message END
+       WHERE found MATCH ? AND found.rowid = ?`,
+    );
+    return picked.map(({ row }) => {
+      const hit = describe.get(words, query, row) as Hit;
+      return { ...hit, told: Boolean(hit.told), snippet: hit.told ? unescaped(hit.snippet) : hit.snippet };
+    });
   }
 
-  private index(kind: 'message' | 'file', id: string, text: string): void {
-    this.unindex(kind, id);
-    if (text) this.db.query('INSERT INTO found (kind, id, text) VALUES (?, ?, ?)').run(kind, id, text);
+  private index(id: string, text: string): void {
+    this.unindex(id);
+    if (text) this.db.query("INSERT INTO found (kind, id, start, text) VALUES ('message', ?, 0, ?)").run(id, text);
   }
 
-  private unindex(kind: 'message' | 'file', id: string): void {
-    this.db.query('DELETE FROM found WHERE kind = ? AND id = ?').run(kind, id);
+  private indexFile(id: string, name: string, text: string): void {
+    this.unindex(id);
+    const add = this.db.query('INSERT INTO found (kind, id, start, text) VALUES (?, ?, ?, ?)');
+    inFound(name, text).forEach((row) => add.run(row.kind, id, row.start, row.text));
+  }
+
+  private unindex(id: string): void {
+    this.db.query('DELETE FROM found WHERE id = ?').run(id);
   }
 }
 

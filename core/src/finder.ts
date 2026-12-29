@@ -13,8 +13,13 @@ export class Finder {
     return this.store.search(this.notes.naming(words), limit);
   }
 
-  /** What was said before `ord` that shares any telling word with this text, or uses another name for what it's about. */
-  related(text: string, ord: number, limit: number): Hit[] {
-    return this.store.related(this.notes.naming(text), ord, limit);
+  /** What was said before `ord` that shares any telling word with this text, or uses another name for what it's about. Documents can be from later on, before `filesBefore`. */
+  related(text: string, ord: number, limit: number, filesBefore = ord): Hit[] {
+    return this.store.related(this.notes.naming(text), ord, limit, filesBefore);
+  }
+
+  /** Where a document says something about this text, from a character on. */
+  placesIn(file: string, text: string, from: number, limit: number): Hit[] {
+    return this.store.placesIn(file, this.notes.naming(text), from, limit);
   }
 }
