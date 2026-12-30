@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import type { Computer, DataSource } from '../src/connected.ts';
 import type { Device } from '../src/handler.ts';
@@ -44,7 +45,7 @@ describe('what is connected', () => {
   test('without projects, it shows this computer and why nothing can be changed on it', async () => {
     const { all, ask, home } = open();
     expect(await all()).toMatchObject({ mayAdd: true, computers: [{ id: 'home', name: 'Study', isHome: true, on: true, works: false, why: 'Projects aren’t switched on here.' }], projects: [], data: [] });
-    expect(await (await ask('GET', '/projects/found')).json()).toEqual({ within: false, found: [] });
+    expect(await (await ask('GET', '/projects/found')).json()).toEqual({ within: false, picked: false, found: [] });
     expect((await ask('POST', '/projects', { folder: repository(join(folder(), 'a')) })).status).toBe(422);
     home.close();
   });
@@ -56,7 +57,7 @@ describe('what is connected', () => {
     const { all, ask, home } = open({ within: [within] });
     const updates: string[] = [];
     home.listen(({ type }) => updates.push(type));
-    expect(await (await ask('GET', '/projects/found')).json()).toEqual({ within: true, found: [{ folder: calculator, name: 'calculator' }] });
+    expect(await (await ask('GET', '/projects/found')).json()).toEqual({ within: true, picked: false, found: [{ folder: calculator, name: 'calculator' }] });
     expect((await ask('POST', '/projects', { folder: calculator })).status).toBe(200);
     const text = JSON.stringify(await all());
     expect(text).not.toContain('fake-token');
@@ -68,6 +69,33 @@ describe('what is connected', () => {
     expect((await all()).projects).toEqual([]);
     expect(home.projects.capabilities()).toEqual([]);
     expect(updates).toEqual(['connected', 'connected']);
+    home.close();
+  });
+
+  test('where folders are picked in the app, any of them can be added there, and none from a page', async () => {
+    const at = folder();
+    const engine = repository(join(realpathSync(folder()), 'engine'));
+    const app = { ...owner, mayPick: true };
+    const { all, ask, home } = open({ anywhere: true }, at);
+    expect(await (await ask('GET', '/projects/found')).json()).toEqual({ within: false, picked: true, found: [] });
+    for (const path of ['/projects/look', '/projects']) {
+      const refused = await ask('POST', path, { folder: engine });
+      expect(refused.status).toBe(422);
+      expect(await refused.text()).not.toContain('PROJECTS_IN');
+    }
+    for (const wrong of ['/', '', 'nowhere', homedir(), at]) expect((await ask('POST', '/projects', { folder: wrong }, app)).status).toBe(422);
+    expect((await ask('POST', '/projects/look', { folder: engine }, app)).status).toBe(200);
+    expect((await ask('POST', '/projects', { folder: engine }, app)).status).toBe(200);
+    home.close();
+    // It's still there the next time.
+    const again = open({ anywhere: true }, at);
+    expect((await again.all()).projects).toMatchObject([{ name: 'engine', places: [{ computer: 'home', folder: engine, works: canShut() }] }]);
+    again.home.close();
+  });
+
+  test('picking on a device gives nothing where only named folders may be used', async () => {
+    const { ask, home } = open({ within: [realpathSync(folder())] });
+    expect((await ask('POST', '/projects', { folder: repository(join(folder(), 'engine')) }, { ...owner, mayPick: true })).status).toBe(422);
     home.close();
   });
 

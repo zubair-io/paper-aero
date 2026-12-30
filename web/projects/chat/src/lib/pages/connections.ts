@@ -43,7 +43,9 @@ export class ConnectionsPage {
   protected readonly problem = signal<string | null>(null);
   protected readonly search = signal('');
   /** Null until someone looks for projects to add. */
-  protected readonly toAdd = signal<{ within: boolean; found: FoundProject[] } | null>(null);
+  protected readonly toAdd = signal<{ within: boolean; picked?: boolean; found: FoundProject[] } | null>(
+    null,
+  );
   /** By project, as soon as it's known. */
   protected readonly checks = signal<Record<string, ProjectCheck>>({});
   /** The projects whose check is on its way, and whether something changed since it was asked for. */
@@ -86,7 +88,11 @@ export class ConnectionsPage {
     this.busy.set(true);
     try {
       const url = this.places.api('/projects/found');
-      this.toAdd.set(await firstValueFrom(this.http.get<{ within: boolean; found: FoundProject[] }>(url)));
+      this.toAdd.set(
+        await firstValueFrom(
+          this.http.get<{ within: boolean; picked?: boolean; found: FoundProject[] }>(url),
+        ),
+      );
       this.problem.set(null);
     } catch (error) {
       this.problem.set(reason(error, 'I couldn’t look for projects. Try once more.'));

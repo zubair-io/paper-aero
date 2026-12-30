@@ -67,6 +67,20 @@ test('only the app with its key gets in, and a browser it opened', async () => {
   expect((await fetch(link, { redirect: 'manual' })).headers.get('set-cookie')).toBeNull();
 });
 
+test('the app can add a project from any folder, and a browser it opened can’t', async () => {
+  const { at, call } = await startIn(newFolder());
+  const project = newFolder();
+  writeFileSync(join(project, 'notes.txt'), 'Hello');
+  const body = JSON.stringify({ folder: project });
+  const { link } = (await (await call('/api/browser', { method: 'POST' })).json()) as { link: string };
+  const cookie = (await fetch(link, { redirect: 'manual' })).headers.get('set-cookie')!.split(';')[0]!;
+  expect((await fetch(`${at}/api/projects`, { method: 'POST', headers: { cookie, origin: at }, body })).status).toBe(422);
+  expect((await call('/api/projects/look', { method: 'POST', body })).status).toBe(200);
+  const added = await call('/api/projects', { method: 'POST', body });
+  expect(added.status).toBe(200);
+  expect(((await added.json()) as { projects: unknown[] }).projects).toHaveLength(1);
+});
+
 test('it ends with the app, and comes back at the same address', async () => {
   const folder = newFolder();
   const first = await startIn(folder);
