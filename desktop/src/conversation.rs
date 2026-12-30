@@ -3,6 +3,7 @@ use crate::home::{
     Author, Client, Draft, Earlier, MAIN, Message, MessageState, Opened, Picture, Tells, Update,
     Worker, WorkerState,
 };
+use crate::turns::Turn;
 use crate::when::describe_time;
 use gpui::{Context, Task};
 use std::collections::{HashMap, HashSet};
@@ -416,7 +417,12 @@ impl Conversation {
                     && kind == Kind::Says
                     && (is_new || after_line || previous.is_none_or(|m| m.author == Author::Me)),
                 work: match kind {
-                    Kind::Says => self.work_for(message, told, &listed, &spoke, &ended),
+                    // What waits for you has a place of its own.
+                    Kind::Says => self
+                        .work_for(message, told, &listed, &spoke, &ended)
+                        .into_iter()
+                        .filter(|worker| Turn::of(worker).is_none())
+                        .collect(),
                     _ => Vec::new(),
                 },
                 waits: self.waits(message, &spoke),
@@ -951,6 +957,27 @@ mod tests {
                 None
             ]
         );
+    }
+
+    #[test]
+    fn what_waits_for_you_is_no_door_too() {
+        let doors = |state| {
+            let answer = Message {
+                reply_to: Some("time it".into()),
+                ..told("On it.", 2, 1, None, None)
+            };
+            let timing = Worker {
+                state,
+                question: "time it".into(),
+                ..worker("w", "")
+            };
+            let asked = message("time it", 1, Author::Me, "time it");
+            opened(vec![asked, answer], vec![timing]).lines()[1]
+                .work
+                .len()
+        };
+        assert_eq!(doors(WorkerState::Working), 1);
+        assert_eq!(doors(WorkerState::NeedsYou), 0);
     }
 
     #[test]

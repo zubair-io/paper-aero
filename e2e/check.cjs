@@ -442,16 +442,17 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await until('dinner is answered', async () => (await dinners.count()) > before);
     await quiet(mac);
     await say(mac, 'Where are we?');
-    const row = mac.locator('aero-fork li').filter({ hasText: 'Speed test' });
-    await row.getByText('Waiting for your answer').waitFor();
-    assert.equal(await mac.locator('aero-fork').filter({ hasText: 'Speed test' }).count(), 1);
+    await quiet(mac);
+    // It waits in its own place, and only there.
+    assert.equal(await beside(mac).getByRole('group', { name: 'Answer Speed test' }).count(), 1);
+    assert.equal(await mac.locator('aero-fork').filter({ hasText: 'Speed test' }).count(), 0);
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-13-where-are-we.png') });
     await phone.goto(origin);
-    await phone.locator('aero-fork').filter({ hasText: 'Speed test' }).waitFor();
+    await phone.locator('aero-dock').getByRole('group', { name: 'Answer Speed test' }).waitFor();
     await phone.waitForTimeout(300);
     await phone.screenshot({ path: join(shots, 'phone-13-where-are-we.png') });
-    await row.getByRole('link').click();
+    await beside(mac).getByRole('link', { name: 'See the work' }).click();
     await mac.getByRole('textbox', { name: 'Message Speed test' }).waitFor();
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-14-asking-worker.png') });

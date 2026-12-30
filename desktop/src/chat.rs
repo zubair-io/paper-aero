@@ -16,8 +16,8 @@ use futures::StreamExt;
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, Context, Entity, EventEmitter, Focusable, FollowMode,
     FontWeight, IntoElement, KeyBinding, ListAlignment, ListState, ParentElement, Pixels, Render,
-    Role, SharedString, Styled, Subscription, Window, actions, canvas, div, list, prelude::*, px,
-    text,
+    Role, SharedString, Styled, Subscription, Window, actions, canvas, div, linear_color_stop,
+    linear_gradient, list, prelude::*, px, text,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -1045,6 +1045,20 @@ impl Chat {
                     cx.processor(move |chat, index, _, cx| chat.render_line(index, cx)),
                 )
                 .size_full(),
+            )
+            .child(
+                // What scrolls away goes softly under the top.
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(px(20.0))
+                    .bg(linear_gradient(
+                        180.0,
+                        linear_color_stop(self.theme.base, 0.0),
+                        linear_color_stop(self.theme.base.opacity(0.0), 1.0),
+                    )),
             )
             .when(!self.at_end() && !beside, |talk| {
                 talk.child(self.render_latest(cx))

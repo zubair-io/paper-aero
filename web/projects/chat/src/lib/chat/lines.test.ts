@@ -31,8 +31,11 @@ function talk() {
   return {
     me: (id: string, minute: number, more?: Partial<Message>) => add('me', id, minute, more),
     it: (id: string, minute: number, more?: Partial<Message>) => add('chat', id, minute, more),
-    worker: (id: string, question: string, state: Worker['state'], more: Partial<Worker> = {}) =>
-      workers.push({ id, question, state, approval: null, review: null, replies: [], ...more } as Worker),
+    worker: (id: string, question: string, state: Worker['state'], more: Partial<Worker> = {}): Worker => {
+      const made = { id, question, state, approval: null, review: null, replies: [], ...more } as Worker;
+      workers.push(made);
+      return made;
+    },
     lines: () => toLines(messages, [], workers, new Date(NOON + 600 * MINUTE)),
   };
 }
@@ -120,11 +123,14 @@ describe('what a line is', () => {
 describe('work', () => {
   test('is a door under the answer that started it, until its result is there', () => {
     const { me, it, worker, lines } = talk();
-    worker('w', 'time it', 'needs_you');
+    const timing = worker('w', 'time it', 'needs_you');
     me('time it', 0);
     it('On it.', 1, { replyTo: 'time it' });
     it('Tonight?', 2, { worker: 'w', tells: 'asks' });
     const doors = () => lines().map(({ work }) => work.length);
+    // While it waits for you it has a place of its own.
+    expect(doors()).toEqual([0, 0, 0]);
+    timing.state = 'working';
     expect(doors()).toEqual([0, 1, 0]);
     it('It takes 80 ms.', 3, { worker: 'w' });
     expect(doors()).toEqual([0, 0, 0, 1]);

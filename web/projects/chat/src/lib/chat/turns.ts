@@ -15,6 +15,8 @@ export interface Turn {
 
 const LONGEST_NOTE = 220;
 
+export const waitsForYou = (worker: Worker): boolean => worker.state === 'needs_you' || isToReview(worker);
+
 /** All that waits for you. What work waits for comes first, and what is finished last. */
 export function toTurns(workers: Worker[], unanswered: Unanswered[]): Turn[] {
   const asked = unanswered.map((each): Turn => ({

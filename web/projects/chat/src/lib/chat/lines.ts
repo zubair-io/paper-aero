@@ -1,3 +1,4 @@
+import { waitsForYou } from './turns';
 import { groupBy } from '../core/group';
 import type { NotSent } from '../core/conversation';
 import type { FileInfo, Message, Worker } from '../core/types';
@@ -106,7 +107,8 @@ export function toLines(messages: Message[], unsent: NotSent[], workers: Worker[
         kind === 'says' &&
         (isNew || !previous || previous.author === 'me' || kindOf(previous) !== 'says'),
       about: message.replyTo && previous?.id !== message.replyTo ? (byId.get(message.replyTo) ?? null) : null,
-      work: kind === 'says' ? workHere(message) : [],
+      // What waits for you has a place of its own.
+      work: kind === 'says' ? workHere(message).filter((worker) => !waitsForYou(worker)) : [],
       waits: waits(message),
       problem,
     };
