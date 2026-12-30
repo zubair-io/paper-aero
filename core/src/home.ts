@@ -136,9 +136,9 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
     seen?.(places);
   });
   /** The same, and lets them know when something came by itself. */
-  const telling = (why: (message: Message) => Why) => (update: Update) => {
+  const telling = (why: (message: Message) => Why) => (update: Update, brief?: string) => {
     announce(update);
-    if (update.type === 'message' && update.news) notices.about(update.message, why(update.message));
+    if (update.type === 'message' && update.news) notices.about(update.message, why(update.message), brief);
   };
   const desk = new Desk(store, connect, Date.now, lock);
   if (connections) desk.keepInStep(connections);
@@ -170,7 +170,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
   const laters: Laters = new Laters(store.db, (later, late) => chat.happen(later, late), runner);
   const chat: Chat = new Chat(store, files, desk, notes, finder, workers, laters, pictures, able, telling(() => 'set'), retryAfter, () => [control?.notYet(), projects.notYet()].filter(Boolean).join('\n\n'), () => projects.whyNone());
   const announceNews = telling(() => 'news');
-  const news = new News(store, desk, notes, notices, (message) => announceNews({ type: 'message', message, news: true }), newsOptions);
+  const news = new News(store, desk, notes, notices, (message, brief) => announceNews({ type: 'message', message, news: true }, brief), newsOptions);
   const told = new Tell(store, notices, (message) => announce({ type: 'message', message, news: true }));
   const voiceModels = new VoiceModels(folder, download, download ? 0 : 1);
   const handler = createHandler({ store, chat, files, desk, notes, finder, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins: makers !== null, voiceModels, confirm, notices, news, pictures, able, control, announce, listen });
