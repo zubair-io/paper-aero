@@ -7,11 +7,11 @@ p {
 }
 .yours {
   width: fit-content;
-  max-width: min(78%, 560px);
+  max-width: min(82%, 520px);
   margin-inline-start: auto;
-  padding: 12px 16px;
-  background: var(--yours);
-  border-radius: 10px;
+  padding: 12px 17px;
+  background: var(--mine);
+  border-radius: 18px 18px 4px;
 }
 .live {
   color: var(--transit-ink-2);
@@ -23,12 +23,17 @@ p {
     height: 1.1em;
     margin-inline-start: 4px;
     vertical-align: -0.18em;
-    background: var(--accent-fill);
+    background: var(--transit-ink-1);
     animation: blink 1s steps(2, jump-none) infinite;
   }
 }
 .told {
+  width: fit-content;
+  max-width: min(94%, 640px);
   margin-top: 22px;
+  padding: 12px 17px;
+  background: var(--says);
+  border-radius: 4px 18px 18px;
 }
 @keyframes blink {
   to {

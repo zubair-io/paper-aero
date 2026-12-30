@@ -1,8 +1,9 @@
 //! The main conversation as this app holds it, kept in step with the home's updates.
 use crate::home::{
-    Author, Client, Draft, Earlier, MAIN, Message, MessageState, Opened, Picture, Update, Worker,
-    WorkerState,
+    Author, Client, Draft, Earlier, MAIN, Message, MessageState, Opened, Picture, Tells, Update,
+    Worker, WorkerState,
 };
+use crate::when::describe_time;
 use gpui::{Context, Task};
 use std::collections::{HashMap, HashSet};
 
@@ -40,15 +41,53 @@ pub enum Taken {
     Behind(i64),
 }
 
-/// One row of the conversation as it is shown.
+/// Something you were asked or told, or a thing to read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Says,
+    Asks,
+    Informs,
+}
+
+/// Drawn above a line where another subject begins, where something came by itself, or when time
+/// has passed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rule {
+    pub name: Option<String>,
+    pub time: String,
+}
+
+/// What waits for you because of a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waits {
+    Answer,
+    Yes,
+    Review,
+}
+
+/// One row of the conversation as it is shown. Same rules as the web app's `toLines`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub message: Message,
-    /// The newest answer, whose first short sentence is set large.
-    pub newest: bool,
-    /// Work this answer started, or this message is about. Each piece shows once, at the last
-    /// thing it said.
+    pub rule: Option<Rule>,
+    pub kind: Kind,
+    /// Whether Paper Aero's name goes above it. Not on a second thing said in a row.
+    pub named: bool,
+    /// Work this answer started, or this message is about. Each piece shows once.
     pub work: Vec<Worker>,
+    pub waits: Option<Waits>,
+    /// Room above it.
+    pub above: f32,
+}
+
+const QUIET_MS: i64 = 2 * 3_600_000;
+
+fn kind_of(message: &Message) -> Kind {
+    match message.tells {
+        None => Kind::Says,
+        Some(Tells::Asks) => Kind::Asks,
+        Some(_) => Kind::Informs,
+    }
 }
 
 impl Conversation {
@@ -299,6 +338,12 @@ impl Conversation {
             .iter()
             .filter_map(|m| m.worker.as_deref().map(|w| (w, m.id.as_str())))
             .collect();
+        // Work whose result is in the conversation. Until then it's under the answer that started it.
+        let ended: HashSet<&str> = shown
+            .iter()
+            .filter(|m| kind_of(m) == Kind::Says)
+            .filter_map(|m| m.worker.as_deref())
+            .collect();
         // The last answer to "where are we?" lists every piece of work still going.
         let told = shown
             .iter()
@@ -327,19 +372,84 @@ impl Conversation {
             })
             .map(|w| w.id.as_str())
             .collect();
-        let newest = shown
+        let subjects: HashMap<&str, &str> = shown
             .iter()
-            .rev()
-            .find(|m| m.author == Author::Chat)
-            .map(|m| m.id.as_str());
-        shown
-            .iter()
-            .map(|message| Line {
-                message: (*message).clone(),
-                newest: Some(message.id.as_str()) == newest,
-                work: self.work_for(message, told, &listed, &spoke),
-            })
-            .collect()
+            .filter_map(|m| Some((m.reply_to.as_deref()?, m.subject.as_deref()?)))
+            .collect();
+        let mut subject: Option<&str> = None;
+        let mut asked: Option<&str> = None;
+        let mut alone = false;
+        let mut previous: Option<&Message> = None;
+        let mut lines = Vec::with_capacity(shown.len());
+        for message in shown.iter().copied() {
+            let mine = message.author == Author::Me;
+            let about = if mine {
+                Some(message.id.as_str())
+            } else {
+                message.reply_to.as_deref()
+            };
+            let own = about.and_then(|question| subjects.get(question).copied());
+            if mine {
+                asked = Some(&message.id);
+            }
+            // What came of the thing you asked last goes on with it.
+            let started = message.worker.as_deref().and_then(|id| self.worker(id));
+            let is_alone = !mine
+                && message.reply_to.is_none()
+                && started.is_none_or(|w| Some(w.question.as_str()) != asked);
+            let is_new = previous.is_none_or(|before| message.at - before.at > QUIET_MS)
+                || is_alone != alone
+                || (mine && own.is_some() && own != subject);
+            subject = own.or(subject);
+            alone = is_alone;
+            let kind = kind_of(message);
+            let name = if is_alone { Some("Meanwhile") } else { subject };
+            let after_line = previous.is_some_and(|before| kind_of(before) != Kind::Says);
+            lines.push(Line {
+                message: message.clone(),
+                rule: is_new.then(|| Rule {
+                    name: name.map(str::to_string),
+                    time: describe_time(message.at),
+                }),
+                kind,
+                named: !mine
+                    && kind == Kind::Says
+                    && (is_new || after_line || previous.is_none_or(|m| m.author == Author::Me)),
+                work: match kind {
+                    Kind::Says => self.work_for(message, told, &listed, &spoke, &ended),
+                    _ => Vec::new(),
+                },
+                waits: self.waits(message, &spoke),
+                above: match (previous, kind) {
+                    (None, _) => 0.0,
+                    _ if is_new => 48.0,
+                    _ if mine => 40.0,
+                    (_, Kind::Says) => 26.0,
+                    _ if after_line => 0.0,
+                    _ => 12.0,
+                },
+            });
+            previous = Some(message);
+        }
+        lines
+    }
+
+    /// Only the last thing a worker said points at what it waits for.
+    fn waits(&self, message: &Message, spoke: &HashMap<&str, &str>) -> Option<Waits> {
+        let worker = self.worker(message.worker.as_deref()?)?;
+        if spoke.get(worker.id.as_str()) != Some(&message.id.as_str()) {
+            return None;
+        }
+        match worker.state {
+            WorkerState::NeedsYou if worker.approval.is_some() => Some(Waits::Yes),
+            WorkerState::NeedsYou => Some(Waits::Answer),
+            WorkerState::Done if worker.review.is_some() => Some(Waits::Review),
+            _ => None,
+        }
+    }
+
+    pub fn workers(&self) -> &[Worker] {
+        &self.workers
     }
 
     fn shown(&self, place: &str) -> Vec<&Message> {
@@ -356,25 +466,27 @@ impl Conversation {
             return Vec::new();
         }
         let shown = self.shown(worker);
-        let newest = shown.iter().rposition(|m| m.author == Author::Chat);
         shown
-            .iter()
-            .enumerate()
-            .skip(1)
-            .map(|(index, message)| Line {
-                message: (*message).clone(),
-                newest: Some(index) == newest,
+            .windows(2)
+            .map(|pair| (pair[0], pair[1]))
+            .filter(|(_, message)| kind_of(message) == Kind::Says)
+            .map(|(previous, message)| Line {
+                message: message.clone(),
+                rule: None,
+                kind: Kind::Says,
+                named: message.author == Author::Chat && previous.author != Author::Chat,
                 work: Vec::new(),
+                waits: None,
+                above: 0.0,
             })
             .collect()
     }
 
-    /// Work still going that no line of the conversation shows.
-    pub fn busy(&self) -> Vec<Worker> {
+    /// Work going on that doesn't need you.
+    pub fn working(&self) -> Vec<&Worker> {
         self.workers
             .iter()
-            .filter(|w| is_live(w))
-            .cloned()
+            .filter(|w| is_live(w) && w.state != WorkerState::NeedsYou)
             .collect()
     }
 
@@ -384,6 +496,7 @@ impl Conversation {
         told: Option<&Message>,
         listed: &HashSet<&str>,
         spoke: &HashMap<&str, &str>,
+        ended: &HashSet<&str>,
     ) -> Vec<Worker> {
         let pick = |keep: &dyn Fn(&Worker) -> bool| -> Vec<Worker> {
             self.workers.iter().filter(|w| keep(w)).cloned().collect()
@@ -397,7 +510,7 @@ impl Conversation {
                 rest(w) && &w.id == worker && spoke.get(w.id.as_str()) == Some(&message.id.as_str())
             }),
             (None, Some(question), Author::Chat) => {
-                pick(&|w| rest(w) && &w.question == question && !spoke.contains_key(w.id.as_str()))
+                pick(&|w| rest(w) && &w.question == question && !ended.contains(w.id.as_str()))
             }
             _ => Vec::new(),
         }
@@ -479,92 +592,6 @@ fn utf16_prefix(text: &str, units: usize) -> &str {
         counted += character.len_utf16();
     }
     text
-}
-
-const LONGEST_LEAD: usize = 130;
-/// An answer this short is large as a whole.
-const SHORT: usize = 110;
-
-/// The start of the newest answer is set large, so that is what you see first. Same rule as the web
-/// app's `splitLead`.
-pub fn split_lead(text: &str, finished: bool) -> (&str, &str) {
-    let none = ("", text);
-    let starts_block = ["#", "- ", "* ", "+ ", "```", "|", ">"]
-        .iter()
-        .any(|start| text.starts_with(start))
-        || starts_numbered(text);
-    if starts_block {
-        return none;
-    }
-    let paragraph = text.split('\n').next().unwrap_or("");
-    let ended = first_sentence(paragraph);
-    if ended.is_none() && !finished && paragraph == text {
-        return none;
-    }
-    let whole =
-        (finished && text == paragraph && text.encode_utf16().count() <= SHORT).then_some(text);
-    let sentence = whole.or(ended).unwrap_or(paragraph);
-    if sentence.encode_utf16().count() > LONGEST_LEAD || merely_polite(sentence) {
-        return none;
-    }
-    let marks = sentence.matches("**").count() + sentence.matches('`').count();
-    if marks % 2 == 1 {
-        return none;
-    }
-    (sentence, text[sentence.len()..].trim_start())
-}
-
-fn starts_numbered(text: &str) -> bool {
-    let digits = text.chars().take_while(char::is_ascii_digit).count();
-    digits > 0
-        && matches!(text[digits..].chars().next(), Some('.' | ')'))
-        && text[digits + 1..].starts_with(' ')
-}
-
-/// `^.{12,}?[.!?](?=\s|$)`: the shortest start of at least 13 characters ending a sentence.
-fn first_sentence(paragraph: &str) -> Option<&str> {
-    let characters: Vec<(usize, char)> = paragraph.char_indices().collect();
-    characters
-        .iter()
-        .enumerate()
-        .skip(12)
-        .find(|(position, (_, character))| {
-            matches!(character, '.' | '!' | '?')
-                && characters
-                    .get(position + 1)
-                    .is_none_or(|(_, next)| next.is_whitespace())
-        })
-        .map(|(_, (index, character))| &paragraph[..index + character.len_utf8()])
-}
-
-fn merely_polite(sentence: &str) -> bool {
-    const POLITE: [&str; 13] = [
-        "got it",
-        "done",
-        "ok",
-        "okay",
-        "sure",
-        "noted",
-        "understood",
-        "will do",
-        "thanks",
-        "sounds good",
-        "a worker",
-        "i will",
-        "i have",
-    ];
-    let lower = sentence.to_lowercase().replace('’', "'");
-    let whole_word = |start: &str| {
-        lower.starts_with(start)
-            && lower[start.len()..]
-                .chars()
-                .next()
-                .is_none_or(|next| !next.is_alphanumeric() && next != '_')
-    };
-    POLITE.iter().any(|start| whole_word(start))
-        || ["i'll", "i've", "i passed"]
-            .iter()
-            .any(|start| whole_word(start))
 }
 
 /// What a worker is doing, in a few words. Same wording as the web app's `describeState`.
@@ -652,7 +679,7 @@ pub fn detail_lines(detail: &str) -> Vec<(DetailKind, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::home::Part;
+    use crate::home::{Part, Review};
 
     fn message(id: &str, ord: i64, author: Author, text: &str) -> Message {
         Message {
@@ -668,6 +695,9 @@ mod tests {
             subject: None,
             error: None,
             worker: None,
+            tells: None,
+            settled: None,
+            because: None,
             files: Vec::new(),
             pictures: Vec::new(),
         }
@@ -685,6 +715,7 @@ mod tests {
             asks: None,
             replies: Vec::new(),
             approval: None,
+            review: None,
             summary: None,
             error: None,
             model_name: None,
@@ -802,7 +833,7 @@ mod tests {
         let talk = conversation.talk("w");
         let texts: Vec<&str> = talk.iter().map(|l| l.message.text.as_str()).collect();
         assert_eq!(texts, ["Is it quick?", "It is, very."]);
-        assert!(talk[1].newest && !talk[0].newest);
+        assert!(talk[1].named && !talk[0].named);
         assert_eq!(conversation.lines().len(), 1);
     }
 
@@ -851,7 +882,6 @@ mod tests {
         answer.reply_to = Some("q".into());
         let mut conversation = opened(vec![question, answer], vec![worker("w", "q")]);
         assert_eq!(conversation.lines()[1].work.len(), 1);
-        assert!(conversation.lines()[1].newest);
 
         let mut report = message("r", 3, Author::Chat, "Portraits are fixed.");
         report.worker = Some("w".into());
@@ -859,22 +889,105 @@ mod tests {
         let lines = conversation.lines();
         assert!(lines[1].work.is_empty());
         assert_eq!(lines[2].work.len(), 1);
-        assert!(lines[2].newest && !lines[1].newest);
+    }
+
+    /// Something Paper Aero said by itself or a worker did, `minute` after the start.
+    fn told(
+        id: &str,
+        ord: i64,
+        minute: i64,
+        worker: Option<&str>,
+        tells: Option<Tells>,
+    ) -> Message {
+        Message {
+            at: minute * 60_000,
+            worker: worker.map(str::to_string),
+            tells,
+            ..message(id, ord, Author::Chat, id)
+        }
     }
 
     #[test]
-    fn the_lead_is_a_short_first_sentence() {
-        assert_eq!(
-            split_lead("The window is nearly done.\n\nThe rest follows.", true),
-            ("The window is nearly done.", "The rest follows.")
+    fn a_rule_stands_where_something_new_begins() {
+        let asked = |id, ord, minute: i64| Message {
+            at: minute * 60_000,
+            ..message(id, ord, Author::Me, id)
+        };
+        let answer = |id, ord, minute: i64, question: &str, subject: &str| Message {
+            reply_to: Some(question.into()),
+            subject: Some(subject.into()),
+            ..told(id, ord, minute, None, None)
+        };
+        let conversation = opened(
+            vec![
+                asked("oil?", 1, 0),
+                answer("5W-30", 2, 1, "oil?", "The car"),
+                asked("tyres?", 3, 2),
+                answer("32 psi", 4, 3, "tyres?", "The car"),
+                told("Ann is late", 5, 10, None, None),
+                asked("dinner?", 6, 11),
+                answer("pasta", 7, 12, "dinner?", "Dinner"),
+                asked("wine?", 8, 200),
+                answer("white", 9, 201, "wine?", "Dinner"),
+            ],
+            vec![],
         );
-        assert_eq!(split_lead("# Heading\ntext", true).0, "");
-        assert_eq!(split_lead("1. one\n2. two", true).0, "");
-        assert_eq!(split_lead("Got it, a worker is on it.", true).0, "");
-        assert_eq!(split_lead("I'll look into it now.", true).0, "");
-        assert_eq!(split_lead("Still writing the first", false).0, "");
-        assert_eq!(split_lead("Yes, all of it.", true).0, "Yes, all of it.");
-        assert_eq!(split_lead("Use `cargo build first.", true).0, "");
+        let lines = conversation.lines();
+        let names: Vec<Option<&str>> = lines
+            .iter()
+            .map(|line| line.rule.as_ref().and_then(|rule| rule.name.as_deref()))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                Some("The car"),
+                None,
+                None,
+                None,
+                Some("Meanwhile"),
+                Some("Dinner"),
+                None,
+                Some("Dinner"),
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn only_the_last_thing_a_worker_said_points_at_what_waits() {
+        let with = |id: &str, state| Worker {
+            state,
+            ..worker(id, "")
+        };
+        let mut reviewed = with("r", WorkerState::Done);
+        reviewed.review = Some(Review {
+            name: "Pull request 1 in x".into(),
+            link: "https://example.com/1".into(),
+        });
+        let conversation = opened(
+            vec![
+                told("First?", 1, 0, Some("q"), Some(Tells::Asks)),
+                told("Second?", 2, 1, Some("q"), Some(Tells::Asks)),
+                told("Here it is.", 3, 2, Some("r"), None),
+                told("Done.", 4, 3, Some("d"), Some(Tells::Done)),
+                told("And more.", 5, 4, None, None),
+                told("And this.", 6, 5, None, None),
+            ],
+            vec![
+                with("q", WorkerState::NeedsYou),
+                reviewed,
+                with("d", WorkerState::Done),
+            ],
+        );
+        let lines = conversation.lines();
+        let waits: Vec<Option<Waits>> = lines.iter().map(|line| line.waits).collect();
+        let review = Some(Waits::Review);
+        assert_eq!(waits, [None, Some(Waits::Answer), review, None, None, None]);
+        let kinds: Vec<Kind> = lines.iter().map(|line| line.kind).collect();
+        use Kind::{Asks, Informs, Says};
+        assert_eq!(kinds, [Asks, Asks, Says, Informs, Says, Says]);
+        let named: Vec<bool> = lines.iter().map(|line| line.named).collect();
+        assert_eq!(named, [false, false, true, false, true, false]);
     }
 
     #[test]

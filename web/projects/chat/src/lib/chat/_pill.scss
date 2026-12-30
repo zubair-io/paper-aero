@@ -1,0 +1,37 @@
+/** Buttons for what is yours to decide: the first is filled, the others have an outline. */
+@mixin row {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: start;
+  align-items: start;
+  gap: 8px;
+}
+@mixin pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 9px 18px;
+  border-radius: 22px;
+  box-shadow: inset 0 0 0 1.5px var(--transit-ink-4);
+  font: 700 16px / 22px var(--transit-sans-family);
+  color: var(--transit-ink-1);
+  text-decoration: none;
+}
+@mixin first {
+  background: var(--accent-fill);
+  box-shadow: none;
+  color: #fff;
+}
+@mixin quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  font: var(--transit-callout-font);
+  color: var(--transit-ink-2);
+  text-decoration: none;
+
+  &:hover {
+    color: var(--transit-ink-1);
+  }
+}

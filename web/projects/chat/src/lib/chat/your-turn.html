@@ -1,0 +1,40 @@
+<h2>{{ headline() }}</h2>
+@if (open(); as turn) {
+  @for (each of [turn]; track each.id) {
+    <aero-turn [turn]="each" (own)="own.emit($event)" />
+  }
+}
+@if (others().length) {
+  <ul>
+    @for (turn of others(); track turn.id) {
+      <li>
+        <button type="button" class="other" (click)="choose.emit(turn.id)">
+          <i aria-hidden="true"></i>
+          <span>
+            <small>{{ turn.work }}</small>
+            <span>{{ turn.question }}</span>
+          </span>
+        </button>
+      </li>
+    }
+  </ul>
+}
+@if (working().length) {
+  <h3>Working on</h3>
+  <ul>
+    @for (worker of shown(); track worker.id) {
+      <li>
+        <a [routerLink]="places.to('work', worker.id)">
+          <span>
+            <b>{{ worker.title }}</b>
+            <small>{{ describe(worker) }}</small>
+          </span>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg>
+        </a>
+      </li>
+    }
+  </ul>
+  @if (working().length > shown().length) {
+    <a class="all" [routerLink]="places.to('tasks')">See all {{ working().length }}</a>
+  }
+}

@@ -23,6 +23,7 @@ import { Looking } from '../core/looking';
 import { Answer } from './answer';
 import { Composer } from './composer';
 import { toLines } from './lines';
+import { Dock } from './dock';
 import { ModelPicker } from './model-picker';
 import { ConnectionsPage } from '../pages/connections';
 import { DocumentView } from '../pages/document';
@@ -42,14 +43,18 @@ import { TalkLine } from '../voice/talk-line';
 import { Talking } from '../voice/talking';
 import { Said } from './said';
 import { Spoken } from './spoken';
-import { describeState } from './work-state';
+import { Told } from './told';
+import { toTurns, type Turn } from './turns';
+import { YourTurn } from './your-turn';
 
-/** More than this above the box would push the conversation away. */
-const MOST_LISTED = 3;
 const NEAR_END = 120;
 const NEAR_START = 600;
 /** Wide enough for the conversation to stay next to a worker you opened. */
 const ROOM_FOR_TWO = 1100;
+/** Wide enough for what needs you to have a column of its own. */
+const ROOM_FOR_TURNS = 1000;
+/** With less height than this, as above a keyboard, what needs you is one line until you open it. */
+const ROOM_FOR_CARD = 520;
 /** What stays clear above the sentence being read out: the links along the top, and a little air. */
 const ABOVE_SENTENCE = 96;
 
@@ -82,6 +87,7 @@ const UNDER_A_PHOTO = new Set(['photos', 'work']);
     DocumentView,
     ModelPicker,
     ConnectionsPage,
+    Dock,
     LaterPage,
     MindPanel,
     ModelsPage,
@@ -97,7 +103,9 @@ const UNDER_A_PHOTO = new Set(['photos', 'work']);
     Spoken,
     TalkLine,
     Tasks,
+    Told,
     Work,
+    YourTurn,
   ],
   templateUrl: './chat-page.html',
   styleUrl: './chat-page.scss',
@@ -107,6 +115,7 @@ const UNDER_A_PHOTO = new Set(['photos', 'work']);
     class: 'paper-aero',
     '[class.beside]': 'hasRoomBeside()',
     '[class.along]': 'hasRoomAlong()',
+    '[class.sided]': 'hasTurnsBeside()',
     '[class.full]': 'full()',
     '[class.carrying]': 'isCarrying()',
     '[class.minding]': 'minding()',
@@ -116,9 +125,9 @@ const UNDER_A_PHOTO = new Set(['photos', 'work']);
 export class PaperAero {
   protected readonly inPhoneApp = inPhoneApp;
   protected readonly places = inject(Places);
-  protected readonly describe = describeState;
   private readonly router = inject(Router);
   private readonly injector = inject(Injector);
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   protected readonly conversation = inject(Conversation);
   private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
   private readonly composer = viewChild.required(Composer);
@@ -145,19 +154,6 @@ export class PaperAero {
     () => this.conversation.opened() && !this.lines().length && !this.talking.state().yours,
   );
   protected readonly atEnd = signal(true);
-  /** Work whose card you can see says how it's going itself. The rest is listed above the box. */
-  protected readonly outOfSight = computed(() =>
-    this.conversation.busyWorkers().filter(({ id }) => !this.inSight().has(id)),
-  );
-  /** The ones that need you first. */
-  protected readonly listed = computed(() => {
-    const all = this.outOfSight();
-    const needing = all.filter(({ state }) => state === 'needs_you');
-    return [...needing, ...all.filter((worker) => !needing.includes(worker))].slice(
-      0,
-      Math.max(0, MOST_LISTED - this.passedOver().length),
-    );
-  });
   /** Asked, and passed over: something else was said since. */
   protected readonly passedOver = computed(() => {
     const newest =
@@ -167,10 +163,23 @@ export class PaperAero {
         .at(-1)?.ord ?? 0;
     return this.conversation.unanswered().filter(({ ord }) => ord < newest);
   });
-  protected readonly goingOn = computed(
-    () => this.conversation.busyWorkers().length + this.conversation.unanswered().length,
+  /** All that waits for you. A question you were only just asked is right there, above the box. */
+  protected readonly turns = computed(() => toTurns(this.conversation.workers(), this.passedOver()));
+  private readonly chosen = signal<string | null>(null);
+  protected readonly turn = computed(
+    () => this.turns().find(({ id }) => id === this.chosen()) ?? this.turns()[0],
   );
-  private readonly inSight = signal<ReadonlySet<string>>(new Set());
+  /** Whether you folded the card above the box, or opened it. Until then its room decides. */
+  private readonly folded = signal<boolean | null>(null);
+  private readonly answering = signal<string | null>(null);
+  /** What your next words answer. It ends by itself when that no longer waits. */
+  protected readonly to = computed(() => this.turns().find(({ id }) => id === this.answering()) ?? null);
+  protected readonly isShut = computed(
+    () => this.to() !== null || (this.folded() ?? this.tall() < ROOM_FOR_CARD),
+  );
+  protected readonly working = computed(() =>
+    this.conversation.busyWorkers().filter(({ state }) => state !== 'needs_you'),
+  );
   protected readonly marked = signal<string | null>(null);
   /** A page on top of the conversation. */
   protected readonly overlay = computed(() => {
@@ -186,6 +195,7 @@ export class PaperAero {
     return UNDER_A_PHOTO.has(page) ? { page, id, query: {} } : null;
   });
   private readonly width = signal(0);
+  private readonly tall = signal(Infinity);
   /** These two set how wide the conversation is, so a page that covers it for a while doesn't move it. */
   protected readonly hasRoomBeside = computed(
     () => this.under()?.page === 'work' && this.width() >= ROOM_FOR_TWO,
@@ -209,6 +219,10 @@ export class PaperAero {
   );
   protected readonly showsConversation = computed(
     () => !this.isLooking() && (this.overlay() === null || this.beside() || this.along()),
+  );
+  /** A column of its own next to the conversation, under the pages that cover both. */
+  protected readonly hasTurnsBeside = computed(
+    () => this.width() >= ROOM_FOR_TURNS && !this.hasRoomBeside() && !this.hasRoomAlong() && !this.isEmpty(),
   );
   /** The conversations that can be read right now. */
   private readonly inView = computed(
@@ -235,8 +249,11 @@ export class PaperAero {
     const destroyed = inject(DestroyRef);
     const stopLooking = inject(Looking).start(this.inView);
     destroyed.onDestroy(stopLooking);
-    const sizes = new ResizeObserver(([entry]) => this.width.set(entry!.contentRect.width));
-    sizes.observe(inject<ElementRef<HTMLElement>>(ElementRef).nativeElement);
+    const sizes = new ResizeObserver(([entry]) => {
+      this.width.set(entry!.contentRect.width);
+      this.tall.set(entry!.contentRect.height);
+    });
+    sizes.observe(this.element);
     destroyed.onDestroy(() => sizes.disconnect());
     afterNextRender(() => {
       const { nativeElement: scroller } = this.scroller();
@@ -255,21 +272,6 @@ export class PaperAero {
       this.along();
       this.talking.state().yours;
       this.talking.sentence();
-      if (untracked(this.atEnd)) this.toEnd();
-    });
-    afterRenderEffect((onCleanup) => {
-      this.lines();
-      const cards = [...this.scroller().nativeElement.querySelectorAll<HTMLElement>('[data-work]')];
-      const watcher = new IntersectionObserver((seen) => this.noticeCards(seen), {
-        root: this.scroller().nativeElement,
-        threshold: [0, 1],
-      });
-      cards.forEach((card) => watcher.observe(card));
-      onCleanup(() => watcher.disconnect());
-    });
-    afterRenderEffect(() => {
-      this.outOfSight();
-      this.passedOver();
       if (untracked(this.atEnd)) this.toEnd();
     });
     // The box is ready to type in the moment a page on top of it closes.
@@ -340,21 +342,42 @@ export class PaperAero {
     setTimeout(() => this.marked.update((now) => (now === id ? null : now)), 2_000);
   }
 
+  protected choose(id: string): void {
+    this.chosen.set(id);
+  }
+
+  /** From the line about it in the conversation to where you can do it. */
+  protected bring(id: string): void {
+    if (this.beside()) return void this.router.navigate(this.places.to('work', id));
+    this.choose(id);
+    this.folded.set(false);
+    this.answering.set(null);
+    afterNextRender(() => this.flash(id), { injector: this.injector });
+  }
+
+  protected answer(turn: Turn): void {
+    this.answering.set(turn.id);
+    this.composer().take();
+  }
+
+  protected fold(folded: boolean): void {
+    this.folded.set(folded);
+    if (!folded) this.answering.set(null);
+  }
+
+  private flash(id: string): void {
+    const card = this.element.querySelector(`[data-turn="${id}"]`);
+    if (!card) return;
+    card.scrollIntoView({ block: 'nearest' });
+    card.classList.remove('flash');
+    // Read, so that the browser starts it anew.
+    void (card as HTMLElement).offsetWidth;
+    card.classList.add('flash');
+  }
+
   protected async edit(id: string): Promise<void> {
     const entry = await this.conversation.takeBack(id);
     if (entry) this.composer().putBack(entry.message.text, entry.files);
-  }
-
-  /** Half a card changes nothing, or the list appearing could push a card out and bring itself back forever. */
-  private noticeCards(seen: IntersectionObserverEntry[]): void {
-    const now = new Set(this.inSight());
-    for (const { target, isIntersecting, intersectionRatio } of seen) {
-      const id = (target as HTMLElement).dataset['work']!;
-      if (intersectionRatio >= 0.99) now.add(id);
-      else if (!isIntersecting) now.delete(id);
-    }
-    if (now.size !== this.inSight().size || [...now].some((id) => !this.inSight().has(id)))
-      this.inSight.set(now);
   }
 
   private async goTo(ord: number): Promise<void> {

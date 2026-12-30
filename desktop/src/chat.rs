@@ -1,9 +1,9 @@
 //! The main conversation window: everything said so far, kept live from the home.
 use crate::access::Access;
-use crate::composer::{Composer, Sent};
+use crate::composer::{Composer, Readdressed, Sent};
 use crate::conversation::{Conversation, Line, News, Taken, describe};
-use crate::exchange::{COLUMN, Draw, Exchange, Redrawn, column_in, in_column, is_about};
-use crate::home::{self, Author, Client, Event, MAIN, Resync, Worker, WorkerState};
+use crate::exchange::{COLUMN, Draw, Exchange, Press, Redrawn, column_in, in_column, is_about};
+use crate::home::{self, Client, Event, MAIN, Resync};
 use crate::homes::Home;
 use crate::lending::{Lending, Program};
 use crate::model_picker::ModelPicker;
@@ -11,6 +11,7 @@ use crate::pages::{self, Go, OpenPage, Page};
 use crate::rows;
 use crate::select::ring;
 use crate::theme::{LIGHT, SANS, Theme, is_narrow};
+use crate::turns::{Turn, Where, chevron, chevron_back, dot, ring_dot, rule};
 use futures::StreamExt;
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, Context, Entity, EventEmitter, Focusable, FollowMode,
@@ -19,7 +20,7 @@ use gpui::{
     text,
 };
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -45,6 +46,11 @@ pub fn beside_chat(window: &Window) -> Pixels {
     }
 }
 
+/// How wide the column with what needs you is, next to the conversation.
+fn turns_beside(window: &Window) -> Pixels {
+    (window.viewport_size().width * 0.33).clamp(px(340.0), px(430.0))
+}
+
 /// How wide the page with an answer's photos is.
 pub fn photos_beside(window: &Window) -> Pixels {
     let all = window.viewport_size().width;
@@ -61,6 +67,11 @@ const NEAR_END: f32 = 120.0;
 const NEAR_START: f32 = 600.0;
 /// Wide enough for the conversation to stay next to a worker you opened.
 const ROOM_FOR_TWO: f32 = 1100.0;
+/// With less height than this, what needs you is one line above the box until you open it.
+const ROOM_FOR_CARD: f32 = 520.0;
+/// More than this under "Working on" says less, not more.
+const MOST_WORKING: usize = 6;
+const FLASHED_FOR: Duration = Duration::from_millis(900);
 /// How far Page Up and Page Down go, so a line or two stays to find your place by.
 pub const PAGE: f32 = 0.9;
 /// How long the message you were taken to stays tinted.
@@ -114,7 +125,13 @@ pub struct Chat {
     earlier: Earlier,
     /// The message you were taken to, tinted for a moment.
     marked: Option<String>,
-    _watching: [Subscription; 4],
+    /// The worker whose card is open, when you picked one.
+    chosen: Option<String>,
+    /// Whether you folded the card above the box, or opened it. Until then its room decides.
+    folded: Option<bool>,
+    /// The worker whose card you were just taken to.
+    flashed: Option<String>,
+    _watching: [Subscription; 6],
 }
 
 /// Fetching earlier messages.
@@ -125,12 +142,9 @@ enum Earlier {
     Asked,
 }
 
-/// Where the list and its lines were painted last frame. GPUI's `item_is_above_viewport`
-/// can't be used: with bottom alignment at rest the logical scroll top sits past the last
-/// item, so every line reads as above the viewport.
+/// Where the lines were painted last frame, to draw again once they moved.
 #[derive(Default)]
 struct Seen {
-    viewport: Option<Bounds<Pixels>>,
     /// Lines placed in the frame being painted.
     placing: HashMap<usize, Bounds<Pixels>>,
     /// Lines of the last whole frame.
@@ -180,6 +194,10 @@ impl Chat {
                 chat.go(go.clone(), window, cx)
             }),
             cx.subscribe(&composer, |chat, _, _: &Sent, cx| chat.scroll_to_end(cx)),
+            cx.subscribe(&composer, |_, _, _: &Readdressed, cx| cx.notify()),
+            cx.subscribe_in(&exchange, window, |chat, _, press: &Press, window, cx| {
+                chat.press(press, window, cx)
+            }),
         ];
         Self {
             theme: Theme::dark(),
@@ -198,6 +216,9 @@ impl Chat {
             lending: cx.new(|cx| Lending::new(program, cx)),
             earlier: Earlier::After(0),
             marked: None,
+            chosen: None,
+            folded: None,
+            flashed: None,
             _watching: watching,
             picker,
             _picking: picking,
@@ -266,6 +287,12 @@ impl Chat {
         let lines = self.conversation.read(cx).lines();
         rows::settle(&self.list, &self.lines, &lines, |line| &line.message.id);
         self.lines = lines;
+        // It was answered somewhere else, so the next words are for the conversation again.
+        let to = self.composer.read(cx).to().map(str::to_string);
+        if to.is_some_and(|id| self.turns(cx).iter().all(|turn| turn.id() != id)) {
+            self.composer
+                .update(cx, |composer, cx| composer.write_to(None, cx));
+        }
         cx.notify();
     }
 
@@ -279,6 +306,58 @@ impl Chat {
             self.list.remeasure_items(index..index + 1);
         }
         cx.notify();
+    }
+
+    fn turns(&self, cx: &App) -> Vec<Turn> {
+        Turn::all(self.conversation.read(cx).workers())
+    }
+
+    fn choose(&mut self, worker: &str, cx: &mut Context<Self>) {
+        self.chosen = Some(worker.to_string());
+        cx.notify();
+    }
+
+    fn fold(&mut self, folded: bool, cx: &mut Context<Self>) {
+        self.folded = Some(folded);
+        if !folded {
+            self.composer
+                .update(cx, |composer, cx| composer.write_to(None, cx));
+        }
+        cx.notify();
+    }
+
+    fn press(&mut self, press: &Press, window: &mut Window, cx: &mut Context<Self>) {
+        match press {
+            // With the work next to the conversation, its card is on its own page.
+            Press::Bring(id) if self.beside(window) => {
+                self.go(Go::Page(Page::Work(id.clone())), window, cx)
+            }
+            Press::Bring(id) => {
+                self.choose(id, cx);
+                self.fold(false, cx);
+                self.flashed = Some(id.clone());
+                cx.spawn(async move |chat, cx| {
+                    cx.background_executor().timer(FLASHED_FOR).await;
+                    let _ = chat.update(cx, |chat, cx| {
+                        chat.flashed = None;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            // The page of the work has a box of its own.
+            Press::Answer(id) if self.page.is_none() || self.along(window) => {
+                let turn = self.turns(cx).into_iter().find(|turn| turn.id() == id);
+                let Some(turn) = turn else { return };
+                self.choose(id, cx);
+                let to = Some((turn.worker.id, turn.worker.title));
+                self.composer
+                    .update(cx, |composer, cx| composer.write_to(to, cx));
+                let focus = self.composer.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+            }
+            Press::Answer(_) => {}
+        }
     }
 
     fn frames(&self) -> usize {
@@ -526,108 +605,371 @@ impl Chat {
                 .cursor_pointer()
                 .text_size(px(13.0))
                 .font_weight(FontWeight::BOLD)
-                .text_color(theme.accent)
+                .text_color(theme.ink)
+                .underline()
                 .child("Sign in")
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Homeward::SignIn)))
                 .into_any_element()
         })
     }
 
-    /// Work still going whose line you can't see. It is listed above the box instead.
-    fn out_of_sight(&self, cx: &App) -> Vec<Worker> {
-        let mut seen = self.seen.borrow_mut();
-        if std::mem::take(&mut seen.painted) {
-            seen.placed = std::mem::take(&mut seen.placing);
-        }
-        let viewport = seen.viewport;
-        let seen = &seen.placed;
-        let in_sight: HashSet<&str> = self
-            .lines
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| {
-                matches!((viewport, seen.get(index)), (Some(viewport), Some(line))
-                    if line.bottom() > viewport.top() && line.top() < viewport.bottom())
-            })
-            .flat_map(|(_, line)| line.work.iter().map(|w| w.id.as_str()))
-            .collect();
-        self.conversation
-            .read(cx)
-            .busy()
-            .into_iter()
-            .filter(|w| !in_sight.contains(w.id.as_str()))
-            .collect()
-    }
-
-    fn render_going(&self, going: Vec<Worker>, cx: &mut Context<Self>) -> AnyElement {
+    /// What needs you next to the conversation: one of them open, the others in short, and what is
+    /// being worked on.
+    fn render_turns(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
+        let width = turns_beside(window);
+        let turns = self.turns(cx);
+        let open = self.open_turn(&turns);
+        let headline = match turns.len() {
+            0 => "Nothing needs you".to_string(),
+            1 => "1 needs you".to_string(),
+            many => format!("{many} need you"),
+        };
+        let draw = Draw::new(&self.exchange, f32::from(width) - 84.0, cx);
         div()
-            .id("going")
-            .role(Role::List)
-            .aria_label("Work going on")
+            .id("turns")
+            .role(Role::Complementary)
+            .aria_label("What needs you")
+            .absolute()
+            .top_0()
+            .right_0()
+            .bottom_0()
+            .w(width)
+            .overflow_y_scroll()
+            .bg(theme.panel)
+            .border_l_1()
+            .border_color(theme.line)
+            .px(px(22.0))
+            .pt(px(if cfg!(target_os = "macos") {
+                36.0
+            } else {
+                20.0
+            }))
+            .pb(px(32.0))
             .flex()
             .flex_col()
-            .pb(px(8.0))
-            .px(px(18.0))
-            .children(going.into_iter().map(|worker| {
-                let asks = worker.state == WorkerState::NeedsYou;
-                let words = worker.asks.clone().unwrap_or_else(|| describe(&worker));
-                let id = worker.id.clone();
-                let group = SharedString::from(format!("going-{id}"));
+            .child(
                 div()
-                    .id(group.clone())
-                    .group(group.clone())
-                    .role(Role::Link)
-                    .aria_label(SharedString::from(format!("{}. {words}", worker.title)))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |chat, _, window, cx| {
-                        chat.go(Go::Page(Page::Work(id.clone())), window, cx)
-                    }))
-                    .py(px(3.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .text_size(px(13.0))
-                    .child(div().size(px(8.0)).rounded_full().bg(if asks {
-                        theme.accent_fill
-                    } else {
-                        theme.ink_3
-                    }))
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.ink)
-                            .group_hover(group, |title| title.underline())
-                            .child(SharedString::from(worker.title)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_color(if asks { theme.accent } else { theme.ink_2 })
-                            .child(SharedString::from(words)),
-                    )
-            }))
+                    .id("turns-title")
+                    .role(Role::Heading)
+                    .aria_level(2)
+                    .aria_label(SharedString::from(headline.clone()))
+                    .mb(px(18.0))
+                    .font_family(LIGHT)
+                    .text_size(px(34.0))
+                    .line_height(px(42.0))
+                    .child(SharedString::from(headline)),
+            )
+            .children(open.map(|turn| self.lit(turn, draw.turn(turn, Where::Beside))))
+            .children(
+                turns
+                    .iter()
+                    .filter(|turn| Some(turn.id()) != open.map(Turn::id))
+                    .map(|turn| self.render_other(turn, cx)),
+            )
+            .children(self.render_working(cx))
             .into_any_element()
     }
 
-    fn render_line(&self, index: usize, beside: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn open_turn<'a>(&self, turns: &'a [Turn]) -> Option<&'a Turn> {
+        turns
+            .iter()
+            .find(|turn| Some(turn.id()) == self.chosen.as_deref())
+            .or(turns.first())
+    }
+
+    /// A card, with an edge for a moment when you were taken to it.
+    fn lit(&self, turn: &Turn, card: AnyElement) -> gpui::Div {
+        let lit = self.flashed.as_deref() == Some(turn.id());
+        div()
+            .rounded(px(16.0))
+            .border_2()
+            .border_color(if lit {
+                self.theme.accent
+            } else {
+                gpui::transparent_black()
+            })
+            .child(card)
+    }
+
+    fn render_other(&self, turn: &Turn, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        let id = turn.worker.id.clone();
+        let raised = theme.raised;
+        div()
+            .id(SharedString::from(format!("other-{id}")))
+            .role(Role::Button)
+            .aria_label(SharedString::from(format!(
+                "{}. {}",
+                turn.worker.title, turn.question
+            )))
+            .cursor_pointer()
+            .flex()
+            .gap(px(9.0))
+            .px(px(20.0))
+            .py(px(15.0))
+            .border_b_1()
+            .border_color(theme.line)
+            .hover(move |row| row.bg(raised))
+            .child(div().pt(px(5.0)).child(ring_dot(theme.accent)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .line_height(px(18.0))
+                            .text_color(theme.ink_2)
+                            .child(SharedString::from(turn.worker.title.clone())),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(16.0))
+                            .line_height(px(22.0))
+                            .line_clamp(2)
+                            .child(SharedString::from(turn.question.clone())),
+                    ),
+            )
+            .on_click(cx.listener(move |chat, _, _, cx| chat.choose(&id, cx)))
+            .into_any_element()
+    }
+
+    fn render_working(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = &self.theme;
+        let working: Vec<(String, String, String)> = self
+            .conversation
+            .read(cx)
+            .working()
+            .into_iter()
+            .map(|worker| (worker.id.clone(), worker.title.clone(), describe(worker)))
+            .collect();
+        let rest = working.len().saturating_sub(MOST_WORKING);
+        let quiet = |words: String| {
+            div()
+                .text_size(px(13.0))
+                .line_height(px(18.0))
+                .text_color(theme.ink_3)
+                .child(SharedString::from(words))
+        };
+        (!working.is_empty()).then(|| {
+            div()
+                .mt(px(34.0))
+                .flex()
+                .flex_col()
+                .child(quiet("Working on".into()).mb(px(4.0)))
+                .children(
+                    working
+                        .into_iter()
+                        .take(MOST_WORKING)
+                        .map(|(id, title, words)| {
+                            div()
+                                .id(SharedString::from(format!("working-{id}")))
+                                .role(Role::Link)
+                                .aria_label(SharedString::from(format!("{title}. {words}")))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .min_h(px(56.0))
+                                .py(px(7.0))
+                                .border_b_1()
+                                .border_color(theme.line)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .text_size(px(16.0))
+                                                .line_height(px(21.0))
+                                                .child(SharedString::from(title)),
+                                        )
+                                        .child(quiet(words)),
+                                )
+                                .child(chevron(theme.ink_3))
+                                .on_click(cx.listener(move |chat, _, window, cx| {
+                                    chat.go(Go::Page(Page::Work(id.clone())), window, cx)
+                                }))
+                        }),
+                )
+                .children((rest > 0).then(|| quiet(format!("And {rest} more")).mt(px(12.0))))
+                .into_any_element()
+        })
+    }
+
+    /// Above the box, where there's no room beside the conversation: what needs you, one at a time,
+    /// or else one line about what is going on.
+    fn render_above(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if has_room(window) && !self.along(window) {
+            return None;
+        }
+        let turns = self.turns(cx);
+        let Some(turn) = self.open_turn(&turns) else {
+            return self.render_busy(cx);
+        };
+        let small = window.viewport_size().height - window.insets().ime.bottom < px(ROOM_FOR_CARD);
+        let shut = self.composer.read(cx).to().is_some() || self.folded.unwrap_or(small);
+        let body = if shut {
+            self.render_shut(turn, turns.len(), cx)
+        } else {
+            let steps = self.render_steps(turn, &turns, cx);
+            let card = Draw::new(&self.exchange, self.width, cx).turn_with(
+                turn,
+                Where::Tight,
+                Some(steps),
+            );
+            self.lit(turn, card).into_any_element()
+        };
+        Some(div().mb(px(8.0)).child(body).into_any_element())
+    }
+
+    /// "1 of 3", with the way to the others and to fold the card away.
+    fn render_steps(&self, open: &Turn, turns: &[Turn], cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        let count = turns.len();
+        let place = turns.iter().position(|turn| turn == open).unwrap_or(0);
+        let ink = theme.ink;
+        let button = |id: &'static str, label: &'static str, icon: AnyElement| {
+            div()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(label)
+                .size(px(36.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(move |button| button.text_color(ink))
+                .child(icon)
+        };
+        let to = |by: usize| {
+            let id = turns[(place + by) % count].worker.id.clone();
+            cx.listener(move |chat: &mut Self, _: &gpui::ClickEvent, _, cx| chat.choose(&id, cx))
+        };
+        let (before, next) = (to(count - 1), to(1));
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .mt(px(-8.0))
+            .mr(px(-10.0))
+            .when(count > 1, |steps| {
+                let back = chevron_back(theme.ink_2).into_any_element();
+                let on = chevron(theme.ink_2).into_any_element();
+                steps
+                    .child(button("turn-before", "The one before", back).on_click(before))
+                    .child(SharedString::from(format!("{} of {count}", place + 1)))
+                    .child(button("turn-next", "The next one", on).on_click(next))
+            })
+            .child(
+                button(
+                    "turn-fold",
+                    "Fold away",
+                    crate::select::arrow(theme.ink_2, false).into_any_element(),
+                )
+                .on_click(cx.listener(|chat, _, _, cx| chat.fold(true, cx))),
+            )
+            .into_any_element()
+    }
+
+    fn render_shut(&self, turn: &Turn, count: usize, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        let headline = if count == 1 {
+            "1 needs you".to_string()
+        } else {
+            format!("{count} need you")
+        };
+        div()
+            .id("turn-shut")
+            .role(Role::Button)
+            .aria_expanded(false)
+            .aria_label(SharedString::from(format!("{headline}. {}", turn.question)))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .min_h(px(48.0))
+            .px(px(16.0))
+            .bg(theme.card)
+            .rounded(px(14.0))
+            .text_size(px(15.0))
+            .line_height(px(21.0))
+            .child(dot(theme.accent))
+            .child(
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::BOLD)
+                    .child(SharedString::from(headline)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(theme.ink_2)
+                    .child(SharedString::from(turn.question.clone())),
+            )
+            .on_click(cx.listener(|chat, _, _, cx| chat.fold(false, cx)))
+            .into_any_element()
+    }
+
+    fn render_busy(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = &self.theme;
+        let working = self.conversation.read(cx).working();
+        let first = working.first()?;
+        let id = first.id.clone();
+        let words = match working.len() {
+            1 => format!("Working on {}", first.title),
+            many => format!("Working on {} and {} more", first.title, many - 1),
+        };
+        let line = div()
+            .id("busy")
+            .role(Role::Link)
+            .aria_label(SharedString::from(words.clone()))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .min_h(px(44.0))
+            .px(px(18.0))
+            .text_size(px(13.0))
+            .text_color(theme.ink_2)
+            .child(dot(theme.ink_3).size(px(8.0)))
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(SharedString::from(words)),
+            )
+            .on_click(cx.listener(move |chat, _, window, cx| {
+                chat.go(Go::Page(Page::Work(id.clone())), window, cx)
+            }));
+        Some(line.into_any_element())
+    }
+
+    fn render_line(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let Some(line) = self.lines.get(index) else {
             return div().into_any_element();
         };
-        let draw = Draw::new(&self.exchange, !beside, self.width, cx);
-        let body = match line.message.author {
-            Author::Me => draw.said(line),
-            Author::Chat | Author::Main => draw.answer(line),
-        };
+        let body = Draw::new(&self.exchange, self.width, cx).line(line);
         let marked = self.marked.as_ref() == Some(&line.message.id);
         let seen = self.seen.clone();
-        in_column(&self.theme, marked, body)
+        let last = index + 1 == self.lines.len();
+        div()
             .relative()
-            .pb(px(28.0))
+            .w_full()
+            .pt(px(line.above))
+            .when(last, |row| row.pb(px(28.0)))
+            .when_some(line.rule.as_ref(), |row, above| {
+                let above = rule(&self.theme, above.name.as_deref(), &above.time);
+                row.child(in_column(&self.theme, false, above.into_any_element()))
+            })
+            .child(in_column(&self.theme, marked, body))
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -687,9 +1029,8 @@ impl Chat {
             .overflow_hidden()
             .child(
                 canvas(
-                    move |bounds, _, _| {
+                    move |_, _, _| {
                         let mut seen = seen.borrow_mut();
-                        seen.viewport = Some(bounds);
                         seen.painted = true;
                         seen.frames += 1;
                     },
@@ -701,7 +1042,7 @@ impl Chat {
             .child(
                 list(
                     self.list.clone(),
-                    cx.processor(move |chat, index, _, cx| chat.render_line(index, beside, cx)),
+                    cx.processor(move |chat, index, _, cx| chat.render_line(index, cx)),
                 )
                 .size_full(),
             )
@@ -816,7 +1157,7 @@ impl Chat {
     }
 
     fn render_foot(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let going = self.out_of_sight(cx);
+        let above = self.render_above(window, cx);
         div()
             .flex()
             .justify_center()
@@ -828,9 +1169,7 @@ impl Chat {
                     .max_w(px(COLUMN))
                     .flex()
                     .flex_col()
-                    .when(!going.is_empty(), |footer| {
-                        footer.child(self.render_going(going, cx))
-                    })
+                    .children(above)
                     .child(self.composer.clone()),
             )
             .into_any_element()
@@ -839,6 +1178,12 @@ impl Chat {
     /// What this frame shows was worked out from where things were in the last one. Draws again if
     /// they moved.
     fn settle_after_drawing(&self, window: &mut Window, cx: &mut Context<Self>) {
+        {
+            let mut seen = self.seen.borrow_mut();
+            if std::mem::take(&mut seen.painted) {
+                seen.placed = std::mem::take(&mut seen.placing);
+            }
+        }
         cx.on_next_frame(window, |chat, _, cx| {
             let seen = chat.seen.borrow();
             if seen.painted && seen.placing != seen.placed {
@@ -855,9 +1200,11 @@ impl Render for Chat {
         let all = window.viewport_size().width;
         let side = side(window);
         let panel = photos_beside(window);
+        let turns = !beside && !along && has_room(window) && !self.lines.is_empty();
         let left = match () {
             _ if beside => side,
             _ if along => all - panel,
+            _ if turns => all - turns_beside(window),
             _ => all,
         };
         self.width = column_in(left);
@@ -905,13 +1252,14 @@ impl Render for Chat {
                         if beside || along {
                             column.w(left).border_r_1().border_color(theme.line)
                         } else {
-                            column.w_full()
+                            column.w(left)
                         }
                     })
                     .children(self.render_top(beside, window, cx))
                     .child(self.render_talk(beside, cx))
                     .when(!beside, |column| column.child(self.render_foot(window, cx))),
             )
+            .children(turns.then(|| self.render_turns(window, cx)))
             .children(self.page.as_ref().map(|page| {
                 div()
                     .absolute()

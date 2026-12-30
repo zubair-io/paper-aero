@@ -175,6 +175,11 @@ export class Conversation {
     return firstValueFrom(this.http.post(this.places.api(`/workers/${id}/${action}`), {}));
   }
 
+  /** You looked at what it made, so it no longer waits for you. */
+  reviewed(id: string): Promise<unknown> {
+    return firstValueFrom(this.http.post(this.places.api(`/workers/${id}/reviewed`), {}));
+  }
+
   /** Holds one worker to less than is set, or takes that back. */
   holdWorker({ id, roleSet }: Worker, role: Role): Promise<unknown> {
     return firstValueFrom(

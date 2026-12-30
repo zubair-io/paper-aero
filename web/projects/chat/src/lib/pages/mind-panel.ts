@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { isToReview } from '../chat/turns';
 import { describeState } from '../chat/work-state';
 import { Conversation } from '../core/conversation';
 import { Places } from '../core/host';
@@ -41,8 +42,21 @@ export class MindPanel {
       to: this.places.to('work', worker.id),
       query: {},
     }));
+    const reviews = this.conversation
+      .workers()
+      .filter(isToReview)
+      .map((worker) => ({
+        id: worker.id,
+        title: worker.title,
+        about: 'Ready for your review',
+        state: 'needs_you',
+        to: this.places.to('work', worker.id),
+        query: {},
+      }));
     const inOrder = ['needs_you', 'working', 'queued'];
-    return [...asked, ...working].sort((a, b) => inOrder.indexOf(a.state) - inOrder.indexOf(b.state));
+    return [...asked, ...working, ...reviews].sort(
+      (a, b) => inOrder.indexOf(a.state) - inOrder.indexOf(b.state),
+    );
   });
   protected readonly shown = computed(() =>
     this.tasks().slice(0, Math.max(MOST_SHOWN, Math.min(this.needing(), MOST_NEEDING))),

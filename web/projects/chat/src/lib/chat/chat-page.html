@@ -59,10 +59,20 @@
     }
     <div class="column">
       @for (line of lines(); track line.id) {
-        @if (line.time) {
-          <time>{{ line.time }}</time>
+        @if (line.rule; as rule) {
+          <header>
+            @if (rule.name) {
+              <h2>{{ rule.name }}</h2>
+            }
+            <time>{{ rule.time }}</time>
+          </header>
         }
-        <article [attr.data-id]="line.id" [class.marked]="marked() === line.id" [class.turn]="line.subject">
+        <article
+          [attr.data-id]="line.id"
+          [class.marked]="marked() === line.id"
+          [class.mine]="line.message.author === 'me'"
+          [class.line]="line.kind !== 'says'"
+        >
           @if (line.message.author === 'me') {
             <aero-said
               [line]="line"
@@ -72,7 +82,12 @@
               (takeBack)="edit(line.id)"
             />
           } @else {
-            <aero-answer [line]="line" (jump)="show($event)" />
+            @if (line.kind === 'says') {
+              <aero-answer [line]="line" (jump)="show($event)" />
+            }
+            @if (line.kind !== 'says' || line.waits) {
+              <aero-told [line]="line" (bring)="bring($event)" />
+            }
           }
         </article>
       }
@@ -87,36 +102,49 @@
     @if (!atEnd()) {
       <button type="button" class="latest" (click)="toEnd()">Latest</button>
     }
-    @if (overlay() !== 'mind' && (outOfSight().length || passedOver().length)) {
-      <ul class="going" aria-label="Work going on">
-        @for (question of passedOver().slice(0, 3); track question.id) {
-          <li>
-            <a [routerLink]="places.to('tasks')" class="asks">
-              <i aria-hidden="true"></i>
-              <b>{{ question.title }}</b>
-              <span>{{ question.asks }}</span>
-            </a>
-          </li>
-        }
-        @for (worker of listed(); track worker.id) {
-          <li>
-            <a [routerLink]="places.to('work', worker.id)" [class.asks]="worker.state === 'needs_you'">
-              <i aria-hidden="true"></i>
-              <b>{{ worker.title }}</b>
-              <span>{{ worker.asks ?? describe(worker) }}</span>
-            </a>
-          </li>
-        }
-        @if (outOfSight().length > listed().length || passedOver().length > 3) {
-          <li>
-            <a class="all" [routerLink]="places.to('tasks')">See all {{ goingOn() }}</a>
-          </li>
-        }
-      </ul>
+    @if (!hasTurnsBeside() && !minding()) {
+      @if (turns().length) {
+        <aero-dock
+          [turns]="turns()"
+          [open]="turn()"
+          [shut]="isShut()"
+          (shutChange)="fold($event)"
+          (choose)="choose($event)"
+          (own)="answer($event)"
+        />
+      } @else if (working().length) {
+        <a
+          class="working"
+          [routerLink]="working().length === 1 ? places.to('work', working()[0]!.id) : places.to('tasks')"
+        >
+          <i aria-hidden="true"></i>
+          <span
+            >Working on
+            {{ working().length === 1 ? working()[0]!.title : working().length + ' things' }}</span
+          >
+        </a>
+      }
     }
-    <aero-composer placeholder="Message Paper Aero" (said)="said()" (resized)="resized()" />
+    <aero-composer
+      [placeholder]="to() ? 'Your answer' : 'Message Paper Aero'"
+      [to]="to()"
+      (dropped)="fold(false)"
+      (said)="said()"
+      (resized)="resized()"
+    />
   </footer>
 </div>
+@if (hasTurnsBeside()) {
+  <aero-your-turn
+    role="complementary"
+    aria-label="What needs you"
+    [inert]="!showsConversation()"
+    [turns]="turns()"
+    [open]="turn()"
+    (choose)="choose($event)"
+    (own)="answer($event)"
+  />
+}
 @let here = under();
 @switch (here?.page) {
   @case ('work') {

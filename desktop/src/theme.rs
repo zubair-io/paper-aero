@@ -27,6 +27,12 @@ pub struct Theme {
     pub ink_4: Hsla,
     /// Your own words and the box you type them in: ink at 14 % on the page.
     pub yours: Hsla,
+    /// Behind your own words, Paper Aero's, and what waits for you: a tone each, as on the web.
+    pub mine: Hsla,
+    pub says: Hsla,
+    pub card: Hsla,
+    /// What stands next to the main thing on a screen.
+    pub panel: Hsla,
     /// Paper Aero's own signal blue, for what wants you (web: `--accent`, `--accent-fill`).
     pub accent: Hsla,
     pub accent_fill: Hsla,
@@ -50,8 +56,12 @@ impl Theme {
             ink_3: ink.opacity(step("ink_3")),
             ink_4: ink.opacity(step("ink_4")),
             yours: mix(ink, colour(dark.base), 0.14),
+            mine: mix(ink, colour(dark.base), 0.22),
+            says: mix(ink, colour(dark.base), 0.07),
+            card: mix(ink, colour(dark.base), 0.10),
+            panel: mix(ink, colour(dark.base), 0.04),
             accent: colour("#86a2ff"),
-            accent_fill: colour("#5b7ff0"),
+            accent_fill: colour("#3d63dd"),
             active: colour(dark.active),
         }
     }

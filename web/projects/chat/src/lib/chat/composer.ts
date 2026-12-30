@@ -22,6 +22,7 @@ import { reason } from '../core/reason';
 import { MAIN, type FileInfo } from '../core/types';
 import { TalkLine } from '../voice/talk-line';
 import { Talking } from '../voice/talking';
+import type { Turn } from './turns';
 import { FileCard } from './file-card';
 import { isDocument, nameDocument, readPaste } from './paste';
 
@@ -50,6 +51,9 @@ export class Composer {
   readonly place = input(MAIN);
   readonly placeholder = input('Say anything');
   readonly label = input('Message');
+  /** What your next words answer, when they aren't for the conversation. */
+  readonly to = input<Turn | null>(null);
+  readonly dropped = output<void>();
   readonly said = output<void>();
   readonly resized = output<void>();
 
@@ -96,6 +100,11 @@ export class Composer {
   /** Not on a phone, where it would bring the keyboard up. */
   focus(): void {
     if (!this.touch) this.box().nativeElement.focus();
+  }
+
+  /** You pressed something to write here, so the keyboard may come up. */
+  take(): void {
+    this.box().nativeElement.focus();
   }
 
   putBack(text: string, files: FileInfo[]): void {
@@ -178,13 +187,20 @@ export class Composer {
     if (!this.ready()) return;
     const text = this.text().trim();
     const files = this.files();
+    const to = this.to();
     this.text.set('');
     this.files.set([]);
     this.problem.set(null);
     this.said.emit();
     try {
-      const id = await this.conversation.say(text, files, this.place());
-      if (this.mayTalk()) this.talking.follow(id);
+      const id = await this.conversation.say(
+        text,
+        files,
+        to?.worker?.id ?? this.place(),
+        to?.asked ? { answers: to.asked.id } : {},
+      );
+      if (to) this.dropped.emit();
+      if (this.mayTalk() && !to?.worker) this.talking.follow(id);
       this.changed();
       this.saveNow();
     } catch {

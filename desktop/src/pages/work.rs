@@ -3,11 +3,12 @@ use super::{COLUMN, Go, close_button};
 use crate::chat::{MARKED_FOR, PAGE, PageDown, PageUp, beside_chat};
 use crate::composer::{Composer, Sent};
 use crate::conversation::{Line, describe};
-use crate::exchange::{Draw, Exchange, Redrawn, column_in, in_column, small_button};
+use crate::exchange::{Draw, Exchange, Press, Redrawn, column_in, in_column, small_button};
 use crate::home::{Act, Author, Message, Part, PartState, Picture, Worker, WorkerState};
 use crate::prose;
 use crate::rows;
 use crate::theme::{LIGHT, Theme};
+use crate::turns::{Turn, Where};
 use crate::when::describe_time;
 use gpui::{
     AnyElement, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FollowMode,
@@ -251,6 +252,15 @@ impl WorkPage {
                 page.refresh(window, cx)
             }),
             cx.subscribe(&exchange, |page, _, Redrawn(id), cx| page.redraw(id, cx)),
+            cx.subscribe_in(&exchange, window, |page, _, press, window, cx| {
+                let composer = page.composer.as_ref();
+                if let (Press::Answer(id), Some(composer)) = (press, composer)
+                    && *id == page.id
+                {
+                    let focus = composer.read(cx).focus_handle(cx);
+                    window.focus(&focus, cx);
+                }
+            }),
         ];
         let mut page = Self {
             theme: Theme::dark(),
@@ -421,7 +431,7 @@ impl WorkPage {
                 (self.render_summary(text), below)
             }
             Row::Shown { of, pictures } => {
-                let shown = Draw::new(&self.exchange, true, self.width, cx).shown(of, pictures);
+                let shown = Draw::new(&self.exchange, self.width, cx).shown(of, pictures);
                 (div().children(shown).into_any_element(), 36.0)
             }
             Row::Part { id, part, titled } => {
@@ -455,8 +465,8 @@ impl WorkPage {
     }
 
     fn render_head(&self, worker: &Worker, state: &str, cx: &mut Context<Self>) -> AnyElement {
-        let draw = Draw::new(&self.exchange, true, self.width, cx);
-        let (replies, approval) = (draw.replies(worker), draw.approval(worker));
+        let draw = Draw::new(&self.exchange, self.width, cx);
+        let turn = Turn::of(worker).map(|turn| draw.turn(&turn, Where::Inside));
         div()
             .flex()
             .flex_col()
@@ -474,19 +484,7 @@ impl WorkPage {
                     .child(SharedString::from(worker.title.clone())),
             )
             .child(self.render_state(worker, state, cx))
-            .when_some(worker.asks.clone(), |head, asks| {
-                head.child(
-                    div()
-                        .mt(px(12.0))
-                        .mb(px(20.0))
-                        .font_family(LIGHT)
-                        .text_size(px(27.0))
-                        .line_height(px(35.0))
-                        .child(asks),
-                )
-            })
-            .children(replies)
-            .children(approval.map(|approval| div().mb(px(28.0)).child(approval)))
+            .children(turn.map(|turn| div().mt(px(12.0)).mb(px(28.0)).child(turn)))
             .into_any_element()
     }
 
@@ -516,13 +514,11 @@ impl WorkPage {
             .line_height(px(26.0))
             .text_color(theme.ink_2)
             .when(busy, |line| {
-                line.child(
-                    div()
-                        .flex_none()
-                        .size(px(8.0))
-                        .rounded_full()
-                        .bg(theme.accent),
-                )
+                line.child(div().flex_none().size(px(8.0)).rounded_full().bg(if asks {
+                    theme.accent
+                } else {
+                    theme.ink_2
+                }))
             })
             .child(
                 div()
@@ -531,7 +527,6 @@ impl WorkPage {
                     .aria_label(SharedString::from(state.to_string()))
                     .flex_1()
                     .min_w_0()
-                    .when(asks, |words| words.text_color(theme.accent))
                     .child(SharedString::from(state.to_string())),
             )
             .child(if busy {
@@ -601,7 +596,7 @@ impl WorkPage {
         let theme = &self.theme;
         let (title, words) = match part.state {
             PartState::Waiting => (theme.ink_4, theme.ink_3),
-            PartState::Writing => (theme.accent, theme.ink),
+            PartState::Writing => (theme.ink_2, theme.ink),
             PartState::Done => (theme.ink, theme.ink),
         };
         let body = div()
@@ -635,7 +630,7 @@ impl WorkPage {
 
     fn render_talk(&self, line: &Line, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
-        let draw = Draw::new(&self.exchange, true, self.width, cx);
+        let draw = Draw::new(&self.exchange, self.width, cx);
         match line.message.author {
             Author::Me => draw.said(line),
             Author::Chat => draw.answer(line),

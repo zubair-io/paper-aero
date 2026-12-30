@@ -1,0 +1,43 @@
+<section [attr.aria-label]="turn().work + ' needs you'">
+  <h3>
+    <i aria-hidden="true"></i>
+    <span>{{ inside() ? 'Your turn' : turn().work }}</span>
+    <ng-content />
+  </h3>
+  <p class="question" [class.long]="isLong()">{{ turn().question }}</p>
+  @if (turn().note && !inside()) {
+    <p class="note">{{ turn().note }}</p>
+  }
+  @if (review(); as made) {
+    <div class="answers">
+      <a class="first" [href]="made.link" target="_blank" rel="noopener">{{ opening() }}</a>
+      <button type="button" (click)="reviewed()">I’ve reviewed it</button>
+    </div>
+  } @else if (turn().worker; as worker) {
+    <aero-replies [worker]="worker" />
+    <aero-approval [worker]="worker" />
+  }
+  @if (onlyWords()) {
+    <div class="answers">
+      <button type="button" class="first" (click)="own.emit(turn())">Answer</button>
+      @if (turn().asked) {
+        <button type="button" (click)="leave()">Leave it</button>
+      }
+    </div>
+  }
+  <div class="quiet">
+    @if (turn().asked; as asked) {
+      <a [routerLink]="places.to()" [queryParams]="{ at: asked.ord }">Where I asked it</a>
+    } @else if (!inside()) {
+      <a [routerLink]="places.to('work', turn().id)">{{ review() ? 'What changed' : 'See the work' }}</a>
+    }
+    @if (!onlyWords()) {
+      <button type="button" (click)="own.emit(turn())">
+        {{ review() ? 'Ask for a change' : 'Answer in my own words' }}
+      </button>
+    }
+  </div>
+  @if (problem()) {
+    <p class="note" role="alert">{{ problem() }}</p>
+  }
+</section>

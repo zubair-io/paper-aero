@@ -24,6 +24,7 @@ mod text_box;
 mod theme;
 #[allow(dead_code)]
 mod transit_tokens;
+mod turns;
 mod welcome;
 mod when;
 

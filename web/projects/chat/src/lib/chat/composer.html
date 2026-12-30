@@ -29,6 +29,17 @@
       }
     </ul>
   }
+  @if (to(); as turn) {
+    <p class="to">
+      <i aria-hidden="true"></i>
+      <span
+        >Your answer to <b>{{ turn.work }}</b></span
+      >
+      <button type="button" class="remove" aria-label="Write to Paper Aero instead" (click)="dropped.emit()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" /></svg>
+      </button>
+    </p>
+  }
   <div class="line">
     <label class="attach" title="Add a file or photo">
       <input type="file" multiple aria-label="Add a file or photo" (change)="picked($event)" />

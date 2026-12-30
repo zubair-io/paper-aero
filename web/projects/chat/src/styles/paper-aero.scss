@@ -2,10 +2,16 @@
    after the Transit tokens. Nothing here reaches outside `.paper-aero`. */
 .paper-aero {
   --yours: color-mix(in srgb, var(--transit-ink) 14%, var(--transit-base));
+  /* What is yours, what Paper Aero says, and what waits for you: each has a tone of its own. */
+  --mine: color-mix(in srgb, var(--transit-ink) 22%, var(--transit-base));
+  --says: color-mix(in srgb, var(--transit-ink) 7%, var(--transit-base));
+  --card: color-mix(in srgb, var(--transit-ink) 10%, var(--transit-base));
+  --box: color-mix(in srgb, var(--transit-ink) 13%, var(--transit-base));
   /* What stands next to the main thing on a screen. */
   --panel: color-mix(in srgb, var(--transit-ink) 4%, var(--transit-base));
+  /* Only for what is your turn. */
   --accent: #86a2ff;
-  --accent-fill: #5b7ff0;
+  --accent-fill: #3d63dd;
   --column: 760px;
   --edge: 20px;
 
@@ -16,9 +22,6 @@
   /* What of an answer hasn't been read out yet. */
   ::highlight(aero-unsaid) {
     color: var(--transit-ink-3);
-  }
-  ::highlight(aero-unsaid-lead) {
-    color: color-mix(in srgb, var(--transit-ink) 50%, transparent);
   }
 }
 
@@ -44,19 +47,21 @@
     text-align: inherit;
   }
   :focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 2px solid var(--transit-ink-1);
     outline-offset: 2px;
     border-radius: 4px;
   }
   a {
-    color: var(--accent);
+    color: var(--transit-ink-1);
   }
 }
 
 [data-transit-theme='light'] .paper-aero {
   --yours: color-mix(in srgb, var(--transit-ink) 7%, var(--transit-base));
+  --mine: var(--box);
+  --says: color-mix(in srgb, white 78%, var(--transit-base));
+  --card: var(--says);
   --accent: #2f55cf;
-  --accent-fill: #3d63dd;
 }
 
 @media (prefers-reduced-motion: reduce) {

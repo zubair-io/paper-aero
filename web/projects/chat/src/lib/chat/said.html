@@ -1,7 +1,4 @@
 @let message = line().message;
-@if (line().subject; as subject) {
-  <h2 class="subject">{{ subject }}</h2>
-}
 <div class="row">
   <div class="yours">
     @for (file of message.files; track file.id) {
