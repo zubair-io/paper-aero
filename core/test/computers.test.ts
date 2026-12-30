@@ -8,7 +8,7 @@ import { openHome, type Home } from '../src/home.ts';
 import { lend } from '../src/lend.ts';
 import type { Worker } from '../src/workers.ts';
 import { canShut } from '../src/workshop.ts';
-import { cleanUp, folder, until } from './help.ts';
+import { call, cleanUp, folder, given, has, openWith, scripted, until } from './help.ts';
 
 const lending: { close: () => void }[] = [];
 const homes: Home[] = [];
@@ -100,6 +100,30 @@ describe('another computer', () => {
       expect((await place.ask('DELETE', `/computers/${id}`, undefined, device)).status).toBe(403);
     }
     expect(JSON.stringify(await place.all(program))).not.toContain(at);
+  });
+
+  test('one that shares no folder starts no work on a project, and the person hears why', async () => {
+    const seen: string[] = [];
+    const model = scripted(async (turns, say, _signal, tools) => {
+      seen.push(given(turns));
+      // One that was told all this can still ask for a project that isn't there.
+      if (has(tools, 'hand_off') && turns.at(-1)!.role === 'user') return call('hand_off', { ask_first: '', title: 'Fix the sum', task: 'Fix it.', difficulty: 2, needs: ['project:garden'] });
+      say('');
+    });
+    const home = openWith(model);
+    const offer = (projects: object[]) => home.computers.offer('mac', { name: 'Study', system: 'mac', works: true, tools: [], projects }, true);
+    offer([]);
+    const why = 'Study is connected, but no folder on it is shared with me';
+    const { id } = home.say('Fix the sum in garden');
+    await until('it is answered', () => home.store.answerTo(id)?.text.includes(why));
+    expect(home.workers.all()).toEqual([]);
+    expect(seen[0]).toContain(`start nothing and tell them this: ${why}`);
+
+    offer([{ folder: '/work/shed', name: 'shed', remote: null, works: true }]);
+    expect(home.projects.notYet()).toBe('');
+    const again = home.say('And now?');
+    await until('it is answered', () => home.store.answerTo(again.id)?.text.includes('I have no project called “garden”'));
+    expect(home.workers.all()).toEqual([]);
   });
 
   test('the same repository on both is one project, and others stay apart', async () => {

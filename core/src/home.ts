@@ -168,7 +168,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
   const workers = new Workers(store, desk, notes, finder, able, (update) => announceWork(update), retryAfter, runner, harnesses, levels, confirm !== undefined, pictures);
   const announceWork = telling(({ worker }) => (worker && workers.get(worker)?.state === 'needs_you' ? 'needs_you' : 'finished'));
   const laters: Laters = new Laters(store.db, (later, late) => chat.happen(later, late), runner);
-  const chat: Chat = new Chat(store, files, desk, notes, finder, workers, laters, pictures, able, telling(() => 'set'), retryAfter, () => control?.notYet() ?? '');
+  const chat: Chat = new Chat(store, files, desk, notes, finder, workers, laters, pictures, able, telling(() => 'set'), retryAfter, () => [control?.notYet(), projects.notYet()].filter(Boolean).join('\n\n'), () => projects.whyNone());
   const announceNews = telling(() => 'news');
   const news = new News(store, desk, notes, notices, (message) => announceNews({ type: 'message', message, news: true }), newsOptions);
   const told = new Tell(store, notices, (message) => announce({ type: 'message', message, news: true }));
