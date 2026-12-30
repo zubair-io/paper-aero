@@ -1,20 +1,18 @@
-//! What is yours to do next, drawn as a card, and the lines and doors in the conversation that lead
+//! What is yours to do next, drawn as a question beside a red line, and the lines and doors in the conversation that lead
 //! there and to the work.
 use crate::conversation::{Kind, Line, Waits, describe};
 use crate::exchange::{Draw, Press};
 use crate::home::{Review, Tells, Worker, WorkerState};
 use crate::pages::{Go, Page};
 use crate::select::{drawn, tick};
-use crate::theme::LIGHT;
-use gpui::{
-    AnyElement, FontWeight, Hsla, IntoElement, Role, SharedString, div, prelude::*, px, relative,
-};
+use crate::theme::{LIGHT, MONO};
+use gpui::{AnyElement, FontWeight, Hsla, IntoElement, Role, SharedString, div, prelude::*, px};
 
 /// From here on a question is a paragraph, and no longer set large.
 const LARGE: usize = 110;
 const LONGEST_NOTE: usize = 220;
 const SHORT: usize = 90;
-/// Above the message box a card is no taller than this. The rest of it scrolls.
+/// Above the message box a question is no taller than this. The rest of it scrolls.
 const TIGHT_HEIGHT: f32 = 380.0;
 
 /// Something that waits for you. Same rules as the web app's `toTurns`.
@@ -78,6 +76,15 @@ impl Turn {
         &self.worker.id
     }
 
+    /// What you're to do about it.
+    pub fn verb(&self) -> &'static str {
+        match (self.review(), &self.worker.approval) {
+            (Some(_), _) => "Review",
+            (None, Some(_)) => "Approve",
+            (None, None) => "Answer",
+        }
+    }
+
     fn review(&self) -> Option<&Review> {
         self.worker
             .review
@@ -127,27 +134,14 @@ fn outcome_of(text: &str) -> String {
     }
 }
 
-/// Paper Aero's own mark.
-pub fn plane(colour: Hsla) -> impl IntoElement + use<> {
-    let fold = [
-        (15.75, 2.25),
-        (2.25, 7.9),
-        (7.5, 10.1),
-        (9.75, 15.4),
-        (15.75, 2.25),
-        (7.5, 10.1),
-    ];
-    drawn(18.0, colour, &fold)
-}
-
 pub fn dot(colour: Hsla) -> gpui::Div {
-    div().flex_none().size(px(10.0)).rounded_full().bg(colour)
+    div().flex_none().size(px(8.0)).rounded_full().bg(colour)
 }
 
 pub fn ring_dot(colour: Hsla) -> gpui::Div {
     div()
         .flex_none()
-        .size(px(10.0))
+        .size(px(8.0))
         .rounded_full()
         .border(px(2.0))
         .border_color(colour)
@@ -165,14 +159,11 @@ impl Draw<'_> {
         let id = turn.id();
         let tight = at == Where::Tight;
         let long = turn.question.chars().count() > LARGE;
-        let title = match at {
-            Where::Inside => "Your turn".to_string(),
-            _ => turn.worker.title.clone(),
-        };
+        let ink = theme.ink;
         let (size, line) = match (long, tight) {
             (true, true) => (15.0, 21.0),
             (true, false) => (17.0, 26.0),
-            (false, true) => (20.0, 26.0),
+            (false, true) => (22.0, 28.0),
             (false, false) => (24.0, 30.0),
         };
         let gap = px(if tight { 12.0 } else { 16.0 });
@@ -185,29 +176,34 @@ impl Draw<'_> {
             )))
             .flex()
             .flex_col()
-            .bg(theme.card)
-            .rounded(px(14.0))
-            .px(px(if tight { 16.0 } else { 20.0 }))
-            .pt(px(if tight { 12.0 } else { 18.0 }))
-            .pb(px(if tight { 6.0 } else { 10.0 }))
-            .when(tight, |card| {
-                card.max_h(px(TIGHT_HEIGHT)).overflow_y_scroll()
+            .map(|card| match tight {
+                true => card.max_h(px(TIGHT_HEIGHT)).overflow_y_scroll(),
+                false => card
+                    .border_l(px(3.0))
+                    .border_color(theme.marker)
+                    .pl(px(18.0))
+                    .pb(px(6.0)),
             })
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(9.0))
-                    .text_size(px(13.0))
-                    .line_height(px(18.0))
-                    .text_color(theme.ink_2)
-                    .child(dot(theme.accent))
-                    .child(div().flex_1().min_w_0().child(SharedString::from(title)))
+                    .text_size(px(15.0))
+                    .line_height(px(21.0))
+                    .text_color(ink)
+                    .child(match at {
+                        Where::Inside => div()
+                            .flex_1()
+                            .font_weight(FontWeight::BOLD)
+                            .child("Your turn"),
+                        _ => heading(turn).flex_1(),
+                    })
                     .children(end),
             )
             .child(
                 div()
-                    .mt(px(if tight { 4.0 } else { 8.0 }))
+                    .mt(px(if tight { 0.0 } else { 4.0 }))
                     .when(!long, |question| question.font_family(LIGHT))
                     .text_size(px(size))
                     .line_height(px(line))
@@ -347,7 +343,7 @@ impl Draw<'_> {
             };
             return row(wants)
                 .role(Role::Button)
-                .child(div().px(px(3.0)).child(dot(theme.accent)))
+                .child(div().px(px(4.0)).child(dot(theme.active)))
                 .child(
                     div()
                         .flex()
@@ -376,7 +372,7 @@ impl Draw<'_> {
             .child(if finished {
                 div().px(px(2.0)).child(tick(theme.ink_2))
             } else {
-                div().px(px(3.0)).child(ring_dot(theme.ink_4))
+                div().px(px(4.0)).child(ring_dot(theme.ink_4))
             })
             .child(
                 div()
@@ -394,10 +390,9 @@ impl Draw<'_> {
         div()
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .mt(px(10.0))
+            .mt(px(4.0))
             .w_full()
-            .max_w(px(440.0))
+            .max_w(px(600.0))
             .children(work.iter().map(|worker| self.door(worker)))
             .into_any_element()
     }
@@ -405,34 +400,44 @@ impl Draw<'_> {
     fn door(&self, worker: &Worker) -> AnyElement {
         let theme = self.theme;
         let (id, words) = (worker.id.clone(), describe(worker));
-        let ink_3 = theme.ink_3;
+        let ink = theme.ink;
+        let door = SharedString::from(format!("door-{id}"));
         div()
-            .id(SharedString::from(format!("door-{id}")))
+            .id(door.clone())
+            .group(door.clone())
             .role(Role::Link)
             .aria_label(SharedString::from(format!("{}. {words}", worker.title)))
             .cursor_pointer()
             .flex()
             .items_center()
             .gap(px(14.0))
-            .min_h(px(60.0))
-            .pl(px(16.0))
-            .pr(px(14.0))
-            .py(px(9.0))
-            .border_1()
+            .min_h(px(64.0))
+            .px(px(2.0))
+            .py(px(11.0))
+            .border_b_1()
             .border_color(theme.line)
-            .rounded(px(10.0))
-            .hover(move |door| door.border_color(ink_3))
             .on_click(self.on(move |_, cx| cx.emit(Go::Page(Page::Work(id.clone())))))
-            .child(sheet_of_paper(theme.ink_2))
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(40.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.ink_4)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .group_hover(door, move |sign| sign.border_color(ink))
+                    .child(sheet_of_paper(ink)),
+            )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(16.0))
-                            .line_height(px(21.0))
-                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(17.0))
+                            .line_height(px(23.0))
                             .child(SharedString::from(worker.title.clone())),
                     )
                     .child(
@@ -444,7 +449,7 @@ impl Draw<'_> {
                             .child(SharedString::from(words)),
                     ),
             )
-            .child(chevron(theme.ink_2))
+            .child(chevron(theme.ink_3))
             .into_any_element()
     }
 
@@ -478,34 +483,54 @@ fn sheet_of_paper(colour: Hsla) -> impl IntoElement + use<> {
     drawn(16.0, colour, &edge)
 }
 
-/// Between two subjects: what comes next, a line, and when.
+/// Between two subjects: what comes next and when, over a line.
 pub fn rule(
     theme: &crate::theme::Theme,
     name: Option<&str>,
     time: &str,
 ) -> impl IntoElement + use<> {
     div()
-        .mb(px(20.0))
+        .mb(px(22.0))
+        .pb(px(9.0))
+        .border_b_1()
+        .border_color(theme.line)
         .flex()
-        .items_center()
+        .items_baseline()
         .gap(px(14.0))
-        .text_size(px(13.0))
-        .line_height(px(18.0))
-        .text_color(theme.ink_3)
+        .text_size(px(20.0))
+        .line_height(px(26.0))
         .children(name.map(|name| {
             div()
                 .id("subject")
                 .role(Role::Heading)
                 .aria_level(2)
-                .max_w(relative(0.6))
+                .min_w_0()
                 .child(SharedString::from(name.to_string()))
         }))
-        .child(div().flex_1().h(px(1.0)).bg(theme.line))
+        .child(div().flex_1())
         .child(
             div()
                 .flex_none()
+                .font_family(MONO)
+                .text_size(px(13.0))
+                .text_color(theme.ink_3)
                 .child(SharedString::from(time.to_string())),
         )
+}
+
+/// "Answer: Wind arrow", with what you're to do in bold.
+pub fn heading(turn: &Turn) -> gpui::Div {
+    div()
+        .min_w_0()
+        .flex()
+        .flex_wrap()
+        .gap_x(px(4.0))
+        .child(
+            div()
+                .font_weight(FontWeight::BOLD)
+                .child(format!("{}:", turn.verb())),
+        )
+        .child(SharedString::from(turn.worker.title.clone()))
 }
 
 #[cfg(test)]
@@ -538,6 +563,8 @@ mod tests {
             .iter()
             .map(|turn| (turn.id(), turn.question.as_str()))
             .collect();
+        let verbs: Vec<&str> = turns.iter().map(Turn::verb).collect();
+        assert_eq!(verbs, ["Answer", "Review"]);
         assert_eq!(
             told,
             [("asking", "Tonight?"), ("done", "Ready for your review")]

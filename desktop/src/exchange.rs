@@ -8,7 +8,6 @@ use crate::pages::Go;
 use crate::photos::{Album, Shown};
 use crate::prose;
 use crate::theme::{MONO, Theme};
-use crate::turns::plane;
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Context, Entity, EventEmitter, FontWeight, Pixels,
     Role, SharedString, Window, div, prelude::*, px, text,
@@ -324,9 +323,8 @@ impl<'a> Draw<'a> {
         let bubble = div()
             .max_w(px((self.width * 0.82).min(520.0)))
             .bg(theme.mine)
-            .rounded(px(18.0))
-            .rounded_br(px(4.0))
-            .px(px(17.0))
+            .rounded(px(4.0))
+            .px(px(16.0))
             .py(px(12.0))
             .flex()
             .flex_col()
@@ -424,9 +422,8 @@ impl<'a> Draw<'a> {
                     div()
                         .max_w(px((self.width * 0.94).min(640.0)))
                         .bg(theme.says)
-                        .rounded(px(18.0))
-                        .rounded_tl(px(4.0))
-                        .px(px(17.0))
+                        .rounded(px(4.0))
+                        .px(px(16.0))
                         .py(px(12.0))
                         .child(prose::markdown(theme, id, &message.text)),
                 )
@@ -477,19 +474,13 @@ impl<'a> Draw<'a> {
         div()
             .flex()
             .items_center()
-            .gap(px(8.0))
-            .mb(px(6.0))
+            .gap(px(5.0))
+            .mb(px(5.0))
             .text_size(px(13.0))
             .line_height(px(18.0))
-            .text_color(theme.ink_3)
-            .child(plane(theme.ink))
-            .child(
-                div()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme.ink)
-                    .child("Paper Aero"),
-            )
-            .children(why.map(SharedString::from))
+            .text_color(theme.ink_2)
+            .child("Paper Aero")
+            .children(why.map(|why| SharedString::from(format!("· {why}"))))
             .into_any_element()
     }
 
@@ -501,7 +492,7 @@ impl<'a> Draw<'a> {
             .role(Role::Button)
             .aria_label("Copy this answer")
             .mt(px(6.0))
-            .ml(px(17.0))
+            .ml(px(16.0))
             .cursor_pointer()
             .text_size(px(13.0))
             // Without a pointer nothing would ever bring it out.
@@ -558,16 +549,17 @@ impl<'a> Draw<'a> {
             .items_center()
             .cursor_pointer()
             .rounded(px(22.0))
-            .border(px(1.5))
-            .line_height(px(22.0))
-            .text_size(px(16.0))
+            .border_1()
+            .line_height(px(20.0))
+            .text_size(px(15.0))
+            .text_color(theme.ink)
             .font_weight(FontWeight::BOLD)
             .map(|choice| {
                 if first {
                     choice
-                        .border_color(theme.accent_fill)
-                        .bg(theme.accent_fill)
-                        .text_color(gpui::white())
+                        .border_color(theme.button)
+                        .bg(theme.button)
+                        .text_color(theme.on_button)
                 } else {
                     choice
                         .border_color(theme.ink_4)

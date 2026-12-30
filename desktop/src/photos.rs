@@ -296,7 +296,7 @@ impl Shown<'_> {
             of: self.of.into(),
             id: picture.id.clone(),
         };
-        let accent = self.theme.accent;
+        let accent = self.theme.marker;
         div()
             .id(id)
             .focus_visible(move |tile| tile.border_2().border_color(accent))

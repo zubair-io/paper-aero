@@ -12,9 +12,11 @@ import { describeState } from './work-state';
     @for (worker of workers(); track worker.id) {
       <li [class]="worker.state">
         <a [routerLink]="places.to('work', worker.id)">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M6 3.5h8l4 4v13H6zM14 3.5v4h4M9 12h6M9 15.5h6" />
-          </svg>
+          <i>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 3.5h8l4 4v13H6zM14 3.5v4h4M9 12h6M9 15.5h6" />
+            </svg>
+          </i>
           <span>
             <b>{{ worker.title }}</b>
             <small>{{ describe(worker) }}</small>

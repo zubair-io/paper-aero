@@ -1,15 +1,11 @@
 :host {
   display: block;
-  margin-bottom: 8px;
-}
-aero-turn {
-  border-radius: 14px;
-  box-shadow: var(--transit-shadow);
+  margin-bottom: 2px;
 }
 .steps {
   display: flex;
   align-items: center;
-  margin: -8px -10px -4px 0;
+  margin: -6px -12px -4px 0;
 
   button {
     display: grid;
@@ -18,10 +14,7 @@ aero-turn {
     height: 44px;
   }
   em {
-    font:
-      500 13px / 20px 'JetBrains Mono',
-      ui-monospace,
-      monospace;
+    font: var(--transit-value-font);
     white-space: nowrap;
   }
 }
@@ -41,9 +34,6 @@ svg {
   gap: 10px;
   width: 100%;
   min-height: 48px;
-  padding: 0 12px 0 16px;
-  background: var(--card);
-  border-radius: 14px;
   font: var(--transit-callout-font);
   color: var(--transit-ink-2);
 
@@ -60,9 +50,9 @@ svg {
   }
   i {
     flex: none;
-    width: 10px;
-    height: 10px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
-    background: var(--accent);
+    background: var(--transit-active);
   }
 }

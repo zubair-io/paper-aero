@@ -14,7 +14,7 @@ import { Places } from '../core/host';
 import { reason } from '../core/reason';
 import { ApprovalCard } from './approval';
 import { Replies } from './replies';
-import { openingOf, type Turn } from './turns';
+import { openingOf, type Turn, verbFor } from './turns';
 
 /** From here on a question is a paragraph, and no longer set large. */
 const LARGE = 110;
@@ -39,6 +39,7 @@ export class TurnCard {
   /** You'd rather say something else to it than what the buttons do. */
   readonly own = output<Turn>();
 
+  protected readonly verb = computed(() => verbFor(this.turn()));
   protected readonly isLong = computed(() => this.turn().question.length > LARGE);
   protected readonly review = computed(() => {
     const { worker } = this.turn();

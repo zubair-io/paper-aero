@@ -67,7 +67,7 @@ const MORE = 'more';
     select {
       min-width: 0;
       height: 100%;
-      padding: 0 24px 0 0;
+      padding: 0 18px 0 0;
       border: 0;
       appearance: none;
       background: none;
@@ -87,7 +87,7 @@ const MORE = 'more';
     }
     svg {
       position: absolute;
-      right: 4px;
+      right: 2px;
       width: 12px;
       height: 12px;
       fill: none;

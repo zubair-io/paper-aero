@@ -4,48 +4,18 @@
   }
   <nav aria-label="Paper Aero" [inert]="isLooking() || (overlay() !== null && !along())">
     <aero-model-picker />
-    <i class="space"></i>
-    <a [routerLink]="along() && overlay() === 'mind' ? places.to() : places.to('mind')">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M10.5 6H20M10.5 12H20M10.5 18H20" />
-        <circle cx="5.5" cy="6" r="1.8" />
-        <circle cx="5.5" cy="12" r="1.8" />
-        <circle cx="5.5" cy="18" r="1.8" />
-      </svg>
-      <span>Tasks</span>
-    </a>
-    <a [routerLink]="places.to('notes')">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4-6 4z" /></svg>
-      <span>Notes</span>
-    </a>
-    <a [routerLink]="places.to('connections')">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M8.3 10.8 15.7 7M8.3 13.2l7.4 3.8" />
-        <circle cx="6" cy="12" r="2.6" />
-        <circle cx="18" cy="6" r="2.6" />
-        <circle cx="18" cy="18" r="2.6" />
-      </svg>
-      <span>Connections</span>
-    </a>
-    <a [routerLink]="places.to('search')">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="10.5" cy="10.5" r="6.5" />
-        <path d="m15.5 15.5 5 5" />
-      </svg>
-      <span>Search</span>
-    </a>
-    @for (link of places.host.links; track link.to) {
-      <a [routerLink]="link.to">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="link.icon" /></svg>
-        <span>{{ link.name }}</span>
-      </a>
-    }
-    @if (inPhoneApp) {
-      <a href="paperaero://homes">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3" /></svg>
-        <span>Switch</span>
-      </a>
-    }
+    <div class="links">
+      <a [routerLink]="along() && overlay() === 'mind' ? places.to() : places.to('mind')">Tasks</a>
+      <a [routerLink]="places.to('notes')">Notes</a>
+      <a [routerLink]="places.to('connections')">Connections</a>
+      <a [routerLink]="places.to('search')">Search</a>
+      @for (link of places.host.links; track link.to) {
+        <a [routerLink]="link.to">{{ link.name }}</a>
+      }
+      @if (inPhoneApp) {
+        <a href="paperaero://homes">Switch</a>
+      }
+    </div>
   </nav>
   <section
     aria-label="Conversation"
@@ -98,7 +68,7 @@
       }
     </div>
   </section>
-  <footer [inert]="isLooking() || (overlay() !== null && !minding() && !along())">
+  <footer [class.yours]="asksHere()" [inert]="isLooking() || (overlay() !== null && !minding() && !along())">
     @if (!atEnd()) {
       <button type="button" class="latest" (click)="toEnd()">Latest</button>
     }

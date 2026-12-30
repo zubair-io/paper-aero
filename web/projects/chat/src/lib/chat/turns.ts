@@ -47,6 +47,12 @@ export function toTurns(workers: Worker[], unanswered: Unanswered[]): Turn[] {
 
 export const isToReview = ({ state, review }: Worker): boolean => state === 'done' && !!review;
 
+/** What you're to do about it. */
+export const verbFor = ({ worker }: Turn): string => {
+  if (worker && isToReview(worker)) return 'Review';
+  return worker?.approval ? 'Approve' : 'Answer';
+};
+
 /** "Pull request 12 in calculator" is opened with "Open pull request 12". */
 export const openingOf = (name: string): string =>
   `Open ${name.replace(/ in \S+$/, '').replace(/^./, (first) => first.toLowerCase())}`;

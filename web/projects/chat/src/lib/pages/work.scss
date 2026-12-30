@@ -45,7 +45,7 @@ h1 {
   }
 }
 .asks i {
-  background: var(--accent);
+  background: var(--transit-active);
   animation: none;
 }
 aero-turn {
@@ -118,19 +118,12 @@ h2 {
   }
 }
 footer {
-  width: 100%;
-  max-width: calc(var(--column) + 2 * var(--edge));
-  margin: 0 auto;
-  padding: 0 10px calc(env(safe-area-inset-bottom) + 10px);
+  padding: 10px max(var(--edge), (100% - var(--column)) / 2) calc(env(safe-area-inset-bottom) + 14px);
+  background: var(--panel);
+  border-top: 1px solid var(--transit-line);
 }
 @keyframes going {
   from {
     opacity: 0.3;
-  }
-}
-@container aero (min-width: 900px) {
-  footer {
-    padding-inline: var(--edge);
-    padding-bottom: 24px;
   }
 }

@@ -1,7 +1,12 @@
 <section [attr.aria-label]="turn().work + ' needs you'">
   <h3>
-    <i aria-hidden="true"></i>
-    <span>{{ inside() ? 'Your turn' : turn().work }}</span>
+    <span>
+      @if (inside()) {
+        <b>Your turn</b>
+      } @else {
+        <b>{{ verb() }}:</b> {{ turn().work }}
+      }
+    </span>
     <ng-content />
   </h3>
   <p class="question" [class.long]="isLong()">{{ turn().question }}</p>

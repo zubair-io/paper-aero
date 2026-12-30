@@ -31,16 +31,16 @@ b {
 }
 i {
   flex: none;
-  width: 10px;
-  height: 10px;
-  margin: 0 3px;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px;
   border-radius: 50%;
 }
 a i {
   box-shadow: inset 0 0 0 2px var(--transit-ink-4);
 }
 button i {
-  background: var(--accent);
+  background: var(--transit-active);
 }
 svg {
   flex: none;

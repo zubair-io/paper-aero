@@ -6,10 +6,9 @@
 }
 @if (line().named) {
   <p class="who">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 3 10.5l7 3 3 7zM10 13.5 21 3" /></svg>
-    <b>Paper Aero</b>
+    <span>Paper Aero</span>
     @if (why()) {
-      <span>{{ why() }}</span>
+      <span>· {{ why() }}</span>
     }
   </p>
 }

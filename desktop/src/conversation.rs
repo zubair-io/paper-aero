@@ -428,7 +428,7 @@ impl Conversation {
                 waits: self.waits(message, &spoke),
                 above: match (previous, kind) {
                     (None, _) => 0.0,
-                    _ if is_new => 48.0,
+                    _ if is_new => 52.0,
                     _ if mine => 40.0,
                     (_, Kind::Says) => 26.0,
                     _ if after_line => 0.0,

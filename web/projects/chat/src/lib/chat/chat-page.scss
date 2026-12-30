@@ -18,41 +18,39 @@ nav {
   right: 0;
   left: 0;
   display: flex;
-  padding: calc(env(safe-area-inset-top) + 6px) 8px 14px var(--edge);
-  background: linear-gradient(var(--transit-base) calc(100% - 12px), transparent);
-  pointer-events: none;
+  gap: 8px;
+  padding: calc(env(safe-area-inset-top) + 2px) var(--edge) 0;
+  background: var(--transit-base);
+  border-bottom: 1px solid var(--transit-line);
+
+  aero-model-picker {
+    flex: 1 1 0;
+    min-width: 62px;
+  }
+}
+.links {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
 
   a {
+    flex: none;
     display: flex;
-    flex-direction: column;
     align-items: center;
-    justify-content: center;
-    gap: 3px;
-    min-width: 54px;
-    height: 48px;
+    min-width: 44px;
+    height: 50px;
+    padding: 0 5px;
+    font: 400 14px / 18px var(--transit-sans-family);
     color: var(--transit-ink-2);
-    font: 500 11px / 13px var(--transit-sans-family);
     text-decoration: none;
-    pointer-events: auto;
   }
   a:hover {
     color: var(--transit-ink-1);
   }
-  svg {
-    width: 20px;
-    height: 20px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.5;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-  .space {
-    min-width: 8px;
-    flex: 1;
-  }
-  aero-model-picker {
-    pointer-events: auto;
+  a:last-child {
+    margin-right: -5px;
   }
 }
 section {
@@ -84,35 +82,30 @@ h1 {
 /* Where another subject begins, or something came by itself. */
 header {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 14px;
-  margin: 48px 0 20px;
-  font: var(--transit-caption-font);
-  color: var(--transit-ink-3);
+  margin: 52px 0 22px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--transit-line);
 
   &:first-child {
     margin-top: 0;
   }
-  &::after {
-    content: '';
-    flex: 1;
-    order: 1;
-    border-top: 1px solid var(--transit-line);
-  }
   h2 {
     min-width: 0;
     margin: 0;
-    font: inherit;
+    font: var(--transit-heading-font);
     overflow-wrap: anywhere;
   }
   time {
-    order: 2;
+    margin-left: auto;
+    font: var(--transit-value-font);
+    color: var(--transit-ink-3);
     white-space: nowrap;
   }
 }
 article {
   margin-top: 26px;
-  border-radius: 10px;
   transition: background-color var(--transit-travel);
 }
 article.mine {
@@ -132,10 +125,13 @@ article:first-child {
 }
 footer {
   position: relative;
-  width: 100%;
-  max-width: calc(var(--column) + 2 * var(--edge));
-  margin: 0 auto;
-  padding: 0 10px calc(env(safe-area-inset-bottom) + 10px);
+  padding: 10px max(var(--edge), (100% - var(--column)) / 2) calc(env(safe-area-inset-bottom) + 14px);
+  background: var(--panel);
+  border-top: 1px solid var(--transit-line);
+}
+/* What needs you stands in it. */
+.yours {
+  border-top: 2px solid var(--transit-marker);
 }
 .latest {
   position: absolute;
@@ -154,7 +150,6 @@ footer {
   align-items: center;
   gap: 10px;
   min-height: 44px;
-  padding: 0 10px;
   font: var(--transit-caption-font);
   color: var(--transit-ink-2);
   text-decoration: none;
@@ -182,7 +177,6 @@ footer {
 :host(.minding) {
   footer {
     z-index: 4;
-    background: var(--panel);
   }
   .latest {
     display: none;
@@ -246,14 +240,11 @@ footer {
   left: var(--side);
 }
 @container aero (min-width: 900px) {
-  nav a {
-    flex-direction: row;
-    gap: 8px;
-    padding: 0 12px;
-    font: var(--transit-label-font);
+  .links a {
+    padding: 0 10px;
+    font: var(--transit-callout-font);
   }
-  footer {
-    padding-inline: var(--edge);
-    padding-bottom: 24px;
+  .links a:last-child {
+    margin-right: -10px;
   }
 }

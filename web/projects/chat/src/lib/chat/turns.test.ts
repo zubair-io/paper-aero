@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { Unanswered, Worker } from '../core/types';
-import { openingOf, toTurns } from './turns';
+import { openingOf, toTurns, verbFor } from './turns';
 
 const worker = (id: string, more: Partial<Worker>) =>
   ({
@@ -30,6 +30,7 @@ test('what waits for you is questions first, and finished work after them', () =
     ['asking', 'Tonight?'],
     ['done', 'Ready for your review'],
   ]);
+  expect(turns.map(verbFor)).toEqual(['Answer', 'Answer', 'Review']);
 });
 
 test('a review says in short what was made, and what isn’t done', () => {

@@ -515,7 +515,7 @@ impl WorkPage {
             .text_color(theme.ink_2)
             .when(busy, |line| {
                 line.child(div().flex_none().size(px(8.0)).rounded_full().bg(if asks {
-                    theme.accent
+                    theme.active
                 } else {
                     theme.ink_2
                 }))
@@ -711,7 +711,11 @@ impl Render for WorkPage {
                     .flex()
                     .justify_center()
                     .px(px(24.0))
-                    .pb(px(20.0))
+                    .pt(px(10.0))
+                    .pb(px(14.0))
+                    .bg(theme.panel)
+                    .border_t_1()
+                    .border_color(theme.line)
                     .child(div().w_full().max_w(px(COLUMN)).child(composer))
             }))
             .child(close_button(theme, cx))

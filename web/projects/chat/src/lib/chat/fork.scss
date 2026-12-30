@@ -3,9 +3,7 @@
   min-width: 0;
 }
 ul {
-  display: grid;
-  gap: 8px;
-  max-width: 440px;
+  max-width: 600px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -14,17 +12,27 @@ a {
   display: flex;
   align-items: center;
   gap: 14px;
-  min-height: 60px;
-  padding: 9px 12px 9px 16px;
-  border: 1px solid var(--transit-line);
-  border-radius: 10px;
+  min-height: 64px;
+  padding: 11px 2px;
+  border-bottom: 1px solid var(--transit-line);
   color: var(--transit-ink-1);
   text-decoration: none;
-  transition: border-color var(--transit-tick);
 
-  &:hover {
-    border-color: var(--transit-ink-3);
+  &:hover i {
+    background: var(--transit-ink-1);
+    border-color: var(--transit-ink-1);
+    color: var(--transit-base);
   }
+}
+i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--transit-ink-4);
+  border-radius: 50%;
+  transition: background-color var(--transit-tick);
 }
 span {
   flex: 1;
@@ -33,7 +41,7 @@ span {
 }
 b {
   display: block;
-  font: 700 16px / 21px var(--transit-sans-family);
+  font: 400 17px / 23px var(--transit-sans-family);
 }
 small {
   display: -webkit-box;
@@ -45,15 +53,20 @@ small {
 }
 svg {
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   fill: none;
-  stroke: var(--transit-ink-2);
+  stroke: var(--transit-ink-3);
   stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.working svg:first-child {
+i svg {
+  width: 19px;
+  height: 19px;
+  stroke: currentColor;
+}
+.working i svg {
   animation: going 1.6s infinite alternate;
 }
 @keyframes going {

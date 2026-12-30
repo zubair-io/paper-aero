@@ -2,6 +2,7 @@
 use crate::conversation::{Conversation, News};
 use crate::exchange::Exchange;
 use crate::home::{Client, Draft, DraftSave, FileInfo, Said, time_zone};
+use crate::select::drawn;
 use crate::text_box::{self, LINE, TextBox, TextBoxEvent};
 use crate::theme::Theme;
 use gpui::{
@@ -365,9 +366,9 @@ impl Composer {
             .child(
                 div()
                     .flex_none()
-                    .size(px(10.0))
+                    .size(px(8.0))
                     .rounded_full()
-                    .bg(theme.accent),
+                    .bg(theme.active),
             )
             .child("Your answer to")
             .child(
@@ -430,6 +431,15 @@ impl Composer {
     }
 }
 
+/// What sends, drawn: a line with a head.
+const ARROW_ON: [(f32, f32); 5] = [
+    (2.0, 9.0),
+    (16.0, 9.0),
+    (10.5, 3.5),
+    (16.0, 9.0),
+    (10.5, 14.5),
+];
+
 impl Render for Composer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &self.theme;
@@ -453,8 +463,10 @@ impl Render for Composer {
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
-                    .bg(theme.yours)
-                    .rounded(px(16.0))
+                    .bg(theme.says)
+                    .rounded_t(px(4.0))
+                    .border_b_1()
+                    .border_color(theme.ink_3)
                     .px(px(18.0))
                     .py(px(14.0))
                     .children(self.to.as_ref().map(|(_, title)| self.render_to(title, cx)))
@@ -489,14 +501,11 @@ impl Render for Composer {
                                         .role(Role::Button)
                                         .aria_label("Send")
                                         .cursor_pointer()
-                                        .size(px(32.0))
-                                        .rounded_full()
-                                        .bg(theme.ink)
+                                        .size(px(LINE))
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_color(theme.base)
-                                        .child("↑")
+                                        .child(drawn(18.0, theme.ink, &ARROW_ON))
                                         .on_click(cx.listener(|c, _, _, cx| c.send(cx))),
                                 )
                             }),

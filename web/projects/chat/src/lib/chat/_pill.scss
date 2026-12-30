@@ -1,4 +1,4 @@
-/** Buttons for what is yours to decide: the first is filled, the others have an outline. */
+/** Buttons for what is yours to decide: the first is filled with ink, the others have an outline. */
 @mixin row {
   display: flex;
   flex-wrap: wrap;
@@ -11,16 +11,16 @@
   align-items: center;
   min-height: 44px;
   padding: 9px 18px;
-  border-radius: 22px;
-  box-shadow: inset 0 0 0 1.5px var(--transit-ink-4);
-  font: 700 16px / 22px var(--transit-sans-family);
+  border-radius: var(--transit-radius-pill);
+  box-shadow: inset 0 0 0 1px var(--transit-ink-4);
+  font: 700 15px / 20px var(--transit-sans-family);
   color: var(--transit-ink-1);
   text-decoration: none;
 }
 @mixin first {
-  background: var(--accent-fill);
+  background: var(--transit-button);
   box-shadow: none;
-  color: #fff;
+  color: var(--transit-on-button);
 }
 @mixin quiet {
   display: inline-flex;

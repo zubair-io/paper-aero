@@ -346,7 +346,7 @@ fn stepped(from: usize, by: isize, count: usize) -> usize {
 
 /// Shows where the keyboard is. The border is always there, so nothing moves when it lights up.
 pub fn ring<E: InteractiveElement + Styled>(element: E, theme: &Theme) -> E {
-    let accent = theme.accent;
+    let accent = theme.marker;
     element
         .border_2()
         .border_color(gpui::transparent_black())

@@ -3,7 +3,7 @@ import { RouterLink } from '@angular/router';
 import { Conversation } from '../core/conversation';
 import { Places } from '../core/host';
 import { TurnCard } from './turn';
-import type { Turn } from './turns';
+import { type Turn, verbFor } from './turns';
 import { describeState } from './work-state';
 
 const MOST_WORKING = 6;
@@ -34,5 +34,6 @@ export class YourTurn {
     this.conversation.busyWorkers().filter(({ state }) => state !== 'needs_you'),
   );
   protected readonly shown = computed(() => this.working().slice(0, MOST_WORKING));
+  protected readonly verbFor = verbFor;
   protected readonly describe = describeState;
 }

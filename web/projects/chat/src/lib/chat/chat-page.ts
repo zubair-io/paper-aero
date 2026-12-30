@@ -224,6 +224,10 @@ export class PaperAero {
   protected readonly hasTurnsBeside = computed(
     () => this.width() >= ROOM_FOR_TURNS && !this.hasRoomBeside() && !this.hasRoomAlong() && !this.isEmpty(),
   );
+  /** Whether a question stands open above the box. */
+  protected readonly asksHere = computed(
+    () => !this.hasTurnsBeside() && !this.minding() && !this.isShut() && this.turns().length > 0,
+  );
   /** The conversations that can be read right now. */
   private readonly inView = computed(
     () => {

@@ -10,14 +10,14 @@ use crate::model_picker::ModelPicker;
 use crate::pages::{self, Go, OpenPage, Page};
 use crate::rows;
 use crate::select::ring;
-use crate::theme::{LIGHT, SANS, Theme, is_narrow};
-use crate::turns::{Turn, Where, chevron, chevron_back, dot, ring_dot, rule};
+use crate::theme::{LIGHT, MONO, SANS, Theme, is_narrow};
+use crate::turns::{Turn, Where, chevron, chevron_back, dot, heading, rule};
 use futures::StreamExt;
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, Context, Entity, EventEmitter, Focusable, FollowMode,
     FontWeight, IntoElement, KeyBinding, ListAlignment, ListState, ParentElement, Pixels, Render,
-    Role, SharedString, Styled, Subscription, Window, actions, canvas, div, linear_color_stop,
-    linear_gradient, list, prelude::*, px, text,
+    Role, SharedString, Styled, Subscription, Window, actions, canvas, div, list, prelude::*, px,
+    text,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -654,13 +654,18 @@ impl Chat {
                     .role(Role::Heading)
                     .aria_level(2)
                     .aria_label(SharedString::from(headline.clone()))
-                    .mb(px(18.0))
+                    .mb(px(24.0))
                     .font_family(LIGHT)
-                    .text_size(px(34.0))
-                    .line_height(px(42.0))
+                    .text_size(px(40.0))
+                    .line_height(px(44.0))
                     .child(SharedString::from(headline)),
             )
-            .children(open.map(|turn| self.lit(turn, draw.turn(turn, Where::Beside))))
+            .children(open.map(|turn| {
+                // The red line stands on the column's own edge.
+                self.lit(turn, draw.turn(turn, Where::Beside))
+                    .ml(px(-22.0))
+                    .mb(px(14.0))
+            }))
             .children(
                 turns
                     .iter()
@@ -678,17 +683,11 @@ impl Chat {
             .or(turns.first())
     }
 
-    /// A card, with an edge for a moment when you were taken to it.
+    /// A question, in red for a moment when you were taken to it.
     fn lit(&self, turn: &Turn, card: AnyElement) -> gpui::Div {
         let lit = self.flashed.as_deref() == Some(turn.id());
         div()
-            .rounded(px(16.0))
-            .border_2()
-            .border_color(if lit {
-                self.theme.accent
-            } else {
-                gpui::transparent_black()
-            })
+            .when(lit, |card| card.text_color(self.theme.active))
             .child(card)
     }
 
@@ -704,32 +703,20 @@ impl Chat {
                 turn.worker.title, turn.question
             )))
             .cursor_pointer()
-            .flex()
-            .gap(px(9.0))
-            .px(px(20.0))
-            .py(px(15.0))
-            .border_b_1()
+            .py(px(16.0))
+            .border_t_1()
             .border_color(theme.line)
             .hover(move |row| row.bg(raised))
-            .child(div().pt(px(5.0)).child(ring_dot(theme.accent)))
+            .text_size(px(15.0))
+            .line_height(px(21.0))
+            .child(heading(turn))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .line_height(px(18.0))
-                            .text_color(theme.ink_2)
-                            .child(SharedString::from(turn.worker.title.clone())),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(16.0))
-                            .line_height(px(22.0))
-                            .line_clamp(2)
-                            .child(SharedString::from(turn.question.clone())),
-                    ),
+                    .font_family(LIGHT)
+                    .text_size(px(20.0))
+                    .line_height(px(26.0))
+                    .line_clamp(2)
+                    .child(SharedString::from(turn.question.clone())),
             )
             .on_click(cx.listener(move |chat, _, _, cx| chat.choose(&id, cx)))
             .into_any_element()
@@ -749,15 +736,23 @@ impl Chat {
             div()
                 .text_size(px(13.0))
                 .line_height(px(18.0))
-                .text_color(theme.ink_3)
+                .text_color(theme.ink_2)
                 .child(SharedString::from(words))
         };
         (!working.is_empty()).then(|| {
             div()
-                .mt(px(34.0))
+                .mt(px(36.0))
                 .flex()
                 .flex_col()
-                .child(quiet("Working on".into()).mb(px(4.0)))
+                .child(
+                    div()
+                        .pb(px(9.0))
+                        .border_b_1()
+                        .border_color(theme.line)
+                        .text_size(px(20.0))
+                        .line_height(px(26.0))
+                        .child("Working on"),
+                )
                 .children(
                     working
                         .into_iter()
@@ -771,8 +766,8 @@ impl Chat {
                                 .flex()
                                 .items_center()
                                 .gap(px(10.0))
-                                .min_h(px(56.0))
-                                .py(px(7.0))
+                                .min_h(px(64.0))
+                                .py(px(9.0))
                                 .border_b_1()
                                 .border_color(theme.line)
                                 .child(
@@ -781,8 +776,8 @@ impl Chat {
                                         .min_w_0()
                                         .child(
                                             div()
-                                                .text_size(px(16.0))
-                                                .line_height(px(21.0))
+                                                .text_size(px(17.0))
+                                                .line_height(px(23.0))
                                                 .child(SharedString::from(title)),
                                         )
                                         .child(quiet(words)),
@@ -798,6 +793,12 @@ impl Chat {
         })
     }
 
+    /// Whether what needs you is folded away above the box.
+    fn is_shut(&self, window: &Window, cx: &App) -> bool {
+        let small = window.viewport_size().height - window.insets().ime.bottom < px(ROOM_FOR_CARD);
+        self.composer.read(cx).to().is_some() || self.folded.unwrap_or(small)
+    }
+
     /// Above the box, where there's no room beside the conversation: what needs you, one at a time,
     /// or else one line about what is going on.
     fn render_above(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -808,9 +809,7 @@ impl Chat {
         let Some(turn) = self.open_turn(&turns) else {
             return self.render_busy(cx);
         };
-        let small = window.viewport_size().height - window.insets().ime.bottom < px(ROOM_FOR_CARD);
-        let shut = self.composer.read(cx).to().is_some() || self.folded.unwrap_or(small);
-        let body = if shut {
+        let body = if self.is_shut(window, cx) {
             self.render_shut(turn, turns.len(), cx)
         } else {
             let steps = self.render_steps(turn, &turns, cx);
@@ -821,7 +820,7 @@ impl Chat {
             );
             self.lit(turn, card).into_any_element()
         };
-        Some(div().mb(px(8.0)).child(body).into_any_element())
+        Some(div().mb(px(4.0)).child(body).into_any_element())
     }
 
     /// "1 of 3", with the way to the others and to fold the card away.
@@ -835,7 +834,7 @@ impl Chat {
                 .id(id)
                 .role(Role::Button)
                 .aria_label(label)
-                .size(px(36.0))
+                .size(px(44.0))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -853,13 +852,19 @@ impl Chat {
             .flex()
             .items_center()
             .mt(px(-8.0))
-            .mr(px(-10.0))
+            .mb(px(-4.0))
+            .mr(px(-12.0))
             .when(count > 1, |steps| {
                 let back = chevron_back(theme.ink_2).into_any_element();
                 let on = chevron(theme.ink_2).into_any_element();
                 steps
                     .child(button("turn-before", "The one before", back).on_click(before))
-                    .child(SharedString::from(format!("{} of {count}", place + 1)))
+                    .child(
+                        div()
+                            .font_family(MONO)
+                            .text_size(px(13.0))
+                            .child(SharedString::from(format!("{} of {count}", place + 1))),
+                    )
                     .child(button("turn-next", "The next one", on).on_click(next))
             })
             .child(
@@ -890,12 +895,9 @@ impl Chat {
             .items_center()
             .gap(px(10.0))
             .min_h(px(48.0))
-            .px(px(16.0))
-            .bg(theme.card)
-            .rounded(px(14.0))
             .text_size(px(15.0))
             .line_height(px(21.0))
-            .child(dot(theme.accent))
+            .child(dot(theme.active))
             .child(
                 div()
                     .flex_none()
@@ -934,7 +936,6 @@ impl Chat {
             .items_center()
             .gap(px(10.0))
             .min_h(px(44.0))
-            .px(px(18.0))
             .text_size(px(13.0))
             .text_color(theme.ink_2)
             .child(dot(theme.ink_3).size(px(8.0)))
@@ -1046,20 +1047,6 @@ impl Chat {
                 )
                 .size_full(),
             )
-            .child(
-                // What scrolls away goes softly under the top.
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .w_full()
-                    .h(px(20.0))
-                    .bg(linear_gradient(
-                        180.0,
-                        linear_color_stop(self.theme.base, 0.0),
-                        linear_color_stop(self.theme.base.opacity(0.0), 1.0),
-                    )),
-            )
             .when(!self.at_end() && !beside, |talk| {
                 talk.child(self.render_latest(cx))
             })
@@ -1125,6 +1112,7 @@ impl Chat {
                 .into_any_element();
             return Some(beside);
         }
+        let bar = bar.border_b_1().border_color(theme.line);
         let nav = self.render_nav(narrow, cx);
         let (nav, below) = if narrow {
             (None, Some(nav))
@@ -1172,11 +1160,20 @@ impl Chat {
 
     fn render_foot(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let above = self.render_above(window, cx);
+        let asks = above.is_some() && !self.is_shut(window, cx) && !self.turns(cx).is_empty();
+        let edge = match asks {
+            true => (2.0, self.theme.marker),
+            false => (1.0, self.theme.line),
+        };
         div()
+            .bg(self.theme.panel)
+            .border_t(px(edge.0))
+            .border_color(edge.1)
+            .pt(px(10.0))
             .flex()
             .justify_center()
-            .px(px(if is_narrow(window) { 12.0 } else { 24.0 }))
-            .pb(px(if is_narrow(window) { 8.0 } else { 20.0 }))
+            .px(px(24.0))
+            .pb(px(14.0))
             .child(
                 div()
                     .w_full()
