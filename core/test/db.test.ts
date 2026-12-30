@@ -27,7 +27,7 @@ test('keeps the database as it was before it steps up, and a new one leaves noth
   work.run('maker', 1, '["project:app"]');
   work.run('reader', 2, '["tracker"]');
   work.run('other', 3, '["web"]');
-  older.exec(`DROP INDEX messages_by_told; ALTER TABLE messages DROP COLUMN told; DROP TABLE message_pictures; DROP TABLE pictures; DROP TABLE plugin_versions; ALTER TABLE plugins DROP COLUMN version; DROP TABLE choices; ALTER TABLE workers DROP COLUMN project; DROP TABLE arrivals; DROP TABLE laters; DROP TABLE unanswered; DROP TABLE mind; ALTER TABLE messages DROP COLUMN answers; ALTER TABLE notes DROP COLUMN aside; DROP TABLE worker_places; DROP TABLE project_places; DROP TABLE computers; DROP TABLE projects; CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, remote TEXT, folder TEXT NOT NULL UNIQUE, listed INTEGER NOT NULL, at INTEGER NOT NULL); INSERT INTO projects VALUES ('p', 'app', NULL, '/app', 1, 0); PRAGMA user_version = ${newest - 10}`);
+  older.exec(`DROP TABLE meanings; DROP INDEX messages_by_told; ALTER TABLE messages DROP COLUMN told; DROP TABLE message_pictures; DROP TABLE pictures; DROP TABLE plugin_versions; ALTER TABLE plugins DROP COLUMN version; DROP TABLE choices; ALTER TABLE workers DROP COLUMN project; DROP TABLE arrivals; DROP TABLE laters; DROP TABLE unanswered; DROP TABLE mind; ALTER TABLE messages DROP COLUMN answers; ALTER TABLE notes DROP COLUMN aside; DROP TABLE worker_places; DROP TABLE project_places; DROP TABLE computers; DROP TABLE projects; CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, remote TEXT, folder TEXT NOT NULL UNIQUE, listed INTEGER NOT NULL, at INTEGER NOT NULL); INSERT INTO projects VALUES ('p', 'app', NULL, '/app', 1, 0); PRAGMA user_version = ${newest - 11}`);
   older.exec(`INSERT INTO settings (name, value) VALUES ('kept', 'yes'), ('harness p', 'pi'), ('minutes p', '30'), ('packages p', 'yes'), ('then reader', '{"title":"Fix it","can":["project:app"]}')`);
   older.close();
   openDatabase(path).close();
@@ -38,8 +38,8 @@ test('keeps the database as it was before it steps up, and a new one leaves noth
   expect(now.query('SELECT name FROM settings ORDER BY name').all()).toEqual([{ name: 'kept' }, { name: 'packages p' }, { name: 'then reader' }]);
   expect(now.query('SELECT id, project FROM workers ORDER BY number').all()).toEqual([{ id: 'maker', project: 'p' }, { id: 'reader', project: 'p' }, { id: 'other', project: null }]);
   now.close();
-  const before = `${path}.before-${newest - 10}`;
-  expect([versionOf(path), versionOf(before)]).toEqual([newest, newest - 10]);
+  const before = `${path}.before-${newest - 11}`;
+  expect([versionOf(path), versionOf(before)]).toEqual([newest, newest - 11]);
   expect(statSync(before).mode & 0o777).toBe(0o600);
   const copy = new Database(before, { readonly: true });
   expect(copy.query("SELECT value FROM settings WHERE name = 'kept'").get()).toEqual({ value: 'yes' });
@@ -52,12 +52,13 @@ test('documents that are here already are kept in pieces too', () => {
   const older = new Database(path);
   const lease = `${'Rent is due on the first. '.repeat(400)}The deposit is 900 dollars.`;
   older.exec(`
+    DROP TABLE meanings;
     DROP TABLE found;
     CREATE VIRTUAL TABLE found USING fts5(kind UNINDEXED, id UNINDEXED, text, tokenize = 'porter unicode61');
     INSERT INTO messages (id, ord, rev, at, place, author, text, state) VALUES ('m', 1, 1, 0, 'main', 'me', 'My lease', 'answered');
     INSERT INTO files (id, message, position, name, kind, mime, bytes, text, at) VALUES ('f', 'm', 0, 'lease.md', 'document', 'text/markdown', 1, '${lease}', 0), ('p', 'm', 1, 'door.jpg', 'photo', 'image/jpeg', 1, '', 0);
     INSERT INTO found (kind, id, text) VALUES ('message', 'm', 'My lease'), ('file', 'f', 'lease.md\n${lease}'), ('file', 'p', 'door.jpg\n');
-    PRAGMA user_version = ${versionOf(path) - 1}`);
+    PRAGMA user_version = ${versionOf(path) - 2}`);
   older.close();
 
   const store = new Store(openDatabase(path));
@@ -84,6 +85,7 @@ test('photos under an answer are still there when Chat can show some itself', ()
   const newest = versionOf(path);
   const older = new Database(path);
   older.exec(`
+    DROP TABLE meanings;
     DROP INDEX messages_by_told;
     ALTER TABLE messages DROP COLUMN told;
     INSERT INTO workers (id, number, rev, title, task, question, state, doing, difficulty, model, why, can, tz, at, checked) VALUES ('finder', 1, 1, 'Find', 'Find', '', 'done', '', 1, NULL, '', '[]', 'UTC', 0, 0);
@@ -95,7 +97,7 @@ test('photos under an answer are still there when Chat can show some itself', ()
     CREATE INDEX message_pictures_by_picture ON message_pictures (picture);
     INSERT INTO pictures VALUES ('a', 'finder', 'library', 'photos:1', '2026-10-08', 'Paris', 'A bridge', 640, 480, NULL, 0, 1), ('b', 'finder', 'library', 'photos:2', NULL, NULL, NULL, NULL, NULL, NULL, 0, 0);
     INSERT INTO message_pictures VALUES ('answer', 0, 'b'), ('answer', 1, 'a');
-    PRAGMA user_version = ${newest - 3}`);
+    PRAGMA user_version = ${newest - 4}`);
   older.close();
 
   const db = openDatabase(path);

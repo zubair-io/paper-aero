@@ -268,13 +268,13 @@ describe('finding older things', () => {
     expect(home.store.answerTo(asked.id)).toMatchObject({ text: 'It changed twice.\n\nWi-Fi came first.', subject: 'Network' });
   });
 
-  test('a search with a word too many still finds what shares the others, and says so', () => {
+  test('a search with a word too many still finds what shares the others, and says so', async () => {
     const { store, finder, say } = open(null);
     say('The train back from Ghent broke down near Aalst.');
     const search = (words: string) => useTool(store, finder, call('search_conversation', { words }).toolCalls![0]!, null);
-    expect(search('train Ghent')).toStartWith('2');
-    expect(search('train breakdown location Ghent')).toMatch(/^Nothing has all of these words\. .*\n.*Aalst/);
-    expect(search('submarine')).toBe('Nothing found.');
+    expect(await search('train Ghent')).toStartWith('2');
+    expect(await search('train breakdown location Ghent')).toMatch(/^Nothing has all of these words\. .*\n.*Aalst/);
+    expect(await search('submarine')).toBe('Nothing found.');
   });
 
   test('odd search words are harmless', () => {

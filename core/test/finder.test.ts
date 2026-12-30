@@ -70,7 +70,7 @@ describe('looking under every name a thing has had', () => {
     const { finder, notes } = await renamed(SPEED, RENAME, 'The garden needs a bench.', 'The garden is now Petal garden.');
     expect(notes.naming('Bench in Petal garden?')).toEqual([{ words: ['Bench', 'in'], others: [] }, { words: ['Petal', 'garden'], others: ['garden'] }]);
     expect(said(finder.search('petal garden bench', 5))).toEqual(['The garden needs a bench.']);
-    expect(said(finder.related('Petal garden', 1e9, 5))).not.toContain(SPEED);
+    expect(said(finder.related('Petal garden', null, 1e9, 5))).not.toContain(SPEED);
   });
 
   test('“you” is the assistant, not the person’s own name, also once their notes go by that name', async () => {

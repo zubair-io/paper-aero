@@ -399,6 +399,10 @@ const MIGRATIONS: (string | ((db: Database) => void))[] = [
       inFound(name, text).forEach((row) => add.run(row.kind, id, row.start, row.text));
     });
   },
+  // What each text means, as a model read it, a piece at a time. `row` is the one in `found`.
+  `
+  CREATE TABLE meanings (row INTEGER NOT NULL, start INTEGER NOT NULL, model TEXT NOT NULL, numbers BLOB NOT NULL, PRIMARY KEY (row, start));
+  `,
 ];
 
 export function openDatabase(path: string): Database {

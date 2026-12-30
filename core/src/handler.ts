@@ -51,6 +51,9 @@ export interface Device {
 const mayPlugIn = (device: Device): boolean => device.mayPlugIn ?? device.mayConnect;
 
 /** Whether the owner just showed that they're there, for this very approval. `proof` is what the app around Paper Aero had its page send. */
+const MOST_HITS = 40;
+const MOST_NEAR = 8;
+
 export type Confirm = (proof: unknown, approval: string) => Promise<boolean>;
 
 export interface Parts {
@@ -192,7 +195,12 @@ export function createHandler({ store, chat, files, desk, notes, finder, workers
       return nothing();
     }
     if (key === 'GET /mind') return Response.json(inMind(store, notes));
-    if (key === 'GET /search') return Response.json({ hits: finder.search(url.searchParams.get('words') ?? '', 40) });
+    if (key === 'GET /search') {
+      const words = url.searchParams.get('words') ?? '';
+      const asked = await finder.understand(words);
+      const hits = finder.search(words, MOST_HITS);
+      return Response.json({ hits, near: finder.near(asked, MOST_NEAR, hits) });
+    }
 
     const file = /^(GET|PUT) \/files\/([^/]+)(\/text)?$/.exec(key);
     if (file) {

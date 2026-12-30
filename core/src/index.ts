@@ -24,4 +24,5 @@ export type { Later } from './later.ts';
 export type { Arrival, NewsOptions, Plan } from './news.ts';
 export type { Notice, NoticeSettings, Why } from './notices.ts';
 export type { Told } from './tell.ts';
+export { meaningFrom, type Meaning } from './meaning.ts';
 export type { Runner } from './workers.ts';

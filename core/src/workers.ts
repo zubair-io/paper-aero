@@ -2230,7 +2230,7 @@ export class Workers {
             ? this.pictures.pick(worker.id, position, readArguments(call))
           : outside
             ? 'You can’t use that here.'
-            : useTool(this.store, this.finder, call, null);
+            : await useTool(this.store, this.finder, call, null);
         this.checkStillOn(worker.id, signal);
         const isOfTheirs = capability ? !changes && !capability.handsOn && !capability.project && !capability.passes && (capability.isPrivate || !capability.readsOutside) : !outside && name !== SHOW_PHOTOS;
         if (isOfTheirs) this.keepLookUp(worker, capability?.name ?? ITSELF, call, content);

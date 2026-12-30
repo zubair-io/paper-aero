@@ -1,5 +1,5 @@
 import type { Capability } from './capability.ts';
-import { buildTurns, quickOf, sizeOf, toolsFor, turnsAhead, useTool, type Situation } from './context.ts';
+import { buildTurns, looksBack, NO_SENSE, quickOf, sizeOf, toolsFor, turnsAhead, useTool, type Situation } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
 import type { Finder } from './finder.ts';
@@ -299,11 +299,14 @@ export class Chat {
     if (!this.working.has(run.id)) return;
     const plain = worker?.approval ? answerTo(question.text, worker.approval) : null;
     if (worker?.state === 'needs_you' && plain === null) this.workers.tell(worker.id, question);
+    const asked = await this.finder.understand(question.text);
+    if (!this.working.has(run.id)) return;
     const open = this.openBefore(question);
     const choice = this.desk.forChat();
     const situation: Situation = {
       store: this.store,
       finder: this.finder,
+      asked,
       files: this.files,
       question,
       tz: run.tz,
@@ -417,6 +420,9 @@ export class Chat {
         found.set(call, await looking);
         if (!this.working.has(run.id)) return;
       }
+      const own = new Map<ToolCall, string>();
+      for (const call of calls.filter(looksBack)) own.set(call, await useTool(this.store, this.finder, call, question));
+      if (!this.working.has(run.id)) return;
       const heard = new Set(told);
       const results = calls.map((call): Turn => {
         const looked = found.get(call);
@@ -427,7 +433,8 @@ export class Chat {
         const telling = call.function.name === 'tell_worker' ? this.workers.byNumber(Number(readArguments(call)['worker'])) : null;
         // Each time it is told something, it stops and works out what that changes.
         if (telling && heard.has(telling.id)) return { role: 'tool', tool_call_id: call.id, content: `Worker ${telling.number} already has this from you. Don’t pass it on again, and don’t say that you did.` };
-        const { said, content, title, asked } = this.act(call, question, run.tz, words, asks, unsaid, questions.get(call));
+        const ownContent = own.get(call);
+        const { said, content, title, asked } = ownContent !== undefined ? { content: ownContent } : this.act(call, question, run.tz, words, asks, unsaid, questions.get(call));
         asks ||= asked ?? '';
         if (asked) holdsBack ||= title ?? '';
         about ??= title;
@@ -897,7 +904,7 @@ export class Chat {
         return { content: worker ? wholePiece(this.workers.withLive(worker)) : 'There is no worker with that number.' };
       }
       default:
-        return { content: useTool(this.store, this.finder, call, question) };
+        return { content: NO_SENSE };
     }
   }
 
