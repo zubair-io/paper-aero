@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, renameSync } from 'node:fs';
 import { Database } from 'bun:sqlite';
+import { inFound } from './pieces.ts';
 
-const MIGRATIONS = [
+const MIGRATIONS: (string | ((db: Database) => void))[] = [
   `
   CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
   INSERT INTO counters VALUES ('rev', 0), ('ord', 0), ('worker', 0);
@@ -383,6 +384,21 @@ const MIGRATIONS = [
   ALTER TABLE messages ADD COLUMN told TEXT;
   CREATE UNIQUE INDEX messages_by_told ON messages (told) WHERE told IS NOT NULL;
   `,
+  // Documents are also kept in pieces, to find the right place in a long one.
+  (db) => {
+    db.exec(`
+      CREATE VIRTUAL TABLE found_in_pieces USING fts5(kind UNINDEXED, id UNINDEXED, start UNINDEXED, text, tokenize = 'porter unicode61');
+      INSERT INTO found_in_pieces (rowid, kind, id, start, text) SELECT rowid, kind, id, 0, text FROM found WHERE kind = 'message';
+      DROP TABLE found;
+      ALTER TABLE found_in_pieces RENAME TO found;
+    `);
+    const add = db.query('INSERT INTO found (kind, id, start, text) VALUES (?, ?, ?, ?)');
+    const files = db.query('SELECT id FROM files WHERE message IS NOT NULL').all() as { id: string }[];
+    files.forEach(({ id }) => {
+      const { name, text } = db.query('SELECT name, text FROM files WHERE id = ?').get(id) as { name: string; text: string };
+      inFound(name, text).forEach((row) => add.run(row.kind, id, row.start, row.text));
+    });
+  },
 ];
 
 export function openDatabase(path: string): Database {
@@ -393,9 +409,10 @@ export function openDatabase(path: string): Database {
     throw new Error(`This database was made by a newer Paper Aero (version ${version}).`);
   }
   if (version > 0 && version < MIGRATIONS.length) keepCopy(db, `${path}.before-${version}`);
-  MIGRATIONS.slice(version).forEach((sql, i) => {
+  MIGRATIONS.slice(version).forEach((step, i) => {
     db.transaction(() => {
-      db.exec(sql);
+      if (typeof step === 'string') db.exec(step);
+      else step(db);
       db.exec(`PRAGMA user_version = ${version + i + 1}`);
     })();
   });
