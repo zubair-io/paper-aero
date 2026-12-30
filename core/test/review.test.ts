@@ -305,6 +305,17 @@ describe.skipIf(!probe)('work that ends in a pull request', () => {
     expect(sent()).toHaveLength(1);
   });
 
+  test('it stays with the person until they say they reviewed it', async () => {
+    const { home, worker } = await start();
+    const review = { name: 'Pull request 1 in calculator', link: 'https://github.com/ada/calculator/pull/1' };
+    expect(worker().review).toEqual(review);
+    expect(home.store.latest(1)[0]).toMatchObject({ tells: 'done', settled: null });
+    const reviewed = () => home.handle(new Request('http://home/', { method: 'POST', body: '{}' }), `/workers/${worker().id}/reviewed`, { id: 'mac', mayConnect: true });
+    expect((await reviewed()).status).toBe(204);
+    expect(worker()).toMatchObject({ state: 'done', review: null });
+    expect((await reviewed()).status).toBe(409);
+  });
+
   test('work that is set to ask, or that read the person’s own things, asks first', async () => {
     const looked = await start(project(), { looksUp: true });
     expect(looked.worker()).toMatchObject({ state: 'needs_you', approval: { yes: 'Open pull request' } });
@@ -314,6 +325,12 @@ describe.skipIf(!probe)('work that ends in a pull request', () => {
     const set = await start(project(), { before: (home) => home.handle(new Request('http://home/', { method: 'PUT', body: JSON.stringify({ role: 'ask' }) }), '/everywhere/role', { id: 'mac', mayConnect: true }) });
     expect(set.worker()).toMatchObject({ state: 'needs_you', approval: { yes: 'Open pull request' } });
     expect(set.sent()).toEqual([]);
+    const question = set.home.store.latest(1)[0]!;
+    expect(question).toMatchObject({ tells: 'asks', settled: null });
+    set.home.workers.decide(set.worker().id, set.worker().approval!.id, false);
+    await set.home.idle();
+    expect(set.home.store.message(question.id)!.settled).toBe('Not now');
+    expect(set.worker().review).toBeNull();
   });
 
   test('a server that stops while it opens one opens it after it starts', async () => {

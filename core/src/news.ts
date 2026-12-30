@@ -325,7 +325,7 @@ export class News {
       shown.forEach(({ id }) => this.settle('id = ?', id));
       if (!text) return null;
       this.store.saveSetting(HAS_TOLD, 'yes');
-      return this.store.post({ place: MAIN, author: 'chat', text, subject: withoutLinks(asText(filled['subject'])).slice(0, 60) || 'News', model: choice.model.name });
+      return this.store.post({ place: MAIN, author: 'chat', text, subject: withoutLinks(asText(filled['subject'])).slice(0, 60) || 'News', model: choice.model.name, because: [...new Set(shown.map(({ source }) => source))].join(' and ').slice(0, 60) });
     })();
     if (message) this.say(message);
   }

@@ -403,6 +403,13 @@ const MIGRATIONS: (string | ((db: Database) => void))[] = [
   `
   CREATE TABLE meanings (row INTEGER NOT NULL, start INTEGER NOT NULL, model TEXT NOT NULL, numbers BLOB NOT NULL, PRIMARY KEY (row, start));
   `,
+  // What kind of news a worker's message is, what they said to its question, where news came from, and what waits for a review.
+  `
+  ALTER TABLE messages ADD COLUMN tells TEXT;
+  ALTER TABLE messages ADD COLUMN settled TEXT;
+  ALTER TABLE messages ADD COLUMN because TEXT;
+  ALTER TABLE workers ADD COLUMN review TEXT;
+  `,
 ];
 
 export function openDatabase(path: string): Database {
