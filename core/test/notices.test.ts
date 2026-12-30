@@ -14,18 +14,46 @@ function setup(start = '2030-07-01T16:00Z') {
   const seen: string[][] = [];
   const open = () => new Notices(store, (notice) => sent.push(notice), (places) => seen.push(places), () => clock.now);
   const notices = open();
-  const tell = (why: Why, text = 'It’s **done**. See [the list](https://a.example).', subject = 'Trip to Rome') => notices.about(store.post({ place: 'main', author: 'chat', text, subject }), why);
-  notices.change({ details: true });
-  return { notices, clock, sent, seen, tell, open };
+  const tell = (why: Why, text = 'It’s all **booked** in [the list](https://a.example). More tomorrow.', subject = 'Trip to Rome') => notices.about(store.post({ place: 'main', author: 'chat', text, subject }), why);
+  return { notices, store, clock, sent, seen, tell, open };
 }
 
 test('says what it is about in plain words, or keeps that to itself', () => {
   const { notices, sent, tell } = setup();
   tell('finished');
-  expect(sent[0]).toMatchObject({ title: 'Trip to Rome', text: 'It’s done. See the list.', place: 'main', why: 'finished' });
+  expect(sent[0]).toMatchObject({ title: 'Trip to Rome', text: 'Finished: It’s all booked in the list.', place: 'main', why: 'finished' });
   notices.change({ details: false });
   tell('needs_you');
-  expect(sent[1]).toMatchObject({ title: 'Paper Aero', text: 'A worker needs your answer.' });
+  expect(sent[1]).toMatchObject({ title: 'Paper Aero', text: 'A worker can’t go on without your answer.' });
+});
+
+test('says in one sentence what happened, whatever the message looks like', () => {
+  const { notices, store, sent } = setup();
+  const text = (words: string, why: Why, more: object = {}, brief?: string) => {
+    notices.about(store.post({ place: 'main', author: 'chat', text: words, subject: 'Trip', ...more }), why, brief);
+    return sent.at(-1)!.text;
+  };
+  expect(text('## Result\n\n- **Hotel**: booked for 5 May. \n- Train: none', 'finished', { tells: 'done' })).toBe('Finished: Hotel: booked for 5 May.');
+  expect(text('Done. The hotel is booked until Sunday. Bring a passport.', 'finished')).toBe('Finished: Done. The hotel is booked until Sunday.');
+  expect(text('I had to stop. The model can’t be reached. Try again.', 'finished', { tells: 'failed' })).toBe('I had to stop. The model can’t be reached.');
+  expect(text('Which day suits you better? I can do both.', 'needs_you', { tells: 'asks' })).toBe('Needs your answer: Which day suits you better?');
+  expect(text('Sam asked at 5:21 p.m. Friday whether you can come. No reply yet.', 'news')).toBe('Sam asked at 5:21 p.m. Friday whether you can come.');
+  expect(text('- Practice moved.\n- Sam waits.', 'news', {}, 'Practice moved to 5, which clashes with your dentist.')).toBe('Practice moved to 5, which clashes with your dentist.');
+  expect(text('Here is what I found:\n\n- Two trains leave before noon\n- One is full', 'news')).toBe('Here is what I found: Two trains leave before noon');
+  const long = text('word '.repeat(80), 'news');
+  expect(long.length).toBeLessThanOrEqual(151);
+  expect(long).toEndWith('word…');
+});
+
+test('without details, still says what kind of thing it is', () => {
+  const { notices, store, sent } = setup();
+  notices.change({ details: false });
+  notices.about(store.post({ place: 'main', author: 'chat', text: 'Secret', subject: 'Secret', because: 'Messages and Mail' }), 'news', 'Secret');
+  notices.about(store.post({ place: 'main', author: 'chat', text: 'Secret', subject: 'Secret', tells: 'failed' }), 'finished');
+  expect(sent.map(({ title, text }) => [title, text])).toEqual([
+    ['Paper Aero', 'Something in your Messages and Mail may need you.'],
+    ['Paper Aero', 'A worker had to stop.'],
+  ]);
 });
 
 test('sends what they asked for', () => {
@@ -111,7 +139,7 @@ test('is changed over the wire, and only with something that makes sense', async
     return { status: response.status, body: response.status === 204 ? null : await response.json() };
   };
   expect((await ask('GET', '/notices')).body).toMatchObject({ speaksUp: true, notify: 'all', canNotify: true, hasNews: false });
-  expect((await ask('PUT', '/notices', { notify: 'needed', quiet: null })).body).toMatchObject({ notify: 'needed', quiet: null, details: false });
+  expect((await ask('PUT', '/notices', { notify: 'needed', quiet: null })).body).toMatchObject({ notify: 'needed', quiet: null, details: true });
   expect((await ask('PUT', '/notices', { quiet: 'always' })).status).toBe(400);
   expect((await ask('PUT', '/looking', { window: crypto.randomUUID(), yes: true })).status).toBe(204);
   expect((await ask('PUT', '/looking', { window: crypto.randomUUID(), yes: true, places: ['main'] })).status).toBe(204);
