@@ -34,7 +34,7 @@ h1 {
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--accent);
+    background: var(--transit-ink-2);
     animation: going 1.6s infinite alternate;
   }
   button {
@@ -44,16 +44,12 @@ h1 {
     color: var(--transit-ink-1);
   }
 }
-.asks span {
-  color: var(--accent);
+.asks i {
+  background: var(--transit-active);
+  animation: none;
 }
-.question {
-  margin: 12px 0 20px;
-  font: 300 27px / 35px var(--transit-sans-family);
-  text-wrap: pretty;
-}
-.approval {
-  margin-bottom: 28px;
+aero-turn {
+  margin: 12px 0 28px;
 }
 .held {
   margin: 0 0 12px;
@@ -101,7 +97,7 @@ h2 {
   }
 }
 .writing h2 {
-  color: var(--accent);
+  color: var(--transit-ink-2);
 }
 .talk {
   display: flex;
@@ -122,19 +118,12 @@ h2 {
   }
 }
 footer {
-  width: 100%;
-  max-width: calc(var(--column) + 2 * var(--edge));
-  margin: 0 auto;
-  padding: 0 10px calc(env(safe-area-inset-bottom) + 10px);
+  padding: 10px max(var(--edge), (100% - var(--column)) / 2) calc(env(safe-area-inset-bottom) + 14px);
+  background: var(--panel);
+  border-top: 1px solid var(--transit-line);
 }
 @keyframes going {
   from {
     opacity: 0.3;
-  }
-}
-@container aero (min-width: 900px) {
-  footer {
-    padding-inline: var(--edge);
-    padding-bottom: 24px;
   }
 }

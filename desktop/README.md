@@ -9,10 +9,10 @@ It is a client of a home, the same `core/` API the web app talks to. Nothing of 
 What it does today:
 
 - Opens the conversation and follows it live: answers appear as they are written.
-- Lays it out like the web app's simple chat: your words in a bubble, the newest answer's first short sentence set large, and a line from an answer to the work it started, with what each worker is doing. Work you can't see is listed above the box.
+- Lays it out like the web app: your words and Paper Aero's in bubbles, a line without one where a worker only says how its work is going, and a row to open each piece of work. What needs you is a question beside a red line: in a column next to the conversation, or above the box in a window under 1000 px.
 - A box to type in, with the keys you expect on each system, input methods, undo, copy and paste. Enter sends, Shift-Enter starts a new line. A long paste becomes a document, as on the web. Add files with + or Cmd/Ctrl-O.
 - The draft is shared with your other devices, both ways.
-- Answers a worker's question with its short replies, and a worker's request for a yes with the same card as the web: yes, no, and exactly what would happen.
+- Answers a worker's question with its short replies or in your own words, opens finished work for your review, and answers a worker's request for a yes with the same card as the web: yes, no, and exactly what would happen.
 - Opens a worker's own page from its title: how it is going, what it was asked, what it wrote as it is written, and a conversation with that worker. In a window at least 1100 px wide the page stands next to the conversation.
 - Shows the photos an answer found under its words. All of them open on a page of their own, next to the conversation in a wide window, and one opens large, with the arrow keys for the others.
 - Fetches earlier messages as you scroll up (or press Page Up), and goes to one message when another page asks for it.

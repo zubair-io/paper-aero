@@ -520,8 +520,8 @@ impl Render for TextBox {
                 text_box: cx.entity(),
                 ink: theme.ink,
                 hint: theme.ink_3,
-                caret: theme.accent,
-                selection: theme.accent_fill.opacity(0.35),
+                caret: theme.ink,
+                selection: theme.marker.opacity(0.35),
             })
     }
 }

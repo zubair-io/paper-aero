@@ -40,11 +40,39 @@ pub struct Message {
     pub subject: Option<String>,
     pub error: Option<String>,
     pub worker: Option<String>,
+    /// Said only when it isn't something to read.
+    #[serde(default)]
+    pub tells: Option<Tells>,
+    /// What you said to the question in it.
+    #[serde(default)]
+    pub settled: Option<String>,
+    /// Where the news in it came from, such as "Mail".
+    #[serde(default)]
+    pub because: Option<String>,
     #[serde(default)]
     pub files: Vec<FileInfo>,
     /// Photos under an answer.
     #[serde(default)]
     pub pictures: Vec<Picture>,
+}
+
+/// A worker's message that isn't something to read: a question to you, or only how its work is
+/// going.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Tells {
+    Asks,
+    Done,
+    Failed,
+    #[serde(other)]
+    Going,
+}
+
+/// Something that waits for you to look at it, somewhere else.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Review {
+    pub name: String,
+    pub link: String,
 }
 
 /// A photo that Chat shows. The home gets it from whoever has it, by its `id`.
@@ -121,6 +149,9 @@ pub struct Worker {
     /// Something it may only do when you say so.
     #[serde(default)]
     pub approval: Option<Approval>,
+    /// What it made, until you say that you reviewed it.
+    #[serde(default)]
+    pub review: Option<Review>,
     #[serde(default)]
     pub summary: Option<String>,
     pub error: Option<String>,
@@ -445,6 +476,12 @@ impl Client {
     pub fn change_worker(&self, worker: &str, act: Act) -> Result<(), String> {
         let path = format!("/workers/{worker}/{}", act.path());
         self.act(&path, "That worker can't do that right now.")
+    }
+
+    /// You looked at what it made, so it no longer waits for you.
+    pub fn reviewed(&self, worker: &str) -> Result<(), String> {
+        let path = format!("/workers/{worker}/reviewed");
+        self.act(&path, "That one no longer waits for you.")
     }
 
     /// `not_now` is what to say when the home answers that it's too late or too early for this.

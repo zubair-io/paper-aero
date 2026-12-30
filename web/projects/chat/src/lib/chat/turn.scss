@@ -1,0 +1,103 @@
+@use './pill';
+
+:host {
+  display: block;
+  min-width: 0;
+}
+/* No box of its own: a line in Transit's marker red says it's yours. */
+section {
+  padding: 0 0 6px 18px;
+  border-left: 3px solid var(--transit-marker);
+}
+h3 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  font: var(--transit-callout-font);
+  color: var(--transit-ink-1);
+
+  span {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.question {
+  margin-top: 4px;
+  font: 300 24px / 30px var(--transit-sans-family);
+  text-wrap: balance;
+  white-space: pre-line;
+}
+.long {
+  font: var(--transit-body-font);
+  text-wrap: pretty;
+}
+.note {
+  margin-top: 6px;
+  font: var(--transit-callout-font);
+  color: var(--transit-ink-2);
+}
+.answers {
+  @include pill.row;
+  margin-top: 16px;
+
+  > * {
+    @include pill.pill;
+  }
+  > .first {
+    @include pill.first;
+  }
+}
+aero-replies,
+aero-approval {
+  margin-top: 16px;
+}
+.quiet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 22px;
+  margin-top: 4px;
+
+  > * {
+    @include pill.quiet;
+  }
+}
+:host(.tight) {
+  section {
+    max-height: min(48dvh, 420px);
+    padding: 0;
+    border: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .question {
+    margin-top: 0;
+    font: 300 22px / 28px var(--transit-sans-family);
+    text-wrap: pretty;
+  }
+  .long {
+    font: var(--transit-callout-font);
+  }
+  .answers,
+  aero-replies,
+  aero-approval {
+    margin-top: 12px;
+  }
+  .quiet {
+    margin-top: 0;
+  }
+}
+:host(.flash) .question {
+  animation: flash 0.9s;
+}
+@keyframes flash {
+  0%,
+  50% {
+    color: var(--transit-active);
+  }
+}

@@ -1,0 +1,18 @@
+@if (line().waits) {
+  <button type="button" (click)="bring.emit(work())">
+    <i aria-hidden="true"></i>
+    <span
+      ><b>{{ line().message.subject }}</b> {{ wants() }}</span
+    >
+  </button>
+} @else {
+  <a [routerLink]="places.to('work', work())">
+    @if (line().message.tells === 'done') {
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+    } @else {
+      <i aria-hidden="true"></i>
+    }
+    <span>{{ line().message.subject }}{{ how() }}</span>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+  </a>
+}

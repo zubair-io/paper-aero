@@ -222,7 +222,7 @@ async function check(name, act) {
     await talk.getByText('Speaking', { exact: true }).waitFor();
     const unsaid = () =>
       phone.evaluate(() =>
-        ['aero-unsaid-lead', 'aero-unsaid'].flatMap((name) => [...(CSS.highlights.get(name) ?? [])]).join(' '),
+        [...(CSS.highlights.get('aero-unsaid') ?? [])].join(' '),
       );
     await until('the sentence being read is bright, and what comes later is dim', async () => {
       const dim = await unsaid();
@@ -351,7 +351,8 @@ I'm building a new application called Maple Preview.
 Its primary goal is to open a 100-megapixel RAW photograph in under 250 milliseconds.
 
 Investigate how we could achieve this. While you're working, I want to continue chatting.`;
-  const going = (page) => page.getByRole('list', { name: 'Work going on' });
+  /** Everything that needs you: beside the conversation on the Mac, above the box on the phone. */
+  const beside = (page) => page.getByRole('complementary', { name: 'What needs you' });
 
   await check('long work goes to a worker, and the conversation stays free', async () => {
     await say(mac, TEST);
@@ -363,10 +364,11 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await say(mac, 'What did we rename the design system to?');
     await mac.getByText('Transit.', { exact: true }).waitFor();
     await mac.getByText('Investigate how we could achieve this.', { exact: true }).first().waitFor();
-    await until('work shows once', async () => (await going(mac).count()) === 0);
+    await until('work shows once', async () => (await mac.locator('aero-fork').count()) === 1);
+    await beside(mac).getByRole('link', { name: /Fast RAW opening/ }).waitFor();
     await mac.screenshot({ path: join(shots, 'mac-5-working.png') });
     await phone.goto(origin);
-    await phone.locator('aero-fork').or(going(phone)).first().waitFor();
+    await phone.locator('aero-fork').or(phone.getByRole('link', { name: /^Working on/ })).first().waitFor();
     await phone.screenshot({ path: join(shots, 'phone-5-working.png') });
   });
 
@@ -431,7 +433,8 @@ Investigate how we could achieve this. While you're working, I want to continue 
   await check('a worker’s question shows in the conversation, and a press answers it', async () => {
     await mac.goto(origin);
     await say(mac, 'Time how fast 20 photos open.');
-    await mac.getByRole('group', { name: 'Answer Speed test' }).waitFor();
+    await beside(mac).getByRole('group', { name: 'Answer Speed test' }).waitFor();
+    await mac.getByRole('button', { name: 'Speed test has a question for you' }).waitFor();
     await mac.screenshot({ path: join(shots, 'mac-12-asked.png') });
     const dinners = mac.getByText('Make the lemon pasta');
     const before = await dinners.count();
@@ -439,16 +442,17 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await until('dinner is answered', async () => (await dinners.count()) > before);
     await quiet(mac);
     await say(mac, 'Where are we?');
-    const row = mac.locator('aero-answer.newest aero-fork li');
-    await row.getByText('When can it run?').waitFor();
-    assert.equal(await mac.locator('aero-fork').filter({ hasText: 'Speed test' }).count(), 1);
+    await quiet(mac);
+    // It waits in its own place, and only there.
+    assert.equal(await beside(mac).getByRole('group', { name: 'Answer Speed test' }).count(), 1);
+    assert.equal(await mac.locator('aero-fork').filter({ hasText: 'Speed test' }).count(), 0);
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-13-where-are-we.png') });
     await phone.goto(origin);
-    await phone.locator('aero-answer.newest aero-fork').waitFor();
+    await phone.locator('aero-dock').getByRole('group', { name: 'Answer Speed test' }).waitFor();
     await phone.waitForTimeout(300);
     await phone.screenshot({ path: join(shots, 'phone-13-where-are-we.png') });
-    await row.getByRole('link').click();
+    await beside(mac).getByRole('link', { name: 'See the work' }).click();
     await mac.getByRole('textbox', { name: 'Message Speed test' }).waitFor();
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-14-asking-worker.png') });
@@ -467,7 +471,8 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.getByLabel('This work may').selectOption('set');
     await until('it is let go again', async () => (await phone.getByText('It may only look.').count()) === 0);
     await phone.getByRole('link', { name: 'Back to Chat' }).click();
-    await phone.getByRole('region', { name: 'Conversation' }).getByRole('button', { name: 'Tonight' }).click();
+    await phone.locator('aero-dock').getByRole('button', { name: 'Tonight' }).click();
+    await phone.getByText('Speed test, you said “Tonight”').waitFor();
     await until('the question is gone everywhere', async () => (await mac.getByRole('button', { name: 'Tonight' }).count()) === 0);
     await until('the worker carries on', () => mac.locator('aero-work').getByText('The budget is').first().isVisible());
     await mac.goto(origin);
@@ -478,7 +483,14 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await say(mac, 'Compare bike racks');
     await mac.getByText('Is it for the car or the wall?').first().waitFor();
     await say(mac, 'What can I cook in twenty minutes?');
-    await going(mac).getByRole('link', { name: /Bike racks/ }).click();
+    const card = beside(mac).getByRole('region', { name: 'Bike racks needs you' });
+    await card.getByRole('button', { name: 'Answer' }).click();
+    await mac.getByText('Your answer to Bike racks').waitFor();
+    await mac.waitForTimeout(300);
+    await mac.screenshot({ path: join(shots, 'mac-8-answering.png') });
+    await mac.getByRole('button', { name: 'Write to Paper Aero instead' }).click();
+    await mac.getByText('Your answer to Bike racks').waitFor({ state: 'detached' });
+    await mac.goto(`${origin}/tasks`);
     await mac.screenshot({ path: join(shots, 'mac-8-asked.png') });
     await mac.getByRole('textbox', { name: 'Is it for the car or the wall?' }).fill('The wall');
     await mac.getByRole('button', { name: 'Send' }).last().click();
@@ -535,7 +547,7 @@ Investigate how we could achieve this. While you're working, I want to continue 
     git('config', `url.${bare}.insteadOf`, address);
     const before = git('rev-parse', 'HEAD');
     await say(mac, 'Fix adding in my calculator, once more.');
-    const link = mac.getByRole('link', { name: 'Merge request 3 in calculator' }).first();
+    const link = beside(mac).getByRole('link', { name: 'Open merge request 3' });
     await link.waitFor({ timeout: 20000 });
     assert.equal(await link.getAttribute('href'), 'https://gitlab.example.com/ada/calculator/-/merge_requests/3');
     assert.equal(await mac.getByRole('group', { name: 'Asked by Fix adding' }).count(), 0);
@@ -543,9 +555,13 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await mac.waitForTimeout(300);
     await mac.screenshot({ path: join(shots, 'mac-17-pull-request.png') });
     await phone.goto(origin);
-    await phone.getByRole('link', { name: 'Merge request 3 in calculator' }).first().waitFor();
+    await phone.getByRole('link', { name: 'Open merge request 3' }).waitFor();
     await phone.waitForTimeout(300);
     await phone.screenshot({ path: join(shots, 'phone-17-pull-request.png') });
+    // It stays with what needs you, on every device, until you say you looked at it.
+    await beside(mac).getByRole('button', { name: 'I’ve reviewed it' }).click();
+    await until('it is gone everywhere', async () => (await phone.getByRole('link', { name: 'Open merge request 3' }).count()) === 0);
+    assert.equal(await beside(mac).getByRole('link', { name: 'Open merge request 3' }).count(), 0);
     for (const name of [`url.${bare}.insteadOf`, 'remote.origin.url']) git('config', '--unset', name);
   });
 

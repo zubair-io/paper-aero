@@ -168,6 +168,14 @@ export interface After {
   task?: string;
   /** Set when it didn't happen for a reason that is the person's to clear, so the question stays. */
   blocked?: boolean;
+  /** Set when it's now somewhere for them to review, such as a pull request. It stays with them until they say they did. */
+  review?: Review;
+}
+
+export interface Review {
+  /** Such as "Pull request 12 in calculator". */
+  name: string;
+  link: string;
 }
 
 export interface Use {
