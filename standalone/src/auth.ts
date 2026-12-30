@@ -42,6 +42,8 @@ export interface Device {
   paired: boolean;
   /** Its key only lends a computer. With 'in', the yes to that computer came with it. */
   lends?: Lends;
+  /** It's the app on this computer itself, where the person picks folders. */
+  picks?: boolean;
 }
 
 type Lends = 'asking' | 'in';

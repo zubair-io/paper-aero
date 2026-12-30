@@ -41,6 +41,8 @@ export interface Device {
   mayPlugIn?: boolean;
   /** Whether it may say yes to a computer that asks to be used. Left out, it goes with mayPlugIn. */
   mayLetIn?: boolean;
+  /** Whether the person picks folders of this computer on it, so any of them can be a project where the app around this allows that. */
+  mayPick?: boolean;
   /**
    * For a key that only lends a computer: it offers folders and does work there, and gets nothing else.
    * With 'in' the person said yes to that computer when the key was made, with 'asking' it waits for a yes.
@@ -255,7 +257,7 @@ export function createHandler({ store, chat, files, desk, notes, finder, workers
     const answer = () => Response.json(connected.all(mayAdd, mayLetIn));
     if (key === 'GET /connected') return answer();
     if (!mayAdd) throw new Bad('Connections are looked after in the settings of the app around this one.', 403);
-    if (key === 'GET /projects/found') return Response.json({ within: projects.mayLook, found: projects.found() });
+    if (key === 'GET /projects/found') return Response.json({ within: projects.mayLook, picked: projects.arePicked, found: projects.found() });
     const removal = /^DELETE \/projects\/([^/]+)\/places\/([^/]+)$/.exec(key);
     const picked = /^PUT \/projects\/([^/]+)\/(harness|minutes|packages|role|check)$/.exec(key);
     const general = /^PUT \/everywhere\/(harness|minutes|role)$/.exec(key);
@@ -264,11 +266,11 @@ export function createHandler({ store, chat, files, desk, notes, finder, workers
     if (checked) return Response.json(await projects.check(identifier(checked[1])));
     if (key === 'POST /projects/look') {
       const { folder, bring } = await json(request);
-      return Response.json(await projects.look(words(folder), asPaths(bring)));
+      return Response.json(await projects.look(words(folder), asPaths(bring), device.mayPick));
     }
     if (key === 'POST /projects') {
       const { folder, bring } = await json(request);
-      await projects.add(words(folder), asPaths(bring));
+      await projects.add(words(folder), asPaths(bring), device.mayPick);
     }
     else if (picked?.[2] === 'packages') projects.share(identifier(picked[1]), (await json(request))['packages'] === true);
     else if (picked?.[2] === 'check') {

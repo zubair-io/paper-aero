@@ -84,7 +84,7 @@ export function createServer({ home, auth, entry, inside, starter, origin, phone
     }
     const removal = auth && /^DELETE \/devices\/([0-9a-f-]{36})$/.exec(key);
     if (removal) return remove(removal[1]!, device.id);
-    return home.handle(request, path, { id: device.id, mayConnect: !device.paired });
+    return home.handle(request, path, { id: device.id, mayConnect: !device.paired, mayPick: device.picks === true });
   };
 }
 
