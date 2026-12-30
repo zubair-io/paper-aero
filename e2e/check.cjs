@@ -560,8 +560,7 @@ Investigate how we could achieve this. While you're working, I want to continue 
     await phone.screenshot({ path: join(shots, 'phone-17-pull-request.png') });
     // It stays with what needs you, on every device, until you say you looked at it.
     await beside(mac).getByRole('button', { name: 'I’ve reviewed it' }).click();
-    await until('it is gone everywhere', async () => (await phone.getByRole('link', { name: 'Open merge request 3' }).count()) === 0);
-    assert.equal(await beside(mac).getByRole('link', { name: 'Open merge request 3' }).count(), 0);
+    for (const where of [phone, beside(mac)]) await until('it is gone everywhere', async () => (await where.getByRole('link', { name: 'Open merge request 3' }).count()) === 0);
     for (const name of [`url.${bare}.insteadOf`, 'remote.origin.url']) git('config', '--unset', name);
   });
 
@@ -670,11 +669,11 @@ Investigate how we could achieve this. While you're working, I want to continue 
     const page = mac.locator('aero-notifications');
     await page.getByLabel('Send to your devices').selectOption('Only questions, timers and reminders');
     await page.getByLabel('From').fill('23:30');
-    assert.equal(await page.getByLabel('Show what it’s about').isChecked(), false);
-    await page.getByLabel('Show what it’s about').check();
+    assert.equal(await page.getByLabel('Show what it’s about').isChecked(), true);
+    await page.getByLabel('Show what it’s about').uncheck();
     await until('it is kept', async () => {
       const kept = await (await phoneContext.request.get(`${origin}/api/notices`)).json();
-      return kept.notify === 'needed' && kept.details && kept.quiet.from === '23:30' && kept.quiet.to === '07:00';
+      return kept.notify === 'needed' && !kept.details && kept.quiet.from === '23:30' && kept.quiet.to === '07:00';
     });
     await phone.goto(`${origin}/notifications`);
     await phone.getByLabel('Quiet hours').waitFor();
