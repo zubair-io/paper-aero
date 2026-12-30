@@ -158,6 +158,41 @@ describe('the program on another computer', () => {
     expect((await run('start')).said).toContain('isn’t connected');
   }, 20_000);
 
+  test('has its folders back when it connects to the same home again, and only there', async () => {
+    const { home, link, keys } = serve();
+    const { run, start } = program();
+    const papers = folder();
+    writeFileSync(join(papers, 'plan.md'), 'Grow things.\n');
+    const garden = repository('garden');
+    const folders = async () => (JSON.parse((await run('list', '--json')).said) as { folders: { folder: string; why: string | null }[] }).folders;
+    await run('connect', link());
+    await run('add', garden);
+    await run('add', papers);
+    await run('disconnect');
+    expect(await folders()).toEqual([]);
+
+    keys.token = 'second';
+    expect(await run('connect', link())).toMatchObject({ code: 0 });
+    // What was left out of a folder without git isn't known any more, so none of it is lent before someone looked again.
+    expect(await folders()).toMatchObject([{ folder: garden, why: null }, { folder: papers, why: expect.stringContaining('picked again') }]);
+    const child = start('start', '--json');
+    undo.push(() => child.kill('SIGKILL'));
+    let said = '';
+    void (async () => {
+      for await (const bytes of child.stdout) said += new TextDecoder().decode(bytes);
+    })();
+    await until('the home knows what is there', () => home.computers.all().some(({ projects }) => projects.length === 2));
+    const { id } = home.computers.all().find(({ projects }) => projects.length === 2)!;
+    await until('it says who it is there', () => said.includes(`"computer":"${id}"`));
+    child.stdin.end();
+    await child.exited;
+
+    await run('disconnect');
+    const other = serve();
+    await run('connect', other.link());
+    expect(await folders()).toEqual([]);
+  }, 20_000);
+
   test('gives its code only to the home in the link', async () => {
     const { link, keys } = serve();
     const { run } = program();

@@ -42,7 +42,7 @@
                 @for (project of asks; track $index) {
                   <span>{{ project.name }}{{ project.folder ? ': ' + project.folder : '' }}</span>
                 } @empty {
-                  <span>No project was picked on it yet.</span>
+                  <span>No project on it was added yet.</span>
                 }
                 @if (all.mayAdd) {
                   <div class="buttons">
@@ -76,9 +76,9 @@
         <details>
           <summary>Add a computer</summary>
           <p class="quiet explain">
-            Connect Paper Aero on that computer to this one, and pick the folders of your projects there. It
-            then shows up here and waits for your yes. A project that is on several computers is one project
-            here, as long as it’s shared at the same address, such as on GitHub.
+            Connect Paper Aero on that computer to this one, and add your projects there. It then shows up
+            here and waits for your yes. A project that is on several computers is one project here, as long
+            as it’s shared at the same address, such as on GitHub.
           </p>
         </details>
       }
@@ -260,8 +260,8 @@
       @if (!all.projects.length) {
         <p class="quiet explain">
           Workers change a project in a copy of their own. What they make comes to you as a pull request, or
-          is saved in the folder once you’ve said yes. Git repositories can be added here, and any other
-          folder in the desktop app.
+          is saved in it once you’ve said yes. A git repository can be added here, and a project without git
+          in the desktop app.
         </p>
       }
       @if (all.mayAdd && home()?.works) {
@@ -269,7 +269,8 @@
           <h3>On {{ home()?.name }}</h3>
           @if (!toAdd.within && toAdd.picked) {
             <p class="quiet explain">
-              Add projects in the Paper Aero app on {{ home()?.name }}. You pick the folder yourself there.
+              Add projects in the Paper Aero app on {{ home()?.name }}. You pick where they are yourself
+              there.
             </p>
           } @else if (!toAdd.within) {
             <p class="quiet explain">
