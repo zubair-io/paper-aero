@@ -2,7 +2,7 @@ import type { Desk } from './desk.ts';
 import { asList, asText, fillIn, type Fields } from './form.ts';
 import { SOON } from './lane.ts';
 import { ModelError } from './model.ts';
-import type { Message, Store } from './store.ts';
+import { isTelling, wordsOf, type Message, type Named, type Store } from './store.ts';
 
 export interface Note {
   id: string;
@@ -30,6 +30,12 @@ type Row = Omit<Note, 'about' | 'alsoKnownAs' | 'before' | 'aside' | 'place' | '
   ended: number | null;
   aside: number;
 };
+
+/** Words of a text, and the thing they name. */
+interface Part {
+  words: string[];
+  thing?: string;
+}
 
 const ALL_FIT = 80;
 const RECENT_NOTES = 30;
@@ -91,6 +97,27 @@ export class Notes {
   /** What an answer gets to see: the same, without what they let go. */
   inMind(text: string): Note[] {
     return this.forText(text).filter(({ aside }) => !aside);
+  }
+
+  /** The text cut up into the things it names, each with the other names that thing has had, and the words in between. */
+  naming(text: string): Named[] {
+    const names = this.db
+      .query(
+        // The person is "You" in the notes, and in what they write the assistant is.
+        `SELECT thing, name FROM thing_names WHERE thing IN (SELECT thing FROM notes WHERE ended IS NULL)
+         AND thing NOT IN (SELECT thing FROM thing_names WHERE name = 'you')`,
+      )
+      .all() as { thing: string; name: string }[];
+    // The longest go first, so that "garden plan" isn't taken for "garden".
+    const parts = names
+      .filter(({ name }) => isTelling(name))
+      .toSorted((a, b) => b.name.length - a.name.length)
+      .reduce<Part[]>((parts, named) => parts.flatMap((part) => (part.thing ? [part] : cutAt(part.words, named))), [{ words: wordsOf(text) }]);
+    const said = new Set(parts.filter(({ thing }) => thing).map(({ words }) => words.join(' ').toLowerCase()));
+    return parts.map(({ words, thing }) => ({
+      words,
+      others: thing ? names.filter((other) => other.thing === thing && isTelling(other.name) && !said.has(other.name)).map(({ name }) => name) : [],
+    }));
   }
 
   /** Lets a note go for now, or brings it back. Only a press of theirs does this. */
@@ -349,6 +376,23 @@ function capital(text: string): string {
 
 function day(at: number): string {
   return new Date(at).toISOString().slice(0, 16).replace('T', ' ');
+}
+
+/** These words with every place where they say this name cut out. */
+function cutAt(words: string[], { thing, name }: { thing: string; name: string }): Part[] {
+  const wanted = name.split(' ');
+  const parts: Part[] = [];
+  let from = 0;
+  for (let i = 0; i + wanted.length <= words.length; ) {
+    if (!wanted.every((word, j) => words[i + j]!.toLowerCase() === word)) {
+      i++;
+      continue;
+    }
+    if (i > from) parts.push({ words: words.slice(from, i) });
+    parts.push({ words: words.slice(i, i + wanted.length), thing });
+    from = i += wanted.length;
+  }
+  return from < words.length ? [...parts, { words: words.slice(from) }] : parts;
 }
 
 function holds(text: string, words: string): boolean {

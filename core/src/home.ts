@@ -8,6 +8,7 @@ import { Connected } from './connected.ts';
 import { openDatabase } from './db.ts';
 import { Desk, type Connect, type HostConnection } from './desk.ts';
 import { FileStore } from './files.ts';
+import { Finder } from './finder.ts';
 import { createHandler, type Confirm, type Handler } from './handler.ts';
 import type { OtherHarness } from './harness.ts';
 import { nameHere } from './here.ts';
@@ -86,6 +87,7 @@ export interface Home extends Handler {
   files: FileStore;
   desk: Desk;
   notes: Notes;
+  finder: Finder;
   workers: Workers;
   laters: Laters;
   plugins: Plugins;
@@ -140,6 +142,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
     },
     retryAfter?.[0],
   );
+  const finder = new Finder(store, notes);
   const levels = new Levels(store.db);
   const pictures = new Pictures(store.db);
   const plugins = new Plugins(store.db, lock, programs, levels, join(folder, 'made'), reach, taskProviders);
@@ -152,15 +155,15 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
   const control = controls ? new Control(levels, controls) : null;
   const able = () => [...capabilities, ...(control?.capabilities() ?? []), ...(makers?.() ?? []), ...projects.capabilities(), ...plugins.capabilities()];
   const connected = new Connected(plugins, projects, computers, capabilities, computer, harnesses);
-  const workers = new Workers(store, desk, notes, able, (update) => announceWork(update), retryAfter, runner, harnesses, levels, confirm !== undefined, pictures);
+  const workers = new Workers(store, desk, notes, finder, able, (update) => announceWork(update), retryAfter, runner, harnesses, levels, confirm !== undefined, pictures);
   const announceWork = telling(({ worker }) => (worker && workers.get(worker)?.state === 'needs_you' ? 'needs_you' : 'finished'));
   const laters: Laters = new Laters(store.db, (later, late) => chat.happen(later, late), runner);
-  const chat: Chat = new Chat(store, files, desk, notes, workers, laters, pictures, able, telling(() => 'set'), retryAfter, () => control?.notYet() ?? '');
+  const chat: Chat = new Chat(store, files, desk, notes, finder, workers, laters, pictures, able, telling(() => 'set'), retryAfter, () => control?.notYet() ?? '');
   const announceNews = telling(() => 'news');
   const news = new News(store, desk, notes, notices, (message) => announceNews({ type: 'message', message, news: true }), newsOptions);
   const told = new Tell(store, notices, (message) => announce({ type: 'message', message, news: true }));
   const voiceModels = new VoiceModels(folder, download, download ? 0 : 1);
-  const handler = createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins: makers !== null, voiceModels, confirm, notices, news, pictures, able, control, announce, listen });
+  const handler = createHandler({ store, chat, files, desk, notes, finder, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins: makers !== null, voiceModels, confirm, notices, news, pictures, able, control, announce, listen });
 
   chat.resume();
   notes.resume();
@@ -174,6 +177,7 @@ export function openHome({ folder, connections, secret, capabilities = [], progr
     files,
     desk,
     notes,
+    finder,
     workers,
     laters,
     plugins,
