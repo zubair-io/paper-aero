@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite';
-import type { After, Ask } from './capability.ts';
+import type { After, Ask, Review } from './capability.ts';
 import type { Checked } from './check.ts';
 import type { FileNow, Files } from './step-files.ts';
 import { ModelError } from './model.ts';
@@ -263,13 +263,13 @@ const sentence = (value: unknown): string => (typeof value === 'string' && value
 const HOWS = new Set<unknown>(['passed', 'failed', 'before', 'unable', 'none'] satisfies Checked['how'][]);
 
 function fits(what: Task['do'], said: unknown): boolean {
-  const { question, detail, mind, yes, no, input, commit, bundle, count, found, how, command, said: words } = (said ?? {}) as Record<string, unknown>;
+  const { question, detail, mind, yes, no, input, commit, bundle, count, found, how, command, said: words, review } = (said ?? {}) as Record<string, unknown>;
   const areWords = (...all: unknown[]) => all.every((each) => typeof each === 'string');
   const isSize = (each: unknown) => Number.isInteger(each) && (each as number) >= 0;
   if (what === 'whenDone') return said === null || (areWords(question, detail, yes, no) && Array.isArray(mind) && mind.every((each) => typeof each === 'string') && typeof input === 'object' && input !== null);
   if (what === 'known') return Array.isArray(said) && said.every((each) => typeof each === 'string');
   if (what === 'pack') return said === null || areWords(commit, bundle);
-  if (what === 'afterYes') return areWords(words);
+  if (what === 'afterYes') return areWords(words) && (review === undefined || areWords((review as Review | null)?.name, (review as Review | null)?.link));
   if (what === 'check') return said === null || (HOWS.has(how) && areWords(command, words));
   if (what === 'filesFor') return said === null || (isSize(count) && Array.isArray(found) && found.every((each) => areWords(each?.path) && isSize(each.size)));
   if (what === 'filesNow') return Array.isArray(said) && said.every((each) => areWords(each?.path) && (each.size === null || isSize(each.size)) && (each.text === null || areWords(each.text)));

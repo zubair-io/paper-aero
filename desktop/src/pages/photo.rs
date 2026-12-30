@@ -220,7 +220,7 @@ impl PhotoPage {
                 let on = at == self.at;
                 let line: Hsla = if on { here } else { gpui::transparent_black() };
                 let small = photo(album, &picture.id, PictureSize::Small, ObjectFit::Cover, cx);
-                let accent = self.theme.accent;
+                let accent = self.theme.marker;
                 div()
                     .id(("small", at))
                     .focus_visible(move |tile| tile.border_2().border_color(accent))

@@ -2,11 +2,13 @@
 use crate::conversation::{Conversation, News};
 use crate::exchange::Exchange;
 use crate::home::{Client, Draft, DraftSave, FileInfo, Said, time_zone};
+use crate::select::drawn;
 use crate::text_box::{self, LINE, TextBox, TextBoxEvent};
 use crate::theme::Theme;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, PathPromptOptions,
-    Role, SharedString, Subscription, Task, Window, actions, div, prelude::*, px,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyBinding,
+    PathPromptOptions, Role, SharedString, Subscription, Task, Window, actions, div, prelude::*,
+    px,
 };
 use std::time::Duration;
 
@@ -40,6 +42,8 @@ pub struct Composer {
     _listening: [Subscription; 3],
     files: Vec<Attached>,
     place: String,
+    /// The worker your next words answer, and its title, when they aren't for `place`.
+    to: Option<(String, String)>,
     problem: Option<String>,
     client: Client,
     conversation: Entity<Conversation>,
@@ -55,6 +59,11 @@ pub struct Composer {
 pub struct Sent;
 
 impl EventEmitter<Sent> for Composer {}
+
+/// The box writes to somebody else now.
+pub struct Readdressed;
+
+impl EventEmitter<Readdressed> for Composer {}
 
 impl Composer {
     /// A box that writes to `place`, with that place's own draft.
@@ -91,6 +100,7 @@ impl Composer {
             _listening: [listening, drafts, closing],
             files: Vec::new(),
             place,
+            to: None,
             problem: None,
             client,
             conversation,
@@ -101,6 +111,19 @@ impl Composer {
         };
         composer.take_draft("", cx);
         composer
+    }
+
+    pub fn to(&self) -> Option<&str> {
+        self.to.as_ref().map(|(worker, _)| worker.as_str())
+    }
+
+    /// Has your next words answer a worker, by its id and title, or go to the conversation again.
+    pub fn write_to(&mut self, to: Option<(String, String)>, cx: &mut Context<Self>) {
+        if self.to != to {
+            self.to = to;
+            cx.emit(Readdressed);
+            cx.notify();
+        }
     }
 
     /// The home's draft, when it opens or when another device changes it.
@@ -210,11 +233,12 @@ impl Composer {
         let files = std::mem::take(&mut self.files);
         let said = Said {
             id: uuid::Uuid::new_v4().to_string(),
-            place: self.place.clone(),
+            place: self.to().unwrap_or(&self.place).to_string(),
             text: text.clone(),
             files: files.iter().map(|f| f.id.clone()).collect(),
             tz: time_zone(),
         };
+        self.write_to(None, cx);
         self.text_box.update(cx, |field, cx| field.clear(cx));
         self.saving = None;
         self.unsaved = true;
@@ -327,6 +351,51 @@ impl Composer {
         self.changed(cx);
     }
 
+    fn render_to(&self, title: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = &self.theme;
+        div()
+            .id("to")
+            .role(Role::Status)
+            .aria_label(SharedString::from(format!("Your answer to {title}")))
+            .flex()
+            .items_center()
+            .gap(px(9.0))
+            .text_size(px(13.0))
+            .line_height(px(18.0))
+            .text_color(theme.ink_2)
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(8.0))
+                    .rounded_full()
+                    .bg(theme.active),
+            )
+            .child("Your answer to")
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme.ink)
+                    .child(SharedString::from(title.to_string())),
+            )
+            .child(
+                div()
+                    .id("to-nobody")
+                    .role(Role::Button)
+                    .aria_label("Write to Paper Aero instead")
+                    .cursor_pointer()
+                    .px(px(6.0))
+                    .text_size(px(20.0))
+                    .hover(|drop| drop.text_color(theme.ink))
+                    .child("×")
+                    .on_click(cx.listener(|composer, _, _, cx| composer.write_to(None, cx))),
+            )
+    }
+
     fn render_files(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
@@ -362,6 +431,15 @@ impl Composer {
     }
 }
 
+/// What sends, drawn: a line with a head.
+const ARROW_ON: [(f32, f32); 5] = [
+    (2.0, 9.0),
+    (16.0, 9.0),
+    (10.5, 3.5),
+    (16.0, 9.0),
+    (10.5, 14.5),
+];
+
 impl Render for Composer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &self.theme;
@@ -385,10 +463,13 @@ impl Render for Composer {
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
-                    .bg(theme.yours)
-                    .rounded(px(16.0))
+                    .bg(theme.says)
+                    .rounded_t(px(4.0))
+                    .border_b_1()
+                    .border_color(theme.ink_3)
                     .px(px(18.0))
                     .py(px(14.0))
+                    .children(self.to.as_ref().map(|(_, title)| self.render_to(title, cx)))
                     .when(!self.files.is_empty(), |field| {
                         field.child(self.render_files(theme, cx))
                     })
@@ -420,14 +501,11 @@ impl Render for Composer {
                                         .role(Role::Button)
                                         .aria_label("Send")
                                         .cursor_pointer()
-                                        .size(px(32.0))
-                                        .rounded_full()
-                                        .bg(theme.accent_fill)
+                                        .size(px(LINE))
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_color(theme.ink)
-                                        .child("↑")
+                                        .child(drawn(18.0, theme.ink, &ARROW_ON))
                                         .on_click(cx.listener(|c, _, _, cx| c.send(cx))),
                                 )
                             }),

@@ -5,8 +5,6 @@ import { browserVoice, PAPER_AERO, type Host } from 'paper-aero-chat';
 import { routes } from './app.routes';
 import { noticeSignedOut, Session } from './session';
 
-const DEVICES = 'M3 4h13v11H3zM6 19h6M18 9h3v11h-6v-2';
-
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
@@ -22,7 +20,7 @@ export const appConfig: ApplicationConfig = {
           signedIn: computed(() => session.state() === 'in'),
           lost: () => void session.check(),
           confirm: (asked) => session.confirmChange(asked),
-          links: [{ to: '/devices', name: 'Devices', icon: DEVICES }],
+          links: [{ to: '/devices', name: 'Devices' }],
           voice: browserVoice({ runtime: '/voice/', models: '/api/voice/models/' }),
         };
       },

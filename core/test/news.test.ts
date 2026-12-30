@@ -59,6 +59,7 @@ describe('what came in', () => {
     expect(asked).toHaveLength(0);
     await after(MINUTE);
     expect(said).toEqual(['Practice moved to 5.']);
+    expect(home.store.latest(1)[0]!.because).toBe('Messages');
     expect(asked.map(({ tools }) => tools)).toEqual([['sort_news'], ['bring_up']]);
     expect(asked[0]!.facts).toContain('"Practice", Monday, 1 July 2030 at 16:00 (America/New_York) until 17:00');
     arrive({});

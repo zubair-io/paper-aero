@@ -4,48 +4,18 @@
   }
   <nav aria-label="Paper Aero" [inert]="isLooking() || (overlay() !== null && !along())">
     <aero-model-picker />
-    <i class="space"></i>
-    <a [routerLink]="along() && overlay() === 'mind' ? places.to() : places.to('mind')">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M10.5 6H20M10.5 12H20M10.5 18H20" />
-        <circle cx="5.5" cy="6" r="1.8" />
-        <circle cx="5.5" cy="12" r="1.8" />
-        <circle cx="5.5" cy="18" r="1.8" />
-      </svg>
-      <span>Tasks</span>
-    </a>
-    <a [routerLink]="places.to('notes')">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h12v17l-6-4-6 4z" /></svg>
-      <span>Notes</span>
-    </a>
-    <a [routerLink]="places.to('connections')">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M8.3 10.8 15.7 7M8.3 13.2l7.4 3.8" />
-        <circle cx="6" cy="12" r="2.6" />
-        <circle cx="18" cy="6" r="2.6" />
-        <circle cx="18" cy="18" r="2.6" />
-      </svg>
-      <span>Connections</span>
-    </a>
-    <a [routerLink]="places.to('search')">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <circle cx="10.5" cy="10.5" r="6.5" />
-        <path d="m15.5 15.5 5 5" />
-      </svg>
-      <span>Search</span>
-    </a>
-    @for (link of places.host.links; track link.to) {
-      <a [routerLink]="link.to">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="link.icon" /></svg>
-        <span>{{ link.name }}</span>
-      </a>
-    }
-    @if (inPhoneApp) {
-      <a href="paperaero://homes">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3" /></svg>
-        <span>Switch</span>
-      </a>
-    }
+    <div class="links">
+      <a [routerLink]="along() && overlay() === 'mind' ? places.to() : places.to('mind')">Tasks</a>
+      <a [routerLink]="places.to('notes')">Notes</a>
+      <a [routerLink]="places.to('connections')">Connections</a>
+      <a [routerLink]="places.to('search')">Search</a>
+      @for (link of places.host.links; track link.to) {
+        <a [routerLink]="link.to">{{ link.name }}</a>
+      }
+      @if (inPhoneApp) {
+        <a href="paperaero://homes">Switch</a>
+      }
+    </div>
   </nav>
   <section
     aria-label="Conversation"
@@ -59,10 +29,20 @@
     }
     <div class="column">
       @for (line of lines(); track line.id) {
-        @if (line.time) {
-          <time>{{ line.time }}</time>
+        @if (line.rule; as rule) {
+          <header>
+            @if (rule.name) {
+              <h2>{{ rule.name }}</h2>
+            }
+            <time>{{ rule.time }}</time>
+          </header>
         }
-        <article [attr.data-id]="line.id" [class.marked]="marked() === line.id" [class.turn]="line.subject">
+        <article
+          [attr.data-id]="line.id"
+          [class.marked]="marked() === line.id"
+          [class.mine]="line.message.author === 'me'"
+          [class.line]="line.kind !== 'says'"
+        >
           @if (line.message.author === 'me') {
             <aero-said
               [line]="line"
@@ -72,7 +52,12 @@
               (takeBack)="edit(line.id)"
             />
           } @else {
-            <aero-answer [line]="line" (jump)="show($event)" />
+            @if (line.kind === 'says') {
+              <aero-answer [line]="line" (jump)="show($event)" />
+            }
+            @if (line.kind !== 'says' || line.waits) {
+              <aero-told [line]="line" (bring)="bring($event)" />
+            }
           }
         </article>
       }
@@ -83,40 +68,53 @@
       }
     </div>
   </section>
-  <footer [inert]="isLooking() || (overlay() !== null && !minding() && !along())">
+  <footer [class.yours]="asksHere()" [inert]="isLooking() || (overlay() !== null && !minding() && !along())">
     @if (!atEnd()) {
       <button type="button" class="latest" (click)="toEnd()">Latest</button>
     }
-    @if (overlay() !== 'mind' && (outOfSight().length || passedOver().length)) {
-      <ul class="going" aria-label="Work going on">
-        @for (question of passedOver().slice(0, 3); track question.id) {
-          <li>
-            <a [routerLink]="places.to('tasks')" class="asks">
-              <i aria-hidden="true"></i>
-              <b>{{ question.title }}</b>
-              <span>{{ question.asks }}</span>
-            </a>
-          </li>
-        }
-        @for (worker of listed(); track worker.id) {
-          <li>
-            <a [routerLink]="places.to('work', worker.id)" [class.asks]="worker.state === 'needs_you'">
-              <i aria-hidden="true"></i>
-              <b>{{ worker.title }}</b>
-              <span>{{ worker.asks ?? describe(worker) }}</span>
-            </a>
-          </li>
-        }
-        @if (outOfSight().length > listed().length || passedOver().length > 3) {
-          <li>
-            <a class="all" [routerLink]="places.to('tasks')">See all {{ goingOn() }}</a>
-          </li>
-        }
-      </ul>
+    @if (!hasTurnsBeside() && !minding()) {
+      @if (turns().length) {
+        <aero-dock
+          [turns]="turns()"
+          [open]="turn()"
+          [shut]="isShut()"
+          (shutChange)="fold($event)"
+          (choose)="choose($event)"
+          (own)="answer($event)"
+        />
+      } @else if (working().length) {
+        <a
+          class="working"
+          [routerLink]="working().length === 1 ? places.to('work', working()[0]!.id) : places.to('tasks')"
+        >
+          <i aria-hidden="true"></i>
+          <span
+            >Working on
+            {{ working().length === 1 ? working()[0]!.title : working().length + ' things' }}</span
+          >
+        </a>
+      }
     }
-    <aero-composer placeholder="Message Paper Aero" (said)="said()" (resized)="resized()" />
+    <aero-composer
+      [placeholder]="to() ? 'Your answer' : 'Message Paper Aero'"
+      [to]="to()"
+      (dropped)="fold(false)"
+      (said)="said()"
+      (resized)="resized()"
+    />
   </footer>
 </div>
+@if (hasTurnsBeside()) {
+  <aero-your-turn
+    role="complementary"
+    aria-label="What needs you"
+    [inert]="!showsConversation()"
+    [turns]="turns()"
+    [open]="turn()"
+    (choose)="choose($event)"
+    (own)="answer($event)"
+  />
+}
 @let here = under();
 @switch (here?.page) {
   @case ('work') {

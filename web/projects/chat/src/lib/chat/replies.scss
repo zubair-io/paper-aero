@@ -1,0 +1,14 @@
+@use './pill';
+
+:host {
+  @include pill.row;
+}
+:host([hidden]) {
+  display: none;
+}
+button {
+  @include pill.pill;
+}
+button:first-child {
+  @include pill.first;
+}

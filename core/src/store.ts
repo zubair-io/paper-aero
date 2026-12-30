@@ -15,6 +15,12 @@ export type MessageState =
   | 'failed'
   | 'replaced';
 
+/**
+ * What a worker's message is, when it isn't something to read: a question that waits for them, or only how the work is
+ * going. The work itself says the rest.
+ */
+export type Tells = 'asks' | 'done' | 'failed' | 'going';
+
 export interface FileInfo {
   id: string;
   name: string;
@@ -53,6 +59,11 @@ export interface Message {
   answers: string | null;
   /** The app around Paper Aero posted this. No model wrote it, and it may hold words from outside. */
   told: boolean;
+  tells: Tells | null;
+  /** What they said to the question in it, in their words or the ones they pressed. */
+  settled: string | null;
+  /** Where the news in it came from, such as "Mail". Null when it wasn't said because of something that came in. */
+  because: string | null;
 }
 
 export interface Draft {
@@ -112,6 +123,8 @@ const FOUND_WHERE_SAID = `found
   JOIN messages m ON m.id = CASE found.kind WHEN 'message' THEN found.id ELSE f.message END`;
 /** More would let one long document push out what was said. */
 export const PLACES_IN_ONE = 2;
+/** It stands in one line beside the question. All of it is in the work. */
+const MOST_SETTLED = 200;
 const FILE_COLUMNS = 'id, name, kind, mime, bytes, pages';
 
 const WAS_SAID = "(state != 'replaced' OR heard > 0)";
@@ -249,13 +262,13 @@ export class Store {
   }
 
   /** Adds a finished message that isn't an answer: a task or change for a worker, or a worker's news for the main conversation. */
-  post(input: { place: string; author: 'chat' | 'main'; text: string; subject?: string; worker?: string; model?: string; pictures?: string[]; told?: string }): Message {
+  post(input: { place: string; author: 'chat' | 'main'; text: string; subject?: string; worker?: string; model?: string; pictures?: string[]; told?: string; tells?: Tells; because?: string }): Message {
     return this.db.transaction(() => {
       const id = crypto.randomUUID();
       this.db
         .query(
-          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, subject, worker, model, told)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'done', ?, ?, ?, ?)`,
+          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, subject, worker, model, told, tells, because)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'done', ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -269,11 +282,24 @@ export class Store {
           input.worker ?? null,
           input.model ?? null,
           input.told ?? null,
+          input.tells ?? null,
+          input.because ?? null,
         );
       input.pictures?.forEach((picture, position) => this.db.query('INSERT INTO message_pictures VALUES (?, ?, ?)').run(id, position, picture));
       this.index(id, input.text);
       return this.message(id)!;
     })();
+  }
+
+  /** Keeps what they said to the last thing this worker asked them, next to the question. */
+  settle(worker: string, words: string): Message | null {
+    const row = this.db
+      .query(
+        `UPDATE messages SET settled = ?, rev = ? WHERE settled IS NULL
+         AND id = (SELECT id FROM messages WHERE worker = ? AND tells = 'asks' ORDER BY ord DESC LIMIT 1) RETURNING id`,
+      )
+      .get(words.trim().slice(0, MOST_SETTLED), this.next('rev'), worker) as { id: string } | null;
+    return row && this.message(row.id);
   }
 
   /** Whether the app around Paper Aero posted this already. */

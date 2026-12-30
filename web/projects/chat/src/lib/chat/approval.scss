@@ -1,3 +1,5 @@
+@use './pill';
+
 :host {
   display: block;
   min-width: 0;
@@ -10,19 +12,19 @@ p {
   font: var(--transit-callout-font);
   color: var(--transit-ink-2);
   overflow-wrap: anywhere;
+
+  + .answers {
+    margin-top: 10px;
+  }
 }
 .answers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 28px;
+  @include pill.row;
 }
 button {
-  min-height: 44px;
-  font: 700 16px / 22px var(--transit-sans-family);
-  color: var(--transit-ink-2);
+  @include pill.pill;
 }
 .yes {
-  color: var(--accent);
+  @include pill.first;
 }
 pre {
   max-height: min(60vh, 560px);
@@ -53,7 +55,7 @@ span {
   white-space: pre;
 }
 .added {
-  border-color: var(--accent-fill);
+  border-color: var(--transit-ink-1);
   color: var(--transit-ink-1);
 }
 .gone {

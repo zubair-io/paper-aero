@@ -10,20 +10,17 @@ import {
 } from '@angular/core';
 import { followReading } from '../voice/reading';
 import { Talking } from '../voice/talking';
-import { ApprovalCard } from './approval';
 import { Fork } from './fork';
-import { splitLead, type Line } from './lines';
+import type { Line } from './lines';
 import { Markdown } from './markdown';
-import { Replies } from './replies';
 import { Shown } from './shown';
 
 @Component({
   selector: 'aero-answer',
-  imports: [ApprovalCard, Fork, Markdown, Replies, Shown],
+  imports: [Fork, Markdown, Shown],
   templateUrl: './answer.html',
   styleUrl: './answer.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '[class.newest]': 'line().newest' },
 })
 export class Answer {
   readonly line = input.required<Line>();
@@ -31,9 +28,10 @@ export class Answer {
   private readonly talking = inject(Talking);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
-  protected readonly parts = computed(() => {
-    const { message, newest } = this.line();
-    return newest ? splitLead(message.text, message.state !== 'writing') : { lead: '', rest: message.text };
+  /** What made it speak, when that wasn't a question. */
+  protected readonly why = computed(() => {
+    const { because, worker, subject } = this.line().message;
+    return because ? `from ${because}` : worker && subject ? `on ${subject}` : '';
   });
   protected readonly about = computed(() => {
     const { about } = this.line();
@@ -43,11 +41,10 @@ export class Answer {
 
   constructor() {
     afterRenderEffect((onCleanup) => {
-      this.parts();
+      this.line();
       const reading = this.reading();
       if (!reading || reading.state === 'done') return;
-      const [lead = null, rest = null] = ['.lead', '.rest'].map((part) => this.element.querySelector(part));
-      const { sentence, forget } = followReading(lead, rest, reading.begun);
+      const { sentence, forget } = followReading(this.element.querySelector('.says'), reading.begun);
       onCleanup(forget);
       if (reading.state === 'cut') return;
       this.talking.sentence.set(sentence);

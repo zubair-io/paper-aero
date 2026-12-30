@@ -51,7 +51,7 @@ import type { Unanswered } from '../core/types';
       color: var(--transit-ink-2);
     }
     .send {
-      color: var(--accent);
+      color: var(--transit-ink-1);
     }
     p {
       margin: 8px 0 0;

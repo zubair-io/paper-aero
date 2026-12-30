@@ -441,7 +441,7 @@ export function createHandler({ store, chat, files, desk, notes, finder, workers
       if (!workers.decide(worker, approval, yes, confirmed)) throw gone;
       return nothing();
     }
-    const one = /^(POST|PUT) \/workers\/([^/]+)\/(stop|again|model|role)$/.exec(key);
+    const one = /^(POST|PUT) \/workers\/([^/]+)\/(stop|again|model|role|reviewed)$/.exec(key);
     if (!one) throw new Bad('There is nothing here.', 404);
     const id = identifier(one[2]);
     const done =
@@ -449,6 +449,8 @@ export function createHandler({ store, chat, files, desk, notes, finder, workers
         ? workers.stop(id)
         : one[3] === 'again'
           ? workers.again(id)
+          : one[3] === 'reviewed'
+            ? workers.reviewed(id)
           : one[3] === 'role'
             ? workers.hold(id, asPickedRole(await json(request)))
             : workers.chooseModel(id, identifier((await json(request))['model']));

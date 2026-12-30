@@ -19,10 +19,8 @@
       @if (work.role !== 'set') {
         <p class="held">It may {{ mayOf(work.role) }}.</p>
       }
-      @if (work.asks) {
-        <p class="question">{{ work.asks }}</p>
-        <aero-replies [worker]="work" />
-        <aero-approval class="approval" [worker]="work" />
+      @if (turn(); as mine) {
+        <aero-turn [turn]="mine" inside (own)="composer()?.take()" />
       }
       <details>
         <summary>What it was asked</summary>
@@ -75,7 +73,7 @@
               (again)="conversation.again(line.id)"
               (takeBack)="conversation.takeBack(line.id)"
             />
-          } @else {
+          } @else if (line.kind === 'says') {
             <aero-answer [line]="line" />
           }
         }
