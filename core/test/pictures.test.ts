@@ -242,3 +242,25 @@ test('asking to see photos', () => {
   expect(['Show me the photos from last Christmas', 'can I see our pictures?', 'Pull up the photo of the boat'].every(asksToSee)).toBe(true);
   expect(['How many photos do I have?', 'I see. What’s the weather?', 'Show me the plan. Photos come later'].some(asksToSee)).toBe(false);
 });
+
+test('instant photo answers show only their own results without a worker or model', async () => {
+  const home = openWith(scripted(async (_, write) => write('Fallback.')), folder(), {
+    capabilities: [library({ quick: {
+      tools: [],
+      use: async () => '',
+      answer: async (words, _, pictured) => {
+        pictured?.(FOUND.slice(0, 2));
+        return words === 'Recent photos' ? 'Here are two.' : null;
+      },
+    } })],
+  });
+  const asked = home.say('Recent photos');
+  await home.idle();
+  const answer = home.store.answerTo(asked.id)!;
+  expect(answer.text).toBe('Here are two.');
+  expect(answer.pictures.map(p => p.taken)).toEqual(['2026-10-08T15:02', '2026-10-09']);
+  expect(home.workers.all()).toHaveLength(0);
+  const next = home.say('Anything else?');
+  await home.idle();
+  expect(home.store.answerTo(next.id)!.pictures).toHaveLength(0);
+});
