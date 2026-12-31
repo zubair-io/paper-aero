@@ -12,12 +12,13 @@ import { followReading } from '../voice/reading';
 import { Talking } from '../voice/talking';
 import { Fork } from './fork';
 import type { Line } from './lines';
+import { LiveCard } from './live-card';
 import { Markdown } from './markdown';
 import { Shown } from './shown';
 
 @Component({
   selector: 'aero-answer',
-  imports: [Fork, Markdown, Shown],
+  imports: [Fork, LiveCard, Markdown, Shown],
   templateUrl: './answer.html',
   styleUrl: './answer.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

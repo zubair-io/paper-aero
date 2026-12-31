@@ -54,6 +54,17 @@ pub struct Message {
     /// Photos under an answer.
     #[serde(default)]
     pub pictures: Vec<Picture>,
+    #[serde(default)]
+    pub cards: Vec<Card>,
+}
+
+/// Something live that goes with an answer. This app draws none, so it shows the words.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Card {
+    pub kind: String,
+    pub id: String,
+    pub title: String,
+    pub words: String,
 }
 
 /// A worker's message that isn't something to read: a question to you, or only how its work is
@@ -241,7 +252,7 @@ pub struct Draft {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Update {
     Message {
-        message: Message,
+        message: Box<Message>,
     },
     Words {
         id: String,
@@ -749,6 +760,13 @@ mod tests {
         .unwrap();
         assert!(
             matches!(draft, Update::Draft { draft, device } if draft.text == "hi" && device == "w1")
+        );
+        let card: Update = serde_json::from_str(
+            r#"{"type":"message","message":{"id":"a","ord":1,"rev":2,"at":0,"place":"main","author":"chat","text":"Here.","state":"done","replyTo":null,"subject":null,"error":null,"worker":"w","files":[],"cards":[{"kind":"chart","id":"c1","title":"Rain","words":"Twelve bars."}],"inFront":null}}"#,
+        )
+        .unwrap();
+        assert!(
+            matches!(card, Update::Message { message } if message.cards[0].title == "Rain" && message.cards[0].words == "Twelve bars.")
         );
         let notes: Update = serde_json::from_str(r#"{"type":"notes"}"#).unwrap();
         assert!(matches!(notes, Update::Notes));

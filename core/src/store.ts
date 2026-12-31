@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite';
+import type { Card, InFront } from './card.ts';
 import { picturesUnder, type Picture } from './pictures.ts';
 import { inFound, PIECE } from './pieces.ts';
 import { unescaped } from './plain.ts';
@@ -57,6 +58,10 @@ export interface Message {
   heard: number | null;
   /** The question this answers, when something else was said in between. */
   answers: string | null;
+  /** Live things that go with these words, each with words of its own for where it can't be drawn. */
+  cards: Card[];
+  /** What they had open next to the conversation when they wrote this. */
+  inFront: InFront | null;
   /** The app around Paper Aero posted this. No model wrote it, and it may hold words from outside. */
   told: boolean;
   tells: Tells | null;
@@ -101,7 +106,7 @@ export interface Named {
   others: string[];
 }
 
-type MessageRow = Omit<Message, 'replyTo' | 'files' | 'pictures' | 'noted' | 'spoken' | 'told'> & { reply_to: string | null; notes_read: number; spoken: number; told: string | null };
+type MessageRow = Omit<Message, 'replyTo' | 'files' | 'pictures' | 'noted' | 'spoken' | 'told' | 'cards' | 'inFront'> & { reply_to: string | null; notes_read: number; spoken: number; told: string | null; cards: string | null; in_front: string | null };
 
 const COMMON = new Set(
   `am an as at be by do go he if in is it me my no of on or so to up us we
@@ -209,8 +214,10 @@ export class Store {
   private withFiles(rows: MessageRow[]): Message[] {
     const files = this.db.query(`SELECT ${FILE_COLUMNS} FROM files WHERE message = ? ORDER BY position`);
     const notes = this.db.query('SELECT text FROM notes WHERE message = ? ORDER BY at, rowid');
-    return rows.map(({ reply_to, notes_read: _, spoken, told, ...row }) => ({
+    return rows.map(({ reply_to, notes_read: _, spoken, told, cards, in_front, ...row }) => ({
       ...row,
+      cards: cards === null ? [] : (JSON.parse(cards) as Card[]),
+      inFront: in_front === null ? null : (JSON.parse(in_front) as InFront),
       spoken: spoken === 1,
       told: told !== null,
       replyTo: reply_to,
@@ -230,15 +237,16 @@ export class Store {
     spoken?: boolean;
     heard?: { message: string; upTo: number };
     answers?: string;
+    inFront?: InFront;
   }): { message: Message; run: Run | null } {
     return this.db.transaction(() => {
       const existing = this.message(input.id);
       if (existing) return { message: existing, run: null };
       this.db
         .query(
-          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, spoken, answers) VALUES (?, ?, ?, ?, ?, 'me', ?, 'answering', ?, ?)`,
+          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, spoken, answers, in_front) VALUES (?, ?, ?, ?, ?, 'me', ?, 'answering', ?, ?, ?)`,
         )
-        .run(input.id, this.next('ord'), this.next('rev'), this.now(), input.place ?? MAIN, input.text, input.spoken ? 1 : 0, input.answers ?? null);
+        .run(input.id, this.next('ord'), this.next('rev'), this.now(), input.place ?? MAIN, input.text, input.spoken ? 1 : 0, input.answers ?? null, input.inFront ? JSON.stringify(input.inFront) : null);
       if (input.heard) {
         this.db
           .query("UPDATE messages SET heard = ?, rev = ? WHERE id = ? AND author = 'chat' AND place = ?")
@@ -262,13 +270,13 @@ export class Store {
   }
 
   /** Adds a finished message that isn't an answer: a task or change for a worker, or a worker's news for the main conversation. */
-  post(input: { place: string; author: 'chat' | 'main'; text: string; subject?: string; worker?: string; model?: string; pictures?: string[]; told?: string; tells?: Tells; because?: string }): Message {
+  post(input: { place: string; author: 'chat' | 'main'; text: string; subject?: string; worker?: string; model?: string; pictures?: string[]; told?: string; tells?: Tells; because?: string; cards?: Card[] }): Message {
     return this.db.transaction(() => {
       const id = crypto.randomUUID();
       this.db
         .query(
-          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, subject, worker, model, told, tells, because)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'done', ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, subject, worker, model, told, tells, because, cards)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'done', ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -284,6 +292,7 @@ export class Store {
           input.told ?? null,
           input.tells ?? null,
           input.because ?? null,
+          input.cards?.length ? JSON.stringify(input.cards) : null,
         );
       input.pictures?.forEach((picture, position) => this.db.query('INSERT INTO message_pictures VALUES (?, ?, ?)').run(id, position, picture));
       this.index(id, input.text);

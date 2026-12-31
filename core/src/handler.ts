@@ -1,3 +1,4 @@
+import { asInFront } from './card.ts';
 import { safeTimeZone } from './context.ts';
 import type { Desk, Period } from './desk.ts';
 import { MAX_FILE_BYTES, UnreadableFile, type FileStore } from './files.ts';
@@ -158,6 +159,7 @@ export function createHandler({ store, chat, files, desk, notes, finder, workers
       const id = identifier(body['id']);
       const text = words(body['text']);
       const attached = identifiers(body['files']);
+      const inFront = asInFront(body['inFront']);
       if (!text.trim() && !attached.length) throw new Bad("There's nothing in that message.");
       const answers = body['answers'] === undefined ? null : identifier(body['answers']);
       // Sent once more after it got through, it's the same message still.
@@ -174,6 +176,7 @@ export function createHandler({ store, chat, files, desk, notes, finder, workers
         tz: safeTimeZone(body['tz']),
         spoken: body['spoken'] === true,
         ...(answers ? { answers } : {}),
+        ...(inFront ? { inFront } : {}),
         ...(body['heard'] === undefined ? {} : { heard: heardOf(body['heard']) }),
       }, mayPlugIn(device));
       return Response.json(message, { status: 201 });

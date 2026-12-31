@@ -68,7 +68,11 @@
       }
     </div>
   </section>
-  <footer [class.yours]="asksHere()" [inert]="isLooking() || (overlay() !== null && !minding() && !along())">
+  <footer
+    #footer
+    [class.yours]="asksHere()"
+    [inert]="isLooking() || (overlay() !== null && !minding() && !along() && !asking())"
+  >
     @if (!atEnd()) {
       <button type="button" class="latest" (click)="toEnd()">Latest</button>
     }
@@ -95,8 +99,14 @@
         </a>
       }
     }
+    @if (lastWord(); as words) {
+      <a class="word" [routerLink]="places.to()"
+        ><span role="status">{{ words }}</span></a
+      >
+    }
     <aero-composer
-      [placeholder]="to() ? 'Your answer' : 'Message Paper Aero'"
+      [placeholder]="to() ? 'Your answer' : inFront() ? 'Ask for a change' : 'Message Paper Aero'"
+      [inFront]="inFront()"
       [to]="to()"
       (dropped)="fold(false)"
       (said)="said()"
@@ -172,6 +182,13 @@
   @case ('document') {
     @defer (on immediate) {
       <aero-document [id]="here?.id ?? ''" />
+    }
+  }
+  @case ('open') {
+    @defer (on immediate) {
+      @for (id of [here?.which ?? '']; track id) {
+        <aero-thing [kind]="here?.id ?? ''" [id]="id" />
+      }
     }
   }
   @case ('photo') {

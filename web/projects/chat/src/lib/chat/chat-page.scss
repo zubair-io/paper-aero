@@ -182,6 +182,25 @@ footer {
     display: none;
   }
 }
+.word {
+  display: block;
+  overflow: hidden;
+  padding: 0 10px;
+  font: var(--transit-caption-font);
+  line-height: 44px;
+  color: var(--transit-ink-2);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:host(.asking) {
+  footer {
+    z-index: 6;
+  }
+  .latest {
+    display: none;
+  }
+}
 :host(.carrying) {
   --talk-line: calc(env(safe-area-inset-bottom) + 64px);
 
@@ -223,8 +242,7 @@ footer {
     width: var(--side);
     border-right: 1px solid var(--transit-line);
   }
-  nav,
-  footer {
+  nav {
     display: none;
   }
   .chat > h2 {
@@ -236,7 +254,13 @@ footer {
     padding-top: 0;
   }
 }
-:host(.beside:not(.full)) aero-work {
+:host(.beside:not(.asking)) footer {
+  display: none;
+}
+:host(.beside.asking) footer {
+  padding: 0 10px 12px;
+}
+:host(.beside:not(.full)) :is(aero-work, aero-thing) {
   left: var(--side);
 }
 @container aero (min-width: 900px) {

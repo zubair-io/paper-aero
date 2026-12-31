@@ -92,7 +92,9 @@ describe('what a line is', () => {
     it('Tonight?', 1, { worker: 'w', tells: 'asks' });
     it('Done.', 2, { worker: 'w', tells: 'done' });
     it('I had to stop.', 3, { worker: 'w', tells: 'failed' });
-    expect(lines().map(({ kind }) => kind)).toEqual(['says', 'asks', 'informs', 'informs']);
+    const chart = { kind: 'chart', id: 'c', title: 'Rain', words: 'Rain by month.' };
+    it('I had to stop, but this is there.', 4, { worker: 'w', tells: 'failed', cards: [chart] });
+    expect(lines().map(({ kind }) => kind)).toEqual(['says', 'asks', 'informs', 'informs', 'says']);
   });
 
   test('has Paper Aero’s name once for things said in a row', () => {

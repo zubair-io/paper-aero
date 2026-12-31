@@ -1,7 +1,7 @@
 import { computed, effect, inject, Injectable, type OnDestroy, signal } from '@angular/core';
 import { Conversation } from '../core/conversation';
 import { Places } from '../core/host';
-import { MAIN, type Message } from '../core/types';
+import { type InFront, MAIN, type Message } from '../core/types';
 import { SILENT, Talk, type Heard, type Reply, type TalkState } from './talk';
 import { WorkAloud } from './work-aloud';
 
@@ -13,6 +13,10 @@ export class Talking implements OnDestroy {
   private readonly conversation = inject(Conversation);
   readonly voice = inject(Places).host.voice;
   readonly state = signal<TalkState>(SILENT);
+  /** What is open next to the conversation, which the words are most likely about. */
+  readonly inFront = signal<InFront | null>(null);
+  /** Goes up with everything said out loud. */
+  readonly spoke = signal(0);
   readonly isOn = computed(() => this.state().mood !== 'off');
   readonly problem = computed(() => this.state().problem);
   /** The sentence being read out, where it stands in the chat. */
@@ -86,7 +90,8 @@ export class Talking implements OnDestroy {
   }
 
   private async send(text: string, heard?: Heard): Promise<string> {
-    const id = await this.conversation.say(text, [], MAIN, { spoken: true, heard });
+    this.spoke.update((times) => times + 1);
+    const id = await this.conversation.say(text, [], MAIN, { spoken: true, heard, inFront: this.inFront() });
     this.spoken.add(id);
     return id;
   }

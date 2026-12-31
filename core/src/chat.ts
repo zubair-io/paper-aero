@@ -1,4 +1,5 @@
 import type { Capability } from './capability.ts';
+import { nameOfThing } from './card.ts';
 import { buildTurns, looksBack, NO_SENSE, quickOf, sizeOf, toolsFor, turnsAhead, useTool, type Situation } from './context.ts';
 import type { Choice, Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
@@ -98,6 +99,9 @@ const NOTHING_TO_ADD = '(nothing to add)';
 
 /** It can hold a worker to less than is set, when they ask for that. Only the person can give one more. */
 const ASKED_FOR: Record<string, Role> = { ask_first: 'ask', only_look: 'look' };
+
+/** What "it" is, for a worker that sees nothing of the conversation. */
+const inFrontOf = ({ inFront }: Message): string => (inFront ? `\n\nWhat they had open when they said this: ${nameOfThing(inFront)}.` : '');
 
 /** An answer that still has to be checked for things it promised. Kept, so a restart can't lose one. */
 const TO_FOLLOW = 'to follow ';
@@ -606,7 +610,7 @@ export class Chat {
         const own = alone ? this.onlyTheirWords(question) : words;
         const { now, after } = turns;
         if (after) this.workers.startInTurns({ title: next.title, task: next.title, question, difficulty, tz }, { now, after }, own);
-        else this.workers.start({ title, task: own, question, difficulty, can, tz });
+        else this.workers.start({ title, task: question.inFront && !alone && this.workers.makesOne(can) ? taskOf(`${title}${inFrontOf(question)}`, own) : own, question, difficulty, can, tz });
       } else this.passOn(next.worker, question.text);
       const answered = this.store.answerTo(question.id);
       const named = answered && this.store.nameAnswer(answered.id, next.does === 'work' ? next.title : next.worker.title);
@@ -799,6 +803,7 @@ export class Chat {
   private whatItMayDo(can: string[]): string {
     const given = this.workers.onOffer().filter(({ name }) => can.includes(name));
     if (!given.length || !given.every(({ isPrivate, readsOutside, handsOn }) => isPrivate && !readsOutside && !handsOn)) return '';
+    if (given.some(({ makesOne, onlyLooks }) => makesOne && !onlyLooks)) return 'It makes or changes it right away, and shows it here when it’s ready. So say that you’re on it, never that it’s done, and don’t say that they’ll be asked. ';
     return given.some(({ acts, onlyLooks }) => acts?.length && !onlyLooks)
       ? 'Nothing has been changed yet, and they are asked before anything is. So say that you are getting it ready, never that it’s done or being done. '
       : 'It only looks things up and changes nothing. If they asked for something to be done, say in your first sentence that you can’t do that. ';
@@ -862,7 +867,7 @@ export class Chat {
         }
         const worker = this.workers.start({
           title: goes?.title ?? title,
-          task: goes?.task ?? taskOf(task, words),
+          task: goes?.task ?? taskOf(`${task}${inFrontOf(question)}`, words),
           question,
           difficulty: difficultyOf(input),
           // Nothing it was given reaches outside, so nothing it does on its own accord may either.
@@ -900,7 +905,7 @@ export class Chat {
         if (worker.approval && /^\W*(they (said|say|answered)\W+)?(yes|yep|ok(ay)?|sure|go ahead|do it|approved?|merge|put)\b/i.test(text)) {
           return { content: `Not passed on. Only they can say yes to that, by pressing “${worker.approval.yes}”. Tell them so.`, said: `That one needs you to press “${worker.approval.yes}”.`, title: worker.title };
         }
-        this.passOn(worker, this.workers.carriesOut(worker.can) ? question.text : text);
+        this.passOn(worker, `${this.workers.carriesOut(worker.can) ? question.text : text}${this.workers.makesOne(worker.can) ? inFrontOf(question) : ''}`);
         return {
           content: `Worker ${number} has it and is working out what it changes.`,
           said: `I passed that on to the worker on “${worker.title}”.`,

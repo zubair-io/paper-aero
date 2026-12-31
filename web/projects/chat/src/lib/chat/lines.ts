@@ -115,8 +115,9 @@ export function toLines(messages: Message[], unsent: NotSent[], workers: Worker[
   });
 }
 
-const kindOf = ({ tells }: Message): Line['kind'] =>
-  !tells ? 'says' : tells === 'asks' ? 'asks' : 'informs';
+/** Something live is there to look at, whatever the words with it are. */
+const kindOf = ({ tells, cards }: Message): Line['kind'] =>
+  !tells || cards?.length ? 'says' : tells === 'asks' ? 'asks' : 'informs';
 
 function asMessage(unsent: NotSent['message'], files: FileInfo[]): Message {
   return {
@@ -136,6 +137,8 @@ function asMessage(unsent: NotSent['message'], files: FileInfo[]): Message {
     answers: unsent.answers ?? null,
     noted: [],
     files,
+    cards: [],
+    inFront: unsent.inFront ?? null,
   };
 }
 

@@ -19,7 +19,7 @@ import { Conversation } from '../core/conversation';
 import { keep } from '../core/keep';
 import { Places } from '../core/host';
 import { reason } from '../core/reason';
-import { MAIN, type FileInfo } from '../core/types';
+import { MAIN, type FileInfo, type InFront } from '../core/types';
 import { TalkLine } from '../voice/talk-line';
 import { Talking } from '../voice/talking';
 import type { Turn } from './turns';
@@ -51,6 +51,8 @@ export class Composer {
   readonly place = input(MAIN);
   readonly placeholder = input('Say anything');
   readonly label = input('Message');
+  /** What is open next to the conversation, which goes with what is said. */
+  readonly inFront = input<InFront | null>(null);
   /** What your next words answer, when they aren't for the conversation. */
   readonly to = input<Turn | null>(null);
   readonly dropped = output<void>();
@@ -187,6 +189,7 @@ export class Composer {
     if (!this.ready()) return;
     const text = this.text().trim();
     const files = this.files();
+    const inFront = this.inFront();
     const to = this.to();
     this.text.set('');
     this.files.set([]);
@@ -197,7 +200,7 @@ export class Composer {
         text,
         files,
         to?.worker?.id ?? this.place(),
-        to?.asked ? { answers: to.asked.id } : {},
+        to ? (to.asked ? { answers: to.asked.id } : {}) : { inFront },
       );
       if (to) this.dropped.emit();
       if (this.mayTalk() && !to?.worker) this.talking.follow(id);

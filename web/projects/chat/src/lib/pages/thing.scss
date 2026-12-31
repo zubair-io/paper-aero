@@ -1,0 +1,5 @@
+@use './overlay';
+
+:host {
+  bottom: var(--foot, var(--talk-line, 0px));
+}

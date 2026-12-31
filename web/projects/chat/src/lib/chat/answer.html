@@ -18,6 +18,9 @@
 @if (line().message.pictures?.length) {
   <aero-shown [message]="line().message" />
 }
+@for (card of line().message.cards ?? []; track card.kind + '/' + card.id) {
+  <aero-live-card [card]="card" [message]="line().message.id" />
+}
 @if (line().work.length && line().message.state !== 'writing') {
   <aero-fork [workers]="line().work" />
 }

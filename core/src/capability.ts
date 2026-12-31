@@ -1,3 +1,4 @@
+import type { Card } from './card.ts';
 import type { Checked } from './check.ts';
 import type { FileNow, Files } from './step-files.ts';
 import type { Tool } from './model.ts';
@@ -23,6 +24,11 @@ export interface Capability {
   onlyLooksUp?: boolean;
   /** The tools that change something instead of only looking. */
   acts?: string[];
+  /**
+   * What its `acts` make or change is one thing in the person's own app, which they see at once and can take back. So
+   * it's one step of work however much they wrote about it, and nobody is told that they'll be asked first.
+   */
+  makesOne?: boolean;
   /** For one that makes things: the tools that only look. Using nothing else means nothing was made. */
   looks?: string[];
   /** The tools that have nothing left to give this worker, so it isn't offered them any more. */
@@ -185,6 +191,8 @@ export interface Use {
   approved?: boolean;
   /** The answer is wanted in one go, so a search opens the likeliest few pages instead of one. */
   atOnce?: boolean;
+  /** Puts something live in the message that tells what came of this work. */
+  shows?: (card: Card) => void;
   /** Told about links that came up, so the worker may show them. */
   linked?: (links: string[]) => void;
   /** Told about photos that came up, so the worker may show them. What it gives back has to name each by the same id. */

@@ -2,7 +2,7 @@
 //! press in one.
 use crate::conversation::{Conversation, DetailKind, Line, Waits, detail_lines};
 use crate::home::{
-    Act, Approval, Client, MessageState, Picture, Said, Worker, WorkerState, time_zone,
+    Act, Approval, Card, Client, MessageState, Picture, Said, Worker, WorkerState, time_zone,
 };
 use crate::pages::Go;
 use crate::photos::{Album, Shown};
@@ -429,6 +429,7 @@ impl<'a> Draw<'a> {
                 )
             })
             .children(self.shown(id, &message.pictures))
+            .children(message.cards.iter().map(|card| self.card(id, card)))
             .when(message.state == MessageState::Failed, |column| {
                 column.child(
                     div()
@@ -460,6 +461,26 @@ impl<'a> Draw<'a> {
             cx: self.cx,
         };
         (!pictures.is_empty()).then(|| shown.in_answer(self.width))
+    }
+
+    /// Something live, in words.
+    fn card(&self, message: &str, card: &Card) -> AnyElement {
+        let id = format!("{message}-{}-{}", card.kind, card.id);
+        div()
+            .id(SharedString::from(id))
+            .role(Role::Group)
+            .aria_label(SharedString::from(format!(
+                "{}. {}",
+                card.title, card.words
+            )))
+            .mt(px(16.0))
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .child(SharedString::from(card.title.clone())),
+            )
+            .child(SharedString::from(card.words.clone()))
+            .into_any_element()
     }
 
     /// Paper Aero's name, and what made it speak when that wasn't a question.

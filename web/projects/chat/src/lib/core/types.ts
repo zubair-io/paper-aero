@@ -10,6 +10,17 @@ export interface FileInfo {
   pages: number | null;
 }
 
+/** Something live in an answer. The app around the conversation draws the kinds it knows, and the words show for the rest. */
+export interface Card {
+  kind: string;
+  id: string;
+  title: string;
+  words: string;
+}
+
+/** What is open next to the conversation. */
+export type InFront = Pick<Card, 'kind' | 'id' | 'title'>;
+
 /** A photo under an answer. Its address is made from its `id`, never from anything a model wrote. */
 export interface Picture {
   id: string;
@@ -49,6 +60,10 @@ export interface Message {
   /** Not on a message that this device kept from before there were any. */
   pictures?: Picture[];
   noted: string[];
+  /** Not on a message that this device kept from before there were any. Nor is the next. */
+  cards?: Card[];
+  /** What you had open when you wrote this. */
+  inFront?: InFront | null;
   /** These three aren't on a message from a server or a device's own copy from before there were any. */
   tells?: Tells | null;
   /** What you said to the question in it. */

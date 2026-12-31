@@ -83,8 +83,10 @@ pub struct Line {
 
 const QUIET_MS: i64 = 2 * 3_600_000;
 
+/// Something live is there to look at, whatever the words with it are.
 fn kind_of(message: &Message) -> Kind {
     match message.tells {
+        _ if !message.cards.is_empty() => Kind::Says,
         None => Kind::Says,
         Some(Tells::Asks) => Kind::Asks,
         Some(_) => Kind::Informs,
@@ -270,7 +272,7 @@ impl Conversation {
     pub fn take(&mut self, update: Update) -> Taken {
         match update {
             Update::Message { message } => {
-                self.put(vec![message]);
+                self.put(vec![*message]);
                 Taken::Changed
             }
             Update::Words { id, from, text } => {
@@ -705,6 +707,7 @@ mod tests {
             settled: None,
             because: None,
             files: Vec::new(),
+            cards: Vec::new(),
             pictures: Vec::new(),
         }
     }
@@ -816,7 +819,7 @@ mod tests {
             ..message(id, ord, author, text)
         };
         conversation.take(Update::Message {
-            message: elsewhere("said", 5, Author::Me, "Is it quick?"),
+            message: Box::new(elsewhere("said", 5, Author::Me, "Is it quick?")),
         });
         assert!(conversation.talk("w").is_empty(), "it isn't all here yet");
         let whole = Opened {
@@ -891,7 +894,9 @@ mod tests {
 
         let mut report = message("r", 3, Author::Chat, "Portraits are fixed.");
         report.worker = Some("w".into());
-        conversation.take(Update::Message { message: report });
+        conversation.take(Update::Message {
+            message: Box::new(report),
+        });
         let lines = conversation.lines();
         assert!(lines[1].work.is_empty());
         assert_eq!(lines[2].work.len(), 1);
