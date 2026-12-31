@@ -43,8 +43,18 @@ export class Lending {
     this.write('folders.json', [...new Set(folders)]);
   }
 
+  /** Ends it here, but keeps which folders they were, so that connecting to the same home again doesn't lose them. */
   forget(): void {
+    const { key, folders } = this;
+    if (key) this.write('before.json', { origin: key.origin, folders });
     ['home.json', 'folders.json'].forEach((name) => rmSync(join(this.folder, name), { force: true }));
+  }
+
+  /** The folders from the last time, when that was with the home it's connected to now. */
+  bringBack(): void {
+    const before = this.read<{ origin: string; folders: string[] }>('before.json');
+    if (before?.origin === this.key?.origin) this.folders = [...before!.folders, ...this.folders];
+    rmSync(join(this.folder, 'before.json'), { force: true });
   }
 
   private read<T>(name: string): T | null {

@@ -19,7 +19,7 @@ What it does today:
 - Stops or tries again what you asked.
 - Notes: what is kept from the conversation, which you can correct or forget.
 - Connections: the computers, projects and data the home has, whether they work, and adding a project by picking its folder. When another computer asks to be used, you say yes or no there.
-- This computer: lets a home on another computer work on projects here, in the folders you pick, while the app is open (below).
+- This computer: lets a home on another computer work on projects here, the ones you add, while the app is open (below).
 - Models: which ones answer, your ratings and limits, and connecting another. The one the conversation uses can be changed from the top of the window.
 - Home: opens another home, keeps the ones you know, and signs in to them (below).
 - Search with Cmd/Ctrl-F, which takes you to what it found.
@@ -69,7 +69,7 @@ The key for a home is kept in the system's keychain: Keychain, Credential Manage
 
 ## Lending this computer
 
-Under **Connections**, **Use this computer** lets the home that is open work on projects on this one. The work is done by a program of its own, `standalone/src/computer.ts`, which the app starts and stops. It has its own key, which opens nothing but that, so it can be taken off by itself. You say yes on the home's page in the browser, which asks for your passkey each time a computer is added. `src/lending.rs` runs it. Any folder can be picked. The app first shows what workers would get (`src/pages/add_folder.rs`): the projects in it, to tick, and for files that aren't in git, what is left out because it looks like a key or a backup. It sees only the folders picked here, and keeps its files in a folder for each home next to the app's settings.
+Under **Connections**, **Use this computer** lets the home that is open work on projects on this one. The work is done by a program of its own, `standalone/src/computer.ts`, which the app starts and stops. It has its own key, which opens nothing but that, so it can be taken off by itself. You say yes on the home's page in the browser, which asks for your passkey each time a computer is added. `src/lending.rs` runs it. **Add a project** takes any folder and puts it in the one list of projects. A git repository goes in at once. For anything else the app first shows what workers would get (`src/pages/add_folder.rs`): the projects in it, to tick, and for files that aren't in git, what is left out because it looks like a key or a backup. The home sees only the projects added here, and the program keeps its files in a folder for each home next to the app's settings. Stopping this, or **Forget**, takes them all off the home. Connect to the same home again and they are back, though one without git asks to be added again.
 
 The app looks for the program next to itself as `paper-aero-computer`, or where `PAPER_AERO_COMPUTER` says. Without it, the page doesn't offer this. To try it while you work on the app:
 

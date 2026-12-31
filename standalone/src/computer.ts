@@ -6,8 +6,9 @@ import { callerFor, leave, Lending, LendingProblem, pairWith } from './lending.t
 
 const HOW = `Lets a Paper Aero on another computer work on projects on this one.
 
-  connect <link>   connect to the Paper Aero that made the link, under Devices. With - it reads the link from what is typed in
-  disconnect       end that, and forget the folders
+  connect <link>   connect to the Paper Aero that made the link, under Devices. With - it reads the link from what is typed in.
+                   The folders from last time are back when it's the same one
+  disconnect       end that
   look <folder>    show what workers would get of a folder, and what is left out because it looks like a key or a backup
                    (--json: as JSON)
   add <folder>     let it work on this folder: a git repository, or any other folder
@@ -33,6 +34,7 @@ async function main([what, ...rest]: string[]): Promise<void> {
   switch (what) {
     case 'connect':
       lending.key = await pairWith(given === '-' ? await Bun.stdin.text() : given, `${name}, for projects`);
+      lending.bringBack();
       return console.log(`Connected to ${lending.key!.origin}. Now start it. If ${name} asks for your yes there, give it under Connections.`);
     case 'disconnect': {
       if (!lending.key) throw new LendingProblem('This computer isn’t connected to a Paper Aero.');
@@ -89,10 +91,10 @@ async function start(asJson: boolean): Promise<void> {
     folders: () => lending.folders,
     copies,
     name,
-    tell: (state, why) => {
+    tell: (state, why, computer) => {
       if (state === before) return;
       before = state;
-      console.log(asJson ? JSON.stringify({ state, why: why ?? null }) : state === 'ended' ? `${words.ended} ${why ?? ''}` : words[state]);
+      console.log(asJson ? JSON.stringify({ state, why: why ?? null, computer: computer ?? null }) : state === 'ended' ? `${words.ended} ${why ?? ''}` : words[state]);
     },
   });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, lent.close);

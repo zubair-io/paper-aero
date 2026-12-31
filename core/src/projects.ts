@@ -138,7 +138,7 @@ export class Projects {
     if (this.rows().length) return '';
     const others = this.computers.all().filter(({ isIn }) => isIn);
     const there = others.find(({ on }) => on) ?? others[0];
-    if (there) return `${there.name} is connected, but no folder on it is shared with me, so I can’t change any code or files there. Add the folder on ${there.name}, under Connections in the app that connects it, and then ask me again.`;
+    if (there) return `${there.name} is connected, but no project on it was added, so I can’t change any code or files there. Add the project in the app on ${there.name}, under Connections, and then ask me again.`;
     return this.isOn ? 'No project has been added yet, so I can’t change any code or files of yours. Add one on the Connections page, and then ask me again.' : '';
   }
 

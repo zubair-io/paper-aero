@@ -3,7 +3,7 @@ use super::add_folder::{AddFolder, Closed, Look, Taker};
 use super::{Go, Page, sheet};
 use crate::conversation::{Conversation, News};
 use crate::home::Client;
-use crate::lending::{Lending, State};
+use crate::lending::{Folder, Lending, State};
 use crate::sign_in::{self, Place as Typed};
 use crate::theme::{LIGHT, Theme};
 use crate::when::describe_time;
@@ -134,10 +134,24 @@ impl Computer {
     }
 }
 
+/// Which place in the home's list is a folder that this computer lends. The home may also still
+/// list this computer as it was before, with the same folders.
+fn lent_at<'a>(
+    place: &Place,
+    connected: &Connected,
+    folders: &'a [Folder],
+    known_as: Option<&str>,
+) -> Option<&'a Folder> {
+    let is_this = match known_as {
+        Some(id) => place.computer == id,
+        None => (connected.computers.iter())
+            .any(|computer| computer.id == place.computer && computer.on && !computer.is_home),
+    };
+    (folders.iter()).find(|lent| is_this && lent.folder == place.folder)
+}
+
 struct Adding {
     view: Entity<AddFolder>,
-    /// It's lent to a home elsewhere, not added to the home on this computer.
-    lent: bool,
     _closing: Subscription,
 }
 
@@ -176,7 +190,7 @@ pub struct ConnectionsPage {
     /// How often the home was asked. An older answer that comes in later is dropped.
     asked: usize,
     problem: Option<String>,
-    /// A folder that was picked, before it's added.
+    /// A folder that was picked, until it's added.
     adding: Option<Adding>,
     _watching: [Subscription; 2],
 }
@@ -285,7 +299,8 @@ impl ConnectionsPage {
         .detach();
     }
 
-    /// Lets someone pick a folder on this computer, and shows what workers would get of it.
+    /// Lets someone pick a project's folder on this computer. A folder that needs a closer look
+    /// shows what workers would get of it first.
     fn pick(&mut self, lent: bool, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -330,15 +345,9 @@ impl ConnectionsPage {
         });
         self.adding = Some(Adding {
             view,
-            lent,
             _closing: closing,
         });
         cx.notify();
-    }
-
-    fn adding(&self, lent: bool) -> Option<Entity<AddFolder>> {
-        let adding = self.adding.as_ref().filter(|adding| adding.lent == lent)?;
-        Some(adding.view.clone())
     }
 
     fn add(&mut self, folder: &str, cx: &mut Context<Self>) {
@@ -448,7 +457,7 @@ impl ConnectionsPage {
                  with your yes.",
             ));
             if offers.is_empty() {
-                under.push(self.quiet("No project was picked on it yet."));
+                under.push(self.quiet("No project on it was added yet."));
             }
             under.extend(offers.iter().map(|offer| {
                 self.quiet(match offer.folder.is_empty() {
@@ -538,7 +547,7 @@ impl ConnectionsPage {
                 )
                 .child(self.quiet(
                     "Paper Aero can work on projects on this computer too, while this app is open. \
-                     You pick the folders. Workers change them in a copy. What they make comes \
+                     You pick which ones. Workers change them in a copy. What they make comes \
                      to you as a pull request, opened with your sign-in here, or is saved with \
                      your yes.",
                 ))
@@ -563,38 +572,50 @@ impl ConnectionsPage {
             .children((ended && by_link).then(|| self.quiet(how)))
             .children(ended.then(|| div().flex().child(begin("Connect again"))));
         if lending.lent.folders.is_empty() {
-            section = section.child(self.quiet("No folder is picked yet."));
+            section = section
+                .child(self.wrong("It has no project to work on yet. Add one under Projects."));
         }
-        let folders = lending.lent.folders.iter().map(|lent| {
-            let mut under = vec![self.quiet(lent.folder.clone())];
-            under.extend(lent.why.as_deref().map(|why| self.wrong(why)));
-            let folder = lent.folder.clone();
-            let remove = self
-                .button(format!("take-back-{folder}"), "Remove")
-                .aria_label(SharedString::from(format!("Remove {}", lent.name)))
-                .on_click(cx.listener(move |page, _, _, cx| {
-                    let folder = folder.clone();
-                    page.lending
-                        .update(cx, |lending, cx| lending.remove(folder, cx))
-                }));
-            self.row(&lent.name, under, Some(remove.into_any_element()))
-        });
-        let add = self
-            .button("lend-folder".into(), "Add a folder")
-            .text_color(self.theme.accent)
-            .on_click(cx.listener(|page, _, _, cx| page.pick(true, cx)));
         let stop = self
             .button("stop-lending".into(), "Stop using this computer")
             .on_click(cx.listener(|page, _, _, cx| {
                 page.lending
                     .update(cx, |lending, cx| lending.disconnect(cx))
             }));
-        Some(
-            section
-                .children(folders)
-                .children(self.adding(true))
-                .child(div().flex().gap(px(28.0)).child(add).child(stop)),
-        )
+        Some(section.child(div().flex().child(stop)))
+    }
+
+    /// Takes a project on this computer back from the home.
+    fn render_take_back(&self, lent: &Folder, cx: &mut Context<Self>) -> AnyElement {
+        let folder = lent.folder.clone();
+        self.button(format!("take-back-{folder}"), "Remove")
+            .aria_label(SharedString::from(format!("Remove {}", lent.name)))
+            .on_click(cx.listener(move |page, _, _, cx| {
+                let folder = folder.clone();
+                page.lending
+                    .update(cx, |lending, cx| lending.remove(folder, cx))
+            }))
+            .into_any_element()
+    }
+
+    /// The projects on this computer that the home doesn't list yet, or can't while it waits for a yes.
+    fn render_lent(&self, connected: &Connected, cx: &mut Context<Self>) -> Vec<Div> {
+        let lending = self.lending.read(cx);
+        let folders = &lending.lent.folders;
+        let listed: Vec<&Folder> = (connected.projects.iter())
+            .flat_map(|project| &project.places)
+            .filter_map(|place| lent_at(place, connected, folders, lending.known_as()))
+            .collect();
+        let others: Vec<Folder> = (folders.iter())
+            .filter(|lent| !listed.contains(lent))
+            .cloned()
+            .collect();
+        (others.iter())
+            .map(|lent| {
+                let mut under = vec![self.quiet(format!("On this computer, in {}", lent.folder))];
+                under.extend(lent.why.as_deref().map(|why| self.wrong(why)));
+                self.row(&lent.name, under, Some(self.render_take_back(lent, cx)))
+            })
+            .collect()
     }
 
     fn render_project(
@@ -614,37 +635,52 @@ impl ConnectionsPage {
                 under.push(self.quiet("Listed in the home’s settings"));
             }
             let (id, computer) = (project.id.clone(), place.computer.clone());
+            let lending = self.lending.read(cx);
+            let lent =
+                lent_at(place, connected, &lending.lent.folders, lending.known_as()).cloned();
+            let take_back = lent.map(|lent| self.render_take_back(&lent, cx));
             let press = (connected.may_add
                 && !place.from_settings
                 && connected.is_home(&place.computer))
             .then(|| {
-                self.button(format!("take-off-{id}-{computer}"), "Take off")
+                self.button(format!("take-off-{id}-{computer}"), "Remove")
                     .aria_label(SharedString::from(format!(
-                        "Take {} off {on}",
+                        "Remove {} from {on}",
                         project.name
                     )))
                     .on_click(cx.listener(move |page, _, _, cx| page.take_off(&id, &computer, cx)))
                     .into_any_element()
             });
             let name = if at == 0 { &project.name } else { "" };
-            self.row(name, under, press)
+            self.row(name, under, take_back.or(press))
         }))
     }
 
-    fn render_adding(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.home_is_here {
+    /// Adds a project from this computer, whether the home is here or elsewhere.
+    fn render_picking(&self, may_add: bool, cx: &mut Context<Self>) -> Option<Div> {
+        let lent = !self.home_is_here;
+        let may = match lent {
+            true => self.lending.read(cx).is_on(),
+            false => may_add,
+        };
+        may.then(|| {
             let pick = self
                 .button("pick".into(), "Add a project")
                 .text_color(self.theme.accent)
-                .on_click(cx.listener(|page, _, _, cx| page.pick(false, cx)));
-            return Some(
-                div()
-                    .children(self.adding(false))
-                    .child(div().flex().child(pick)),
-            );
-        }
+                .on_click(cx.listener(move |page, _, _, cx| page.pick(lent, cx)));
+            div()
+                .children(self.adding.as_ref().map(|adding| adding.view.clone()))
+                .child(div().flex().child(pick))
+        })
+    }
+
+    /// The projects on the home that can be added from here, when it runs on another computer.
+    fn render_around(&self, cx: &mut Context<Self>) -> Option<Div> {
         let around = self.around.as_ref()?;
         if !around.within {
+            if self.lending.read(cx).is_on() {
+                return None;
+            }
             return Some(self.quiet(
                 "To add projects from here, name the folder they’re in in the home’s settings.",
             ));
@@ -693,7 +729,8 @@ impl ConnectionsPage {
 
     fn render_connected(&self, connected: &Connected, cx: &mut Context<Self>) -> Div {
         let mut projects = self.section("Projects");
-        if connected.projects.is_empty() {
+        let lent = self.render_lent(connected, cx);
+        if connected.projects.is_empty() && lent.is_empty() {
             projects = projects.child(self.quiet(
                 "None yet. Workers can change the projects you add, each in a copy. What they \
                  make comes to you as a pull request, or is saved with your yes.",
@@ -703,7 +740,8 @@ impl ConnectionsPage {
         if connected.data.is_empty() {
             data = data.child(self.quiet("None yet. You connect data in the web app."));
         }
-        let adding = connected.may_add.then(|| self.render_adding(cx)).flatten();
+        let picking = self.render_picking(connected.may_add, cx);
+        let around = connected.may_add.then(|| self.render_around(cx)).flatten();
         div()
             .child(
                 self.section("Computers").children(
@@ -722,7 +760,9 @@ impl ConnectionsPage {
                             .iter()
                             .map(|project| self.render_project(connected, project, cx)),
                     )
-                    .children(adding),
+                    .children(lent)
+                    .children(picking)
+                    .children(around),
             )
             .child(data.children(connected.data.iter().map(|data| self.render_data(data, cx))))
     }
@@ -790,5 +830,35 @@ mod tests {
         assert_eq!(connected.computer("gone"), "Another computer");
         assert!(connected.projects[0].places[0].from_settings);
         assert_eq!(connected.data[0].place, "On the home");
+    }
+
+    #[test]
+    fn a_project_lent_from_here_isnt_the_one_from_an_earlier_connection() {
+        let connected: Connected = serde_json::from_value(json!({
+            "mayAdd": true,
+            "computers": [
+                { "id": "old", "name": "Laptop", "isHome": false, "on": false, "seen": null, "why": null },
+                { "id": "new", "name": "Laptop", "isHome": false, "on": true, "seen": null, "why": null },
+            ],
+            "projects": [{ "id": "p", "name": "greeter", "places": [
+                { "computer": "old", "folder": "/greeter", "why": null, "fromSettings": false },
+                { "computer": "new", "folder": "/greeter", "why": null, "fromSettings": false },
+            ] }],
+            "data": [],
+        }))
+        .unwrap();
+        let folders = [Folder {
+            folder: "/greeter".into(),
+            name: "greeter".into(),
+            why: None,
+        }];
+        let [old, new] = &connected.projects[0].places[..] else {
+            panic!("there are two")
+        };
+        for known_as in [Some("new"), None] {
+            assert!(lent_at(old, &connected, &folders, known_as).is_none());
+            assert!(lent_at(new, &connected, &folders, known_as).is_some());
+            assert!(lent_at(new, &connected, &[], known_as).is_none());
+        }
     }
 }

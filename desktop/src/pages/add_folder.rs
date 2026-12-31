@@ -1,4 +1,5 @@
-//! What workers would get of a folder, shown before it's added.
+//! A folder that was picked to be a project. A git repository goes in at once. For anything else,
+//! it first shows what workers would get.
 use super::{button, quiet};
 use crate::select::ring;
 use crate::theme::Theme;
@@ -74,7 +75,26 @@ pub struct AddFolder {
 
 impl EventEmitter<Closed> for AddFolder {}
 
+impl Look {
+    /// It's just the repository that was picked, so there is nothing to choose.
+    fn is_plain(&self, picked: &str) -> bool {
+        self.repository.is_some() && self.folder == picked.trim_end_matches('/')
+    }
+}
+
 impl Repository {
+    /// Where workers begin. Their copy never has what isn't committed.
+    fn beginning(&self) -> String {
+        match self.than.is_empty() {
+            true => "Workers start from its last commit.".into(),
+            false => format!(
+                "Workers start from the newest {} when their work becomes a pull request, and \
+                 from your last commit when it doesn’t.",
+                self.than
+            ),
+        }
+    }
+
     fn standing(&self) -> String {
         let on = match self.branch.is_empty() {
             true => "On no branch".to_string(),
@@ -137,8 +157,12 @@ impl AddFolder {
                 match look {
                     Ok(look) => {
                         adding.own |= look.inside.is_empty();
+                        let at_once = look.is_plain(&adding.folder);
                         adding.look = Some(look);
                         adding.problem = None;
+                        if at_once {
+                            adding.add(cx);
+                        }
                     }
                     Err(problem) => adding.problem = Some(problem),
                 }
@@ -375,15 +399,16 @@ impl Render for AddFolder {
         }));
         if let Some(look) = &self.look {
             body = body.child(SharedString::from(look.name.clone()));
+            if self.adding {
+                return body.child(quiet(theme, "Adding it"));
+            }
+            body = body.child(quiet(theme, "Not added yet").text_color(theme.active));
             if look.folder != self.folder {
                 let why = format!("{} is a part of this repository.", self.folder);
                 body = body.child(quiet(theme, why));
             }
             body = match &look.repository {
-                Some(repository) => body.child(quiet(
-                    theme,
-                    format!("{}. Workers get its last commit.", repository.standing()),
-                )),
+                Some(repository) => body.child(quiet(theme, repository.beginning())),
                 None => body
                     .when(!look.inside.is_empty(), |body| {
                         body.child(self.render_projects(look, cx))
@@ -393,10 +418,9 @@ impl Render for AddFolder {
         } else if self.problem.is_none() {
             body = body.child(quiet(theme, "Looking at what’s in it"));
         }
-        let ready = !self.adding && !self.picked().is_empty();
+        let ready = !self.picked().is_empty();
         let add = self.look.is_some().then(|| {
-            let words = if self.adding { "Adding" } else { "Add" };
-            button(theme, "add-picked".into(), words)
+            button(theme, "add-picked".into(), "Add")
                 .text_color(if ready { theme.accent } else { theme.ink_4 })
                 .on_click(cx.listener(|adding, _, _, cx| adding.add(cx)))
         });
@@ -435,5 +459,17 @@ mod tests {
             ("1 file".into(), "1 KB".into(), "1 MB".into())
         );
         assert_eq!(sentence(&look.left_out[0].why), "Looks like a key");
+        assert!(!look.is_plain("/work"));
+        let [project] = &look.inside[..] else {
+            panic!("there is one")
+        };
+        let repository = Look {
+            repository: Some(project.clone()),
+            ..look.clone()
+        };
+        assert!(repository.is_plain("/work/"));
+        // It adds more than what was picked.
+        assert!(!repository.is_plain("/work/src"));
+        assert!(project.beginning().contains("the newest main"));
     }
 }

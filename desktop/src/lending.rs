@@ -57,6 +57,8 @@ pub enum State {
 pub struct Standing {
     pub state: State,
     pub why: Option<String>,
+    /// What the home knows this computer as.
+    pub computer: Option<String>,
 }
 
 impl Program {
@@ -119,7 +121,8 @@ impl Program {
         self.ask(&["connect", "-"], link).map(|_| ())
     }
 
-    /// Ends its sign-in at the home and forgets the folders. It says what is left to do.
+    /// Ends its sign-in at the home. The folders are back when it connects there again. It says
+    /// what is left to do.
     pub fn disconnect(&self) -> Result<String, String> {
         self.ask(&["disconnect"], "")
     }
@@ -230,6 +233,11 @@ impl Lending {
 
     pub fn is_on(&self) -> bool {
         self.lent.home.is_some()
+    }
+
+    /// What the home knows this computer as, once it said so.
+    pub fn known_as(&self) -> Option<&str> {
+        self.standing.as_ref()?.computer.as_deref()
     }
 
     pub fn program(&self) -> Option<Program> {
@@ -381,6 +389,7 @@ impl Lending {
             self.standing = Some(Standing {
                 state: State::Ended,
                 why: Some("It stopped by itself.".into()),
+                computer: None,
             });
         }
         cx.notify();

@@ -113,7 +113,7 @@ describe('another computer', () => {
     const home = openWith(model);
     const offer = (projects: object[]) => home.computers.offer('mac', { name: 'Study', system: 'mac', works: true, tools: [], projects }, true);
     offer([]);
-    const why = 'Study is connected, but no folder on it is shared with me';
+    const why = 'Study is connected, but no project on it was added';
     const { id } = home.say('Fix the sum in garden');
     await until('it is answered', () => home.store.answerTo(id)?.text.includes(why));
     expect(home.workers.all()).toEqual([]);

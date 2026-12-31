@@ -15,8 +15,8 @@ export interface LendOptions {
   /** Where workers' copies are kept. */
   copies: string;
   name?: string;
-  /** Told how things stand: `asking` until the person said yes to this computer at home. */
-  tell?: (state: 'asking' | 'in' | 'away' | 'ended', why?: string) => void;
+  /** Told how things stand: `asking` until the person said yes to this computer at home, which knows it as `computer`. */
+  tell?: (state: 'asking' | 'in' | 'away' | 'ended', why?: string, computer?: string) => void;
   retryMs?: number;
 }
 
@@ -24,7 +24,7 @@ export interface LendOptions {
 export const offeredFrom = (folders: string[], known: Folders): LentProject[] =>
   folders.map((folder) => {
     const project = known.at(folder);
-    const why = !existsSync(folder) ? 'Its folder isn’t there now.' : project?.path === folder ? null : 'Its folder isn’t a git repository with a commit in it any more. Remove it and add it again.';
+    const why = !existsSync(folder) ? 'Its folder isn’t there now.' : project?.path === folder ? null : 'It isn’t a git repository, so what workers get of it has to be picked again. Remove it and add it again.';
     return { folder, name: project?.name ?? folder.split(/[/\\]/).at(-1)!, remote: project && remoteFor(project), works: canShut() && why === null, why: why ?? (canShut() ? null : NO_WALLS) };
   });
 
@@ -42,6 +42,7 @@ export function lend({ call, folders, copies, name = nameHere(), tell = () => {}
   const doing = new Map<string, AbortController>();
   /** Finished, and not handed over yet. */
   const answers = new Map<string, string>();
+  let computer: string | undefined;
 
   const offer = (): Lent => ({
     name,
@@ -96,7 +97,7 @@ export function lend({ call, folders, copies, name = nameHere(), tell = () => {}
     else if (order.type === 'over') throw new Ended('This computer was taken off there.');
     else {
       [...doing.keys(), ...answers.keys()].filter((id) => !order.jobs.includes(id)).forEach(drop);
-      tell(order.isIn ? 'in' : 'asking');
+      tell(order.isIn ? 'in' : 'asking', undefined, computer);
     }
   };
 
@@ -107,6 +108,8 @@ export function lend({ call, folders, copies, name = nameHere(), tell = () => {}
     const response = await call('/computers/me', { method: 'PUT', body: now, signal });
     if ([401, 403, 422].includes(response.status)) throw new Ended(await wrongIn(response));
     if (!response.ok) throw new Error(await wrongIn(response));
+    const { id } = (await response.json().catch(() => ({}))) as { id?: unknown };
+    computer = typeof id === 'string' ? id : undefined;
     return now;
   };
 
@@ -157,7 +160,7 @@ export function lend({ call, folders, copies, name = nameHere(), tell = () => {}
           tell('ended', error.message);
           break;
         }
-        if (!closing.signal.aborted) tell('away', error instanceof Error ? error.message : undefined);
+        if (!closing.signal.aborted) tell('away', error instanceof Error ? error.message : undefined, computer);
       }
       if (!closing.signal.aborted) await rest(retryMs, closing.signal);
     }
