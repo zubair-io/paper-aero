@@ -55,12 +55,14 @@ run_tests() {
     xcodebuild test-without-building "${xcode[@]}" -collect-test-diagnostics never -resultBundlePath "$result" || status=$?
 }
 run_tests
-# A busy simulator sometimes stops taking taps and keys. An app that hangs could look the same, so it's never silent.
+# A busy simulator sometimes stops taking taps and keys, or doesn't say what's on the screen in time.
+# An app that hangs could look the same, so it's never silent.
 # Any other failure counts at once.
 if [ "$status" != 0 ] && summary | bun -e '
   const { testFailures = [] } = await Bun.stdin.json();
-  process.exit(testFailures.length && testFailures.every(({ failureText }) => failureText.includes("Timed out while synthesizing event")) ? 0 : 1)'; then
-  echo "::warning title=iPhone check::The app took no taps or keys for a while. Trying once more after a restart; what it wrote is in the log."
+  const stalls = ["Timed out while synthesizing event", "Timed out while evaluating UI query"];
+  process.exit(testFailures.length && testFailures.every(({ failureText }) => stalls.some((stall) => failureText.includes(stall))) ? 0 : 1)'; then
+  echo "::warning title=iPhone check::The app didn't answer the test for a while. Trying once more after a restart; what it wrote is in the log."
   cat "$data"/*.log
   summary
   what_the_app_wrote
