@@ -51,6 +51,7 @@ const LOOK_MS = 10_000;
 const MOST_LOOKS = 6;
 const LOOK_CHARS = 8_000;
 const LOOKING_IT_UP = 'Let me look that up.';
+const PROJECT = 'project:';
 const isProject = ({ handsOn, isPrivate }: Capability): boolean => handsOn === true && isPrivate === true;
 /** It may ask before starting work, but never keeps someone waiting with one question after another. */
 const MOST_QUESTIONS = 2;
@@ -127,6 +128,8 @@ export class Chat {
     private readonly retryAfter: number[] = RETRY_AFTER_MS,
     /** What they could still switch on, for the model to know. */
     private readonly notYet: () => string = () => '',
+    /** Why there is no project to work on, for the person to read. */
+    private readonly whyNoProject: () => string = () => '',
   ) {
     this.unanswered = new UnansweredQuestions(store, () => announce({ type: 'unanswered', questions: this.unanswered.all() }));
   }
@@ -595,7 +598,7 @@ export class Chat {
         const { difficulty } = next;
         const needs = [...next.needs, ...namedProjects(this.onlyTheirWords(question), this.capabilities)];
         const can = this.known(needs);
-        if (this.whyOff(needs, can)) return;
+        if (this.whyNotThere(needs) || this.whyOff(needs, can)) return;
         const turns = this.workers.inTurns(can);
         const alone = this.workers.carriesOut(turns.now);
         const title = alone ? nameOf(this.onlyTheirWords(question)) : next.title;
@@ -656,7 +659,7 @@ export class Chat {
     const starting = calls.find((call) => call.function.name === 'hand_off' && !this.wasAsked(question, asText(readArguments(call)['ask_first'])));
     if (!starting || this.questionsInARow(question) >= MOST_QUESTIONS) return null;
     // Someone who has the project's code here makes it.
-    if (asList(readArguments(starting)['needs']).some((need) => asText(need).startsWith('project:'))) return null;
+    if (asList(readArguments(starting)['needs']).some((need) => asText(need).startsWith(PROJECT))) return null;
     const input = readArguments(starting);
     // What their mail or messages name isn't something they make.
     if (this.capabilities.some(({ name, isPrivate }) => isPrivate && asList(input['needs']).includes(name))) return null;
@@ -777,6 +780,13 @@ export class Chat {
     return wanted.filter((each) => (each.handsOn ? each === folder : !each.within || each.within(folder?.project ?? null))).map(({ name }) => name);
   }
 
+  /** Why work on a project that isn't there can't start, for the person to read. Without it, a worker would have nothing to change. */
+  private whyNotThere(needs: string[]): string | null {
+    const gone = needs.find((need) => need.startsWith(PROJECT) && !this.capabilities.some(({ name }) => name === need));
+    if (!gone) return null;
+    return this.whyNoProject() || `I have no project called “${gone.slice(PROJECT.length)}”. You can see the ones I have on the Connections page.`;
+  }
+
   /** Why work that needs a plug-in can't start with it, for the person to read. Null when nothing it needs is off. */
   private whyOff(needs: string[], can: string[]): string | null {
     const off = this.capabilities.filter(({ name, within }) => within && needs.includes(name) && !can.includes(name)).map(({ label, name }) => label ?? name);
@@ -817,6 +827,8 @@ export class Chat {
         const needs = asList(input['needs']).map(asText);
         const several = this.capabilities.filter((each) => isProject(each) && needs.includes(each.name));
         if (several.length > 1) return { content: `Not started. A worker changes one project. Call hand_off once for each: ${several.map(({ name }) => name).join(', ')}.` };
+        const none = this.whyNotThere(needs);
+        if (none) return { content: `Not started. ${none} Tell them that, and start nothing without it.`, said: none, title };
         const can = this.known(needs);
         const why = this.whyOff(needs, can);
         if (why) {

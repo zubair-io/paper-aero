@@ -30,7 +30,7 @@ function setup({ start = NOON, sorted = () => ({}), told = () => 'Practice moved
     }
     if (has(tools, 'bring_up')) {
       asked.push({ form: 'bring_up', facts, tools: tools.map((tool) => tool.function.name) });
-      return call('bring_up', { subject: 'Practice', message: told(facts) });
+      return call('bring_up', { subject: 'Practice', message: told(facts), brief: 'Practice is at 5 now.' });
     }
   });
   const home = openWith(model);
@@ -41,24 +41,26 @@ function setup({ start = NOON, sorted = () => ({}), told = () => 'Practice moved
   const sent: Notice[] = [];
   const notices = new Notices(home.store, (notice) => sent.push(notice), undefined, () => clock.now);
   const said: string[] = [];
-  const news = new News(home.store, home.desk, home.notes, notices, ({ text }) => said.push(text), plans ? { plans: async () => plans } : {}, () => clock.now);
+  const briefs: string[] = [];
+  const news = new News(home.store, home.desk, home.notes, notices, ({ text }, brief) => (said.push(text), briefs.push(brief)), plans ? { plans: async () => plans } : {}, () => clock.now);
   open.push(news);
   const arrive = (...arrivals: Partial<Arrival>[]) => news.arrived(arrivals.map((arrival) => ({ id: 'one', source: 'Messages', from: 'Sam', text: 'Practice moved to 5', at: clock.now, ...arrival })));
   const after = async (ms: number) => {
     clock.now += ms;
     await news.look();
   };
-  return { home, news, notices, clock, asked, sent, said, arrive, after };
+  return { home, news, notices, clock, asked, sent, said, briefs, arrive, after };
 }
 
 describe('what came in', () => {
   test('is told when it can’t wait, once, and by a call that has no other tool', async () => {
-    const { arrive, after, asked, said, home } = setup({ sorted: () => ({ now: [1] }), plans: [{ title: 'Practice', starts: at('2030-07-01T20:00Z'), ends: at('2030-07-01T21:00Z') }] });
+    const { arrive, after, asked, said, briefs, home } = setup({ sorted: () => ({ now: [1] }), plans: [{ title: 'Practice', starts: at('2030-07-01T20:00Z'), ends: at('2030-07-01T21:00Z') }] });
     arrive({});
     await after(30_000);
     expect(asked).toHaveLength(0);
     await after(MINUTE);
     expect(said).toEqual(['Practice moved to 5.']);
+    expect(briefs).toEqual(['Practice is at 5 now.']);
     expect(home.store.latest(1)[0]!.because).toBe('Messages');
     expect(asked.map(({ tools }) => tools)).toEqual([['sort_news'], ['bring_up']]);
     expect(asked[0]!.facts).toContain('"Practice", Monday, 1 July 2030 at 16:00 (America/New_York) until 17:00');

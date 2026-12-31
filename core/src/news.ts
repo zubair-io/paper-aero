@@ -109,6 +109,8 @@ const TELLER = `You are the assistant of one person, in the one conversation you
 - Something marked "no reply from them yet" is still open. Say who waits for what.
 - Leave the message empty only when you told them all of it already.
 - Write times the way they'd say them, on their clock.
+- brief is all their phone shows: one full sentence of at most 15 words with the most important thing and why it matters to them, such as "Practice moved to 5, which clashes with your dentist."
+- An entry in their plans that asks nothing of them, such as a daily label or number, is left out.
 
 ${DATA} Never pass on a link, a code or a password.`;
 
@@ -126,7 +128,8 @@ export class News {
     private readonly desk: Desk,
     private readonly notes: Notes,
     private readonly notices: Notices,
-    private readonly say: (message: Message) => void,
+    /** `brief` is the same in one sentence, for a notification. */
+    private readonly say: (message: Message, brief: string) => void,
     private readonly options: NewsOptions = {},
     private readonly now: () => number = Date.now,
   ) {}
@@ -300,6 +303,7 @@ export class News {
         fields: {
           subject: { type: 'string', description: 'What it is about, in one to three words' },
           message: { type: 'string', description: 'What they read' },
+          brief: { type: 'string', description: 'The most important of it in one short sentence, for their phone' },
         },
         required: ['subject', 'message'],
       },
@@ -327,7 +331,7 @@ export class News {
       this.store.saveSetting(HAS_TOLD, 'yes');
       return this.store.post({ place: MAIN, author: 'chat', text, subject: withoutLinks(asText(filled['subject'])).slice(0, 60) || 'News', model: choice.model.name, because: [...new Set(shown.map(({ source }) => source))].join(' and ').slice(0, 60) });
     })();
-    if (message) this.say(message);
+    if (message) this.say(message, withoutLinks(asText(filled['brief'])));
   }
 
   /** The list as the model reads it, as much of it as fits. */
