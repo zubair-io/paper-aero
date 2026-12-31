@@ -582,6 +582,8 @@ describe('workers', () => {
         if (turns.at(-1)!.role === 'tool') return;
         return call('hand_off', { title: 'Total', task: 'Fix the total', difficulty: 2, needs: ['project:shop'] });
       }),
+      undefined,
+      { capabilities: [{ name: 'project:shop', summary: 'change shop', about: '', tools: [], readsOutside: false, isPrivate: true, handsOn: true, doing: () => '', use: async () => '' }] },
     );
     home.say('Fix the total in my shop project.');
     await home.idle();

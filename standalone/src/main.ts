@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
-import { MAX_FILE_BYTES, openHome, pi, web, workshop } from '../../core/src/index.ts';
+import { MAX_FILE_BYTES, meaningFrom, openHome, pi, web, workshop } from '../../core/src/index.ts';
 import { Auth, newSetupCode } from './auth.ts';
 import { certificateFor } from './certificate.ts';
 import { programsIn } from './programs.ts';
@@ -26,6 +26,10 @@ if (phonesAt && (phonesAt.protocol !== 'https:' || phonesAt.hostname === 'localh
 const searchServer = env['SEARCH_SERVER'] || undefined;
 if (searchServer && !/^https?:\/\//.test(searchServer)) throw new Error('SEARCH_SERVER is the address of your SearXNG, such as http://localhost:8888.');
 
+const { MEANING_URL: meaningUrl, MEANING_MODEL: meaningModel, MEANING_KEY: meaningKey } = env;
+if (meaningUrl && !/^https?:\/\//.test(meaningUrl)) throw new Error('MEANING_URL is where the model for meaning is, such as http://localhost:11434/v1.');
+if (!meaningUrl !== !meaningModel) throw new Error('MEANING_URL and MEANING_MODEL go together.');
+
 const { MODEL_URL: url, MODEL_NAME: model, MODEL_KEY: key } = env;
 mkdirSync(folder, { recursive: true, mode: 0o700 });
 const build = env['BUILD_FOLDER'] ? workshop({ folder: resolve(env['BUILD_FOLDER']) }) : null;
@@ -40,10 +44,12 @@ const home = openHome({
   ...(auth && !withoutSignIn ? { confirm: confirmWith(auth) } : {}),
   ...(env['SECRET'] ? { secret: env['SECRET'] } : {}),
   capabilities: [...(env['LOOK_UP'] === 'no' ? [] : [web({ searchServer, searchKey: env['BRAVE_SEARCH_KEY'] })]), ...(build ? [build] : [])],
+  ...(meaningUrl && meaningModel ? { meaning: meaningFrom({ url: meaningUrl, model: meaningModel, key: meaningKey }) } : {}),
   projects: { copies: resolve(env['BUILD_FOLDER'] ?? join(folder, 'copies')), listed, within: folders(env['PROJECTS_IN']) },
   harnesses: env['PI'] ? [pi(resolve(env['PI']))] : [],
   ...(env['COMPUTER_NAME'] ? { computer: env['COMPUTER_NAME'] } : {}),
   makesPlugins: env['MAKE_PLUGINS'] !== 'no',
+  ...(process.platform === 'darwin' && env['USE_APPS'] !== 'no' ? { control: {} } : {}),
   programs: env['PROGRAMS'] ? programsIn(resolve(env['PROGRAMS'])) : [],
   connections: url && model ? [{ id: 'env', name: env['MODEL_FROM'] ?? providerAt(url), url, key: key || null, slots: Number(env['MODEL_SLOTS']) || undefined, models: [model] }] : [],
 });

@@ -11,13 +11,14 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { ApprovalCard } from '../chat/approval';
 import { Answer } from '../chat/answer';
 import { Composer } from '../chat/composer';
 import { describeTime, toLines } from '../chat/lines';
 import { Markdown } from '../chat/markdown';
-import { Replies } from '../chat/replies';
 import { Said } from '../chat/said';
+import { Shown } from '../chat/shown';
+import { TurnCard } from '../chat/turn';
+import { toTurns } from '../chat/turns';
 import { describeState } from '../chat/work-state';
 import { Conversation } from '../core/conversation';
 import { mayOf, upTo } from '../core/roles';
@@ -29,7 +30,7 @@ const NEAR_END = 120;
 /** One worker: what it was asked, what it has written, and a conversation about it. */
 @Component({
   selector: 'aero-work',
-  imports: [Answer, ApprovalCard, Close, Composer, Markdown, Replies, Said],
+  imports: [Answer, Close, Composer, Markdown, Said, Shown, TurnCard],
   templateUrl: './work.html',
   styleUrl: './work.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -37,14 +38,28 @@ const NEAR_END = 120;
 export class Work {
   protected readonly conversation = inject(Conversation);
   private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
+  protected readonly composer = viewChild(Composer);
   readonly id = input.required<string>();
   /** A place in this conversation to open at, from search. */
   readonly at = input<string>();
 
   protected readonly worker = computed(() => this.conversation.worker(this.id()));
+  /** What it waits for you to do. */
+  protected readonly turn = computed(() => {
+    const worker = this.worker();
+    return worker && toTurns([worker], [])[0];
+  });
   protected readonly state = computed(() => {
     const worker = this.worker();
     return worker ? describeState(worker) : '';
+  });
+  /** Its result in the main conversation, when that has photos under it. */
+  protected readonly answer = computed(() => {
+    const said = this.conversation
+      .messages()
+      .filter(({ worker }) => worker === this.id())
+      .at(-1);
+    return said?.pictures?.length ? said : null;
   });
   protected readonly busy = computed(() =>
     ['queued', 'working', 'needs_you'].includes(this.worker()?.state ?? ''),

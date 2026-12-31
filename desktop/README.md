@@ -1,6 +1,6 @@
 # Paper Aero for the desktop
 
-The one conversation as a desktop app for Mac, Windows and Linux, drawn with [GPUI](https://gpui.rs). iPhone and iPad get a Swift app around the web screens instead.
+The one conversation as a desktop app for Mac, Windows and Linux, drawn with [GPUI](https://gpui.rs). iPhone and iPad get a Swift app around the web screens instead, which can also be built with this one behind a switch ([ios/README.md](../ios/README.md#the-gpui-chat)).
 
 On a Mac it holds a whole Paper Aero of its own: pick **Start here on this Mac**, then a model. It can also open one that runs elsewhere.
 
@@ -9,11 +9,12 @@ It is a client of a home, the same `core/` API the web app talks to. Nothing of 
 What it does today:
 
 - Opens the conversation and follows it live: answers appear as they are written.
-- Lays it out like the web app's simple chat: your words in a bubble, the newest answer's first short sentence set large, and a line from an answer to the work it started, with what each worker is doing. Work you can't see is listed above the box.
+- Lays it out like the web app: your words and Paper Aero's in bubbles, a line without one where a worker only says how its work is going, and a row to open each piece of work. What needs you is a question beside a red line: in a column next to the conversation, or above the box in a window under 1000 px.
 - A box to type in, with the keys you expect on each system, input methods, undo, copy and paste. Enter sends, Shift-Enter starts a new line. A long paste becomes a document, as on the web. Add files with + or Cmd/Ctrl-O.
 - The draft is shared with your other devices, both ways.
-- Answers a worker's question with its short replies, and a worker's request for a yes with the same card as the web: yes, no, and exactly what would happen.
+- Answers a worker's question with its short replies or in your own words, opens finished work for your review, and answers a worker's request for a yes with the same card as the web: yes, no, and exactly what would happen.
 - Opens a worker's own page from its title: how it is going, what it was asked, what it wrote as it is written, and a conversation with that worker. In a window at least 1100 px wide the page stands next to the conversation.
+- Shows the photos an answer found under its words. All of them open on a page of their own, next to the conversation in a wide window, and one opens large, with the arrow keys for the others.
 - Fetches earlier messages as you scroll up (or press Page Up), and goes to one message when another page asks for it.
 - Stops or tries again what you asked.
 - Notes: what is kept from the conversation, which you can correct or forget.
@@ -88,7 +89,7 @@ Colours, type and fonts come from Transit in the Maple repo: `scripts/pull-trans
 
 ## Packages
 
-`.github/workflows/desktop.yml` checks and builds all of these when `desktop/`, `core/` or `standalone/` changes, starts the Linux and Windows ones, and keeps them as artifacts of the run. On macOS it makes the app without a certificate and doesn't start it. Nothing is published. Only the Mac app made on your own Mac is signed; Windows SmartScreen warns before it opens the installer or the app.
+`.github/workflows/desktop.yml` checks and builds all of these when `desktop/`, `core/` or `standalone/` changes, starts the Linux and Windows ones, and keeps them as artifacts of the run. On macOS it makes the app without a certificate and doesn't start it. Nothing is published. Windows SmartScreen warns before it opens the installer or the app.
 
 | System | Files | Made by |
 | --- | --- | --- |
@@ -100,4 +101,5 @@ Build with `cargo build --release` from this folder first; each script says what
 
 - The Linux packages need glibc 2.39 (Ubuntu 24.04, Debian 13) or later, because they are built on Ubuntu 24.04, and a Vulkan driver.
 - On a Mac, always open the app that `packaging/macos/package.sh` makes, not `cargo run` or a bundle signed by hand, when you sign in to a home. macOS remembers "Always Allow" for the keychain by the app's signature, and one without a certificate is a new app after every build, so it asks again. The script needs a Developer ID Application certificate and stops without one. That app is for the Mac that made it. With `--notarize` Apple checks it, and it opens on other Macs too.
+- `.github/workflows/mac-app.yml` does that without your Mac, when you run it from **Actions**: it builds the app, signs it in the environment `apple-signing`, has Apple check it, and keeps the `.zip` as an artifact of the run. The top of the file names the secrets it needs.
 - The icon is the web app's; `packaging/icon.sh` copies it again when that changes.

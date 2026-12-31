@@ -23,8 +23,9 @@ export class Inside {
   device(request: Request): Device | null {
     const shown = bearer(request);
     const cookie = new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`).exec(request.headers.get('cookie') ?? '')?.[1];
-    const isIn = shown !== null ? isSame(shown, this.key) : cookie !== undefined && this.browsers.has(hash(cookie));
-    return isIn ? { id: 'local', name: 'This computer', paired: false } : null;
+    const isApp = shown !== null && isSame(shown, this.key);
+    const isIn = shown !== null ? isApp : cookie !== undefined && this.browsers.has(hash(cookie));
+    return isIn ? { id: 'local', name: 'This computer', paired: false, picks: isApp } : null;
   }
 
   /** Works once, and soon, because an address is kept in a browser's history. */
@@ -66,8 +67,9 @@ async function main(): Promise<void> {
     folder,
     connections: ownConnection(engine, folder),
     capabilities: [web({})],
-    projects: { copies: join(folder, 'copies'), listed: [], within: [] },
+    projects: { copies: join(folder, 'copies'), anywhere: true },
     makesPlugins: true,
+    ...(process.platform === 'darwin' ? { control: {} } : {}),
   });
   const starter = new Starter({ home, engine, folder });
   const inside = new Inside(key);

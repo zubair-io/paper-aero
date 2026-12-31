@@ -18,11 +18,12 @@ import {
 import { Router, RouterLink } from '@angular/router';
 import { MAIN, type InFront } from '../core/types';
 import { Conversation } from '../core/conversation';
-import { Beside, inPhoneApp, Places } from '../core/host';
+import { Beside, type Here, inPhoneApp, Places } from '../core/host';
 import { Looking } from '../core/looking';
 import { Answer } from './answer';
 import { Composer } from './composer';
 import { toLines } from './lines';
+import { Dock } from './dock';
 import { ModelPicker } from './model-picker';
 import { ConnectionsPage } from '../pages/connections';
 import { DocumentView } from '../pages/document';
@@ -32,8 +33,10 @@ import { ModelsPage } from '../pages/models';
 import { Notes } from '../pages/notes';
 import { NotificationsPage } from '../pages/notifications';
 import { PhotoView } from '../pages/photo';
+import { PhotosPage } from '../pages/photos';
 import { PluginsPage } from '../pages/plugins';
 import { Search } from '../pages/search';
+import { ShownPhoto } from '../pages/shown-photo';
 import { Tasks } from '../pages/tasks';
 import { Thing } from '../pages/thing';
 import { Work } from '../pages/work';
@@ -41,14 +44,18 @@ import { TalkLine } from '../voice/talk-line';
 import { Talking } from '../voice/talking';
 import { Said } from './said';
 import { Spoken } from './spoken';
-import { describeState } from './work-state';
+import { Told } from './told';
+import { toTurns, type Turn } from './turns';
+import { YourTurn } from './your-turn';
 
-/** More than this above the box would push the conversation away. */
-const MOST_LISTED = 3;
 const NEAR_END = 120;
 const NEAR_START = 600;
 /** Wide enough for the conversation to stay next to a worker you opened. */
 const ROOM_FOR_TWO = 1100;
+/** Wide enough for what needs you to have a column of its own. */
+const ROOM_FOR_TURNS = 1000;
+/** With less height than this, as above a keyboard, what needs you is one line until you open it. */
+const ROOM_FOR_CARD = 520;
 /** What stays clear above the sentence being read out: the links along the top, and a little air. */
 const ABOVE_SENTENCE = 96;
 
@@ -66,7 +73,12 @@ const PAGES: Readonly<Record<string, string>> = {
   document: 'Document',
   photo: 'Photo',
   open: 'Open',
+  photos: 'Photos',
+  picture: 'Photo',
 };
+
+/** Pages that stay as they are while you look at one of their photos. */
+const UNDER_A_PHOTO = new Set(['photos', 'work']);
 
 /** The whole of Paper Aero's screens. It shows whatever the address below `Host.at` says. */
 @Component({
@@ -77,21 +89,26 @@ const PAGES: Readonly<Record<string, string>> = {
     DocumentView,
     ModelPicker,
     ConnectionsPage,
+    Dock,
     LaterPage,
     MindPanel,
     ModelsPage,
     Notes,
     NotificationsPage,
+    PhotosPage,
     PhotoView,
     PluginsPage,
     RouterLink,
     Said,
     Search,
+    ShownPhoto,
     Spoken,
     TalkLine,
     Tasks,
     Thing,
+    Told,
     Work,
+    YourTurn,
   ],
   templateUrl: './chat-page.html',
   styleUrl: './chat-page.scss',
@@ -101,6 +118,7 @@ const PAGES: Readonly<Record<string, string>> = {
     class: 'paper-aero',
     '[class.beside]': 'hasRoomBeside()',
     '[class.along]': 'hasRoomAlong()',
+    '[class.sided]': 'hasTurnsBeside()',
     '[class.full]': 'full()',
     '[class.carrying]': 'isCarrying()',
     '[class.minding]': 'minding()',
@@ -112,9 +130,9 @@ const PAGES: Readonly<Record<string, string>> = {
 export class PaperAero {
   protected readonly inPhoneApp = inPhoneApp;
   protected readonly places = inject(Places);
-  protected readonly describe = describeState;
   private readonly router = inject(Router);
   private readonly injector = inject(Injector);
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   protected readonly conversation = inject(Conversation);
   private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
   private readonly footer = viewChild.required<ElementRef<HTMLElement>>('footer');
@@ -142,19 +160,6 @@ export class PaperAero {
     () => this.conversation.opened() && !this.lines().length && !this.talking.state().yours,
   );
   protected readonly atEnd = signal(true);
-  /** Work whose card you can see says how it's going itself. The rest is listed above the box. */
-  protected readonly outOfSight = computed(() =>
-    this.conversation.busyWorkers().filter(({ id }) => !this.inSight().has(id)),
-  );
-  /** The ones that need you first. */
-  protected readonly listed = computed(() => {
-    const all = this.outOfSight();
-    const needing = all.filter(({ state }) => state === 'needs_you');
-    return [...needing, ...all.filter((worker) => !needing.includes(worker))].slice(
-      0,
-      Math.max(0, MOST_LISTED - this.passedOver().length),
-    );
-  });
   /** Asked, and passed over: something else was said since. */
   protected readonly passedOver = computed(() => {
     const newest =
@@ -164,17 +169,41 @@ export class PaperAero {
         .at(-1)?.ord ?? 0;
     return this.conversation.unanswered().filter(({ ord }) => ord < newest);
   });
-  protected readonly goingOn = computed(
-    () => this.conversation.busyWorkers().length + this.conversation.unanswered().length,
+  /** All that waits for you. A question you were only just asked is right there, above the box. */
+  protected readonly turns = computed(() => toTurns(this.conversation.workers(), this.passedOver()));
+  private readonly chosen = signal<string | null>(null);
+  protected readonly turn = computed(
+    () => this.turns().find(({ id }) => id === this.chosen()) ?? this.turns()[0],
   );
-  private readonly inSight = signal<ReadonlySet<string>>(new Set());
+  /** Whether you folded the card above the box, or opened it. Until then its room decides. */
+  private readonly folded = signal<boolean | null>(null);
+  private readonly answering = signal<string | null>(null);
+  /** What your next words answer. It ends by itself when that no longer waits. */
+  protected readonly to = computed(() => this.turns().find(({ id }) => id === this.answering()) ?? null);
+  protected readonly isShut = computed(
+    () =>
+      this.to() !== null ||
+      (this.folded() ?? (this.tall() < ROOM_FOR_CARD || (this.asking() && !this.beside()))),
+  );
+  protected readonly working = computed(() =>
+    this.conversation.busyWorkers().filter(({ state }) => state !== 'needs_you'),
+  );
   protected readonly marked = signal<string | null>(null);
   /** A page on top of the conversation. */
   protected readonly overlay = computed(() => {
     const { page } = this.places.here();
     return Object.hasOwn(PAGES, page) ? page : null;
   });
+  protected readonly isLooking = computed(() => this.overlay() === 'picture');
+  /** The page a photo was opened from stays where it is under the photo. */
+  protected readonly under = computed((): Here | null => {
+    const here = this.places.here();
+    if (!this.isLooking()) return this.overlay() ? here : null;
+    const [page = '', id = ''] = (here.query['from'] ?? '').split('/');
+    return UNDER_A_PHOTO.has(page) ? { page, id, which: '', query: {} } : null;
+  });
   private readonly width = signal(0);
+  private readonly tall = signal(Infinity);
   protected readonly foot = signal(0);
   /** A live thing is open, and what is typed is most likely about that, so the box stays with it. */
   protected readonly asking = computed(() => this.overlay() === 'open');
@@ -206,9 +235,11 @@ export class PaperAero {
   });
   /** These two set how wide the conversation is, so a page that covers it for a while doesn't move it. */
   protected readonly hasRoomBeside = computed(
-    () => (this.overlay() === 'work' || this.asking()) && this.width() >= ROOM_FOR_TWO,
+    () => (this.under()?.page === 'work' || this.asking()) && this.width() >= ROOM_FOR_TWO,
   );
-  protected readonly hasRoomAlong = computed(() => this.overlay() === 'mind' && this.width() >= ROOM_FOR_TWO);
+  protected readonly hasRoomAlong = computed(
+    () => ['mind', 'photos'].includes(this.under()?.page ?? '') && this.width() >= ROOM_FOR_TWO,
+  );
   protected readonly beside = computed(() => this.hasRoomBeside() && !this.full());
   /** The panel next to the conversation, which you can go on using. */
   protected readonly along = computed(() => this.hasRoomAlong() && !this.full());
@@ -221,10 +252,19 @@ export class PaperAero {
   /** A talk goes on under the pages that cover its box. */
   protected readonly isCarrying = computed(
     () =>
-      this.talking.isOn() && this.overlay() !== null && !this.minding() && !this.along() && !this.asking(),
+      this.talking.isOn() &&
+      (this.isLooking() || (this.overlay() !== null && !this.minding() && !this.along() && !this.asking())),
   );
   protected readonly showsConversation = computed(
-    () => this.overlay() === null || this.beside() || this.along(),
+    () => !this.isLooking() && (this.overlay() === null || this.beside() || this.along()),
+  );
+  /** A column of its own next to the conversation, under the pages that cover both. */
+  protected readonly hasTurnsBeside = computed(
+    () => this.width() >= ROOM_FOR_TURNS && !this.hasRoomBeside() && !this.hasRoomAlong() && !this.isEmpty(),
+  );
+  /** Whether a question stands open above the box. */
+  protected readonly asksHere = computed(
+    () => !this.hasTurnsBeside() && !this.minding() && !this.isShut() && this.turns().length > 0,
   );
   /** The conversations that can be read right now. */
   private readonly inView = computed(
@@ -243,30 +283,29 @@ export class PaperAero {
     return worker ? worker.title : PAGES[page]!;
   });
   private loading = false;
-  /** Of the conversation's window and of what is in it, when it was last scrolled into place. */
+  /** Of the conversation, when it was last scrolled into place. */
   private height = 0;
-  private length = 0;
-  private top = 0;
+  private placed = 0;
 
   constructor() {
     this.conversation.start();
     const destroyed = inject(DestroyRef);
     const stopLooking = inject(Looking).start(this.inView);
     destroyed.onDestroy(stopLooking);
-    const sizes = new ResizeObserver(([entry]) => this.width.set(entry!.contentRect.width));
-    sizes.observe(inject<ElementRef<HTMLElement>>(ElementRef).nativeElement);
+    const sizes = new ResizeObserver(([entry]) => {
+      this.width.set(entry!.contentRect.width);
+      this.tall.set(entry!.contentRect.height);
+    });
+    sizes.observe(this.element);
     destroyed.onDestroy(() => sizes.disconnect());
     afterNextRender(() => {
       const { nativeElement: scroller } = this.scroller();
-      const column = scroller.querySelector<HTMLElement>('.column')!;
       const heights = new ResizeObserver(() => {
         this.height = scroller.clientHeight;
-        this.length = column.offsetHeight;
         this.resized();
       });
       heights.observe(scroller);
-      // What draws a live card may grow long after the message came.
-      heights.observe(column, { box: 'border-box' });
+      heights.observe(scroller.querySelector('.column')!);
       destroyed.onDestroy(() => heights.disconnect());
       const { nativeElement: footer } = this.footer();
       const feet = new ResizeObserver(() => this.foot.set(footer.offsetHeight));
@@ -284,21 +323,6 @@ export class PaperAero {
       this.along();
       this.talking.state().yours;
       this.talking.sentence();
-      if (untracked(this.atEnd)) this.toEnd();
-    });
-    afterRenderEffect((onCleanup) => {
-      this.lines();
-      const cards = [...this.scroller().nativeElement.querySelectorAll<HTMLElement>('[data-work]')];
-      const watcher = new IntersectionObserver((seen) => this.noticeCards(seen), {
-        root: this.scroller().nativeElement,
-        threshold: [0, 1],
-      });
-      cards.forEach((card) => watcher.observe(card));
-      onCleanup(() => watcher.disconnect());
-    });
-    afterRenderEffect(() => {
-      this.outOfSight();
-      this.passedOver();
       if (untracked(this.atEnd)) this.toEnd();
     });
     // The box is ready to type in the moment a page on top of it closes.
@@ -325,7 +349,7 @@ export class PaperAero {
   protected toEnd(): void {
     const { nativeElement: el } = this.scroller();
     el.scrollTop = this.restingPlace();
-    this.top = el.scrollTop;
+    this.placed = el.scrollTop;
     this.atEnd.set(true);
   }
 
@@ -343,11 +367,10 @@ export class PaperAero {
 
   protected scrolled(): void {
     const { nativeElement: el } = this.scroller();
-    // It moved because its room or what is in it changed, and not because someone scrolled.
-    const isUp = el.scrollTop < this.top - 1;
-    this.top = el.scrollTop;
-    const { offsetHeight: length } = el.querySelector<HTMLElement>('.column')!;
-    if (el.clientHeight !== this.height || (length !== this.length && !isUp)) return;
+    // It moved because its room changed, and not because someone scrolled.
+    if (el.clientHeight !== this.height) return;
+    // Nor when it's where it was put, and what was said got longer since.
+    if (this.atEnd() && Math.abs(el.scrollTop - this.placed) < 1) return;
     this.atEnd.set(Math.abs(this.restingPlace() - el.scrollTop) < NEAR_END);
     if (el.scrollTop < NEAR_START && this.conversation.more()) void this.loadEarlier();
   }
@@ -376,21 +399,42 @@ export class PaperAero {
     setTimeout(() => this.marked.update((now) => (now === id ? null : now)), 2_000);
   }
 
+  protected choose(id: string): void {
+    this.chosen.set(id);
+  }
+
+  /** From the line about it in the conversation to where you can do it. */
+  protected bring(id: string): void {
+    if (this.beside() && !this.asking()) return void this.router.navigate(this.places.to('work', id));
+    this.choose(id);
+    this.folded.set(false);
+    this.answering.set(null);
+    afterNextRender(() => this.flash(id), { injector: this.injector });
+  }
+
+  protected answer(turn: Turn): void {
+    this.answering.set(turn.id);
+    this.composer().take();
+  }
+
+  protected fold(folded: boolean): void {
+    this.folded.set(folded);
+    if (!folded) this.answering.set(null);
+  }
+
+  private flash(id: string): void {
+    const card = this.element.querySelector(`[data-turn="${id}"]`);
+    if (!card) return;
+    card.scrollIntoView({ block: 'nearest' });
+    card.classList.remove('flash');
+    // Read, so that the browser starts it anew.
+    void (card as HTMLElement).offsetWidth;
+    card.classList.add('flash');
+  }
+
   protected async edit(id: string): Promise<void> {
     const entry = await this.conversation.takeBack(id);
     if (entry) this.composer().putBack(entry.message.text, entry.files);
-  }
-
-  /** Half a card changes nothing, or the list appearing could push a card out and bring itself back forever. */
-  private noticeCards(seen: IntersectionObserverEntry[]): void {
-    const now = new Set(this.inSight());
-    for (const { target, isIntersecting, intersectionRatio } of seen) {
-      const id = (target as HTMLElement).dataset['work']!;
-      if (intersectionRatio >= 0.99) now.add(id);
-      else if (!isIntersecting) now.delete(id);
-    }
-    if (now.size !== this.inSight().size || [...now].some((id) => !this.inSight().has(id)))
-      this.inSight.set(now);
   }
 
   private async goTo(ord: number): Promise<void> {

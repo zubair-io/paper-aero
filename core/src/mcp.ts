@@ -117,7 +117,7 @@ export class Mcp {
   }
 
   /** Does one thing, once. When it's unclear whether it happened, the error says so and nothing is tried again. */
-  async call(name: string, input: Fields, signal?: AbortSignal): Promise<{ said: string; worked: boolean }> {
+  async call(name: string, input: Fields, signal?: AbortSignal): Promise<{ said: string; worked: boolean; data?: Fields }> {
     if (!this.headersOf.has(name)) await this.tools(signal);
     const headers = Object.fromEntries(
       [...(this.headersOf.get(name) ?? [])].flatMap(([header, path]) => {
@@ -127,7 +127,8 @@ export class Mcp {
     );
     const result = await this.ask('tools/call', { name, arguments: input }, this.callMs, signal, { 'mcp-name': headerValue(name), ...headers });
     if (result['resultType'] === 'input_required') return { said: 'It wants something from the person first, which can’t be passed on from here yet. It didn’t happen.', worked: false };
-    return { said: asWords(result), worked: result['isError'] !== true };
+    const data = result['structuredContent'];
+    return { said: asWords(result), worked: result['isError'] !== true, ...(data !== undefined && { data: fields(data) }) };
   }
 
   private async ask(method: string, params: Fields, ms: number, signal?: AbortSignal, headers: Record<string, string> = {}): Promise<Fields> {

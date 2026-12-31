@@ -2,6 +2,7 @@ import type { Card } from './card.ts';
 import type { Checked } from './check.ts';
 import type { FileNow, Files } from './step-files.ts';
 import type { Tool } from './model.ts';
+import type { Found, PictureSize } from './pictures.ts';
 import type { Worker } from './workers.ts';
 
 /**
@@ -57,8 +58,12 @@ export interface Capability {
   harness?: string;
   /** What really happened since the last time this was called, as this program saw it. Added to the worker's own words. */
   receipt?(worker: Worker): string | Promise<string>;
-  /** Everything it was used for in this work, from the record, so the work can say so. Empty when it wasn't. */
+  /** Everything it was used for in this work, from the record, so the work can say so. Empty when it wasn't. Left out, the work of a private one only says that it was used. */
   used?(worker: Worker): string;
+  /** This work is over or was stopped, so what was only allowed for it is over too. */
+  ended?(worker: string): void;
+  /** How often it may use tools in one part, where the usual isn't enough. */
+  rounds?: number;
   /** What the person calls it. */
   label?: string;
   /** How to do in plain words what a call keeps failing at, for a model whose calls get lost. */
@@ -67,12 +72,20 @@ export interface Capability {
   fromWords?(said: string): { tool: string; input: Record<string, unknown> }[];
   use(tool: string, input: Record<string, unknown>, context: Use): Promise<string>;
   /**
+   * One of the photos it told `pictured` about, asked for each time someone looks at it. Null once it's gone, or isn't
+   * theirs to see any more. Always a JPEG, PNG, WebP or GIF, upright. `small` is for a grid, about 640 pixels wide, and
+   * `large` fills a screen.
+   */
+  picture?(id: string, size: PictureSize, signal: AbortSignal): Promise<{ mime: string; body: Blob | ReadableStream<Uint8Array> } | null>;
+  /**
    * True when it shows a worker something private, so that worker can never also reach outside. One that is private and
    * reads outside, like a calendar others can write in, is only ever used by a worker it was given to.
    */
   isPrivate?: boolean;
   /** It's kept apart like something private, but what it shows anybody could look up. Having used it puts nothing of the person's at risk. */
   onlyPublic?: boolean;
+  /** What it shows can be different a moment later, like a window, so the next part looks for itself. */
+  passes?: boolean;
   /** The project it changes, by its id. */
   project?: string;
   /** How it is in work for this project, or for none, the way the person set it there. Null where it's off. Left out, it's the same everywhere. */
@@ -81,12 +94,28 @@ export interface Capability {
   onlyLooks?: boolean;
   /** It holds itself to the worker's role, because what its tools do can change while the work goes on. */
   knowsRoles?: boolean;
+  /** What the conversation looks up itself while the person waits. Only counts on one that is private and doesn't reach outside. */
+  quick?: Quick;
   /** What to ask before this call may happen, or null when it's free to. */
   needsYes?(tool: string, input: Record<string, unknown>, worker: Worker): Promise<Ask | null>;
+  /** The question for a call that is only asked about because the person wants to be asked before each. Without it, one is made from the name of the tool. */
+  askFirst?(tool: string, input: Record<string, unknown>, worker: Worker): Ask | null;
   /** What to ask when the work is finished, such as whether it may go in. */
   whenDone?(worker: Worker, signal?: AbortSignal): Promise<Ask | null>;
   /** Does what they said yes to. Only ever called by this program, with the input that was in the question. */
   afterYes?(input: Record<string, unknown>, context: Use): Promise<After>;
+}
+
+/** Looking that takes no longer than a moment and changes nothing, so it needs no worker. */
+export interface Quick {
+  tools: Tool[];
+  /** `pictured` is told about photos that came up, as with a worker. Only there when the capability has `picture`. */
+  use(tool: string, input: Record<string, unknown>, signal: AbortSignal, pictured?: (photos: Found[]) => void): Promise<string>;
+  /**
+   * The answer to these words without any model, such as which lights are on. Null unless they ask that and nothing
+   * else: a model can still answer what this passes over, and nothing puts right what it gets wrong.
+   */
+  answer?(words: string, signal: AbortSignal): Promise<string | null>;
 }
 
 /** A program that works in a worker's folder, shut in the same way as the worker's commands. */
@@ -135,6 +164,8 @@ export interface Ask {
    * they're there, and where the app has no way to ask for that, it isn't done.
    */
   sensitive?: boolean;
+  /** A yes also puts something on the list of what workers can use, as adding a plug-in does. So only a device that may do that can say it. */
+  adds?: boolean;
 }
 
 export interface After {
@@ -143,6 +174,14 @@ export interface After {
   task?: string;
   /** Set when it didn't happen for a reason that is the person's to clear, so the question stays. */
   blocked?: boolean;
+  /** Set when it's now somewhere for them to review, such as a pull request. It stays with them until they say they did. */
+  review?: Review;
+}
+
+export interface Review {
+  /** Such as "Pull request 12 in calculator". */
+  name: string;
+  link: string;
 }
 
 export interface Use {
@@ -156,6 +195,8 @@ export interface Use {
   shows?: (card: Card) => void;
   /** Told about links that came up, so the worker may show them. */
   linked?: (links: string[]) => void;
+  /** Told about photos that came up, so the worker may show them. What it gives back has to name each by the same id. */
+  pictured?: (photos: Found[]) => void;
   /**
    * Told about each page that was really read, so nothing else can be given as a source. What it answers stands in for
    * the page. `more` reads other passages of the same page.

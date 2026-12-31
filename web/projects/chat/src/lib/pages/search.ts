@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import {
   afterNextRender,
@@ -25,7 +26,7 @@ interface Found extends Hit {
 
 @Component({
   selector: 'aero-search',
-  imports: [Close, RouterLink],
+  imports: [Close, NgTemplateOutlet, RouterLink],
   templateUrl: './search.html',
   styleUrl: './search.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -36,7 +37,7 @@ export class Search {
   private readonly router = inject(Router);
   private readonly box = viewChild.required<ElementRef<HTMLInputElement>>('box');
   readonly words = input<string>();
-  protected readonly found = signal<Found[] | null>(null);
+  protected readonly found = signal<{ hits: Found[]; near: Found[] } | null>(null);
   protected readonly failed = signal(false);
   private typing: ReturnType<typeof setTimeout> | undefined;
 
@@ -60,23 +61,25 @@ export class Search {
   private async look(words: string): Promise<void> {
     if (!words) return this.found.set(null);
     try {
-      const { hits } = await firstValueFrom(
-        this.http.get<{ hits: Hit[] }>(this.places.api('/search'), { params: { words } }),
+      const { hits, near = [] } = await firstValueFrom(
+        this.http.get<{ hits: Hit[]; near?: Hit[] }>(this.places.api('/search'), {
+          params: { words },
+        }),
       );
       if (words !== this.words()?.trim()) return;
       this.failed.set(false);
-      this.found.set(
-        hits.map((hit) => ({
-          ...hit,
-          to: hit.place === MAIN ? this.places.to() : this.places.to('work', hit.place),
-          when: describeTime(new Date(hit.at), new Date()),
-          parts: split(hit.snippet),
-        })),
-      );
+      this.found.set({ hits: hits.map(this.describe), near: near.map(this.describe) });
     } catch {
       this.failed.set(true);
     }
   }
+
+  private readonly describe = (hit: Hit): Found => ({
+    ...hit,
+    to: hit.place === MAIN ? this.places.to() : this.places.to('work', hit.place),
+    when: describeTime(new Date(hit.at), new Date()),
+    parts: split(hit.snippet),
+  });
 }
 
 function split(snippet: string): Found['parts'] {

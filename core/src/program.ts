@@ -149,12 +149,15 @@ export class Program {
 }
 
 function launchOf({ command, args = [], env = {} }: ProgramOptions): Launch {
-  const plain = Object.fromEntries(PLAIN.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])));
-  return { line: [command, ...args], cwd: homedir(), env: { ...plain, ...env } };
+  return { line: [command, ...args], cwd: homedir(), env: { ...plainEnv(), ...env } };
+}
+
+export function plainEnv(): Record<string, string> {
+  return Object.fromEntries(PLAIN.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]]])));
 }
 
 /** Reads all of it, so it never has to wait, and keeps the end. */
-async function lastLines(stream: ReadableStream<Uint8Array>): Promise<string> {
+export async function lastLines(stream: ReadableStream<Uint8Array>): Promise<string> {
   const decoder = new TextDecoder();
   let text = '';
   for await (const bytes of stream) text = (text + decoder.decode(bytes, { stream: true })).slice(-2_000);
@@ -171,7 +174,8 @@ function messageIn(line: string): { id?: unknown; method?: unknown } {
   }
 }
 
-function endAll(pid: number): void {
+/** With everything it started. */
+export function endAll(pid: number): void {
   try {
     process.kill(-pid, 'SIGKILL');
   } catch {

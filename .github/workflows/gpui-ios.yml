@@ -1,0 +1,35 @@
+# The GPUI Chat inside the iPhone app, which is off unless it is built in and switched on.
+name: gpui-ios
+on:
+  pull_request:
+    paths:
+      - 'desktop/Cargo.*'
+      - 'desktop/src/**'
+      - 'desktop/third_party/**'
+      - 'ios/**'
+      - '.github/workflows/gpui-ios.yml'
+permissions:
+  contents: read
+concurrency:
+  group: gpui-ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: cd desktop && rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - run: for each in core standalone web; do (cd $each && bun install --frozen-lockfile); done && (cd web && bun run build)
+      - run: GPUI_CHAT=YES ios/check.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpui-ios-shots
+          path: shots/ios

@@ -1,5 +1,8 @@
 import type { Database } from 'bun:sqlite';
 import type { Card, InFront } from './card.ts';
+import { picturesUnder, type Picture } from './pictures.ts';
+import { inFound, PIECE } from './pieces.ts';
+import { unescaped } from './plain.ts';
 
 /** The main conversation. Any other place is a worker's id. */
 export const MAIN = 'main';
@@ -12,6 +15,12 @@ export type MessageState =
   | 'stopped'
   | 'failed'
   | 'replaced';
+
+/**
+ * What a worker's message is, when it isn't something to read: a question that waits for them, or only how the work is
+ * going. The work itself says the rest.
+ */
+export type Tells = 'asks' | 'done' | 'failed' | 'going';
 
 export interface FileInfo {
   id: string;
@@ -39,6 +48,8 @@ export interface Message {
   /** The worker whose result or question this is. */
   worker: string | null;
   files: FileInfo[];
+  /** Photos shown under an answer. */
+  pictures: Picture[];
   /** What was kept from this message. */
   noted: string[];
   /** Said out loud and written down by speech recognition, so a word may be misheard. */
@@ -51,6 +62,13 @@ export interface Message {
   cards: Card[];
   /** What they had open next to the conversation when they wrote this. */
   inFront: InFront | null;
+  /** The app around Paper Aero posted this. No model wrote it, and it may hold words from outside. */
+  told: boolean;
+  tells: Tells | null;
+  /** What they said to the question in it, in their words or the ones they pressed. */
+  settled: string | null;
+  /** Where the news in it came from, such as "Mail". Null when it wasn't said because of something that came in. */
+  because: string | null;
 }
 
 export interface Draft {
@@ -74,21 +92,57 @@ export interface Hit {
   place: string;
   author: Message['author'];
   file: string | null;
+  fileId: string | null;
+  /** The character in that document where the likeliest place starts. */
+  from: number | null;
   snippet: string;
+  /** Posted for the app around Paper Aero. */
+  told: boolean;
 }
 
-type MessageRow = Omit<Message, 'replyTo' | 'files' | 'noted' | 'spoken' | 'cards' | 'inFront'> & { reply_to: string | null; notes_read: number; spoken: number; cards: string | null; in_front: string | null };
+/** Words of a text. When they are the name of a thing, with the other names it has had, in lower case and without punctuation. */
+export interface Named {
+  words: string[];
+  others: string[];
+}
+
+type MessageRow = Omit<Message, 'replyTo' | 'files' | 'pictures' | 'noted' | 'spoken' | 'told' | 'cards' | 'inFront'> & { reply_to: string | null; notes_read: number; spoken: number; told: string | null; cards: string | null; in_front: string | null };
 
 const COMMON = new Set(
-  `about after again all also and any are back because been before being but can could did does doing done for from get
+  `am an as at be by do go he if in is it me my no of on or so to up us we
+   about after again all also and any are back because been before being but can could did does doing done for from get
    going got had has have her here him his how into its just know like look make many more most much need not now off one
    only other our out over please really say see she should some something still such take tell than that the their them
    then there these they thing things think this those too use very want was way we were what when where which while who
    why will with would yes yet you your`.split(/\s+/),
 );
+export const wordsOf = (text: string): string[] => text.match(/[\p{L}\p{N}]+/gu) ?? [];
+/** Whether a name says anything by itself. "It" doesn't. */
+export const isTelling = (name: string): boolean => name.split(' ').some((word) => word.length > 1 && !COMMON.has(word));
+const quoted = (words: string) => `"${words}"`;
+
+const HIT = 'm.id AS message, m.ord, m.at, m.place, m.author, m.told IS NOT NULL AND f.id IS NULL AS told, f.name AS file, f.id AS fileId';
+/** All that can be found, with the message it was said in or came with. */
+const FOUND_WHERE_SAID = `found
+  LEFT JOIN files f ON found.kind != 'message' AND f.id = found.id
+  JOIN messages m ON m.id = CASE found.kind WHEN 'message' THEN found.id ELSE f.message END`;
+/** More would let one long document push out what was said. */
+export const PLACES_IN_ONE = 2;
+/** It stands in one line beside the question. All of it is in the work. */
+const MOST_SETTLED = 200;
 const FILE_COLUMNS = 'id, name, kind, mime, bytes, pages';
 
 const WAS_SAID = "(state != 'replaced' OR heard > 0)";
+
+const named = (text: string | Named[]): Named[] => (typeof text === 'string' ? [{ words: wordsOf(text), others: [] }] : text).filter(({ words }) => words.length);
+
+/** Whether a text has a word in it that is worth looking for. */
+export const saysSomething = (text: string): boolean => anyOf(named(text)) !== '';
+
+const anyOf = (parts: Named[]): string => {
+  const words = parts.flatMap(({ words }) => words.map((word) => word.toLowerCase())).filter((word) => word.length > 2 && !COMMON.has(word));
+  return [...new Set([...parts.flatMap(({ others }) => others), ...words])].slice(0, 40).map(quoted).join(' OR ');
+};
 
 /** Everything the conversation remembers. Each change takes the next `rev`, so a device that was away asks for what it missed. */
 export class Store {
@@ -160,13 +214,15 @@ export class Store {
   private withFiles(rows: MessageRow[]): Message[] {
     const files = this.db.query(`SELECT ${FILE_COLUMNS} FROM files WHERE message = ? ORDER BY position`);
     const notes = this.db.query('SELECT text FROM notes WHERE message = ? ORDER BY at, rowid');
-    return rows.map(({ reply_to, notes_read: _, spoken, cards, in_front, ...row }) => ({
+    return rows.map(({ reply_to, notes_read: _, spoken, told, cards, in_front, ...row }) => ({
       ...row,
       cards: cards === null ? [] : (JSON.parse(cards) as Card[]),
       inFront: in_front === null ? null : (JSON.parse(in_front) as InFront),
       spoken: spoken === 1,
+      told: told !== null,
       replyTo: reply_to,
       files: row.author === 'me' ? (files.all(row.id) as FileInfo[]) : [],
+      pictures: row.author === 'chat' ? picturesUnder(this.db, row.id) : [],
       noted: row.author === 'me' ? (notes.all(row.id) as { text: string }[]).map(({ text }) => text) : [],
     }));
   }
@@ -205,22 +261,22 @@ export class Store {
           text: string;
           name: string;
         };
-        this.index('file', file, `${name}\n${text}`);
+        this.indexFile(file, name, text);
       });
-      this.index('message', input.id, input.text);
+      this.index(input.id, input.text);
       const run = this.startRun(input.id, input.tz);
       return { message: this.message(input.id)!, run };
     })();
   }
 
   /** Adds a finished message that isn't an answer: a task or change for a worker, or a worker's news for the main conversation. */
-  post(input: { place: string; author: 'chat' | 'main'; text: string; subject?: string; worker?: string; model?: string; cards?: Card[] }): Message {
+  post(input: { place: string; author: 'chat' | 'main'; text: string; subject?: string; worker?: string; model?: string; pictures?: string[]; told?: string; tells?: Tells; because?: string; cards?: Card[] }): Message {
     return this.db.transaction(() => {
       const id = crypto.randomUUID();
       this.db
         .query(
-          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, subject, worker, model, cards)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'done', ?, ?, ?, ?)`,
+          `INSERT INTO messages (id, ord, rev, at, place, author, text, state, subject, worker, model, told, tells, because, cards)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'done', ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -233,10 +289,38 @@ export class Store {
           input.subject ?? null,
           input.worker ?? null,
           input.model ?? null,
+          input.told ?? null,
+          input.tells ?? null,
+          input.because ?? null,
           input.cards?.length ? JSON.stringify(input.cards) : null,
         );
-      this.index('message', id, input.text);
+      input.pictures?.forEach((picture, position) => this.db.query('INSERT INTO message_pictures VALUES (?, ?, ?)').run(id, position, picture));
+      this.index(id, input.text);
       return this.message(id)!;
+    })();
+  }
+
+  /** Keeps what they said to the last thing this worker asked them, next to the question. */
+  settle(worker: string, words: string): Message | null {
+    const row = this.db
+      .query(
+        `UPDATE messages SET settled = ?, rev = ? WHERE settled IS NULL
+         AND id = (SELECT id FROM messages WHERE worker = ? AND tells = 'asks' ORDER BY ord DESC LIMIT 1) RETURNING id`,
+      )
+      .get(words.trim().slice(0, MOST_SETTLED), this.next('rev'), worker) as { id: string } | null;
+    return row && this.message(row.id);
+  }
+
+  /** Whether the app around Paper Aero posted this already. */
+  hasTold(id: string): boolean {
+    return this.db.query('SELECT 1 FROM messages WHERE told = ?').get(id) !== null;
+  }
+
+  /** Puts photos under an answer, instead of any that were there. */
+  showPictures(message: string, pictures: string[]): void {
+    this.db.transaction(() => {
+      this.db.query('DELETE FROM message_pictures WHERE message = ?').run(message);
+      pictures.forEach((picture, position) => this.db.query('INSERT INTO message_pictures VALUES (?, ?, ?)').run(message, position, picture));
     })();
   }
 
@@ -346,7 +430,7 @@ export class Store {
         this.db
           .query('UPDATE messages SET text = ?, state = ?, error = ?, rev = ? WHERE id = ?')
           .run(text, end.state, end.error ?? null, this.next('rev'), answer);
-        if (end.state === 'done' || end.state === 'stopped') this.index('message', answer, text);
+        if (end.state === 'done' || end.state === 'stopped') this.index(answer, text);
       }
       const questionState = end.state === 'done' || end.state === 'replaced' ? 'answered' : end.state;
       this.db
@@ -367,7 +451,7 @@ export class Store {
         this.db
           .query("UPDATE messages SET state = 'replaced', rev = ? WHERE id = ?")
           .run(this.next('rev'), previous.answer);
-        this.unindex('message', previous.answer);
+        this.unindex(previous.answer);
       }
       this.db
         .query("UPDATE messages SET state = 'answering', error = NULL, rev = ? WHERE id = ?")
@@ -422,39 +506,105 @@ export class Store {
     return this.draft(place);
   }
 
-  search(words: string, limit: number): Hit[] {
-    const query = (words.match(/[\p{L}\p{N}]+/gu) ?? []).map((word) => `"${word}"*`).join(' ');
-    return query ? this.match(query, Number.MAX_SAFE_INTEGER, 18, limit) : [];
+  /** What has all of these words, or another name in place of one. */
+  search(text: string | Named[], limit: number): Hit[] {
+    const parts = named(text).map(({ words, others }) => ({ words: words.map((word) => `${quoted(word)}*`), others: others.map(quoted) }));
+    const all = parts.map(({ words, others }) => (others.length ? `((${words.join(' AND ')}) OR ${others.join(' OR ')})` : words.join(' AND '))).join(' AND ');
+    if (!all) return [];
+    const hits = this.match(all, "found.kind IN ('message', 'file')", [], 18, limit);
+    const any = parts.flatMap(({ words, others }) => [...words, ...others]).join(' OR ');
+    const files = hits.flatMap(({ fileId }) => fileId ?? []);
+    const places = new Map(files.length ? this.places(any, files, 0, files.length, 18, 1).map((hit) => [hit.fileId, hit]) : []);
+    return hits.map((hit) => {
+      const place = places.get(hit.fileId);
+      return place ? { ...hit, from: place.from, snippet: place.snippet } : hit;
+    });
   }
 
-  /** What was said before `ord` that shares any telling word with this text. */
-  related(text: string, ord: number, limit: number): Hit[] {
-    const words = (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 2 && !COMMON.has(w));
-    const query = [...new Set(words)].slice(0, 40).map((word) => `"${word}"`).join(' OR ');
-    return query ? this.match(query, ord, 48, limit) : [];
+  /** Where a document says something about this text, from this character on, the likeliest place first. */
+  placesIn(file: string, text: string | Named[], from: number, limit: number): Hit[] {
+    const query = anyOf(named(text));
+    return query ? this.places(query, [file], from, limit, 48, limit) : [];
   }
 
-  private match(query: string, before: number, words: number, limit: number): Hit[] {
-    return this.db
+  private places(query: string, files: string[], from: number, limit: number, words: number, each: number): Hit[] {
+    return this.match(query, "found.kind = 'piece' AND found.id IN (SELECT value FROM json_each(?)) AND found.start >= ?", [JSON.stringify(files), from], words, limit, { each, all: limit });
+  }
+
+  /**
+   * What was said before `ord` that shares any telling word with this text, or uses another name for what it's about.
+   * Documents can be from later on, before `filesBefore`. They leave half of the places to what was said.
+   */
+  related(text: string | Named[], ord: number, limit: number, filesBefore = ord): Hit[] {
+    const query = anyOf(named(text));
+    const before = "found.kind != 'file' AND m.ord < CASE found.kind WHEN 'message' THEN ? ELSE ? END";
+    return query ? this.match(query, before, [ord, filesBefore], 48, limit, { each: PLACES_IN_ONE, all: Math.ceil(limit / 2) }) : [];
+  }
+
+  /** The words at one place, as if they were found there. */
+  hitAt(row: number, start: number, length: number): Hit | null {
+    const hit = this.db
       .query(
-        `SELECT m.id AS message, m.ord, m.at, m.place, m.author, f.name AS file,
-                snippet(found, 2, char(2), char(3), '…', ?) AS snippet
-         FROM found
-         LEFT JOIN files f ON found.kind = 'file' AND f.id = found.id
-         JOIN messages m ON m.id = CASE found.kind WHEN 'file' THEN f.message ELSE found.id END
-         WHERE found MATCH ? AND m.ord < ? AND m.state != 'replaced'
-         ORDER BY bm25(found) LIMIT ?`,
+        `SELECT ${HIT}, CASE found.kind WHEN 'piece' THEN found.start + ?1 END AS "from", found.text AS snippet
+         FROM ${FOUND_WHERE_SAID} WHERE found.rowid = ?2 AND m.state != 'replaced'`,
       )
-      .all(words, query, before, limit) as Hit[];
+      .get(start, row) as Hit | null;
+    if (!hit) return null;
+    const text = hit.snippet.slice(start, start + length);
+    const whole = `${start ? '…' : ''}${text.trim()}${start + length < hit.snippet.length ? '…' : ''}`;
+    return { ...hit, told: Boolean(hit.told), snippet: hit.told ? unescaped(whole) : whole };
   }
 
-  private index(kind: 'message' | 'file', id: string, text: string): void {
-    this.unindex(kind, id);
-    if (text) this.db.query('INSERT INTO found (kind, id, text) VALUES (?, ?, ?)').run(kind, id, text);
+  /** The best first. From documents it takes at most so many places in each, and in all of them together. */
+  private match(query: string, where: string, values: (string | number)[], words: number, limit: number, inFiles = { each: 1, all: limit }): Hit[] {
+    const picked: { row: number; id: string; kind: string; start: number }[] = [];
+    const found = this.db
+      .query(
+        `SELECT found.rowid AS row, found.id, found.kind, found.start
+         FROM ${FOUND_WHERE_SAID}
+         WHERE found MATCH ? AND m.state != 'replaced' AND ${where}
+         ORDER BY bm25(found)`,
+      )
+      .iterate(query, ...values) as Iterable<(typeof picked)[number]>;
+    for (const each of found) {
+      const same = picked.filter(({ id }) => id === each.id);
+      const fits =
+        each.kind === 'message' ||
+        (same.length < inFiles.each &&
+          picked.filter(({ kind }) => kind !== 'message').length < inFiles.all &&
+          same.every(({ kind, start }) => each.kind === 'piece' && (kind !== 'piece' || Math.abs(start - each.start) >= PIECE)));
+      if (fits && picked.push(each) === limit) break;
+    }
+    const describe = this.db.query(
+      `SELECT ${HIT},
+              CASE found.kind WHEN 'piece' THEN found.start END AS "from",
+              snippet(found, 3, char(2), char(3), '…', ?) AS snippet
+       FROM ${FOUND_WHERE_SAID}
+       WHERE found MATCH ? AND found.rowid = ?`,
+    );
+    return picked.map(({ row }) => {
+      const hit = describe.get(words, query, row) as Hit;
+      return { ...hit, told: Boolean(hit.told), snippet: hit.told ? unescaped(hit.snippet) : hit.snippet };
+    });
   }
 
-  private unindex(kind: 'message' | 'file', id: string): void {
-    this.db.query('DELETE FROM found WHERE kind = ? AND id = ?').run(kind, id);
+  private index(id: string, text: string): void {
+    this.unindex(id);
+    if (text) this.db.query("INSERT INTO found (kind, id, start, text) VALUES ('message', ?, 0, ?)").run(id, text);
+  }
+
+  private indexFile(id: string, name: string, text: string): void {
+    this.unindex(id);
+    const add = this.db.query('INSERT INTO found (kind, id, start, text) VALUES (?, ?, ?, ?)');
+    inFound(name, text).forEach((row) => add.run(row.kind, id, row.start, row.text));
+  }
+
+  private unindex(id: string): void {
+    const rows = this.db.query('SELECT rowid AS row FROM found WHERE id = ?').all(id) as { row: number }[];
+    rows.forEach(({ row }) => {
+      this.db.query('DELETE FROM meanings WHERE row = ?').run(row);
+      this.db.query('DELETE FROM found WHERE rowid = ?').run(row);
+    });
   }
 }
 

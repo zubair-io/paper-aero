@@ -22,11 +22,18 @@ uuid = { version = "1", features = ["v4"] }
 iana-time-zone = "0.1"
 jiff = "0.2"
 
+[target.'cfg(target_os = "ios")'.dependencies]
+gpui_platform_ios = "0.3.0"
+
 [dev-dependencies]
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 
 [build-dependencies]
 embed-resource = "3"
+
+# Accessibility and native text selection on iPhone, which 0.3.0 doesn't have. See its CHANGES.md.
+[patch.crates-io]
+gpui_platform_ios = { path = "third_party/gpui_platform_ios" }
 
 [profile.release]
 debug = "line-tables-only"

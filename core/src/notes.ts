@@ -2,7 +2,7 @@ import type { Desk } from './desk.ts';
 import { asList, asText, fillIn, type Fields } from './form.ts';
 import { SOON } from './lane.ts';
 import { ModelError } from './model.ts';
-import type { Message, Store } from './store.ts';
+import { isTelling, wordsOf, type Message, type Named, type Store } from './store.ts';
 
 export interface Note {
   id: string;
@@ -30,6 +30,12 @@ type Row = Omit<Note, 'about' | 'alsoKnownAs' | 'before' | 'aside' | 'place' | '
   ended: number | null;
   aside: number;
 };
+
+/** Words of a text, and the thing they name. */
+interface Part {
+  words: string[];
+  thing?: string;
+}
 
 const ALL_FIT = 80;
 const RECENT_NOTES = 30;
@@ -93,6 +99,27 @@ export class Notes {
     return this.forText(text).filter(({ aside }) => !aside);
   }
 
+  /** The text cut up into the things it names, each with the other names that thing has had, and the words in between. */
+  naming(text: string): Named[] {
+    const names = this.db
+      .query(
+        // The person is "You" in the notes, and in what they write the assistant is.
+        `SELECT thing, name FROM thing_names WHERE thing IN (SELECT thing FROM notes WHERE ended IS NULL)
+         AND thing NOT IN (SELECT thing FROM thing_names WHERE name = 'you')`,
+      )
+      .all() as { thing: string; name: string }[];
+    // The longest go first, so that "garden plan" isn't taken for "garden".
+    const parts = names
+      .filter(({ name }) => isTelling(name))
+      .toSorted((a, b) => b.name.length - a.name.length)
+      .reduce<Part[]>((parts, named) => parts.flatMap((part) => (part.thing ? [part] : cutAt(part.words, named))), [{ words: wordsOf(text) }]);
+    const said = new Set(parts.filter(({ thing }) => thing).map(({ words }) => words.join(' ').toLowerCase()));
+    return parts.map(({ words, thing }) => ({
+      words,
+      others: thing ? names.filter((other) => other.thing === thing && isTelling(other.name) && !said.has(other.name)).map(({ name }) => name) : [],
+    }));
+  }
+
   /** Lets a note go for now, or brings it back. Only a press of theirs does this. */
   setAside(id: string, aside: boolean): boolean {
     const set = this.db.query('UPDATE notes SET aside = ? WHERE id = ? AND ended IS NULL').run(aside ? 1 : 0, id).changes === 1;
@@ -117,8 +144,13 @@ export class Notes {
   }
 
   /** Reads a message once the ones before it have been read, so a correction always finds what it corrects. */
-  read(message: string): void {
-    this.queue = this.queue.then(() => this.readOne(message)).catch((error: unknown) => {
+  read(message: string, answered?: Promise<void> | void): void {
+    const read = async () => {
+      // They're waiting for the answer, and a model on their own computer gives it later when it does both at once.
+      await answered;
+      if (!this.stopped.signal.aborted) await this.readOne(message);
+    };
+    this.queue = this.queue.then(read).catch((error: unknown) => {
       if (this.stopped.signal.aborted) return;
       console.error('Notes failed:', error instanceof ModelError ? error.message : error);
     });
@@ -159,12 +191,13 @@ export class Notes {
     if (!message) return;
     const worthReading = message.text.trim().length > 3 && !(ONLY_ASKS.test(message.text.trim()) && !TELLS.test(message.text));
     if (!worthReading) return this.store.markReadByNotes(id);
+    // Right after something the app posted, a yes may be to that, and so it's to nothing.
     const answer = this.store
       .before(message.ord, 12, message.place)
       .findLast(({ author, state }) => author === 'chat' && state !== 'replaced');
     for (let tries = 1; ; tries++) {
       try {
-        const kept = await this.ask(message, answer ?? null);
+        const kept = await this.ask(message, answer && !answer.told ? answer : null);
         this.store.markReadByNotes(id);
         if (kept) this.changed(this.store.touch(id));
         return;
@@ -343,6 +376,23 @@ function capital(text: string): string {
 
 function day(at: number): string {
   return new Date(at).toISOString().slice(0, 16).replace('T', ' ');
+}
+
+/** These words with every place where they say this name cut out. */
+function cutAt(words: string[], { thing, name }: { thing: string; name: string }): Part[] {
+  const wanted = name.split(' ');
+  const parts: Part[] = [];
+  let from = 0;
+  for (let i = 0; i + wanted.length <= words.length; ) {
+    if (!wanted.every((word, j) => words[i + j]!.toLowerCase() === word)) {
+      i++;
+      continue;
+    }
+    if (i > from) parts.push({ words: words.slice(from, i) });
+    parts.push({ words: words.slice(i, i + wanted.length), thing });
+    from = i += wanted.length;
+  }
+  return from < words.length ? [...parts, { words: words.slice(from) }] : parts;
 }
 
 function holds(text: string, words: string): boolean {

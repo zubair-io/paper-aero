@@ -43,6 +43,8 @@ export interface HostConnection {
   /** How many answers it can give at once. Left out, a server at home gets one and the others six. */
   slots?: number | undefined;
   models?: string[];
+  /** Asks an Ollama server not to unload the model that talks to you, because loading it again can take minutes. */
+  keepLoaded?: boolean;
   /** Runs before every request. Throws when this address may not be used, or not any more. */
   check?: () => Promise<void>;
 }
@@ -54,6 +56,10 @@ export interface Request {
   priority: Priority;
   signal: AbortSignal;
   effort?: Effort;
+  /** The most tokens it may write. */
+  most?: number;
+  /** Called when it has its place and the model begins. */
+  onStart?: () => void;
   onText?: (text: string) => void;
 }
 
@@ -72,6 +78,9 @@ const connectCompatible: Connect = ({ url, key }, name, isOllama) =>
 const CHAT_MODEL = 'chat model';
 const WORKER_MODEL = 'worker model';
 const LOOK_MS = 8_000;
+const LOAD_MS = 5 * 60_000;
+/** Something else can have pushed it out, or its server can have started anew. */
+const TOLD_FOR_MS = 5 * 60_000;
 /** A model can be loaded anew with another size at any time. */
 const LEARNED_FOR_MS = 5 * 60_000;
 const USED_UP_MS = 3_600_000;
@@ -88,6 +97,9 @@ export class Desk {
   private readonly hostKeys = new Map<string, string | null>();
   private readonly closed = new AbortController();
   private readonly checks = new Map<string, () => Promise<void>>();
+  private readonly keptLoaded = new Set<string>();
+  /** When each model was last asked to stay. */
+  private readonly toldToStay = new Map<string, number>();
   /** Told when a request has to wait for its turn. What it gives back is called when the wait is over. */
   onWait?: (signal: AbortSignal) => (() => void) | undefined;
 
@@ -199,14 +211,20 @@ export class Desk {
     return found ? { ...found, why: '' } : null;
   }
 
+  /** Whether the app around it wants this model kept ready, so that what it has read is worth keeping too. */
+  staysReady({ connection }: Choice): boolean {
+    return this.keptLoaded.has(connection.id);
+  }
+
   async ask({ model, connection }: Choice, request: Request): Promise<Reply> {
-    const { turns, tools = [], purpose, priority, signal, effort, onText = () => {} } = request;
+    const { turns, tools = [], purpose, priority, signal, effort, most, onStart, onText = () => {} } = request;
     await this.check(connection);
     const isOllama = await this.isOllama(connection);
     const lane = this.lane(connection);
     const waited = lane.full ? this.onWait?.(signal) : undefined;
     return lane.run(priority, signal, async (signal) => {
       waited?.();
+      onStart?.();
       const started = this.now();
       let heard = 0;
       const save = (tokensIn: number, tokensOut: number) =>
@@ -223,9 +241,11 @@ export class Desk {
             onText(text);
           },
           effort,
+          most,
         );
         save(reply.tokensIn, reply.tokensOut);
         if (isOllama && this.now() - (this.learned.get(model.id) ?? -Infinity) > LEARNED_FOR_MS) void this.learnContext(connection, model);
+        if (model.id === this.defaults().chat) void this.keepLoaded(connection, model);
         return reply;
       } catch (error) {
         if (heard) save(Math.ceil(JSON.stringify(turns).length / 4), Math.ceil(heard / 4));
@@ -325,6 +345,7 @@ export class Desk {
     this.db.query('DELETE FROM connections WHERE id = ?').run(id);
     this.hostKeys.delete(id);
     this.checks.delete(id);
+    this.keptLoaded.delete(id);
     this.lanes.delete(id);
     this.ollama.delete(id);
   }
@@ -347,9 +368,11 @@ export class Desk {
       this.connections()
         .filter(({ id, fromHost }) => fromHost && !wanted.has(id))
         .forEach(({ id }) => this.removeConnection(id));
-      for (const { models = [], check, ...connection } of host) {
+      for (const { models = [], check, keepLoaded, ...connection } of host) {
         if (check) this.checks.set(connection.id, check);
         else this.checks.delete(connection.id);
+        if (keepLoaded) this.keptLoaded.add(connection.id);
+        else this.keptLoaded.delete(connection.id);
         const old = this.connections().find(({ id }) => id === connection.id);
         this.hostKeys.set(connection.id, connection.key);
         const same = old && old.name === connection.name && old.url === base(connection.url) && (connection.slots ?? old.slots) === old.slots;
@@ -358,6 +381,9 @@ export class Desk {
       }
       this.useSomething();
     })();
+    const { chat } = this.defaults();
+    const talking = this.open().find(({ model }) => model.id === chat);
+    if (talking) void this.keepLoaded(talking.connection, talking.model);
     const known = new Set(this.models().map(({ connection }) => connection));
     host
       .filter(({ id }) => !known.has(id))
@@ -402,6 +428,27 @@ export class Desk {
       : Promise.resolve(false);
     this.ollama.set(id, asked);
     return asked;
+  }
+
+  /** An empty request loads it as it would be for a question, and changes only how long it stays. Later questions leave that as it is. */
+  private async keepLoaded(connection: Connection, model: ModelInfo): Promise<void> {
+    if (!this.keptLoaded.has(connection.id) || this.now() - (this.toldToStay.get(model.id) ?? -Infinity) < TOLD_FOR_MS) return;
+    this.toldToStay.set(model.id, this.now());
+    try {
+      await this.check(connection);
+      if (!(await this.isOllama(connection))) throw new Error('It keeps nothing loaded.');
+      const response = await fetch(`${base(connection.url).replace(/\/v1$/, '')}/api/generate`, {
+        method: 'POST',
+        redirect: 'error',
+        headers: { 'content-type': 'application/json', ...(connection.key ? { authorization: `Bearer ${connection.key}` } : {}) },
+        body: JSON.stringify({ model: model.name, keep_alive: -1, stream: false }),
+        signal: AbortSignal.any([this.closed.signal, AbortSignal.timeout(LOAD_MS)]),
+      });
+      if (!response.ok) throw new Error(`It answered ${response.status}.`);
+    } catch {
+      // It answers all the same, only later. The next question asks again.
+      this.toldToStay.delete(model.id);
+    }
   }
 
   /** Ollama quietly drops the start of anything longer than it was loaded for, so find out how long that is. */

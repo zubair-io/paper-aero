@@ -3,6 +3,7 @@ import { safeTimeZone } from './context.ts';
 import type { Desk, Period } from './desk.ts';
 import { MAX_FILE_BYTES, UnreadableFile, type FileStore } from './files.ts';
 import type { Chat, Update } from './chat.ts';
+import type { Finder } from './finder.ts';
 import { ModelError } from './model.ts';
 import type { OtherHarness } from './harness.ts';
 import { ComputerProblem, type Computers, type Order } from './computers.ts';
@@ -12,16 +13,20 @@ import { inMind } from './mind.ts';
 import type { News } from './news.ts';
 import type { Notes } from './notes.ts';
 import type { Notices } from './notices.ts';
+import { ControlProblem, type Control } from './control.ts';
 import { isRule, PluginProblem, type Plugins } from './plugins.ts';
 import { FolderProblem } from './folders.ts';
 import { ProjectProblem, type Projects } from './projects.ts';
 import { isRole, type Role } from './roles.ts';
 import { MAIN, MissingFile, type Store } from './store.ts';
+import type { Capability } from './capability.ts';
+import { picturesUnder, type Pictures } from './pictures.ts';
 import type { VoiceModels } from './voice-models.ts';
 import type { Workers } from './workers.ts';
 
 const PAGE = 100;
 const MAX_TEXT = 200_000;
+const PICTURES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 /** A change to a project is shown in full. */
 const MOST_ANSWER = 20_000_000;
 const WRITING_MS = 60_000;
@@ -37,6 +42,8 @@ export interface Device {
   mayPlugIn?: boolean;
   /** Whether it may say yes to a computer that asks to be used. Left out, it goes with mayPlugIn. */
   mayLetIn?: boolean;
+  /** Whether the person picks folders of this computer on it, so any of them can be a project where the app around this allows that. */
+  mayPick?: boolean;
   /**
    * For a key that only lends a computer: it offers folders and does work there, and gets nothing else.
    * With 'in' the person said yes to that computer when the key was made, with 'asking' it waits for a yes.
@@ -47,6 +54,9 @@ export interface Device {
 const mayPlugIn = (device: Device): boolean => device.mayPlugIn ?? device.mayConnect;
 
 /** Whether the owner just showed that they're there, for this very approval. `proof` is what the app around Paper Aero had its page send. */
+const MOST_HITS = 40;
+const MOST_NEAR = 8;
+
 export type Confirm = (proof: unknown, approval: string) => Promise<boolean>;
 
 export interface Parts {
@@ -55,6 +65,7 @@ export interface Parts {
   files: FileStore;
   desk: Desk;
   notes: Notes;
+  finder: Finder;
   workers: Workers;
   laters: Laters;
   plugins: Plugins;
@@ -64,10 +75,13 @@ export interface Parts {
   harnesses: OtherHarness[];
   /** Whether workers can make plug-ins here. */
   makesPlugins: boolean;
+  control: Control | null;
   voiceModels: VoiceModels;
   confirm?: Confirm | undefined;
   notices: Notices;
   news: News;
+  pictures: Pictures;
+  able: () => Capability[];
   announce: (update: Update) => void;
   listen: (listener: (update: Update) => void) => () => void;
 }
@@ -88,7 +102,7 @@ export interface Handler {
   disconnect(device: string): void;
 }
 
-export function createHandler({ store, chat, files, desk, notes, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins, voiceModels, confirm, notices, news, announce, listen }: Parts): Handler {
+export function createHandler({ store, chat, files, desk, notes, finder, workers, laters, plugins, projects, computers, connected, harnesses, makesPlugins, voiceModels, confirm, notices, news, pictures, able, control, announce, listen }: Parts): Handler {
   const streams = new Map<string, Set<() => void>>();
   return {
     disconnect(device) {
@@ -107,7 +121,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
         if (error instanceof Bad) return Response.json({ error: error.message }, { status: error.status });
         if (error instanceof MissingFile) return Response.json({ error: error.message, file: error.file }, { status: 409 });
         if (error instanceof UnreadableFile) return Response.json({ error: error.message }, { status: 415 });
-        if (error instanceof PluginProblem || error instanceof ProjectProblem || error instanceof FolderProblem || error instanceof ComputerProblem) return Response.json({ error: error.message }, { status: 422 });
+        if (error instanceof PluginProblem || error instanceof ControlProblem || error instanceof ProjectProblem || error instanceof FolderProblem || error instanceof ComputerProblem) return Response.json({ error: error.message }, { status: 422 });
         if (error instanceof ModelError) return Response.json({ error: error.message }, { status: 502 });
         console.error(`${key} failed:`, error);
         return Response.json({ error: 'Something went wrong on the server.' }, { status: 500 });
@@ -186,7 +200,12 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       return nothing();
     }
     if (key === 'GET /mind') return Response.json(inMind(store, notes));
-    if (key === 'GET /search') return Response.json({ hits: store.search(url.searchParams.get('words') ?? '', 40) });
+    if (key === 'GET /search') {
+      const words = url.searchParams.get('words') ?? '';
+      const asked = await finder.understand(words);
+      const hits = finder.search(words, MOST_HITS);
+      return Response.json({ hits, near: finder.near(asked, MOST_NEAR, hits) });
+    }
 
     const file = /^(GET|PUT) \/files\/([^/]+)(\/text)?$/.exec(key);
     if (file) {
@@ -194,6 +213,10 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       if (file[1] === 'PUT' && !file[3]) return addFile(request, url, id);
       if (file[1] === 'GET') return file[3] ? fileText(id) : photo(id);
     }
+    const picture = /^GET \/pictures\/([^/]+)$/.exec(key);
+    if (picture) return theirPicture(request, url, identifier(picture[1]));
+    const under = /^GET \/messages\/([^/]+)\/pictures$/.exec(key);
+    if (under) return Response.json({ pictures: picturesUnder(store.db, identifier(under[1])) });
     const voiceFile = /^GET \/voice\/models\/(.+)$/.exec(key);
     if (voiceFile) return speechModel(voiceFile[1]!, request.headers.get('range'));
     if (/^\w+ \/notes/.test(key)) return aboutNotes(request, key);
@@ -237,7 +260,7 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
     const answer = () => Response.json(connected.all(mayAdd, mayLetIn));
     if (key === 'GET /connected') return answer();
     if (!mayAdd) throw new Bad('Connections are looked after in the settings of the app around this one.', 403);
-    if (key === 'GET /projects/found') return Response.json({ within: projects.mayLook, found: projects.found() });
+    if (key === 'GET /projects/found') return Response.json({ within: projects.mayLook, picked: projects.arePicked, found: projects.found() });
     const removal = /^DELETE \/projects\/([^/]+)\/places\/([^/]+)$/.exec(key);
     const picked = /^PUT \/projects\/([^/]+)\/(harness|minutes|packages|role|check)$/.exec(key);
     const general = /^PUT \/everywhere\/(harness|minutes|role)$/.exec(key);
@@ -246,11 +269,11 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
     if (checked) return Response.json(await projects.check(identifier(checked[1])));
     if (key === 'POST /projects/look') {
       const { folder, bring } = await json(request);
-      return Response.json(await projects.look(words(folder), asPaths(bring)));
+      return Response.json(await projects.look(words(folder), asPaths(bring), device.mayPick));
     }
     if (key === 'POST /projects') {
       const { folder, bring } = await json(request);
-      await projects.add(words(folder), asPaths(bring));
+      await projects.add(words(folder), asPaths(bring), device.mayPick);
     }
     else if (picked?.[2] === 'packages') projects.share(identifier(picked[1]), (await json(request))['packages'] === true);
     else if (picked?.[2] === 'check') {
@@ -310,6 +333,8 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
         tasks: plugins.tasks(project, may),
         mayConnect: may,
         makes: makesPlugins,
+        // Only for work on everything, because an app isn't part of a project.
+        control: may && !project ? (control?.now() ?? null) : null,
         programs: may ? plugins.toConnect() : [],
       });
     if (key === 'GET /plugins') return answer();
@@ -331,6 +356,12 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       const body = await json(request);
       const said = (name: string) => (typeof body[name] === 'string' ? body[name] : null);
       await plugins.signedIn({ state: words(body['state']), code: said('code'), iss: said('iss'), error: said('error'), says: said('says') });
+      return answer();
+    }
+    if (key === 'PUT /plugins/control' && control) {
+      const { app, on } = await json(request);
+      if (typeof on !== 'boolean') throw new Bad("That request didn't make sense.");
+      control.pick(words(app), on);
       return answer();
     }
     if (key === 'PUT /plugins/tasks') {
@@ -406,14 +437,14 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
       }
       const { yes, proof } = await json(request);
       if (typeof yes !== 'boolean') throw new Bad("That request didn't make sense.");
-      if (yes && !mayPlugIn(device) && workers.addsPlugin(worker, approval)) throw new Bad('This device may not add plug-ins. Say yes to it on another one.', 403);
+      if (yes && !mayPlugIn(device) && workers.addsPlugin(worker, approval)) throw new Bad('This device may not add plug-ins or new apps. Say yes to it on another one.', 403);
       const asks = yes && workers.get(worker)?.approval;
       const confirmed = asks && asks.id === approval && asks.confirm && confirm ? proof !== undefined && (await confirm(proof, approval)) : false;
       if (asks && asks.id === approval && asks.confirm && !confirmed) throw new Bad('Confirm that it’s you to say yes to this.', 403);
       if (!workers.decide(worker, approval, yes, confirmed)) throw gone;
       return nothing();
     }
-    const one = /^(POST|PUT) \/workers\/([^/]+)\/(stop|again|model|role)$/.exec(key);
+    const one = /^(POST|PUT) \/workers\/([^/]+)\/(stop|again|model|role|reviewed)$/.exec(key);
     if (!one) throw new Bad('There is nothing here.', 404);
     const id = identifier(one[2]);
     const done =
@@ -421,6 +452,8 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
         ? workers.stop(id)
         : one[3] === 'again'
           ? workers.again(id)
+          : one[3] === 'reviewed'
+            ? workers.reviewed(id)
           : one[3] === 'role'
             ? workers.hold(id, asPickedRole(await json(request)))
             : workers.chooseModel(id, identifier((await json(request))['model']));
@@ -553,6 +586,20 @@ export function createHandler({ store, chat, files, desk, notes, workers, laters
         'cache-control': 'private, max-age=31536000, immutable',
         'content-security-policy': "default-src 'none'; sandbox",
       },
+    });
+  }
+
+  /** Asked of whoever has the photo each time, so one that was deleted or taken back is gone here too. */
+  async function theirPicture(request: Request, url: URL, id: string): Promise<Response> {
+    const gone = new Bad('That photo is gone.', 404);
+    const source = pictures.source(id);
+    const owner = source && able().find(({ name }) => name === source.capability);
+    if (!owner?.picture) throw gone;
+    const photo = await owner.picture(source!.ref, url.searchParams.get('size') === 'large' ? 'large' : 'small', request.signal);
+    if (!photo) throw gone;
+    if (!PICTURES.has(photo.mime)) throw new Bad("That photo can't be shown here.", 415);
+    return new Response(photo.body, {
+      headers: { 'content-type': photo.mime, 'cache-control': 'private, max-age=3600', 'content-security-policy': "default-src 'none'; sandbox" },
     });
   }
 

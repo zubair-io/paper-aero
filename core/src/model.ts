@@ -35,6 +35,8 @@ export interface Model {
     signal: AbortSignal,
     onText: (text: string) => void,
     effort?: Effort,
+    /** The most tokens it may write. Left out when that's up to the provider. */
+    most?: number,
   ): Promise<Reply>;
 }
 
@@ -165,6 +167,7 @@ export class CompatibleModel implements Model {
     signal: AbortSignal,
     onText: (text: string) => void,
     effort?: Effort,
+    most?: number,
   ): Promise<Reply> {
     const silence = new AbortController();
     let timer = setTimeout(() => silence.abort(), SILENCE_MS);
@@ -186,6 +189,7 @@ export class CompatibleModel implements Model {
           messages: turns,
           ...(tools.length ? { tools } : {}),
           ...(effort && this.takesEffort ? { reasoning_effort: effort } : {}),
+          ...(most ? { max_tokens: most } : {}),
           stream: true,
           stream_options: { include_usage: true },
         }),

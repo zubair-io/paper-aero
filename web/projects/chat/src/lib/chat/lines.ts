@@ -1,3 +1,4 @@
+import { waitsForYou } from './turns';
 import { groupBy } from '../core/group';
 import type { NotSent } from '../core/conversation';
 import type { FileInfo, Message, Worker } from '../core/types';
@@ -5,15 +6,18 @@ import type { FileInfo, Message, Worker } from '../core/types';
 export interface Line {
   id: string;
   message: Message;
-  /** Shown when time has passed since the last line. */
-  time: string | null;
-  /** Shown above a question when the subject changes. */
-  subject: string | null;
+  /** Drawn above it where another subject begins, where something came by itself, or when time has passed. */
+  rule: { name: string | null; time: string } | null;
+  /** Only something to read is in a bubble. What a worker asks or how it's going is one line. */
+  kind: 'says' | 'asks' | 'informs';
+  /** Whether Paper Aero's name goes above it. Not on a second thing said in a row. */
+  named: boolean;
   /** The question an answer belongs to, when it isn't directly above. */
   about: Message | null;
-  newest: boolean;
   /** Work this answer started, or this message is about. Each piece shows once: at the last thing it said, or where you last asked how it's going. */
   work: Worker[];
+  /** What waits for you because of this line. */
+  waits: 'answer' | 'yes' | 'review' | null;
   problem: string | null;
 }
 
@@ -36,6 +40,8 @@ export function toLines(messages: Message[], unsent: NotSent[], workers: Worker[
   const started = groupBy(workers, ({ question }) => question);
   const subjects = new Map(messages.flatMap((m) => (m.replyTo && m.subject ? [[m.replyTo, m.subject]] : [])));
   const spoke = new Map(messages.flatMap((m) => (m.worker ? [[m.worker, m.id]] : [])));
+  /** Work whose result is in the conversation. Until then it's shown under the answer that started it. */
+  const ended = new Set(messages.flatMap((m) => (m.worker && kindOf(m) === 'says' ? [m.worker] : [])));
   const told = messages
     .filter(
       ({ author, worker, replyTo, state }) =>
@@ -52,7 +58,7 @@ export function toLines(messages: Message[], unsent: NotSent[], workers: Worker[
       )
       .map(({ id }) => id),
   );
-  const newest = messages.filter(({ author }) => author === 'chat').at(-1)?.id;
+  const byWorker = new Map(workers.map((worker) => [worker.id, worker]));
 
   const workHere = (message: Message): Worker[] => {
     if (message.id === told?.id) return workers.filter(({ id }) => listed.has(id));
@@ -60,27 +66,58 @@ export function toLines(messages: Message[], unsent: NotSent[], workers: Worker[
     if (message.worker)
       return rest(workers).filter(({ id }) => id === message.worker && spoke.get(id) === message.id);
     if (message.author !== 'chat' || !message.replyTo) return [];
-    return rest(started.get(message.replyTo) ?? []).filter(({ id }) => !spoke.has(id));
+    return rest(started.get(message.replyTo) ?? []).filter(({ id }) => !ended.has(id));
+  };
+
+  const waits = (message: Message): Line['waits'] => {
+    const worker = byWorker.get(message.worker ?? '');
+    if (!worker || spoke.get(worker.id) !== message.id) return null;
+    if (worker.state === 'needs_you') return worker.approval ? 'yes' : 'answer';
+    return worker.state === 'done' && worker.review ? 'review' : null;
   };
 
   let subject: string | null = null;
+  let asked: string | null = null;
+  let alone = false;
   return all.map(({ message, problem }, i) => {
     const previous = all[i - 1]?.message;
-    const own = message.author === 'me' ? (subjects.get(message.id) ?? null) : null;
-    const changed = own !== null && own !== subject;
+    const mine = message.author === 'me';
+    const own = subjects.get((mine ? message.id : message.replyTo) ?? '') ?? null;
+    if (mine) asked = message.id;
+    // What came of the thing you asked last goes on with it.
+    const isAlone =
+      !mine && !message.replyTo && (byWorker.get(message.worker ?? '')?.question ?? '') !== asked;
+    const isNew =
+      !previous ||
+      message.at - previous.at > QUIET_MS ||
+      isAlone !== alone ||
+      (mine && own !== null && own !== subject);
     subject = own ?? subject;
+    alone = isAlone;
+    const kind = kindOf(message);
     return {
       id: message.id,
       message,
-      time: !previous || message.at - previous.at > QUIET_MS ? describeTime(new Date(message.at), now) : null,
-      subject: changed ? own : null,
+      rule: isNew
+        ? { name: isAlone ? 'Meanwhile' : subject, time: describeTime(new Date(message.at), now) }
+        : null,
+      kind,
+      named:
+        !mine &&
+        kind === 'says' &&
+        (isNew || !previous || previous.author === 'me' || kindOf(previous) !== 'says'),
       about: message.replyTo && previous?.id !== message.replyTo ? (byId.get(message.replyTo) ?? null) : null,
-      newest: message.id === newest,
-      work: workHere(message),
+      // What waits for you has a place of its own.
+      work: kind === 'says' ? workHere(message).filter((worker) => !waitsForYou(worker)) : [],
+      waits: waits(message),
       problem,
     };
   });
 }
+
+/** Something live is there to look at, whatever the words with it are. */
+const kindOf = ({ tells, cards }: Message): Line['kind'] =>
+  !tells || cards?.length ? 'says' : tells === 'asks' ? 'asks' : 'informs';
 
 function asMessage(unsent: NotSent['message'], files: FileInfo[]): Message {
   return {
@@ -120,24 +157,11 @@ export function describeTime(at: Date, now: Date): string {
   return `${date}, ${time}`;
 }
 
-const MERELY_POLITE =
-  /^(got it|done|ok(ay)?|sure|noted|understood|will do|thanks|sounds good|i(['’]ll|['’]ve| will| have| passed)|a worker)\b/i;
+const SHORT = 90;
 
-const LONGEST_LEAD = 130;
-/** An answer this short is large as a whole. */
-const SHORT = 110;
-
-/** The start of the newest answer is set large, so that is what you see first. */
-export function splitLead(text: string, finished: boolean): { lead: string; rest: string } {
-  const none = { lead: '', rest: text };
-  if (/^(#|[-*+] |\d+[.)] |```|\||>)/.test(text)) return none;
-  const paragraph = text.split(/\n/, 1)[0]!;
-  const ended = /^.{12,}?[.!?](?=\s|$)/.exec(paragraph)?.[0];
-  // Until its first sentence ends nobody knows how long it is, and large words shouldn't shrink again.
-  if (!ended && !finished && paragraph === text) return none;
-  const all = finished && text === paragraph && text.length <= SHORT ? text : null;
-  const sentence = all ?? ended ?? paragraph;
-  if (sentence.length > LONGEST_LEAD || MERELY_POLITE.test(sentence)) return none;
-  const unbalanced = (sentence.match(/\*\*|`/g)?.length ?? 0) % 2 === 1;
-  return unbalanced ? none : { lead: sentence, rest: text.slice(sentence.length).trimStart() };
+/** What came of finished work, when a few words say it. Links and longer reports are on its own page. */
+export function outcomeOf(text: string): string {
+  const [first, ...rest] = text.trim().split('\n');
+  const isShort = !rest.length && first!.length <= SHORT && !first!.includes('](');
+  return isShort && first ? `: ${first.replace(/[*`]/g, '')}` : ' is finished';
 }

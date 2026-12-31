@@ -10,21 +10,7 @@ import type { Worker } from '../core/types';
       <button type="button" (click)="say(reply)">{{ reply }}</button>
     }
   }`,
-  styles: `
-    :host {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0 28px;
-    }
-    button {
-      min-height: 44px;
-      font: 700 16px / 22px var(--transit-sans-family);
-      color: var(--transit-ink-2);
-    }
-    button:first-child {
-      color: var(--accent);
-    }
-  `,
+  styleUrl: './replies.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { role: 'group', '[attr.aria-label]': '"Answer " + worker().title', '[hidden]': '!open()' },
 })

@@ -28,7 +28,7 @@ function collapse(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
 }
 
-/** The text of a few elements as `placeOf` counts it, and where on the page each character is. */
+/** The text of an element as `placeOf` counts it, and where on the page each character is. */
 class Shown {
   text = '';
   private readonly at: { node: Text; offset: number }[] = [];
@@ -63,30 +63,27 @@ class Shown {
 
 /** Dims what hasn't been read out, until `forget`. A browser without highlights shows everything the same. */
 export function followReading(
-  lead: Element | null,
-  rest: Element | null,
+  said: Element | null,
   begun: readonly string[],
 ): { sentence: Range | null; forget: () => void } {
   const shown = new Shown();
-  const leadEnd = shown.add(lead);
-  const end = shown.add(rest);
+  const end = shown.add(said);
   const { from, to } = placeOf(shown.text, begun);
-  const unsaid = [
-    ['aero-unsaid-lead', shown.range(to, leadEnd)],
-    ['aero-unsaid', shown.range(Math.max(to, leadEnd), end)],
-  ] as const;
-  const forget = unsaid.map(([name, range]) => (range ? highlight(name, range) : () => {}));
+  const unsaid = shown.range(to, end);
+  const forget = unsaid ? highlight(unsaid) : () => {};
   return {
     sentence: from === null ? null : shown.range(from, to),
-    forget: () => forget.forEach((each) => each()),
+    forget,
   };
 }
 
+const UNSAID = 'aero-unsaid';
+
 /** Other answers can have a part under the same name. */
-function highlight(name: string, range: Range): () => void {
+function highlight(range: Range): () => void {
   if (!('highlights' in CSS)) return () => {};
-  const all = CSS.highlights.get(name) ?? new Highlight();
+  const all = CSS.highlights.get(UNSAID) ?? new Highlight();
   all.add(range);
-  CSS.highlights.set(name, all);
+  CSS.highlights.set(UNSAID, all);
   return () => void all.delete(range);
 }

@@ -176,6 +176,13 @@ impl Homes {
     }
 }
 
+/// What to call what this app runs on.
+pub const DEVICE: &str = if cfg!(target_os = "ios") {
+    "device"
+} else {
+    "computer"
+};
+
 /// Stands for the one inside this app where an address would be.
 const OWN: &str = "own";
 const FILE: &str = "homes.json";
@@ -187,7 +194,7 @@ pub fn folder() -> Option<PathBuf> {
         return Some(PathBuf::from(at("APPDATA")?).join("Paper Aero"));
     }
     let own = PathBuf::from(at("HOME")?);
-    if cfg!(target_os = "macos") {
+    if cfg!(target_vendor = "apple") {
         return Some(own.join("Library/Application Support/Paper Aero"));
     }
     let settings = at("XDG_CONFIG_HOME").map_or_else(|| own.join(".config"), PathBuf::from);

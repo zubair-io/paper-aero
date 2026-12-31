@@ -94,7 +94,8 @@ async function load(models: string, runtime: string): Promise<void> {
   env.fetch = (input: string | URL) => fetchThroughPage(String(input));
   ort.wasm.wasmPaths = runtime;
   // Left to itself, the runtime fetches this anew for every talk.
-  ort.wasm.wasmBinary = await keptProgram(`${runtime}${RUNTIME_FILE}`);
+  const url = `${runtime}${RUNTIME_FILE}`;
+  ort.wasm.wasmBinary = await keptProgram(url, (loaded) => post({ type: 'arriving', url, loaded }));
   [vad, turnModel] = await Promise.all([session(models, VAD_FILE), session(models, TURN_FILE)]);
   transcribe = await pipeline('automatic-speech-recognition', SPEECH_MODEL, {
     device: 'wasm',

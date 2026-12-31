@@ -111,6 +111,26 @@ describe('a live card', () => {
     expect(home.store.latest(10).filter(({ cards }) => cards.length)).toHaveLength(2);
   });
 
+  test('waits for the words that go with it when the worker first asks something', async () => {
+    const { capability } = charts();
+    const home = openWith(
+      scripted(async (turns, say, signal, tools) => {
+        const all = given(turns);
+        if (!has(tools, 'hand_off') && turns.at(-1)!.role === 'tool' && !all.includes('Bars')) return call('ask_person', { question: 'Bars or a line?', replies: ['Bars', 'A line'] });
+        return draws(turns, say, signal, tools);
+      }),
+      undefined,
+      { capabilities: [capability] },
+    );
+    home.say('Make me a chart of the rain');
+    await until('it asks', () => home.workers.all()[0]?.state === 'needs_you');
+    const [worker] = home.workers.all();
+    expect(home.store.latest(10).at(-1)).toMatchObject({ tells: 'asks', cards: [] });
+    home.workers.tell(worker!.id, home.store.post({ place: worker!.id, author: 'main', text: 'Bars' }));
+    await until('it is done', () => home.workers.get(worker!.id)!.state === 'done');
+    expect(home.store.latest(10).at(-1)).toMatchObject({ tells: null, cards: [card] });
+  });
+
   test('isn’t made in work that may only look', async () => {
     const { capability, drawn } = charts();
     const home = openWith(

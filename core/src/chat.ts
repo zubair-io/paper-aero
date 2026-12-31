@@ -1,21 +1,23 @@
 import type { Capability } from './capability.ts';
 import { nameOfThing } from './card.ts';
-import { buildTurns, sizeOf, toolsFor, useTool, type Situation } from './context.ts';
-import type { Desk } from './desk.ts';
+import { buildTurns, looksBack, NO_SENSE, quickOf, sizeOf, toolsFor, turnsAhead, useTool, type Situation } from './context.ts';
+import type { Choice, Desk } from './desk.ts';
 import type { FileStore } from './files.ts';
+import type { Finder } from './finder.ts';
 import { agreesTo, asksForMore, findFollowUp, findQuestion, findUnsaid, mayNeedMore, namedProjects, nameOf, passesOver, standsAlone, wantsReply } from './follow.ts';
 import { asList, asQuestion, asText, readArguments } from './form.ts';
 import { readHeader } from './header.ts';
-import { NOW } from './lane.ts';
+import { LATER, NOW, SteppedAside } from './lane.ts';
 import { describeLater, ringing, type Later, type Laters } from './later.ts';
 import { saveMind } from './mind.ts';
 import { ModelError, type Reply, Unreadable, type ToolCall, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
+import { asksToSee, NONE_SHOWN, SHOW_PHOTOS, type Pictures } from './pictures.ts';
 import type { Role } from './roles.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
 import { describeTime } from './time.ts';
 import { UnansweredQuestions, type Unanswered } from './unanswered.ts';
-import { cleaned } from './web.ts';
+import { cleaned, fenced } from './web.ts';
 import { type Approval, isOneQuestion, plainAnswer, readingFor, SHUT_IN, taskOf, wholePiece, type Worker, type Workers, type WorkerUpdate } from './workers.ts';
 
 export type Update =
@@ -40,7 +42,17 @@ interface Working {
 
 const RAN_OUT = '…\n\n(The model ran out of room here. Say “go on” for the rest.)';
 const SAVE_EVERY_MS = 250;
+/** Other work can make a model let go of what it has read. While they look, it's read again this often, which takes a moment when nothing was lost. */
+const READ_AGAIN_MS = 40_000;
 const TOOL_ROUNDS = 6;
+/** An answer without a model is only worth waiting for when it comes at once. */
+const AT_ONCE_MS = 1_000;
+const LOOK_MS = 10_000;
+/** What one answer looks up itself. More than this is work for a worker, and wouldn't leave room for the conversation. */
+const MOST_LOOKS = 6;
+const LOOK_CHARS = 8_000;
+const LOOKING_IT_UP = 'Let me look that up.';
+const PROJECT = 'project:';
 const isProject = ({ handsOn, isPrivate }: Capability): boolean => handsOn === true && isPrivate === true;
 /** It may ask before starting work, but never keeps someone waiting with one question after another. */
 const MOST_QUESTIONS = 2;
@@ -98,6 +110,12 @@ const TO_FOLLOW = 'to follow ';
 export class Chat {
   private readonly working = new Map<string, Working>();
   private readonly following = new Set<AbortController>();
+  private ahead = new AbortController();
+  private readonly closing = new AbortController();
+  /** The model is reading ahead right now. */
+  private reading: Promise<void> | null = null;
+  /** When it last read ahead. Never over while it still does. */
+  private readAheadAt = -Infinity;
   readonly unanswered: UnansweredQuestions;
 
   constructor(
@@ -105,11 +123,17 @@ export class Chat {
     private readonly files: FileStore,
     private readonly desk: Desk,
     private readonly notes: Notes,
+    private readonly finder: Finder,
     private readonly workers: Workers,
     private readonly laters: Laters,
+    private readonly pictures: Pictures,
     private readonly able: () => Capability[],
     private readonly announce: (update: Update) => void,
     private readonly retryAfter: number[] = RETRY_AFTER_MS,
+    /** What they could still switch on, for the model to know. */
+    private readonly notYet: () => string = () => '',
+    /** Why there is no project to work on, for the person to read. */
+    private readonly whyNoProject: () => string = () => '',
   ) {
     this.unanswered = new UnansweredQuestions(store, () => announce({ type: 'unanswered', questions: this.unanswered.all() }));
   }
@@ -141,9 +165,8 @@ export class Chat {
       this.announce({ type: 'message', message });
       // A word can be misheard, so a yes that was spoken doesn't allow anything.
       const yes = input.spoken ? null : this.answersApproval(message, mayPlugIn);
-      if (yes === null) this.start(run);
-      else this.saysPlainly(run, yes ? DOING_IT : LEAVING_IT);
-      this.notes.read(message.id);
+      const answered = yes === null ? this.start(run) : this.saysPlainly(run, yes ? DOING_IT : LEAVING_IT);
+      this.notes.read(message.id, answered);
     }
     return message;
   }
@@ -178,10 +201,12 @@ export class Chat {
 
   /** Lets go of everything without marking it, so the next start picks it up. */
   close(): void {
+    this.closing.abort();
     const working = [...this.working.values()];
     this.working.clear();
     working.forEach(({ abort }) => abort.abort());
     this.following.forEach((abort) => abort.abort());
+    this.ahead.abort();
   }
 
   /** What a yes or no comes to is already settled, and a model that puts it in its own words only comes after the result. */
@@ -191,29 +216,104 @@ export class Chat {
     this.store.endRun(run, { state: 'done', text }).forEach((changed) => this.announce({ type: 'message', message: changed }));
   }
 
-  private start(run: Run): void {
+  /** The conversation is in front of them, so a question may come. */
+  looked(): void {
+    if (!this.busy && Date.now() - this.readAheadAt >= READ_AGAIN_MS) void this.readAhead();
+  }
+
+  /**
+   * Has a model that is kept ready read the conversation again while nobody waits for it. The end of what it was sent
+   * last changes with every message, and some models then start over, which takes longer than the answer itself.
+   */
+  private async readAhead(): Promise<void> {
+    this.ahead.abort();
+    if (this.closing.signal.aborted) return;
+    const { signal } = (this.ahead = new AbortController());
+    this.readAheadAt = Infinity;
+    try {
+      await this.reading;
+      await this.notes.idle();
+      if (signal.aborted || this.busy) return;
+      const choice = this.desk.forChat();
+      if (!this.desk.staysReady(choice)) return;
+      await this.readFor(choice, signal);
+    } catch (error) {
+      // The next answer takes longer, and nothing else is lost.
+      if (!signal.aborted && !this.closing.signal.aborted && !(error instanceof ModelError)) console.error('Reading ahead failed:', error);
+    } finally {
+      if (this.ahead.signal === signal) this.readAheadAt = Date.now();
+    }
+  }
+
+  /** `waiting` ends it only while it has no place yet. Once the model reads, it reads to the end: what is broken off is lost. */
+  private async readFor(choice: Choice, waiting: AbortSignal): Promise<void> {
+    const cancel = new AbortController();
+    const stop = () => cancel.abort();
+    const over = Promise.withResolvers<void>();
+    waiting.addEventListener('abort', stop, { once: true });
+    try {
+      waiting.throwIfAborted();
+      await this.desk.ask(choice, {
+        purpose: 'reading ahead',
+        priority: LATER,
+        signal: AbortSignal.any([cancel.signal, this.closing.signal]),
+        effort: 'low',
+        most: 1,
+        ...turnsAhead({ store: this.store, workers: this.workers.lately(), capabilities: this.workers.onOffer(), notYet: this.notYet(), context: choice.model.context }),
+        onStart: () => {
+          waiting.removeEventListener('abort', stop);
+          this.reading = over.promise;
+        },
+      });
+    } catch (error) {
+      if (!(error instanceof SteppedAside)) throw error;
+      over.resolve();
+      return this.readFor(choice, waiting);
+    } finally {
+      waiting.removeEventListener('abort', stop);
+      over.resolve();
+      if (this.reading === over.promise) this.reading = null;
+    }
+  }
+
+  private start(run: Run): Promise<void> {
+    this.ahead.abort();
     const working: Working = { run, abort: new AbortController(), answer: run.answer, text: '', saved: 0 };
     this.working.set(run.id, working);
     if (run.answer) this.announce({ type: 'message', message: this.store.message(run.answer)! });
-    this.answer(working).catch((error: unknown) => {
+    return this.answer(working).catch((error: unknown) => {
       if (!this.working.has(run.id)) return;
       if (!(error instanceof ModelError)) console.error('Answer failed:', error);
       this.end(run, 'failed', {
         error: error instanceof ModelError ? error.message : 'Something went wrong on the server.',
       });
-    });
+    }).finally(() => void this.readAhead());
   }
 
   private async answer(working: Working): Promise<void> {
     const { run, abort } = working;
     const question = this.store.message(run.question)!;
     const worker = question.place === MAIN ? null : this.workers.get(question.place);
+    const ready = await this.atOnce(question, abort.signal);
+    if (!this.working.has(run.id)) return;
+    if (ready) {
+      working.answer ??= this.store.beginAnswer(run, null, null).id;
+      this.announce({ type: 'message', message: this.store.message(working.answer)! });
+      this.write(working, '', ready);
+      return this.end(run, 'done');
+    }
+    if (!worker) await this.reading;
+    if (!this.working.has(run.id)) return;
     const plain = worker?.approval ? answerTo(question.text, worker.approval) : null;
     if (worker?.state === 'needs_you' && plain === null) this.workers.tell(worker.id, question);
+    const asked = await this.finder.understand(question.text);
+    if (!this.working.has(run.id)) return;
     const open = this.openBefore(question);
     const choice = this.desk.forChat();
     const situation: Situation = {
       store: this.store,
+      finder: this.finder,
+      asked,
       files: this.files,
       question,
       tz: run.tz,
@@ -224,6 +324,7 @@ export class Chat {
       worker: worker && this.workers.withLive(this.workers.get(worker.id)!),
       laters: this.laters.all(),
       capabilities: this.workers.onOffer(),
+      notYet: this.notYet(),
       context: choice.model.context,
     };
     const { turns, mind } = buildTurns(situation);
@@ -242,6 +343,8 @@ export class Chat {
     const told = new Set<string>();
     let preparing = false;
     let drafting = false;
+    let looks = 0;
+    this.pictures.clear(question.id, 0);
 
     for (let round = 0; ; round++) {
       let raw = '';
@@ -294,15 +397,16 @@ export class Chat {
       used.tokensOut += reply.tokensOut;
       if (!reply.toolCalls.length) {
         const places = situation.capabilities.filter(({ isPrivate, handsOn }) => isPrivate && !handsOn);
-        const unseen = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && CANT_SAY.test(working.text);
+        const unseen = !repeated && !acted && !looks && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && CANT_SAY.test(working.text);
         const again = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !question.text.includes('?') && this.wasAsked(question, lastQuestion(working.text));
         const unset = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && !ASKS_WHAT_IS_SET.test(question.text) && SAYS_IT_IS_SET.test(working.text);
         const undone = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && WANTS_DONE.test(question.text) && !/\bdraft\b/i.test(question.text) && SAYS_IT_DID.test(working.text.replace(/^>.*$/gm, ''));
-        const unread = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && !question.files.length && wantsReply(question.text);
-        if (!again && !unseen && !unset && !undone && !unread) break;
+        const unread = !repeated && !acted && !looks && !asks && !worker && round < TOOL_ROUNDS && places.length > 0 && !question.files.length && wantsReply(question.text);
+        const seesNone = !repeated && !acted && !asks && !worker && round < TOOL_ROUNDS && asksToSee(question.text) && this.showsNone(question, working.text);
+        if (!again && !unseen && !unset && !undone && !unread && !seesNone) break;
         repeated = true;
         lookingUp = working.text;
-        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: `(Not from them: ${unread ? notRead(places) : unseen ? lookAgain(places) : unset ? NOT_SET : undone ? NOT_DONE : ASKED_ALREADY})` });
+        turns.push({ role: 'assistant', content: raw }, { role: 'user', content: seesNone ? NONE_SHOWN : `(Not from them: ${unread ? notRead(places) : unseen ? lookAgain(places) : unset ? NOT_SET : undone ? NOT_DONE : ASKED_ALREADY})` });
         continue;
       }
       const calls = this.withProject(reply.toolCalls, question);
@@ -311,12 +415,33 @@ export class Chat {
       if (!this.working.has(run.id)) return;
       const questions = asks || unsaid ? new Map<ToolCall, string | null>() : await this.toLookUp(calls, question, words, abort.signal);
       if (!this.working.has(run.id)) return;
+      const found = new Map<ToolCall, string>();
+      for (const call of calls) {
+        if (call.function.name === SHOW_PHOTOS && !worker) {
+          found.set(call, this.pictures.pick(question.id, 0, readArguments(call)));
+          continue;
+        }
+        const looking = this.lookUp(situation, call, looks, abort.signal);
+        if (!looking) continue;
+        looks++;
+        found.set(call, await looking);
+        if (!this.working.has(run.id)) return;
+      }
+      const own = new Map<ToolCall, string>();
+      for (const call of calls.filter(looksBack)) own.set(call, await useTool(this.store, this.finder, call, question));
+      if (!this.working.has(run.id)) return;
       const heard = new Set(told);
       const results = calls.map((call): Turn => {
+        const looked = found.get(call);
+        if (looked !== undefined) {
+          failed = true;
+          return { role: 'tool', tool_call_id: call.id, content: looked };
+        }
         const telling = call.function.name === 'tell_worker' ? this.workers.byNumber(Number(readArguments(call)['worker'])) : null;
         // Each time it is told something, it stops and works out what that changes.
         if (telling && heard.has(telling.id)) return { role: 'tool', tool_call_id: call.id, content: `Worker ${telling.number} already has this from you. Don’t pass it on again, and don’t say that you did.` };
-        const { said, content, title, asked } = this.act(call, question, run.tz, words, asks, unsaid, questions.get(call));
+        const ownContent = own.get(call);
+        const { said, content, title, asked } = ownContent !== undefined ? { content: ownContent } : this.act(call, question, run.tz, words, asks, unsaid, questions.get(call));
         asks ||= asked ?? '';
         if (asked) holdsBack ||= title ?? '';
         about ??= title;
@@ -330,6 +455,8 @@ export class Chat {
         }
         return { role: 'tool', tool_call_id: call.id, content };
       });
+      // What it says is there and so are the photos, so another round only says it again.
+      if (!asks && withoutPromise(readHeader(raw, true, known)?.body ?? '') && calls.every((call) => call.function.name === SHOW_PHOTOS) && this.pictures.isShown(question.id, 0)) break;
       if ((failed && !acted) || asks) lookingUp = working.text;
       settled = !failed && !asks && isOneAsk(question.text);
       turns.push({ role: 'assistant', content: raw, tool_calls: calls }, ...afterSaying(readHeader(raw, true)!.body, results));
@@ -338,6 +465,13 @@ export class Chat {
       preparing ||= !asks && this.workers.all().some((each) => each.question === question.id && this.workers.isOrder({ can: each.can, words }));
       drafting ||= !asks && this.workers.all().some((each) => each.question === question.id && this.workers.isReply({ can: each.can, words }));
       if ((preparing || drafting) && !failed && calls.every((call) => call.function.name === 'hand_off') && isOneSentence(question.text)) break;
+      // One easy question about their own things needs no second round either: that would only say that somebody is looking.
+      if (acted && !preparing && !drafting && !failed && !asks && calls.every((call) => call.function.name === 'hand_off' && this.workers.isLookup(this.askedOf(call, question, words)))) {
+        fallback = LOOKING_IT_UP;
+        // "I don't know" isn't the answer any more.
+        if (repeated && working.text === lookingUp) [working.text, lookingUp] = [LOOKING_IT_UP, ''];
+        break;
+      }
     }
     if (!working.text.trim() && fallback) {
       const message = working.answer ?? this.store.beginAnswer(run, null, choice.model.name).id;
@@ -347,7 +481,7 @@ export class Chat {
     }
     if (!working.text.trim()) throw new ModelError(NOTHING_SAID, true);
     const answer = working.text.slice(lookingUp.length).trim();
-    if (lookingUp && answer) working.text = [repeated ? '' : withoutPromise(lookingUp), answer].filter(Boolean).join('\n\n');
+    if (lookingUp && answer) working.text = [repeated || (looks && !acted) ? '' : withoutPromise(lookingUp), answer].filter(Boolean).join('\n\n');
     // Whatever it said about starting isn't true yet, and the question is what they need to see.
     if (asks) {
       const put = lastQuestion(working.text);
@@ -358,10 +492,19 @@ export class Chat {
     // Whatever it wrote by itself, it wrote without having read the message.
     if (drafting) working.text = [isOneQuestion(question.text) ? '' : withoutClaims(working.text.replace(/^>.*$/gm, '')), FINDING_IT].filter(Boolean).join('\n\n');
     if (about && working.answer) this.store.nameAnswer(working.answer, about);
-    const follow = !acted && !worker && mayNeedMore(words, working.text, this.workers.lately());
+    if (working.answer && !worker && !asks) {
+      this.pictures.pickNamed(question.id, 0, working.text);
+      this.store.showPictures(working.answer, this.pictures.shown(question.id));
+    }
+    const follow = !acted && !worker && mayNeedMore(words, working.text, looks ? [] : this.workers.lately());
     if (follow) this.store.saveSetting(TO_FOLLOW + question.id, run.tz);
     if (!worker) this.settle(question);
-    if (asks && working.answer) this.unanswered.add(working.answer, holdsBack);
+    if (asks && working.answer) {
+      // Asked again, because what they said might have been about something else. Only the last one waits.
+      const same = SENT_OUT.exec(working.text)?.[0];
+      this.unanswered.all().filter(({ asks: before }) => same && SENT_OUT.exec(before)?.[0] === same).forEach(({ id }) => this.unanswered.settle(id, 'dropped'));
+      this.unanswered.add(working.answer, holdsBack);
+    }
     this.end(run, 'done', used);
     if (asks) this.unanswered.changed();
     if (working.answer) {
@@ -369,6 +512,47 @@ export class Chat {
       this.announce({ type: 'mind' });
     }
     if (follow) void this.followUp(question, working.text, run.tz);
+  }
+
+  /** What is known without a model, such as which lights are on. When that isn't quick, the model answers as always. */
+  private async atOnce(question: Message, signal: AbortSignal): Promise<string | null> {
+    if (question.place !== MAIN || question.files.length || question.answers) return null;
+    const inTime = AbortSignal.any([signal, AbortSignal.timeout(AT_ONCE_MS)]);
+    for (const { name, quick } of quickOf(this.workers.onOffer())) {
+      const text = await unlessLate(inTime, async () => quick.answer?.(question.text, inTime) ?? null).catch((error: unknown) => {
+        if (!inTime.aborted) console.error(`${name} couldn’t answer at once:`, error);
+        return null;
+      });
+      if (!text?.trim()) continue;
+      this.workers.lookedAt(name);
+      return text.trim();
+    }
+    return null;
+  }
+
+  /** Photos came up and none is shown, also not after looking for the ones it only wrote down. */
+  private showsNone(question: Message, text: string): boolean {
+    if (!this.pictures.hasAny(question.id)) return false;
+    this.pictures.pickNamed(question.id, 0, text);
+    return !this.pictures.isShown(question.id, 0);
+  }
+
+  /** Looks something up in the conversation itself. Null when this call isn't one for that. */
+  private lookUp({ capabilities, question }: Situation, call: ToolCall, looks: number, signal: AbortSignal): Promise<string> | null {
+    const { name } = call.function;
+    const source = quickOf(capabilities).find(({ quick }) => quick.tools.some((tool) => tool.function.name === name));
+    if (!source) return null;
+    if (looks >= MOST_LOOKS) return Promise.resolve('Not looked up: you have looked often enough. Answer from what you have, or hand the rest off.');
+    // Before it's asked, so that nothing can come back without that being known.
+    this.workers.lookedAt(source.name);
+    const inTime = AbortSignal.any([signal, AbortSignal.timeout(LOOK_MS)]);
+    return unlessLate(inTime, () => source.quick.use(name, readArguments(call), inTime, source.picture && ((photos) => this.pictures.found(question.id, source.name, photos)))).then(
+      (text) => fenced(`What ${name} found`, text.length > LOOK_CHARS ? `${text.slice(0, LOOK_CHARS)}… [There is more. Look for something narrower, or hand it off.]` : text || 'Nothing.'),
+      (error: unknown) => {
+        if (!signal.aborted) console.error(`${name} failed:`, error);
+        return 'That didn’t work, so nothing is known about it. Say so, or hand it off.';
+      },
+    );
   }
 
   /** What they were asked just before is answered once work started from it, or when they said something that isn't a request of its own. */
@@ -409,7 +593,7 @@ export class Chat {
         const { difficulty } = next;
         const needs = [...next.needs, ...namedProjects(this.onlyTheirWords(question), this.capabilities)];
         const can = this.known(needs);
-        if (this.whyOff(needs, can)) return;
+        if (this.whyNotThere(needs) || this.whyOff(needs, can)) return;
         const turns = this.workers.inTurns(can);
         const alone = this.workers.carriesOut(turns.now);
         const title = alone ? nameOf(this.onlyTheirWords(question)) : next.title;
@@ -426,6 +610,7 @@ export class Chat {
       if (!abort.signal.aborted) console.error('Follow-up failed:', error instanceof ModelError ? error.message : error);
     } finally {
       this.following.delete(abort);
+      if (!abort.signal.aborted) void this.readAhead();
       if (!abort.signal.aborted) this.store.saveSetting(TO_FOLLOW + question.id, null);
     }
   }
@@ -469,7 +654,7 @@ export class Chat {
     const starting = calls.find((call) => call.function.name === 'hand_off' && !this.wasAsked(question, asText(readArguments(call)['ask_first'])));
     if (!starting || this.questionsInARow(question) >= MOST_QUESTIONS) return null;
     // Someone who has the project's code here makes it.
-    if (asList(readArguments(starting)['needs']).some((need) => asText(need).startsWith('project:'))) return null;
+    if (asList(readArguments(starting)['needs']).some((need) => asText(need).startsWith(PROJECT))) return null;
     const input = readArguments(starting);
     // What their mail or messages name isn't something they make.
     if (this.capabilities.some(({ name, isPrivate }) => isPrivate && asList(input['needs']).includes(name))) return null;
@@ -493,7 +678,7 @@ export class Chat {
       const input = readArguments(call);
       const { now } = this.workers.inTurns(this.known(asList(input['needs']).map(asText)));
       if (!this.workers.onlyLooksUp(now) || !this.workers.carriesOut(now) || this.mayGoOut(question, this.workers.goesTo(now))) continue;
-      const said = this.store.before(question.ord, 6, question.place).map(({ author, text }) => `${author === 'me' ? 'Person' : 'Assistant'}: ${text.slice(0, 600)}`);
+      const said = this.store.before(question.ord, 6, question.place).filter(({ told }) => !told).map(({ author, text }) => `${author === 'me' ? 'Person' : 'Assistant'}: ${text.slice(0, 600)}`);
       const one = await findQuestion(this.desk, { task: asText(input['task']), words, said }, signal).catch((error: unknown) => {
         if (signal.aborted) throw error;
         return null;
@@ -506,7 +691,7 @@ export class Chat {
   /** A question asked twice reads as not listening. What they said in between was an answer, or about something else. */
   private wasAsked(question: Message, ask: string): boolean {
     if (!ask) return false;
-    const asked = this.store.before(question.ord, 80, question.place).filter(({ author }) => author === 'chat');
+    const asked = this.store.before(question.ord, 80, question.place).filter(({ author, told }) => author === 'chat' && !told);
     return asked.some(({ text }) => text.toLowerCase().includes(ask.toLowerCase()) || sameWords(lastQuestion(text), ask));
   }
 
@@ -514,8 +699,15 @@ export class Chat {
   private exchange(question: Message): [Message, Message][] {
     const [answer, about] = this.askedBefore(question);
     if (answer?.author !== 'chat' || about?.author !== 'me' || !/\?\W*$/.test(answer.text)) return [];
+    if (!question.answers && this.mayAnswerTold(question, answer)) return [];
     if (!question.answers && passesOver(question.text, lastQuestion(answer.text))) return [];
     return [[about, answer], ...this.exchange(about)];
+  }
+
+  /** Whether a yes or no by itself may be to something the app posted after `answer`, and not to that. */
+  private mayAnswerTold(question: Message, answer: Message): boolean {
+    const agrees = plainAnswer(question.text, { yes: 'Yes', no: 'No' }) ?? agreesTo(question.text, '');
+    return agrees !== null && this.store.before(question.ord, 20, question.place).some(({ told, ord }) => told && ord > answer.ord);
   }
 
   /** What they say it answers, or else what was said last, and the message that was about. */
@@ -583,6 +775,13 @@ export class Chat {
     return wanted.filter((each) => (each.handsOn ? each === folder : !each.within || each.within(folder?.project ?? null))).map(({ name }) => name);
   }
 
+  /** Why work on a project that isn't there can't start, for the person to read. Without it, a worker would have nothing to change. */
+  private whyNotThere(needs: string[]): string | null {
+    const gone = needs.find((need) => need.startsWith(PROJECT) && !this.capabilities.some(({ name }) => name === need));
+    if (!gone) return null;
+    return this.whyNoProject() || `I have no project called “${gone.slice(PROJECT.length)}”. You can see the ones I have on the Connections page.`;
+  }
+
   /** Why work that needs a plug-in can't start with it, for the person to read. Null when nothing it needs is off. */
   private whyOff(needs: string[], can: string[]): string | null {
     const off = this.capabilities.filter(({ name, within }) => within && needs.includes(name) && !can.includes(name)).map(({ label, name }) => label ?? name);
@@ -624,6 +823,8 @@ export class Chat {
         const needs = asList(input['needs']).map(asText);
         const several = this.capabilities.filter((each) => isProject(each) && needs.includes(each.name));
         if (several.length > 1) return { content: `Not started. A worker changes one project. Call hand_off once for each: ${several.map(({ name }) => name).join(', ')}.` };
+        const none = this.whyNotThere(needs);
+        if (none) return { content: `Not started. ${none} Tell them that, and start nothing without it.`, said: none, title };
         const can = this.known(needs);
         const why = this.whyOff(needs, can);
         if (why) {
@@ -720,7 +921,7 @@ export class Chat {
         return { content: worker ? wholePiece(this.workers.withLive(worker)) : 'There is no worker with that number.' };
       }
       default:
-        return { content: useTool(this.store, call, question) };
+        return { content: NO_SENSE };
     }
   }
 
@@ -778,6 +979,15 @@ export class Chat {
   }
 }
 
+/** Lets go of it when the time is up, also when it doesn't listen. */
+function unlessLate<T>(signal: AbortSignal, act: () => Promise<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    act().then(resolve, reject);
+  });
+}
+
 /** A sentence only starts at a capital, and never after "e.g.", so a question keeps its examples. */
 export function lastQuestion(text: string): string {
   return text.split(/(?<=(?<!\b(?:e\.g|i\.e|etc|vs|approx))[.!?…])\s+(?=["“‘(*_]*\p{Lu})|\n+/u).findLast((sentence) => /\?\W*$/.test(sentence))?.trim() ?? '';
@@ -794,7 +1004,7 @@ function sameWords(one: string, other: string): boolean {
 function withoutPromise(said: string): string {
   const sentences = said.trim().split(/(?<=[.!?…:])(?=\s)/);
   return sentences
-    .filter((sentence) => !/\b(let me|i['’]ll|i will|one moment|hold on|give me a)\b|^\s*(checking|looking|searching|going (back|through)|digging)\b/i.test(sentence))
+    .filter((sentence) => !/\b(let me|i['’]ll|i will|one moment|hold on|give me a)\b|^\s*(checking|looking|searching|pulling|fetching|gathering|grabbing|going (back|through)|digging)\b/i.test(sentence))
     .join('')
     .trim();
 }

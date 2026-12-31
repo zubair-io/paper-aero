@@ -1,11 +1,19 @@
 //! Transit's dark theme, from the tokens `scripts/pull-transit.sh` copies out of Maple.
-use crate::transit_tokens::{TRANSIT_INK_STEPS, TRANSIT_THEMES, TransitTheme};
-use gpui::{Hsla, Rgba};
+use crate::transit_tokens::{TRANSIT_INK_STEPS, TRANSIT_MARKER, TRANSIT_THEMES, TransitTheme};
+use gpui::{Hsla, Rgba, Window, px};
 
 pub const SANS: &str = "Lato";
 /// Lato Light's files name no typographic family, so text systems file it as a family of its own.
 pub const LIGHT: &str = "Lato Light";
 pub const MONO: &str = "JetBrains Mono";
+
+/// Narrower than this, as on a phone, the page's margins are smaller and its links get a line of
+/// their own.
+const NARROW: f32 = 600.0;
+
+pub fn is_narrow(window: &Window) -> bool {
+    window.viewport_size().width < px(NARROW)
+}
 
 pub struct Theme {
     pub base: Hsla,
@@ -17,12 +25,21 @@ pub struct Theme {
     pub ink_2: Hsla,
     pub ink_3: Hsla,
     pub ink_4: Hsla,
-    /// Your own words and the box you type them in: ink at 14 % on the page.
+    /// Boxes and lists on the pages: ink at 14 % on the page.
     pub yours: Hsla,
-    /// Paper Aero's own signal blue, for what wants you (web: `--accent`, `--accent-fill`).
+    /// Behind your own words, and behind Paper Aero's and the box you type in, as on the web.
+    pub mine: Hsla,
+    pub says: Hsla,
+    /// What stands next to the main thing on a screen.
+    pub panel: Hsla,
+    /// Links and choices on the pages (web: `--accent`, `--accent-fill`).
     pub accent: Hsla,
     pub accent_fill: Hsla,
+    /// Transit's red, for what is your turn: a dot, and the line beside a question.
     pub active: Hsla,
+    pub marker: Hsla,
+    pub button: Hsla,
+    pub on_button: Hsla,
 }
 
 impl Theme {
@@ -42,9 +59,15 @@ impl Theme {
             ink_3: ink.opacity(step("ink_3")),
             ink_4: ink.opacity(step("ink_4")),
             yours: mix(ink, colour(dark.base), 0.14),
+            mine: mix(ink, colour(dark.base), 0.22),
+            says: colour(dark.float),
+            panel: colour(dark.side),
             accent: colour("#86a2ff"),
-            accent_fill: colour("#5b7ff0"),
+            accent_fill: colour("#3d63dd"),
             active: colour(dark.active),
+            marker: colour(TRANSIT_MARKER),
+            button: colour(dark.button),
+            on_button: colour(dark.on_button),
         }
     }
 }

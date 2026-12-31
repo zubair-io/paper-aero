@@ -5,10 +5,6 @@
   overflow: hidden;
   container: aero / inline-size;
 }
-.chat,
-aero-work {
-  --lead: 300 27px / 35px var(--transit-sans-family);
-}
 .chat {
   position: relative;
   height: calc(100% - var(--talk-line, 0px));
@@ -22,41 +18,39 @@ nav {
   right: 0;
   left: 0;
   display: flex;
-  padding: calc(env(safe-area-inset-top) + 6px) 8px 14px var(--edge);
-  background: linear-gradient(var(--transit-base) calc(100% - 12px), transparent);
-  pointer-events: none;
+  gap: 8px;
+  padding: calc(env(safe-area-inset-top) + 2px) var(--edge) 0;
+  background: var(--transit-base);
+  border-bottom: 1px solid var(--transit-line);
+
+  aero-model-picker {
+    flex: 1 1 0;
+    min-width: 62px;
+  }
+}
+.links {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  overflow-x: auto;
+  scrollbar-width: none;
 
   a {
+    flex: none;
     display: flex;
-    flex-direction: column;
     align-items: center;
-    justify-content: center;
-    gap: 3px;
-    min-width: 54px;
-    height: 48px;
+    min-width: 44px;
+    height: 50px;
+    padding: 0 5px;
+    font: 400 14px / 18px var(--transit-sans-family);
     color: var(--transit-ink-2);
-    font: 500 11px / 13px var(--transit-sans-family);
     text-decoration: none;
-    pointer-events: auto;
   }
   a:hover {
     color: var(--transit-ink-1);
   }
-  svg {
-    width: 20px;
-    height: 20px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.5;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-  .space {
-    min-width: 8px;
-    flex: 1;
-  }
-  aero-model-picker {
-    pointer-events: auto;
+  a:last-child {
+    margin-right: -5px;
   }
 }
 section {
@@ -85,38 +79,59 @@ h1 {
   font: 300 44px / 52px var(--transit-sans-family);
   letter-spacing: -0.01em;
 }
-time {
-  display: block;
-  margin: 44px 0 20px;
-  font: var(--transit-caption-font);
-  color: var(--transit-ink-3);
+/* Where another subject begins, or something came by itself. */
+header {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  margin: 52px 0 22px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--transit-line);
 
   &:first-child {
     margin-top: 0;
   }
+  h2 {
+    min-width: 0;
+    margin: 0;
+    font: var(--transit-heading-font);
+    overflow-wrap: anywhere;
+  }
+  time {
+    margin-left: auto;
+    font: var(--transit-value-font);
+    color: var(--transit-ink-3);
+    white-space: nowrap;
+  }
 }
 article {
-  margin-top: 22px;
-  border-radius: 10px;
+  margin-top: 26px;
   transition: background-color var(--transit-travel);
 }
-article.turn {
-  margin-top: 52px;
+article.mine {
+  margin-top: 40px;
 }
-time + article,
+article.line {
+  margin-top: 12px;
+}
+.line + .line,
+header + article,
 article:first-child {
   margin-top: 0;
 }
 .marked {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  box-shadow: 0 0 0 10px color-mix(in srgb, var(--accent) 16%, transparent);
+  background: color-mix(in srgb, var(--transit-ink) 10%, transparent);
+  box-shadow: 0 0 0 10px color-mix(in srgb, var(--transit-ink) 10%, transparent);
 }
 footer {
   position: relative;
-  width: 100%;
-  max-width: calc(var(--column) + 2 * var(--edge));
-  margin: 0 auto;
-  padding: 0 10px calc(env(safe-area-inset-bottom) + 10px);
+  padding: 10px max(var(--edge), (100% - var(--column)) / 2) calc(env(safe-area-inset-bottom) + 14px);
+  background: var(--panel);
+  border-top: 1px solid var(--transit-line);
+}
+/* What needs you stands in it. */
+.yours {
+  border-top: 2px solid var(--transit-marker);
 }
 .latest {
   position: absolute;
@@ -130,48 +145,28 @@ footer {
   border-radius: var(--transit-radius-pill);
   box-shadow: var(--transit-shadow);
 }
-.going {
-  margin: 0;
-  padding: 0 10px 6px;
-  list-style: none;
+.working {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font: var(--transit-caption-font);
+  color: var(--transit-ink-2);
+  text-decoration: none;
 
-  a {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-height: 44px;
-    color: var(--transit-ink-2);
-    font: var(--transit-caption-font);
-    text-decoration: none;
-  }
   i {
     flex: none;
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--accent);
+    background: var(--transit-ink-2);
     animation: going 1.6s infinite alternate;
   }
-  b {
-    flex: none;
-    max-width: 50%;
-    font: var(--transit-label-font);
-    color: var(--transit-ink-1);
-  }
-  b,
   span {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .all {
-    font: var(--transit-label-font);
-  }
-  .asks span {
-    color: var(--accent);
-  }
-  .asks i {
-    animation: none;
   }
 }
 @keyframes going {
@@ -182,7 +177,6 @@ footer {
 :host(.minding) {
   footer {
     z-index: 4;
-    background: var(--panel);
   }
   .latest {
     display: none;
@@ -217,13 +211,26 @@ footer {
     height: var(--talk-line);
   }
 }
+:host(.sided) {
+  --side: clamp(340px, 33%, 430px);
+
+  .chat {
+    width: calc(100% - var(--side));
+  }
+  aero-your-turn {
+    position: absolute;
+    inset: 0 0 var(--talk-line, 0px) auto;
+    width: var(--side);
+  }
+}
 :host(.along) {
   --side: clamp(min(380px, 40%), 34%, 480px);
 
   .chat {
     width: calc(100% - var(--side));
   }
-  aero-mind-panel:not(.full) {
+  aero-mind-panel:not(.full),
+  aero-photos:not(.full) {
     left: auto;
     width: var(--side);
   }
@@ -232,14 +239,13 @@ footer {
   --side: clamp(340px, 34%, 440px);
 
   .chat {
-    --lead: var(--transit-body-font);
     width: var(--side);
     border-right: 1px solid var(--transit-line);
   }
   nav {
     display: none;
   }
-  h2 {
+  .chat > h2 {
     margin: calc(env(safe-area-inset-top) + 20px) var(--edge) 12px;
     font: var(--transit-title-font);
     color: var(--transit-ink-2);
@@ -258,18 +264,11 @@ footer {
   left: var(--side);
 }
 @container aero (min-width: 900px) {
-  .chat,
-  aero-work {
-    --lead: 300 36px / 45px var(--transit-sans-family);
+  .links a {
+    padding: 0 10px;
+    font: var(--transit-callout-font);
   }
-  nav a {
-    flex-direction: row;
-    gap: 8px;
-    padding: 0 12px;
-    font: var(--transit-label-font);
-  }
-  footer {
-    padding-inline: var(--edge);
-    padding-bottom: 24px;
+  .links a:last-child {
+    margin-right: -10px;
   }
 }

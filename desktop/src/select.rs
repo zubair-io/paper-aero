@@ -346,7 +346,7 @@ fn stepped(from: usize, by: isize, count: usize) -> usize {
 
 /// Shows where the keyboard is. The border is always there, so nothing moves when it lights up.
 pub fn ring<E: InteractiveElement + Styled>(element: E, theme: &Theme) -> E {
-    let accent = theme.accent;
+    let accent = theme.marker;
     element
         .border_2()
         .border_color(gpui::transparent_black())
@@ -367,7 +367,8 @@ pub fn arrow(colour: Hsla, folded: bool) -> impl IntoElement {
     drawn(12.0, colour, &points)
 }
 
-fn drawn(size: f32, colour: Hsla, points: &[(f32, f32)]) -> impl IntoElement + use<> {
+/// A line through these points, in a square this large.
+pub fn drawn(size: f32, colour: Hsla, points: &[(f32, f32)]) -> impl IntoElement + use<> {
     let points = points.to_vec();
     canvas(
         |_, _, _| {},

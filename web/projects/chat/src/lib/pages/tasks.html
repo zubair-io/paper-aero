@@ -3,7 +3,7 @@
   <section class="board">
     @if (conversation.opened()) {
       <h1>{{ headline() }}</h1>
-      @if (needing().length || conversation.unanswered().length) {
+      @if (waitsForYou()) {
         <ul class="needing" [class.list]="asList()" aria-label="Needs you">
           @for (question of conversation.unanswered(); track question.id) {
             <li class="needs_you">
@@ -27,8 +27,23 @@
               } @else if (worker.replies.length) {
                 <aero-replies [worker]="worker" />
               } @else {
-                <a class="answer" [routerLink]="places.to('work', worker.id)">Answer</a>
+                <a class="answer first" [routerLink]="places.to('work', worker.id)">Answer</a>
               }
+            </li>
+          }
+          @for (worker of reviews(); track worker.id) {
+            <li class="needs_you">
+              <a [routerLink]="places.to('work', worker.id)">
+                <i aria-hidden="true"></i>
+                <b>{{ worker.title }}</b>
+              </a>
+              <p>Ready for your review</p>
+              <div class="review">
+                <a class="answer first" [href]="worker.review!.link" target="_blank" rel="noopener">{{
+                  opening(worker.review!.name)
+                }}</a>
+                <button type="button" (click)="conversation.reviewed(worker.id)">I’ve reviewed it</button>
+              </div>
             </li>
           }
         </ul>
@@ -112,14 +127,7 @@
           </div>
         }
       </div>
-      @if (
-        !needing().length &&
-        !conversation.unanswered().length &&
-        !working().length &&
-        !waiting().length &&
-        !laters().length &&
-        !over().length
-      ) {
+      @if (!waitsForYou() && !working().length && !waiting().length && !laters().length && !over().length) {
         <p class="quiet">When you ask for something that takes longer, it shows here until it’s done.</p>
       }
       @if (!laters().length) {

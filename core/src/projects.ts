@@ -21,6 +21,8 @@ export interface ProjectsOptions {
   listed?: string[];
   /** Folders to look for more projects in. Only what is inside them can be added from a page. */
   within?: string[];
+  /** Any folder can be added too, by a device where the person picks it themselves (`mayPick`). */
+  anywhere?: boolean;
 }
 
 export interface ProjectPlace {
@@ -126,6 +128,26 @@ export class Projects {
     return Boolean(this.options?.within?.length);
   }
 
+  /** Whether folders are picked in the app on this computer, and not from what is in `within`. */
+  get arePicked(): boolean {
+    return this.options?.anywhere === true;
+  }
+
+  /** Why there is no project at all, for the person to read. Empty when there is one, or no computer to have one on. */
+  whyNone(): string {
+    if (this.rows().length) return '';
+    const others = this.computers.all().filter(({ isIn }) => isIn);
+    const there = others.find(({ on }) => on) ?? others[0];
+    if (there) return `${there.name} is connected, but no folder on it is shared with me, so I can’t change any code or files there. Add the folder on ${there.name}, under Connections in the app that connects it, and then ask me again.`;
+    return this.isOn ? 'No project has been added yet, so I can’t change any code or files of yours. Add one on the Connections page, and then ask me again.' : '';
+  }
+
+  /** The same, for a model that could otherwise start work that has nothing to work on. */
+  notYet(): string {
+    const why = this.whyNone();
+    return why && `Workers can’t reach any project of theirs now. If they want something fixed or changed in a project, a repository or its code, start nothing and tell them this: ${why}`;
+  }
+
   /** What a worker can be given: one for each project there is a computer for. */
   capabilities(): Capability[] {
     return this.able;
@@ -145,21 +167,23 @@ export class Projects {
   }
 
   /** What workers would get of a folder, before it's added. */
-  look(folder: string, bring: string[]): Promise<Look> {
-    return this.pickable(folder).look(folder, bring);
+  look(folder: string, bring: string[], mayPick = false): Promise<Look> {
+    return this.pickable(folder, mayPick).look(folder, bring);
   }
 
-  async add(folder: string, bring: string[] = []): Promise<void> {
-    const folders = this.pickable(folder);
+  async add(folder: string, bring: string[] = [], mayPick = false): Promise<void> {
+    const folders = this.pickable(folder, mayPick);
     const { folder: path } = await folders.look(folder, bring);
     // It can be the repository around the one that was picked.
-    this.pickable(path);
+    this.pickable(path, mayPick);
     this.enterHere(await folders.add(path, bring), false);
     this.refresh();
   }
 
-  private pickable(folder: string): Folders {
+  private pickable(folder: string, mayPick: boolean): Folders {
     if (!this.folders) throw new ProjectProblem(NOT_ON);
+    if (this.arePicked && mayPick) return this.folders;
+    if (this.arePicked && !this.mayLook) throw new ProjectProblem('Projects are added in the Paper Aero app on this computer, where you pick the folder yourself.');
     if (!existsSync(folder) || !this.isAllowed(realpathSync(folder))) throw new ProjectProblem('That folder isn’t in a place Paper Aero may look for projects. Name the folder it’s in under PROJECTS_IN in the app’s settings, start the app again, and then add it.');
     return this.folders;
   }
@@ -444,7 +468,7 @@ export class Projects {
     if (!this.options || !this.folders) return NOT_ON;
     if (!canShut()) return NO_WALLS;
     if (!existsSync(folder)) return 'Its folder isn’t there now.';
-    if (!listed && !this.isAllowed(folder)) return 'Its folder isn’t in a place Paper Aero may use any more.';
+    if (!listed && !this.arePicked && !this.isAllowed(folder)) return 'Its folder isn’t in a place Paper Aero may use any more.';
     const here = this.folders.at(folder);
     if (here?.path !== folder) return 'Its folder isn’t a git repository with a commit in it any more. Take it off and add it again.';
     const before = this.shops.get(folder);

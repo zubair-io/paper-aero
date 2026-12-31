@@ -21,6 +21,23 @@ export interface Card {
 /** What is open next to the conversation. */
 export type InFront = Pick<Card, 'kind' | 'id' | 'title'>;
 
+/** A photo under an answer. Its address is made from its `id`, never from anything a model wrote. */
+export interface Picture {
+  id: string;
+  /** By the clock there: 2026-10-08T15:02, or 2026-10-08 when only the day is known. */
+  taken: string | null;
+  place: string | null;
+  /** What's in it, for someone who can't see it. */
+  about: string | null;
+  width: number | null;
+  height: number | null;
+  /** Where the app around the conversation shows it. */
+  opens: { to: string; name: string } | null;
+}
+
+/** A worker's message that isn't something to read: a question to you, or only how its work is going. */
+export type Tells = 'asks' | 'done' | 'failed' | 'going';
+
 export interface Message {
   id: string;
   ord: number;
@@ -40,10 +57,25 @@ export interface Message {
   /** The question from Chat that this answers. */
   answers: string | null;
   files: FileInfo[];
+  /** Not on a message that this device kept from before there were any. */
+  pictures?: Picture[];
   noted: string[];
-  cards: Card[];
+  /** Not on a message that this device kept from before there were any. Nor is the next. */
+  cards?: Card[];
   /** What you had open when you wrote this. */
-  inFront: InFront | null;
+  inFront?: InFront | null;
+  /** These three aren't on a message from a server or a device's own copy from before there were any. */
+  tells?: Tells | null;
+  /** What you said to the question in it. */
+  settled?: string | null;
+  /** Where the news in it came from, such as "Mail". */
+  because?: string | null;
+}
+
+/** Something that waits for you to look at it, somewhere else. */
+export interface Review {
+  name: string;
+  link: string;
 }
 
 export interface Part {
@@ -80,6 +112,8 @@ export interface Worker {
   replies: string[];
   /** Something it may only do when you say so. */
   approval: Approval | null;
+  /** What it made, until you say that you reviewed it. */
+  review?: Review | null;
   summary: string | null;
   error: string | null;
   difficulty: number;

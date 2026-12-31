@@ -1,0 +1,26 @@
+:host {
+  display: block;
+}
+.row {
+  display: flex;
+  gap: 4px;
+
+  & + & {
+    margin-top: 4px;
+  }
+}
+a {
+  flex: 1 0 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--yours);
+
+  &:hover {
+    filter: brightness(1.08);
+  }
+}
+i,
+aero-picture {
+  display: block;
+  height: 100%;
+}

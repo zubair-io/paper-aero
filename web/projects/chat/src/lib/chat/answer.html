@@ -1,37 +1,26 @@
-@if (line().message.worker) {
-  @if (line().work.length) {
-    <aero-fork class="speaker" [workers]="line().work" speaking />
-  } @else {
-    <h2>{{ line().message.subject }}</h2>
-  }
-}
 @if (line().about; as question) {
   <button type="button" class="about" (click)="jump.emit(question.id)">
     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2v5a3 3 0 0 0 3 3h6M10 7l3 3-3 3" /></svg>
     <span>{{ about() }}</span>
   </button>
 }
-@if (parts().lead) {
-  <aero-markdown class="lead" [text]="parts().lead" />
+@if (line().named) {
+  <p class="who">
+    <span>Paper Aero</span>
+    @if (why()) {
+      <span>· {{ why() }}</span>
+    }
+  </p>
 }
-@if (parts().rest) {
-  <aero-markdown class="rest" [text]="parts().rest" />
+@if (line().message.text) {
+  <aero-markdown class="says" [text]="line().message.text" />
 }
-@for (card of line().message.cards; track card.kind + '/' + card.id) {
+@if (line().message.pictures?.length) {
+  <aero-shown [message]="line().message" />
+}
+@for (card of line().message.cards ?? []; track card.kind + '/' + card.id) {
   <aero-live-card [card]="card" [message]="line().message.id" />
 }
 @if (line().work.length && line().message.state !== 'writing') {
-  @if (line().message.worker) {
-    @for (worker of line().work; track worker.id) {
-      <aero-replies class="replies" [worker]="worker" />
-      @if (worker.approval; as approval) {
-        @if (approval.question !== line().message.text) {
-          <p class="asks">{{ approval.question }}</p>
-        }
-        <aero-approval [worker]="worker" />
-      }
-    }
-  } @else {
-    <aero-fork [workers]="line().work" />
-  }
+  <aero-fork [workers]="line().work" />
 }

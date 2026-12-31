@@ -1,6 +1,6 @@
 //! The home Paper Aero talks to: the core's HTTP API, the same one the web app uses.
 use crate::access::{self, Access, Trouble, Wait};
-use crate::homes::Home;
+use crate::homes::{DEVICE, Home};
 use crate::sign_in;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -13,6 +13,9 @@ use ureq::http::Request;
 
 /// The main conversation. Any other place is a worker's id.
 pub const MAIN: &str = "main";
+
+/// A photo larger than this isn't shown.
+const MOST_PICTURE: u64 = 60 * 1024 * 1024;
 
 const RETRY: [Duration; 5] = [
     Duration::from_secs(1),
@@ -37,8 +40,20 @@ pub struct Message {
     pub subject: Option<String>,
     pub error: Option<String>,
     pub worker: Option<String>,
+    /// Said only when it isn't something to read.
+    #[serde(default)]
+    pub tells: Option<Tells>,
+    /// What you said to the question in it.
+    #[serde(default)]
+    pub settled: Option<String>,
+    /// Where the news in it came from, such as "Mail".
+    #[serde(default)]
+    pub because: Option<String>,
     #[serde(default)]
     pub files: Vec<FileInfo>,
+    /// Photos under an answer.
+    #[serde(default)]
+    pub pictures: Vec<Picture>,
     #[serde(default)]
     pub cards: Vec<Card>,
 }
@@ -50,6 +65,52 @@ pub struct Card {
     pub id: String,
     pub title: String,
     pub words: String,
+}
+
+/// A worker's message that isn't something to read: a question to you, or only how its work is
+/// going.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Tells {
+    Asks,
+    Done,
+    Failed,
+    #[serde(other)]
+    Going,
+}
+
+/// Something that waits for you to look at it, somewhere else.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Review {
+    pub name: String,
+    pub link: String,
+}
+
+/// A photo that Chat shows. The home gets it from whoever has it, by its `id`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct Picture {
+    pub id: String,
+    /// By the clock there: 2026-10-08T15:02, or 2026-10-08 when only the day is known.
+    pub taken: Option<String>,
+    pub place: Option<String>,
+    /// What's in it, for someone who can't see it.
+    pub about: Option<String>,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+    pub opens: Option<Opens>,
+}
+
+/// Where the app around Paper Aero shows a photo: a path at the home's address, and its name.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct Opens {
+    pub to: String,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PictureSize {
+    Small,
+    Large,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -99,6 +160,9 @@ pub struct Worker {
     /// Something it may only do when you say so.
     #[serde(default)]
     pub approval: Option<Approval>,
+    /// What it made, until you say that you reviewed it.
+    #[serde(default)]
+    pub review: Option<Review>,
     #[serde(default)]
     pub summary: Option<String>,
     pub error: Option<String>,
@@ -188,7 +252,7 @@ pub struct Draft {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Update {
     Message {
-        message: Message,
+        message: Box<Message>,
     },
     Words {
         id: String,
@@ -328,6 +392,35 @@ impl Client {
             .map_err(|trouble| refusal(trouble, &format!("{name} wasn't added")))
     }
 
+    /// A photo that Chat shows, and what kind of file it is.
+    pub fn picture(&self, id: &str, size: PictureSize) -> Result<(String, Vec<u8>), String> {
+        let size = match size {
+            PictureSize::Small => "small",
+            PictureSize::Large => "large",
+        };
+        let path = format!("/pictures/{id}?size={size}");
+        self.access
+            .send(Request::builder(), &path, (), Wait::AMinute)
+            .and_then(|mut answer| {
+                let kind = answer.headers().get("content-type");
+                let kind = kind.and_then(|kind| kind.to_str().ok()).unwrap_or_default();
+                let kind = kind.to_string();
+                let bytes = answer
+                    .body_mut()
+                    .with_config()
+                    .limit(MOST_PICTURE)
+                    .read_to_vec();
+                Ok((
+                    kind,
+                    bytes.map_err(|error| Trouble::Unreachable(error.to_string()))?,
+                ))
+            })
+            .map_err(|trouble| match trouble {
+                Trouble::Refused(404, _) => "That photo is gone.".into(),
+                _ => "That photo didn’t load.".into(),
+            })
+    }
+
     /// Exactly what would happen on a yes: a git diff, or plain words.
     pub fn approval_detail(&self, worker: &str, approval: &str) -> Result<String, String> {
         #[derive(Deserialize)]
@@ -356,7 +449,11 @@ impl Client {
 
 type Answer = ureq::http::Response<ureq::Body>;
 
-const SIGNED_OUT: &str = "This computer is signed out.";
+const SIGNED_OUT: &str = if cfg!(target_os = "ios") {
+    "This device is signed out."
+} else {
+    "This computer is signed out."
+};
 
 /// Messages from before the ones this app has.
 #[derive(Debug, Deserialize)]
@@ -392,6 +489,12 @@ impl Client {
         self.act(&path, "That worker can't do that right now.")
     }
 
+    /// You looked at what it made, so it no longer waits for you.
+    pub fn reviewed(&self, worker: &str) -> Result<(), String> {
+        let path = format!("/workers/{worker}/reviewed");
+        self.act(&path, "That one no longer waits for you.")
+    }
+
     /// `not_now` is what to say when the home answers that it's too late or too early for this.
     fn act(&self, path: &str, not_now: &str) -> Result<(), String> {
         self.send("POST", path, &serde_json::json!({ "tz": time_zone() }))
@@ -420,7 +523,7 @@ pub fn time_zone() -> String {
 
 fn refusal(trouble: Trouble, what: &str) -> String {
     match trouble {
-        Trouble::SignedOut => format!("{what}: this computer is signed out."),
+        Trouble::SignedOut => format!("{what}: this {DEVICE} is signed out."),
         Trouble::Refused(409, _) => {
             "That question has changed or was answered already.".to_string()
         }

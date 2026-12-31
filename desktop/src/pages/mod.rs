@@ -3,6 +3,8 @@ mod add_folder;
 mod connections;
 mod models;
 mod notes;
+mod photo;
+mod photos;
 mod search;
 mod work;
 
@@ -31,6 +33,13 @@ pub enum Page {
     Connections,
     Models,
     Search,
+    /// All the photos under an answer, by its id.
+    Photos(String),
+    /// One of them, over whatever is open.
+    Photo {
+        of: String,
+        id: String,
+    },
 }
 
 pub const NAV: [(&str, Page); 4] = [
@@ -70,8 +79,10 @@ pub fn quiet(theme: &Theme, words: impl Into<SharedString>) -> Div {
 
 pub fn button(theme: &Theme, id: String, words: impl Into<SharedString>) -> Stateful<Div> {
     let ink = theme.ink;
+    let words = words.into();
     ring(div().id(SharedString::from(id)), theme)
         .role(Role::Button)
+        .aria_label(words.clone())
         .tab_index(0)
         .min_h(px(44.0))
         .mx(px(-8.0))
@@ -85,17 +96,19 @@ pub fn button(theme: &Theme, id: String, words: impl Into<SharedString>) -> Stat
         .font_weight(FontWeight::BOLD)
         .text_color(theme.ink_2)
         .hover(move |button| button.text_color(ink))
-        .child(words.into())
+        .child(words)
 }
 
 pub fn bind_keys(cx: &mut App) {
-    let find = if cfg!(target_os = "macos") {
+    let find = if cfg!(target_vendor = "apple") {
         "cmd-f"
     } else {
         "ctrl-f"
     };
     cx.bind_keys([
         KeyBinding::new("escape", Close, Some("Chat")),
+        KeyBinding::new("left", photo::Previous, Some("Photo")),
+        KeyBinding::new("right", photo::Next, Some("Photo")),
         KeyBinding::new(find, OpenSearch, Some("Chat")),
         KeyBinding::new("tab", NextStop, Some("Chat")),
         KeyBinding::new("shift-tab", PreviousStop, Some("Chat")),
@@ -154,6 +167,14 @@ pub fn open(
         }
         Page::Search => {
             let view = cx.new(|cx| search::SearchPage::new(client, window, cx));
+            opened(page, view, window, cx)
+        }
+        Page::Photos(of) => {
+            let view = cx.new(|cx| photos::PhotosPage::new(of, exchange, window, cx));
+            opened(page, view, window, cx)
+        }
+        Page::Photo { of, id } => {
+            let view = cx.new(|cx| photo::PhotoPage::new(&of, &id, exchange, window, cx));
             opened(page, view, window, cx)
         }
     }
@@ -232,6 +253,7 @@ pub fn column(
                         .id("page-title")
                         .role(Role::Heading)
                         .aria_level(1)
+                        .aria_label(title.clone())
                         .mb(px(28.0))
                         .font_family(LIGHT)
                         .text_size(px(40.0))

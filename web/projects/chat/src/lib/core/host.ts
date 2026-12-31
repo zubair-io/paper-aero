@@ -26,8 +26,8 @@ export interface Host {
   lost?: () => void;
   /** Where models are connected, when that's the job of the app around this one: `/settings/ai` */
   connectAt?: string;
-  /** More links for the top bar: an icon path, 24 by 24. */
-  links?: { to: string; name: string; icon: string }[];
+  /** More links for the top bar. They are words, so an `icon` from an older host isn't shown. */
+  links?: { to: string; name: string; icon?: string }[];
   /**
    * Has the owner show that they're there before a change goes in, and gives what the server wants to see of it. Null when
    * they stopped, or do it somewhere else. What it throws is shown when it's a `Problem`.

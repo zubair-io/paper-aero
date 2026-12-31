@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, renameSync } from 'node:fs';
 import { Database } from 'bun:sqlite';
+import { inFound } from './pieces.ts';
 
-const MIGRATIONS = [
+const MIGRATIONS: (string | ((db: Database) => void))[] = [
   `
   CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
   INSERT INTO counters VALUES ('rev', 0), ('ord', 0), ('worker', 0);
@@ -321,6 +322,94 @@ const MIGRATIONS = [
   );
   ALTER TABLE plugins ADD COLUMN version INTEGER;
   `,
+  // Photos that came up in a piece of work, and which are shown under which message. Only where they are, never the photos.
+  `
+  CREATE TABLE pictures (
+    id TEXT PRIMARY KEY,
+    worker TEXT NOT NULL REFERENCES workers(id),
+    capability TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    taken TEXT,
+    place TEXT,
+    about TEXT,
+    width INTEGER,
+    height INTEGER,
+    opens TEXT,
+    part INTEGER,
+    position INTEGER,
+    UNIQUE (worker, capability, ref)
+  );
+  CREATE TABLE message_pictures (
+    message TEXT NOT NULL REFERENCES messages(id),
+    position INTEGER NOT NULL,
+    picture TEXT NOT NULL REFERENCES pictures(id),
+    PRIMARY KEY (message, position)
+  );
+  CREATE INDEX message_pictures_by_picture ON message_pictures (picture);
+  `,
+  // Photos also come up while Chat answers by itself, so `work` is a worker or the question that was answered.
+  `
+  CREATE TABLE found_pictures (
+    id TEXT PRIMARY KEY,
+    work TEXT NOT NULL,
+    capability TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    taken TEXT,
+    place TEXT,
+    about TEXT,
+    width INTEGER,
+    height INTEGER,
+    opens TEXT,
+    part INTEGER,
+    position INTEGER,
+    UNIQUE (work, capability, ref)
+  );
+  INSERT INTO found_pictures (id, work, capability, ref, taken, place, about, width, height, opens, part, position)
+    SELECT id, worker, capability, ref, taken, place, about, width, height, opens, part, position FROM pictures ORDER BY rowid;
+  CREATE TABLE shown_pictures (
+    message TEXT NOT NULL REFERENCES messages(id),
+    position INTEGER NOT NULL,
+    picture TEXT NOT NULL REFERENCES found_pictures(id),
+    PRIMARY KEY (message, position)
+  );
+  INSERT INTO shown_pictures (message, position, picture) SELECT message, position, picture FROM message_pictures;
+  DROP TABLE message_pictures;
+  DROP TABLE pictures;
+  ALTER TABLE found_pictures RENAME TO pictures;
+  ALTER TABLE shown_pictures RENAME TO message_pictures;
+  CREATE INDEX message_pictures_by_picture ON message_pictures (picture);
+  `,
+  // What the app around Paper Aero posted itself, by the id it gave, so the same thing is never posted twice.
+  `
+  ALTER TABLE messages ADD COLUMN told TEXT;
+  CREATE UNIQUE INDEX messages_by_told ON messages (told) WHERE told IS NOT NULL;
+  `,
+  // Documents are also kept in pieces, to find the right place in a long one.
+  (db) => {
+    db.exec(`
+      CREATE VIRTUAL TABLE found_in_pieces USING fts5(kind UNINDEXED, id UNINDEXED, start UNINDEXED, text, tokenize = 'porter unicode61');
+      INSERT INTO found_in_pieces (rowid, kind, id, start, text) SELECT rowid, kind, id, 0, text FROM found WHERE kind = 'message';
+      DROP TABLE found;
+      ALTER TABLE found_in_pieces RENAME TO found;
+    `);
+    const add = db.query('INSERT INTO found (kind, id, start, text) VALUES (?, ?, ?, ?)');
+    const files = db.query('SELECT id FROM files WHERE message IS NOT NULL').all() as { id: string }[];
+    files.forEach(({ id }) => {
+      const { name, text } = db.query('SELECT name, text FROM files WHERE id = ?').get(id) as { name: string; text: string };
+      inFound(name, text).forEach((row) => add.run(row.kind, id, row.start, row.text));
+    });
+  },
+  // What each text means, as a model read it, a piece at a time. `row` is the one in `found`.
+  `
+  CREATE TABLE meanings (row INTEGER NOT NULL, start INTEGER NOT NULL, model TEXT NOT NULL, numbers BLOB NOT NULL, PRIMARY KEY (row, start));
+  `,
+  // What kind of news a worker's message is, what they said to its question, where news came from, and what waits for a review.
+  `
+  ALTER TABLE messages ADD COLUMN tells TEXT;
+  ALTER TABLE messages ADD COLUMN settled TEXT;
+  ALTER TABLE messages ADD COLUMN because TEXT;
+  ALTER TABLE workers ADD COLUMN review TEXT;
+  `,
   // Something live that goes with a message, and what they had open when they wrote one.
   `
   ALTER TABLE messages ADD COLUMN cards TEXT;
@@ -336,9 +425,10 @@ export function openDatabase(path: string): Database {
     throw new Error(`This database was made by a newer Paper Aero (version ${version}).`);
   }
   if (version > 0 && version < MIGRATIONS.length) keepCopy(db, `${path}.before-${version}`);
-  MIGRATIONS.slice(version).forEach((sql, i) => {
+  MIGRATIONS.slice(version).forEach((step, i) => {
     db.transaction(() => {
-      db.exec(sql);
+      if (typeof step === 'string') db.exec(step);
+      else step(db);
       db.exec(`PRAGMA user_version = ${version + i + 1}`);
     })();
   });

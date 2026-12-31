@@ -474,7 +474,7 @@ export function workshop({ folder, longestMs = () => TIMEOUT_MS, checkMs = CHECK
             return upToDate(await copy.catchUp(), `${on} changed meanwhile, and that clashes with this. I’m bringing the work up to date first.`, on);
           }
           await clear(worker, copy, commit);
-          return { said: [sent.isNew ? `Ready for you to review: ${linkTo(sent.review)}` : `Added to ${linkTo(sent.review)}, ready for you to review`, listOf(notes)].filter(Boolean).join('\n\n') };
+          return { said: [sent.isNew ? `Ready for you to review: ${linkTo(sent.review)}` : `Added to ${linkTo(sent.review)}, ready for you to review`, listOf(notes)].filter(Boolean).join('\n\n'), review: { name: nameOf(sent.review), link: sent.review.link! } };
         }
         const merged = await copy.merge({ commit, base, branch });
         if (merged.went === 'in') await clear(worker, copy, commit);
@@ -551,7 +551,8 @@ const upToDate = (clashes: string[], said: string, what: string): After => ({
 });
 
 const wordFor = ({ kind }: Pick<Review, 'kind'>): string => (kind === 'gitlab' ? 'merge request' : 'pull request');
-const linkTo = (review: Review): string => `[${wordFor(review).replace(/^./, (first) => first.toUpperCase())}${review.number ? ` ${review.number}` : ''} in ${review.path.split('/').at(-1)}](${review.link})`;
+const nameOf = (review: Review): string => `${wordFor(review).replace(/^./, (first) => first.toUpperCase())}${review.number ? ` ${review.number}` : ''} in ${review.path.split('/').at(-1)}`;
+const linkTo = (review: Review): string => `[${nameOf(review)}](${review.link})`;
 const listOf = (notes: string[]): string => notes.map((note) => `- ${note}`).join('\n');
 const some = (paths: string[]): string => `${paths.slice(0, 8).join(', ')}${paths.length > 8 ? ` and ${paths.length - 8} more` : ''}`;
 

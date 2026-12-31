@@ -1,3 +1,4 @@
+import { unescaped } from './plain.ts';
 import type { Message, Store } from './store.ts';
 import { instantOf, wallOf } from './time.ts';
 
@@ -20,26 +21,29 @@ export interface NoticeSettings {
   speaksUp: boolean;
   /** `needed` is only what they set for a time and what can't go on without them. */
   notify: 'all' | 'needed' | 'none';
-  /** Whether a notification says what it's about. Off until they choose it, because others may see the screen. */
+  /** Whether a notification says what happened. Off, it only says what kind of thing it is, for a screen that others may see. */
   details: boolean;
   /** No notifications between these times on their clock, such as 22:00 and 07:00. Null for none. */
   quiet: { from: string; to: string } | null;
 }
 
-const DEFAULTS: NoticeSettings = { speaksUp: true, notify: 'all', details: false, quiet: { from: '22:00', to: '07:00' } };
+const DEFAULTS: NoticeSettings = { speaksUp: true, notify: 'all', details: true, quiet: { from: '22:00', to: '07:00' } };
 const SETTINGS = 'notices';
 const HELD = 'notices held';
 const DAY = 24 * 3_600_000;
 const LONGEST_WAIT = 60_000;
 /** An open page says again and again that it's being looked at, so one that vanished stops counting. */
 const LOOKING_MS = 90_000;
-const MOST_WORDS = 180;
+/** What a phone shows without cutting it off. */
+const MOST_WORDS = 150;
+/** Shorter than this, such as "Done.", the first sentence doesn't say enough by itself. */
+const FEWEST_WORDS = 20;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const PLAIN: Record<Why, string> = {
-  needs_you: 'A worker needs your answer.',
-  finished: 'A worker has finished.',
-  set: 'Something you set is due.',
-  news: 'There’s something you may want to know.',
+  needs_you: 'A worker can’t go on without your answer.',
+  finished: 'A worker has finished its job.',
+  set: 'A timer or reminder you set is due.',
+  news: 'There’s news from the app.',
 };
 
 /** Decides what is worth a notification, and when. */
@@ -111,13 +115,14 @@ export class Notices {
     }
   }
 
-  about(message: Message, why: Why): void {
+  /** `brief` is what happened in one sentence, when whoever wrote the message also wrote that. */
+  about(message: Message, why: Why, brief = ''): void {
     const { notify, details } = this.settings();
     if (!this.notify || notify === 'none' || (notify === 'needed' && why !== 'needs_you' && why !== 'set') || this.isLooking()) return;
     const notice: Notice = {
       id: message.id,
       title: details ? (message.subject ?? 'Paper Aero') : 'Paper Aero',
-      text: details ? short(message.text) : PLAIN[why],
+      text: details ? saying(message, why, brief) : keptBack(message, why),
       place: message.worker ?? message.place,
       why,
     };
@@ -170,7 +175,7 @@ export class Notices {
     this.send({
       id: last.id,
       title: details ? 'While it was quiet' : 'Paper Aero',
-      text: details ? short([...new Set(held.map(({ title }) => title))].join(', ')) : `${held.length} things came in.`,
+      text: details ? cut([...new Set(held.map(({ title }) => title))].join(', ')) : `${held.length} things came in during your quiet hours.`,
       place: 'main',
       why: (needed ?? last).why,
     });
@@ -191,14 +196,41 @@ function msOf(time: string): number {
   return (hours! * 60 + minutes!) * 60_000;
 }
 
-/** The first words, without the marks that make them look like something on a page. */
-function short(text: string): string {
-  const plain = text
-    .replace(/```[\s\S]*?(```|$)/g, ' ')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/^\s*(#{1,6}|[-*+>]|\d+\.)\s+/gm, '')
-    .replace(/[*_`]{1,3}(?=\S)|(?<=\S)[*_`]{1,3}/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return plain.length > MOST_WORDS ? `${plain.slice(0, MOST_WORDS).replace(/\s+\S*$/, '')}…` : plain;
+/** Why it was sent, with nothing of what it says. */
+function keptBack({ tells, because }: Message, why: Why): string {
+  if (tells === 'failed') return 'A worker had to stop.';
+  return why === 'news' && because ? `Something in your ${because} may need you.` : PLAIN[why];
 }
+
+/** What happened, in one sentence. */
+function saying({ text, told, tells }: Message, why: Why, brief: string): string {
+  // What was posted for the app has every mark written out, and those count as what they are.
+  const first = told ? unescaped(sentence(text)) : sentence(brief || text);
+  if (why === 'needs_you') return `Needs your answer: ${first}`;
+  if (why !== 'finished') return first;
+  return tells === 'failed' ? first : `Finished: ${first}`;
+}
+
+/** The first sentence that says something, without the marks that make it look like something on a page. */
+function sentence(text: string): string {
+  const lines = text
+    .replace(/```[\s\S]*?(```|$)/g, ' ')
+    .replace(/!?(?<!\\)\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .split('\n');
+  const spoken = lines.filter((line) => !/^\s*(#{1,6}\s|\||([-*_]\s*){3,}$)/.test(line));
+  const plain = (spoken.some((line) => line.trim()) ? spoken : lines)
+    .map((line) =>
+      line
+        .replace(/^\s*(#{1,6}|[-*+>]|\d+\.)\s+/, '')
+        .replace(/(?<!\\)[*_`]{1,3}(?=\S)|(?<=[^\s\\])[*_`]{1,3}/g, '')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    )
+    .filter(Boolean)
+    .join('\n');
+  // A line ends a sentence too, unless it leads up to what follows.
+  const ends = [...plain.matchAll(/(?<!\b(?:[ap]\.m|Mr|Mrs|Ms|Dr|St|vs|e\.g|i\.e))[.!?…]["”’)]*(?=\s+["“‘(]?[\p{Lu}\p{N}]|$)|(?<=[^:,;])(?=\n)/gu)].map((end) => end.index + end[0].length);
+  return cut(plain.slice(0, ends.find((at) => at >= FEWEST_WORDS) ?? plain.length).replaceAll('\n', ' '));
+}
+
+const cut = (text: string): string => (text.length > MOST_WORDS ? `${text.slice(0, MOST_WORDS).replace(/\s+\S*$/, '')}…` : text);

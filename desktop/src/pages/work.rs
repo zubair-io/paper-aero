@@ -1,13 +1,14 @@
 //! One worker: what it was asked, how it is going, what it wrote, and a conversation about it.
 use super::{COLUMN, Go, close_button};
-use crate::chat::{MARKED_FOR, PAGE, PageDown, PageUp};
+use crate::chat::{MARKED_FOR, PAGE, PageDown, PageUp, beside_chat};
 use crate::composer::{Composer, Sent};
 use crate::conversation::{Line, describe};
-use crate::exchange::{Draw, Exchange, Redrawn, in_column, small_button};
-use crate::home::{Act, Author, Part, PartState, Worker, WorkerState};
+use crate::exchange::{Draw, Exchange, Press, Redrawn, column_in, in_column, small_button};
+use crate::home::{Act, Author, Message, Part, PartState, Picture, Worker, WorkerState};
 use crate::prose;
 use crate::rows;
 use crate::theme::{LIGHT, Theme};
+use crate::turns::{Turn, Where};
 use crate::when::describe_time;
 use gpui::{
     AnyElement, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, FollowMode,
@@ -32,6 +33,11 @@ enum Row {
         started: String,
     },
     Summary(String),
+    /// The photos of its result, which stand under one message.
+    Shown {
+        of: String,
+        pictures: Vec<Picture>,
+    },
     Part {
         id: String,
         part: Part,
@@ -53,6 +59,7 @@ impl Row {
             Row::Head { .. } => "head",
             Row::Asked { .. } => "asked",
             Row::Summary(_) => "summary",
+            Row::Shown { .. } => "shown",
             Row::Part { id, .. } | Row::Fold { id, .. } => id,
             Row::Basis(_) => "basis",
             Row::Said(line) => &line.message.id,
@@ -60,7 +67,12 @@ impl Row {
     }
 }
 
-fn rows_of(worker: &Worker, talk: Vec<Line>, started: String) -> Vec<Row> {
+fn rows_of(
+    worker: &Worker,
+    result: Option<&Message>,
+    talk: Vec<Line>,
+    started: String,
+) -> Vec<Row> {
     let state = describe(worker);
     let head = Worker {
         parts: Vec::new(),
@@ -71,6 +83,12 @@ fn rows_of(worker: &Worker, talk: Vec<Line>, started: String) -> Vec<Row> {
         .clone()
         .filter(|summary| !summary.is_empty())
         .filter(|_| worker.state == WorkerState::Done || worker.approval.is_some());
+    let shown = result
+        .filter(|_| worker.state == WorkerState::Done)
+        .map(|message| Row::Shown {
+            of: message.id.clone(),
+            pictures: message.pictures.clone(),
+        });
     let parts = worker
         .parts
         .iter()
@@ -89,6 +107,7 @@ fn rows_of(worker: &Worker, talk: Vec<Line>, started: String) -> Vec<Row> {
     ]
     .into_iter()
     .chain(summary.map(Row::Summary))
+    .chain(shown)
     .chain(parts)
     .chain(basis.cloned().map(Row::Basis))
     .chain(talk.into_iter().map(|line| Row::Said(Box::new(line))))
@@ -204,6 +223,8 @@ pub struct WorkPage {
     problem: Option<String>,
     /// The message you were taken to, tinted for a moment.
     marked: Option<String>,
+    /// How wide a row is.
+    width: f32,
     _watching: Vec<Subscription>,
 }
 
@@ -231,6 +252,15 @@ impl WorkPage {
                 page.refresh(window, cx)
             }),
             cx.subscribe(&exchange, |page, _, Redrawn(id), cx| page.redraw(id, cx)),
+            cx.subscribe_in(&exchange, window, |page, _, press, window, cx| {
+                let composer = page.composer.as_ref();
+                if let (Press::Answer(id), Some(composer)) = (press, composer)
+                    && *id == page.id
+                {
+                    let focus = composer.read(cx).focus_handle(cx);
+                    window.focus(&focus, cx);
+                }
+            }),
         ];
         let mut page = Self {
             theme: Theme::dark(),
@@ -244,6 +274,7 @@ impl WorkPage {
             copied: false,
             problem: None,
             marked: None,
+            width: COLUMN,
             _watching: watching,
         };
         page.refresh(window, cx);
@@ -280,8 +311,14 @@ impl WorkPage {
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.worker(cx).map(|worker| {
-            let talk = self.exchange.read(cx).conversation.read(cx).talk(&self.id);
-            rows_of(worker, talk, describe_start(worker))
+            let conversation = self.exchange.read(cx).conversation.read(cx);
+            let result = conversation.result_with_pictures(&self.id);
+            rows_of(
+                worker,
+                result,
+                conversation.talk(&self.id),
+                describe_start(worker),
+            )
         });
         if let Some(rows) = rows {
             rows::settle(&self.list, &self.rows, &rows, Row::id);
@@ -388,7 +425,15 @@ impl WorkPage {
         let (body, below) = match row {
             Row::Head { worker, state } => (self.render_head(worker, state, cx), 0.0),
             Row::Asked { task, started } => (self.render_asked(task, started, cx), 28.0),
-            Row::Summary(text) => (self.render_summary(text), 36.0),
+            Row::Summary(text) => {
+                let shown_next = matches!(self.rows.get(index + 1), Some(Row::Shown { .. }));
+                let below = if shown_next { 0.0 } else { 36.0 };
+                (self.render_summary(text), below)
+            }
+            Row::Shown { of, pictures } => {
+                let shown = Draw::new(&self.exchange, self.width, cx).shown(of, pictures);
+                (div().children(shown).into_any_element(), 36.0)
+            }
             Row::Part { id, part, titled } => {
                 let folds_next = matches!(self.rows.get(index + 1), Some(Row::Fold { .. }));
                 let (body, below) = self.render_part(id, part, *titled);
@@ -420,8 +465,8 @@ impl WorkPage {
     }
 
     fn render_head(&self, worker: &Worker, state: &str, cx: &mut Context<Self>) -> AnyElement {
-        let draw = Draw::new(&self.exchange, true, cx);
-        let (replies, approval) = (draw.replies(worker), draw.approval(worker));
+        let draw = Draw::new(&self.exchange, self.width, cx);
+        let turn = Turn::of(worker).map(|turn| draw.turn(&turn, Where::Inside));
         div()
             .flex()
             .flex_col()
@@ -439,19 +484,7 @@ impl WorkPage {
                     .child(SharedString::from(worker.title.clone())),
             )
             .child(self.render_state(worker, state, cx))
-            .when_some(worker.asks.clone(), |head, asks| {
-                head.child(
-                    div()
-                        .mt(px(12.0))
-                        .mb(px(20.0))
-                        .font_family(LIGHT)
-                        .text_size(px(27.0))
-                        .line_height(px(35.0))
-                        .child(asks),
-                )
-            })
-            .children(replies)
-            .children(approval.map(|approval| div().mb(px(28.0)).child(approval)))
+            .children(turn.map(|turn| div().mt(px(12.0)).mb(px(28.0)).child(turn)))
             .into_any_element()
     }
 
@@ -481,13 +514,11 @@ impl WorkPage {
             .line_height(px(26.0))
             .text_color(theme.ink_2)
             .when(busy, |line| {
-                line.child(
-                    div()
-                        .flex_none()
-                        .size(px(8.0))
-                        .rounded_full()
-                        .bg(theme.accent),
-                )
+                line.child(div().flex_none().size(px(8.0)).rounded_full().bg(if asks {
+                    theme.active
+                } else {
+                    theme.ink_2
+                }))
             })
             .child(
                 div()
@@ -496,7 +527,6 @@ impl WorkPage {
                     .aria_label(SharedString::from(state.to_string()))
                     .flex_1()
                     .min_w_0()
-                    .when(asks, |words| words.text_color(theme.accent))
                     .child(SharedString::from(state.to_string())),
             )
             .child(if busy {
@@ -566,7 +596,7 @@ impl WorkPage {
         let theme = &self.theme;
         let (title, words) = match part.state {
             PartState::Waiting => (theme.ink_4, theme.ink_3),
-            PartState::Writing => (theme.accent, theme.ink),
+            PartState::Writing => (theme.ink_2, theme.ink),
             PartState::Done => (theme.ink, theme.ink),
         };
         let body = div()
@@ -600,7 +630,7 @@ impl WorkPage {
 
     fn render_talk(&self, line: &Line, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
-        let draw = Draw::new(&self.exchange, true, cx);
+        let draw = Draw::new(&self.exchange, self.width, cx);
         match line.message.author {
             Author::Me => draw.said(line),
             Author::Chat => draw.answer(line),
@@ -650,7 +680,8 @@ impl WorkPage {
 }
 
 impl Render for WorkPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.width = column_in(beside_chat(window));
         let theme = &self.theme;
         div()
             .id("work")
@@ -680,7 +711,11 @@ impl Render for WorkPage {
                     .flex()
                     .justify_center()
                     .px(px(24.0))
-                    .pb(px(20.0))
+                    .pt(px(10.0))
+                    .pb(px(14.0))
+                    .bg(theme.panel)
+                    .border_t_1()
+                    .border_color(theme.line)
                     .child(div().w_full().max_w(px(COLUMN)).child(composer))
             }))
             .child(close_button(theme, cx))
@@ -705,7 +740,7 @@ mod tests {
     }
 
     fn ids(worker: &Worker) -> Vec<String> {
-        rows_of(worker, Vec::new(), String::new())
+        rows_of(worker, None, Vec::new(), String::new())
             .iter()
             .map(|row| row.id().to_string())
             .collect()
@@ -757,9 +792,9 @@ mod tests {
         let mut working = done();
         working.state = WorkerState::Working;
         working.doing = "Writing Memory".into();
-        let before = rows_of(&working, Vec::new(), String::new());
+        let before = rows_of(&working, None, Vec::new(), String::new());
         working.parts[1].text.push_str(" three");
-        let after = rows_of(&working, Vec::new(), String::new());
+        let after = rows_of(&working, None, Vec::new(), String::new());
         let changed: Vec<&str> = before
             .iter()
             .zip(&after)
