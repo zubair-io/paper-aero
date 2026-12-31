@@ -109,7 +109,7 @@ export interface Quick {
    * The answer to these words without any model, such as which lights are on. Null unless they ask that and nothing
    * else: a model can still answer what this passes over, and nothing puts right what it gets wrong.
    */
-  answer?(words: string, signal: AbortSignal): Promise<string | null>;
+  answer?(words: string, signal: AbortSignal, pictured?: (photos: Found[]) => void): Promise<string | null>;
 }
 
 /** A program that works in a worker's folder, shut in the same way as the worker's commands. */

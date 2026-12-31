@@ -11,7 +11,7 @@ import { describeLater, ringing, type Later, type Laters } from './later.ts';
 import { saveMind } from './mind.ts';
 import { ModelError, type Reply, Unreadable, type ToolCall, type Turn } from './model.ts';
 import { describeNote, type Notes } from './notes.ts';
-import { asksToSee, NONE_SHOWN, SHOW_PHOTOS, type Pictures } from './pictures.ts';
+import { asksToSee, NONE_SHOWN, SHOW_PHOTOS, type Found, type Pictures } from './pictures.ts';
 import type { Role } from './roles.ts';
 import { MAIN, type Draft, type Message, type Run, type Store } from './store.ts';
 import { describeTime } from './time.ts';
@@ -293,9 +293,15 @@ export class Chat {
     const ready = await this.atOnce(question, abort.signal);
     if (!this.working.has(run.id)) return;
     if (ready) {
-      working.answer ??= this.store.beginAnswer(run, null, null).id;
+      working.answer ??= this.store.beginAnswer(run, ready.subject, null).id;
+      if (ready.images) {
+        this.pictures.clear(question.id, 0);
+        this.pictures.found(question.id, ready.images.source, ready.images.items);
+        this.pictures.pick(question.id, 0, { ids: ready.images.items.map(({ id }) => id) });
+        this.store.showPictures(working.answer, this.pictures.shown(question.id));
+      }
       this.announce({ type: 'message', message: this.store.message(working.answer)! });
-      this.write(working, '', ready);
+      this.write(working, '', ready.text);
       return this.end(run, 'done');
     }
     if (!worker) await this.reading;
@@ -511,17 +517,20 @@ export class Chat {
   }
 
   /** What is known without a model, such as which lights are on. When that isn't quick, the model answers as always. */
-  private async atOnce(question: Message, signal: AbortSignal): Promise<string | null> {
+  private async atOnce(question: Message, signal: AbortSignal): Promise<{ text: string; subject: string | null; images?: { source: string; items: Found[] } } | null> {
     if (question.place !== MAIN || question.files.length || question.answers) return null;
     const inTime = AbortSignal.any([signal, AbortSignal.timeout(AT_ONCE_MS)]);
-    for (const { name, quick } of quickOf(this.workers.onOffer())) {
-      const text = await unlessLate(inTime, async () => quick.answer?.(question.text, inTime) ?? null).catch((error: unknown) => {
+    for (const { name, quick, picture } of quickOf(this.workers.onOffer())) {
+      // Keep partial lookups out of history when an answer times out or declines.
+      const items: Found[] = [];
+      const text = await unlessLate(inTime, async () => quick.answer?.(question.text, inTime, picture && ((photos) => items.push(...photos))) ?? null).catch((error: unknown) => {
         if (!inTime.aborted) console.error(`${name} couldn’t answer at once:`, error);
         return null;
       });
       if (!text?.trim()) continue;
       this.workers.lookedAt(name);
-      return text.trim();
+      if (items.length) return { text: text.trim(), subject: 'Photos', images: { source: name, items } };
+      return { text: text.trim(), subject: null };
     }
     return null;
   }
